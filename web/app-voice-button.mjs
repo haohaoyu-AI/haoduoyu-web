@@ -13,6 +13,7 @@ import { recordBarSlot } from './record-bar.mjs';
 import { setVoiceDock } from './voice-dock.mjs';
 import { haptic } from './core/touch-feedback.mjs';
 import { toast } from './ui/toast.mjs';
+import { tellSwitch } from './ai-switch-notices.mjs';
 import { pickVoiceMimeType } from './core/voice-input.mjs';
 
 // App 说话大按钮 (2026-12-06, Claude). Only inside the Android App (window.HaoduoyuApp); web and desktop never show it.
@@ -1520,7 +1521,7 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   // a gateway) is a failure, so a recording kept for retry is never let go as empty.
   const text = payload?.data?.text ?? payload?.text;
   if (typeof text !== 'string') throw new Error('语音识别失败，请稍后重试。');
-  if(payload?.data?.notice)toast(payload.data.notice,false,true);
+  if(payload?.data?.notice)void tellSwitch(apiNetwork,payload.data.notice);
   return text.trim();
 }
 

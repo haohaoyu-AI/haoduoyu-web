@@ -47,7 +47,6 @@ async function loadModels() {
   catch (error) { ai = {...ai, models:[], modelsLoading:false, modelsError:error.message || '模型列表读取失败，可稍后再试'}; }
   emit();
 }
-export function loadReviewAiModels() { return loadModels(); }
 const say = (key, text, error = false) => { ai = {...ai, messages:{...ai.messages, [key]:text ? {text, error} : null}}; };
 const done = {titles:data => data.labelled ? `已归类 ${data.labelled} 篇${data.remaining ? `，还剩 ${data.remaining} 篇` : ''}。` : '没有需要归类的标题。',
   benchmarks:data => data.done ? `已拆解 ${data.done} 篇${data.remaining ? `，还剩 ${data.remaining} 篇` : ''}。` : '没有需要拆解的爆文。'};
@@ -93,9 +92,8 @@ export function reviewAiInput(target) {
   const key = target.dataset.aiSetting;
   if (!key || !ai.data) return false;
   const draft = structuredClone(ai.draft || ai.data.settings);
-  if (key === 'daily_limit') draft.daily_limit = Number(target.value);
-  else if (key === 'vocabulary') draft.vocabulary = target.value;
-  else draft.features[target.dataset.aiFeature][key] = target.value;
+  if (key === 'daily_limit') draft.daily_limit = target.value === '' ? NaN : Number(target.value); // 空着不当成 0
+  else draft.vocabulary = target.value;
   ai = {...ai, draft, dirty:true}; say('settings', '');
   return true;
 }
@@ -103,10 +101,10 @@ export async function saveReviewAiSettings() {
   if (!ai.draft || ai.busy) return;
   if (!Number.isInteger(ai.draft.daily_limit) || ai.draft.daily_limit < 0 || ai.draft.daily_limit > 200) { say('settings', '每日上限请填 0 到 200 的整数', true);
     emit(); return; }
-  const sent = ai.draft;
+  const sent = ai.draft; // 只交这一块的两项；每个功能用哪家另外存
   ai = {...ai, busy:'settings'}; say('settings', ''); emit();
   try {
-    const saved = await request('/review/ai/settings', {method:'PUT', body:ai.draft});
+    const saved = await request('/review/ai/settings', {method:'PUT', body:{daily_limit:sent.daily_limit, vocabulary:sent.vocabulary || ''}});
     const withSettings = data => ({...data, settings:saved.settings, usage:{...data?.usage, limit:saved.settings.daily_limit}});
     // 设置不分账号：各账号留着的那份也一起换成新的。
     for (const [name, data] of aiByAccount) aiByAccount.set(name, withSettings(data));

@@ -2,7 +2,7 @@ import {bodyFor,digest,fail} from './security.mjs';
 import {storeFor} from './storage.mjs';
 import {reviewUuid} from './content-review-validation.mjs';
 import {withKeys} from "./ai-keys.mjs";
-import {reviewAiChoice,askOpenAi,modelFor} from './review-ai.mjs';
+import {reviewAiChoice,askOpenAi,modelFor,effortFor} from './review-ai.mjs';
 import {reviewReceiptJoin,reviewCanonicalWhere,reviewReceiptColumns,reviewReceipt} from './review-publication-receipts.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {ARTICLE_DIAGNOSIS_KEY,articleDiagnosisFacts,diagnosisPromptText,selectDiagnosisPrompt} from '../shared/article-diagnosis.mjs';
@@ -88,8 +88,11 @@ async function createDiagnosis(db, env, owner, article) {
   const again = await savedDiagnosis(db, owner, article.id);
   if (again?.result_text) return again;
   const choice = await reviewAiChoice(db, owner, env, 'diagnosis').catch(() => ({}));
-  const {text}=await withKeys(db,env,'text',entry=>askOpenAi({env:{...env,REVIEW_AI_FETCH:env.ARTICLE_DIAGNOSIS_FETCH||env.REVIEW_AI_FETCH},
-    ...entry,model:choice.modelOf?.(entry)??modelFor(entry,choice.model,env),effort:choice.effort,system:prompt,user:facts.text,maxTokens:choice.effort?4000:500,timeoutMs:45000}),choice.preferred,2,{prefer:choice.prefer});
+  const {text}=await withKeys(db,env,'text',async entry=>{
+    const model=choice.modelOf?.(entry)??modelFor(entry,choice.model,env),effort=effortFor('diagnosis',entry,choice.effort);
+    return {...await askOpenAi({env:{...env,REVIEW_AI_FETCH:env.ARTICLE_DIAGNOSIS_FETCH||env.REVIEW_AI_FETCH},
+      ...entry,model,effort,system:prompt,user:facts.text,maxTokens:choice.effort?4000:500,timeoutMs:45000}),model};
+  },choice.preferred,2,{prefer:choice.prefer,feature:'diagnosis',settings:choice.providerSettings,route:choice.route});
   const winner = await savedDiagnosis(db, owner, article.id);
   if (winner?.result_text) return winner;
   return storeResult(db, owner, article, promptRow, prompt, facts, text);

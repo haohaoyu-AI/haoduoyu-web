@@ -14,6 +14,7 @@ import { recordingKinds } from './core/constants.mjs';
 import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
+import { checkSwitches } from './ai-switch-notices.mjs';
 import { paintNavigation } from './ui/workbench.mjs';
 import { TODO_READ_MAX, findTodosIn, noteReadingEnabled, onNoteSuggestRepaint, paintNoteSuggestion, todoReadingText } from './pages/note-suggest.mjs';
 import { dismissVoiceSaved, phoneRecorder, recordingOpen, registerRecordingLibrary,
@@ -489,6 +490,15 @@ function paintShell(section) {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => { ui.before = ''; void refresh(false); }, 300);
   });
+}
+// 从全局搜索点过来：录音库一打开就按这几个字找（空的就是清掉）。这里只记下，画出来时再去读。
+function searchLibrary(query) {
+  ++ticket;
+  clearTimeout(searchTimer);
+  clearSelection();
+  Object.assign(ui, {filter:'all', source:'all', query:String(query).slice(0, 40), deleted:false, before:'', days:[], loaded:false});
+  badgeStarted = false;
+  delete libraryRoot()?.dataset.rlReady;
 }
 function metricPercent(value) {
   const n = Number(value);
@@ -1002,6 +1012,8 @@ async function refresh(append, active) {
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
+    // 顺带问一句换没换服务；问不成也不碍着列表。
+    if (state.me?.login) try { checkSwitches(apiNetwork); } catch { /* 少说一句没关系。 */ }
   } catch (error) {
     if (stale()) return;
     ui.loaded = true;
@@ -3519,7 +3531,7 @@ async function rename(id) {
 
 export function install() {
   registerRecordingLibrary({ openSheet, navClock, taking: () => Boolean(rec || starting), archiveHeld, holdVoice, linkVoice, releaseVoice,
-    flushVoices: flushOutbox, ensureTab, render, clearHeader, keepForLogin: loginKeepTake });
+    flushVoices: flushOutbox, ensureTab, render, clearHeader, keepForLogin: loginKeepTake, search: searchLibrary });
   if (installed || typeof document === 'undefined') return;
   installed = true;
   if (hasLectureBridge()) {

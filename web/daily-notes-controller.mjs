@@ -1317,6 +1317,7 @@ async function putInIdeaPool(target) {
   paintDailyNotesPage();
 }
 export function librarySelected() { return notesView === 'recordings'; }
+export const currentNotesView = () => notesView;
 export function selectNotesView(view) {
   ensureDailyNotesStore();
   notesView = ['history', 'labels', 'recordings'].includes(view) ? view : 'today';

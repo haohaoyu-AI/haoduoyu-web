@@ -169,10 +169,11 @@ export async function handleSpeechRealtime(db, request, env, origin) {
         if(status===0&&!controller.signal.aborted)throw unreachable(new Error('实时字幕暂不可用'));
         return {response:upstreamFailure(call.failure,startedAt)};
       }
-      return {response:new Response(call.answer,{status:201,headers:{'Content-Type':'application/sdp','Cache-Control':'no-store',
+      return {aiUsage:{model:realtimeTranscriptionSession(env).audio.input.transcription.model},response:new Response(call.answer,
+        {status:201,headers:{'Content-Type':'application/sdp','Cache-Control':'no-store',
         'X-Haoduoyu-Speech-Session':secret.minimal?'minimal':'full',
         'X-Haoduoyu-Speech-Timing':speechTiming({auth:startedAt-arrivedAt,keys:secretAt-startedAt,secret:callAt-secretAt,call:Date.now()-callAt})}})};
-    });
+    },'openai',2,{feature:'realtime'});
     return response;
   } catch(error){
     if(lastFailure && (error.code==='AI_KEYS_UNAVAILABLE' || error.aiNext))return upstreamFailure(lastFailure,startedAt);

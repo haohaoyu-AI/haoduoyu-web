@@ -25,6 +25,7 @@ test('设置分六块，登录才有账号安全，操作日志只给老管理�
   assert.deepEqual([...tabs({})], TABS);
   assert.deepEqual([...tabs({login: false})], TABS.filter(tab => tab !== 'security'));
   assert.deepEqual([...tabs({publicBusiness: false})], [...TABS, 'log']);
+  assert.equal(app.run("availableSettingsTabs().ai"), 'API 管理'); // 编号还是 ai，老链接和 Windows 照样能到
   for (const [raw, tab, expected] of [['settings', 'keys', 'ai'], ['settings', 'openai', 'ai'], ['settings', 'workspace', 'todo'], ['keys', '', 'ai'],
     ['settings', 'recording', 'recording'], ['settings', 'about', 'about'], ['settings', 'security', 'security'], ['settings', null, 'todo']])
     assert.equal(app.run(`resolvedSettingsTab(${JSON.stringify(raw)}, ${JSON.stringify(tab)})`), expected, `${raw} ${tab}`);
@@ -58,7 +59,7 @@ test('给客户端留的位置在会重画的内容外面，空着不占地方',
   assert.match(css, /\[data-client-slot\]:empty \{ display:none; \}/);
 });
 
-test('已连接的 AI 助理搬到 AI 里，账号安全留一个入口，改密码收起来', async () => {
+test('连进网站的助理在 API 管理最下面，账号安全留一个入口，改密码收起来', async () => {
   const app = await settings(), account = {username: 'haoduoyu', devices: 2, connectors: [{id: 'x', name: '老凭证', kind: 'key'}]};
   // 助理列表自己慢慢读，不挡着钥匙和模型。
   const box = {dataset: {unread: ''}, outerHTML: ''}, fill = (answer, silent = false) => {
@@ -67,15 +68,15 @@ test('已连接的 AI 助理搬到 AI 里，账号安全留一个入口，改密
       fillSiteLoginConnectors({silent: ${silent}})`);
   };
   const waiting = await app.body('ai', {'/auth/account': new Promise(() => {})});
-  assert.match(waiting, /id="ai-key-settings"[\s\S]*模型与用量[\s\S]*AI 助理<\/h2><p class="muted" role="status">正在读取…/);
+  assert.match(waiting, /id="ai-key-settings"[\s\S]*id="ai-feature-settings"[\s\S]*id="ai-settings"[\s\S]*连进网站的 AI 助理<\/h2><p class="muted" role="status">正在读取…/);
   await fill(account);
   const ai = box.outerHTML;
-  assert.match(ai, /<h2>AI 助理<\/h2>[\s\S]*https:\/\/haoduoyu\.xyz\/mcp[\s\S]*老 API 凭证[\s\S]*data-action="site-login-revoke" data-id="x"/);
+  assert.match(ai, /<h2>连进网站的 AI 助理<\/h2>[\s\S]*https:\/\/haoduoyu\.xyz\/mcp[\s\S]*老 API 凭证[\s\S]*data-action="site-login-revoke" data-id="x"/);
   assert.match(waiting, /<section class="card panel ai-settings" id="ai-key-settings">/);
   const security = await app.body('security', {'/auth/account': account});
   assert.match(security, /<details class="settings-fold settings-row"><summary>改密码<\/summary><form id="site-login-password-form"/);
   assert.match(security, /data-action="site-login-sign-out"[\s\S]*data-action="site-login-everywhere"/);
-  assert.match(security, /data-action="settings-tab" data-tab="ai">已连接的 AI 助理</);
+  assert.match(security, /data-action="settings-tab" data-tab="ai">连进网站的 AI 助理</);
   assert.doesNotMatch(security, /site-login-revoke/);
   // 助理列表读不到，钥匙和模型照样能用。
   await fill(new Error('网站没有回应'));

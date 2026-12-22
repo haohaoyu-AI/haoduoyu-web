@@ -75,8 +75,8 @@ function consent(params,origin,signIn=false) {
   const input=authorizeParams(params);
   const hidden=Object.entries(input).map(([name,value])=>`<input type="hidden" name="${name}" value="${esc(value)}">`).join('');
   const who=signIn&&input.redirect_uri.startsWith('http:')?'本机助理':clientName(input.redirect_uri);
-  // 网站要登录以后（LOGIN_REQUIRED=1）：登录就是主人登录，撤销在「设置 → AI」的已连接里。
-  const where=signIn?'网站「设置 → AI」的已连接':'网站的 API 凭证';
+  // 网站要登录以后（LOGIN_REQUIRED=1）：登录就是主人登录，撤销在「设置 → API 管理」的已连接里。
+  const where=signIn?'网站「设置 → API 管理」的已连接':'网站的 API 凭证';
   const login=signIn?'需要先在这个浏览器里登录好多鱼工作台（<a href="/" target="_blank" rel="noopener">打开网站</a>）。'
     :'需要先在这个浏览器里用管理员账号登录（<a href="/?page=login" target="_blank" rel="noopener">登录页</a>）。';
   // 当前站主授权的所有有效 MCP 连接共用同一业务策略。
@@ -435,8 +435,8 @@ function lifeDispatch(db,origin,handle,env,key,owner,binding) {
     return read(await handle(lifeRequest(origin+'/api/v1'+path,{method,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})},env,key,owner,binding)));
   };
 }
-// 连接器碰不到的：登录和钥匙（含网站存的 AI 服务商钥匙 ai-keys）、备份恢复、审计记录、整站快照。
-const BLOCKED=/^\/(auth|api-keys|ai-keys|audit|backup|bootstrap|restore|import|snapshot|workbench-snapshot|integrations|review\/archive)(\/|$)/;
+// 连接器碰不到的：登录和钥匙（含网站存的 AI 服务商钥匙 ai-keys、ai-providers）、备份恢复、审计记录、整站快照。
+const BLOCKED=/^\/(auth|api-keys|ai-keys|ai-providers|audit|backup|bootstrap|restore|import|snapshot|workbench-snapshot|integrations|review\/archive)(\/|$)/;
 // 这些业务删除必须经过 MCP 的逐项路径检查。
 const BUSINESS_RECORD=/^\/(?:ai-reports|review|accounts|articles|observations|daily-metrics)(?:\/|$)/i;
 const HEADERS=['x-note-labels-version','x-note-labels-archive','idempotency-key'];

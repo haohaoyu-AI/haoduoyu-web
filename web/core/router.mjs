@@ -78,6 +78,9 @@ function currentTrail() {
 }
 /** view：同一页里换地方；bar：底栏、侧栏换模块；link：从页面里点过去，回来还在这一页。 */
 function nextTrail(cur, place, mode) {
+  // 从搜索结果点过来的总是另起一层；在那一页里换日期、换标签也只换这一层，返回还是回到搜索结果。
+  if (mode === "search") return [...cur, place];
+  if (fromSearch(mode)) return [...cur.slice(0, -1), place];
   const home = homePage(), page = pageIn(place), root = cur.length && pageIn(cur[0]) === home ? [cur[0]] : [];
   if (!cur.length || place === home) return [place];
   if (mode === "replace") return [...cur.slice(0, -1), place];
@@ -87,8 +90,25 @@ function nextTrail(cur, place, mode) {
   while (kept.length && pageIn(kept.at(-1)) === page && depthIn(kept.at(-1)) >= depthIn(place)) kept.pop();
   return [...kept, place];
 }
-function writeStep(from, trail, url, top) {
-  const step = {inApp: trail.length > 1, trail}, extra = (from || 1) - trail.length;
+const fromSearch = mode => Boolean(["replace", "view"].includes(mode) && history.state?.searched && !history.state.detail);
+// onResult：刚才站的那一条是从搜索结果点开的。点开以后又走了底栏，再返回就不算回到结果。
+let searchSteps = Date.now(), onResult = false;
+/** 点开搜索结果之前，在现在这一条上做个记号（只有编号，不带搜的字）；返回到这一条时凭它把结果放回来。 */
+export function markSearchStep() {
+  const step = ++searchSteps;
+  history.replaceState({...history.state, searchFrom: step}, "");
+  return step;
+}
+/** 落到做过记号的那一条：擦掉记号；是从结果那一页退回来的才交回编号。 */
+export function takeSearchStep() {
+  const {searchFrom = 0, ...rest} = history.state || {};
+  if (searchFrom) history.replaceState(rest, "");
+  return onResult ? searchFrom : 0;
+}
+/** 这一页是从搜索结果点开的。 */
+export const openedFromSearch = () => Boolean(history.state?.searched && !history.state.detail);
+function writeStep(from, trail, url, top, searched = false) {
+  const step = {inApp: trail.length > 1, trail, ...(searched ? {searched} : {})}, extra = (from || 1) - trail.length;
   if (extra < 0) { history.pushState(step, "", url); return; }
   history.replaceState(step, "", url);
   // 比现在浅：先换好地址，再悄悄退到那一层，把那一条改成现在的样子（settleRoute）。
@@ -105,6 +125,7 @@ function waitForStep(task, distance) {
 /** 地址换成 url，并按层级记进历史。 */
 export function commitRoute(url, mode = "replace") {
   const cur = settling ? knownTrail : currentTrail(), place = placeOf(url), trail = nextTrail(cur, place, mode);
+  const searched = mode === "search" || fromSearch(mode);
   if (mode === "replace" && place === "diary" && !settling && history.state?.diaryStep && Array.isArray(history.state.trail)) {
     // 日记自己记的那一步留着，回来还是那一天。
     history.replaceState(history.state, "", url);
@@ -115,8 +136,9 @@ export function commitRoute(url, mode = "replace") {
   if (settling) {
     settling.later.push([trail, String(url)]);
     history.replaceState({inApp: trail.length > 1, trail}, "", url);
-  } else writeStep(cur.length, trail, String(url), mode === "view" ? undefined : 0);
+  } else writeStep(cur.length, trail, String(url), mode === "view" ? undefined : 0, searched);
   knownTrail = trail;
+  onResult = searched;
   syncBackButtons();
 }
 /** 自己悄悄退的那一步到了：不算人按的返回，画面不动。 */
@@ -150,9 +172,10 @@ export function undoRouteStep() {
 export function landRoute() {
   knownTrail = [];
   knownTrail = currentTrail();
+  onResult = openedFromSearch();
 }
 /** 在首页最外层：再按返回就是离开，返回箭头也不显示。 */
-export function atHome() { return placeOf(location.href) === homePage(); }
+export function atHome() { return !openedFromSearch() && placeOf(location.href) === homePage(); }
 /** 退到打开这里的那一层；下面没有了返回 false。whole：不管这一页里面的层，直接离开这一页。 */
 export function stepBack(whole = false) {
   if (settling) return true;

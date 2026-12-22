@@ -26,7 +26,7 @@ import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween} from './
 import {readHeart,readHeartDates,openHeartEditor} from './diary-heart.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
-let current, pendingDay;
+let current, pendingDay, pendingSearch = '';
 const todayKey = () => 'diary/today/' + state.me?.recordingScope, PAGE = 50, offlineText = '没连上网站，先看手机里存的', FIRST_YEAR = 2016, ROW = 44;
 // 列表换月份时，今天那一行一分钟内读过的就直接用。
 const RECENT_MS = 60000;
@@ -763,12 +763,15 @@ export function mountDiary(signal) {
     const id = target.dataset?.orig;
     if (id) view.opened[target.open ? 'add' : 'delete'](id);
   },{capture:true, signal});
-  const {date, id = '', wait = false, trail} = pendingDay || {};
-  pendingDay = null;
+  const {date, id = '', wait = false, trail} = pendingDay || {}, wanted = pendingSearch;
+  pendingDay = null; pendingSearch = '';
   if (trail) view.trail = trail;
-  void (date ? showDay(view,date,id,{wait}) : showList(view));
+  view.field.value = wanted;
+  if (wanted) searchDiary(view); else void (date ? showDay(view,date,id,{wait}) : showList(view));
   return view.shown;
 }
+/** 从全局搜索点过来：下一次打开日记页就按这几个字找。 */
+export function searchDiaryNext(query) { pendingSearch = query; }
 // 刚录完跳过来，要看的就是刚才那条：等网站的最新内容，不先摆手机里的旧的。
 export async function openRecordedDiary(date) {
   if (!state.diaryPage) return;

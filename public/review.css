@@ -490,7 +490,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .review-weekly-body ul,.review-weekly-body ol { margin:0; padding-left:1.2em; }
 .review-weekly-old { margin-top:10px; }
 .review-weekly-old summary { cursor:pointer; color:var(--color-text-secondary); font-size:13px; }
-.review-pattern-wrap,.ai-settings-table-wrap { overflow-x:auto; max-width:100%; }
+.review-pattern-wrap { overflow-x:auto; max-width:100%; }
 .review-pattern-table { width:100%; min-width:420px; border-collapse:collapse; text-align:right; font-size:14px; font-variant-numeric:tabular-nums; }
 .review-pattern-table th,.review-pattern-table td { padding:8px 10px; border-bottom:1px solid var(--color-divider); white-space:nowrap; }
 .review-pattern-table th:first-child { text-align:left; }
@@ -539,13 +539,8 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .review-breakdown-title { display:grid; gap:2px; overflow-wrap:anywhere; }
 .review-ai-note { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:8px; font-size:13px; line-height:1.5; }
 .review-ai-note b { margin-right:6px; color:var(--color-text-muted); font-weight:400; font-size:12px; }
-/* Settings → AI. */
-.ai-settings-table,.ai-runs-table { width:100%; border-collapse:collapse; font-size:14px; }
-.ai-settings-table th,.ai-settings-table td,.ai-runs-table th,.ai-runs-table td { padding:8px 10px 8px 0; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
-.ai-settings-table .input { width:100%; min-width:130px; }
-.ai-runs-table { min-width:560px; font-variant-numeric:tabular-nums; }
+/* 设置 → API 管理 →「用量与上限」，其余在 workbench.css。 */
 .ai-settings-limit { display:grid; gap:6px; max-width:240px; margin-top:16px; }
-.ai-settings .form-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:12px; }
 .ai-run-failed { color:var(--danger); }
 @media (max-width:600px) {
   .review-ai-run .btn,.review-exp-actions .btn { min-height:44px; }
@@ -554,10 +549,6 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   .review-ai-once .input { width:100%; }
   .review-exp-list { grid-template-columns:minmax(0,1fr); }
   .content-review .review-secondary-panel h2 { font-size:18px; }
-  .ai-settings-table thead { display:none; }
-  .ai-settings-table tr { display:grid; gap:6px; padding:10px 0; border-bottom:1px solid var(--line); }
-  .ai-settings-table th,.ai-settings-table td { padding:0; border:0; }
-  .ai-settings-table td::before { content:attr(data-label); display:block; font-size:12px; color:var(--ink-3); }
 }
 .review-article-groups { display:grid; gap:10px; }
 .review-article-group { border-radius:12px; background:var(--color-white-a-74); min-width:0; }
@@ -1619,14 +1610,3 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   #content-review .review-secondary-bar:has(> .review-account-tabs) { gap:8px; margin-bottom:8px; }
   #content-review .review-secondary-tabs button { min-height:40px; padding:0 12px; font-size:14px; }
 }
-
-#ai-key-settings .key-count { margin:6px 0 18px; font-size:15px; color:var(--color-text-muted); }
-#ai-key-settings ol { display:grid; list-style:none; gap:10px; margin:0; padding:0; }
-#ai-key-settings li { padding:14px 16px; background:var(--skin-card,var(--surface)); border:1px solid var(--line); border-radius:14px; overflow-wrap:anywhere; }
-#ai-key-settings li small { margin-left:10px; color:var(--color-text-muted); font-variant-numeric:tabular-nums; }
-#ai-key-settings li div { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
-#ai-key-settings .key-add { margin-top:12px; color:var(--site-accent); }
-#ai-key-form { color:var(--color-text); max-width:480px; }
-#ai-key-form label { display:grid; gap:6px; margin:0 0 12px; }
-#ai-key-form .input { width:100%; min-width:0; }
-.model-options { min-width:0; }

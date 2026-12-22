@@ -387,7 +387,7 @@ button.badge { min-height:var(--size-control); }
 :root[data-skin="sketch"] :is(.notes-view-tabs,.todo-page-tabs,.segmented,.page-tabs) > :is(button,.btn) { border-radius:999px; box-shadow:none; }
 :root[data-skin="sketch"] :is(#daily-notes .notes-daycard,#daily-todos .todo-daycard) { background:transparent; border-color:transparent; box-shadow:none; }
 /* 计时中（实心墨底白字）、录音中（is-recording/is-tap/is-cancel 的实心底）不能盖成浅底，只改闲着的样子。 */
-:root[data-skin="sketch"] :is(.focus-chip:not(.is-running,.is-paused),.mobile-settings-trigger) { background:var(--skin-field); border:1px solid var(--skin-line); }
+:root[data-skin="sketch"] :is(.focus-chip:not(.is-running,.is-paused),.mobile-settings-trigger,.mobile-search-trigger) { background:var(--skin-field); border:1px solid var(--skin-line); }
 :root[data-skin="sketch"] .focus-chip.is-paused { background:var(--skin-field); }
 :root[data-skin="sketch"] .app-voice-button:not(.is-recording,.is-tap,.is-cancel) { background:var(--skin-field); border:1px solid var(--skin-line); }
 :root[data-skin="sketch"] .dj-score b { color:var(--skin-fish); }

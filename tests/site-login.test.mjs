@@ -58,7 +58,8 @@ test('without a login nothing under /api/v1 opens, reads included; the page shel
   const app=await setup(t);
   for(const path of ['/auth/me','/todos?date=2026-12-17','/daily-notes','/note-entries?date=2026-12-17&category=life','/memos',
     '/daily-scores/2026-12-16','/work-reminders','/ai-reports','/review/overview?account=V%E5%AD%97','/drive-archive/diaries','/recordings/enabled',
-    '/recordings','/sync-marker','/snapshot','/workbench-snapshot','/ai-keys','/backup','/audit','/export','/accounts','/unscheduled-todos',
+    '/recordings','/sync-marker','/snapshot','/workbench-snapshot','/ai-keys','/ai-providers','/ai-providers/notices','/backup','/audit','/export',
+      '/accounts','/unscheduled-todos',
     '/diary-titles/2026-12-16','/desktop-sync/v1/todos',
     // 以后新加的接口不用一个个登记：总闸先认人，没登录的连路径都不看（例：#419 的 /drive-archive/recordings/days）。
     '/drive-archive/recordings/days?from=2026-12-01&to=2026-12-17','/some-future-route']) {
@@ -416,7 +417,8 @@ test('AI connectors still work behind the login, are listed in settings and can 
   const notes=await tool('api_request',{method:'GET',path:'/daily-notes?date=2026-12-17'});
   assert.equal(notes.json.result.isError,undefined,notes.text);
   // 网站存的 AI 服务商钥匙、审计记录、登录和钥匙管理，连接器一律碰不到；主人自己在网站上照旧能管。
-  for(const [method,path] of [['GET','/ai-keys'],['POST','/ai-keys'],['DELETE','/ai-keys/'+randomUUID()],['GET','/audit'],['GET','/api-keys'],
+  for(const [method,path] of [['GET','/ai-keys'],['GET','/ai-providers'],['PUT','/ai-providers/settings'],['POST','/ai-keys'],['DELETE',
+    '/ai-keys/'+randomUUID()],['GET','/audit'],['GET','/api-keys'],
     ['POST','/auth/sign-out-everywhere'],['GET','/auth/account'],['GET','/backup']]) {
     const blocked=await tool('api_request',{method,path,...(method==='POST'?{body:{}}:{})});
     assert.equal(blocked.json.result.isError,true,method+' '+path);
@@ -441,7 +443,7 @@ test('approving a new AI connection needs the owner signed in on this site',asyn
   const form=new URLSearchParams({response_type:'code',client_id:'claude-1',redirect_uri:'https://claude.ai/api/mcp/auth_callback',
     code_challenge:'a'.repeat(43),code_challenge_method:'S256',state:'s'}).toString();
   const consent=await app.call('/oauth/authorize?'+form);
-  assert.equal(consent.status,200);assert.match(consent.text,/设置 → AI/);assert.doesNotMatch(consent.text,/管理员/);
+  assert.equal(consent.status,200);assert.match(consent.text,/设置 → API 管理/);assert.doesNotMatch(consent.text,/管理员/);
   const post=cookie=>app.call('/oauth/authorize',{method:'POST',cookie,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form});
   const anonymous=await post();
   assert.equal(anonymous.status,200);assert.match(anonymous.text,/需要先登录/);assert.doesNotMatch(anonymous.text,/公开模式/);
