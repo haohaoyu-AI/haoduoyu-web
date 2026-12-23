@@ -1020,6 +1020,16 @@ function segmentMenu(view, key) {
   }
   menu(view, segment.time || '这一段', rows);
 }
+// 从「⋯」里重写：那一块收起着就先打开，再回到最上面。不然点了像没反应，会再点一次、再花一次钱。
+function rewriteLine(view,date) {
+  if (view.mode !== 'day' || view.date !== date) { toast('这一页已经换到别的日子，请重新打开菜单'); return; }
+  view.folded.delete('line');
+  const job = writeLine(view), box = $('[data-block="line"]',view.results);
+  if (!view.lines.get(date)?.busy) { toast('现在还不能重写，请稍后再试'); return; }
+  if (box) box.open = true;
+  window.scrollTo({top:0,behavior:'instant'});
+  return job;
+}
 function dayMenu(view) {
   const {date} = view, rows = [];
   const entries = view.data.entries || [];
@@ -1030,7 +1040,7 @@ function dayMenu(view) {
   if (view.data.hasDraft) rows.push({label:'查看本机草稿', icon:'edit', run:() => viewDraft(view)});
   if (date) rows.push({label:(date === view.today ? '今天' : '这天') + '的碎碎念', icon:'list', attrs:`data-nav="notes" data-notes-date="${e(date)}"`, keep:false});
   const again = dayLineRow(view.data.line);
-  if (again) rows.push(again.note ? again : {...again, run:() => writeLine(view)});
+  if (again) rows.push(again.note ? again : {...again, run:() => rewriteLine(view,date)});
   menu(view, date || '没日期', rows);
 }
 async function editVoice(view, voice) {

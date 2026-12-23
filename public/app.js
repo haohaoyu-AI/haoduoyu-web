@@ -35347,6 +35347,21 @@ function segmentMenu(view4, key) {
   }
   menu(view4, segment.time || "这一段", rows2);
 }
+function rewriteLine(view4, date2) {
+  if (view4.mode !== "day" || view4.date !== date2) {
+    toast("这一页已经换到别的日子，请重新打开菜单");
+    return;
+  }
+  view4.folded.delete("line");
+  const job = writeLine(view4), box = $('[data-block="line"]', view4.results);
+  if (!view4.lines.get(date2)?.busy) {
+    toast("现在还不能重写，请稍后再试");
+    return;
+  }
+  if (box) box.open = true;
+  window.scrollTo({ top: 0, behavior: "instant" });
+  return job;
+}
 function dayMenu(view4) {
   const { date: date2 } = view4, rows2 = [];
   const entries = view4.data.entries || [];
@@ -35357,7 +35372,7 @@ function dayMenu(view4) {
   if (view4.data.hasDraft) rows2.push({ label: "查看本机草稿", icon: "edit", run: () => viewDraft(view4) });
   if (date2) rows2.push({ label: (date2 === view4.today ? "今天" : "这天") + "的碎碎念", icon: "list", attrs: `data-nav="notes" data-notes-date="${e(date2)}"`, keep: false });
   const again = dayLineRow(view4.data.line);
-  if (again) rows2.push(again.note ? again : { ...again, run: () => writeLine(view4) });
+  if (again) rows2.push(again.note ? again : { ...again, run: () => rewriteLine(view4, date2) });
   menu(view4, date2 || "没日期", rows2);
 }
 async function editVoice(view4, voice) {
