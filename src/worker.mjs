@@ -64,7 +64,6 @@ import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
-import {AYAH_APPROVER,approveDevice} from './ayah-devices.mjs';
 import {voiceSummaries} from './external-voice.mjs';
 import {loginRequired,diaryOwner,admit,admitService,signIn,setUp,accountRoute,handleAccount,checkCurrentPassword} from './site-login.mjs';
 // 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
@@ -347,7 +346,6 @@ async function handle(request,env,trace) {
       admitted=await admit(db,request,route,env,origin);
       request=admitted.request;env=admitted.env;
       if(admitted.cookie)trace.setCookie=admitted.cookie;
-      if(route===AYAH_APPROVER)return approveDevice(db,request,env,origin,diaryOwner);
       if(accountRoute(route))return handleAccount(db,request,route,env,origin,admitted);
     }else if(route==='/auth/setup'&&method==='POST') {
       throw fail(409,'LOGIN_NOT_ON','网站还没打开登录，等打开以后再用这个链接');

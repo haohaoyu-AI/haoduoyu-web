@@ -3,7 +3,6 @@
 // 做法：这里先认人——主人的登录 cookie、后台程序的专用钥匙、录音搬运和日记小标题的签名、归档同步接口自己的密钥——认出来以后
 // 照旧按原来的「工作台」规矩往下走，后面各个接口一行不用改。浏览器的 cookie 核对完就摘掉（后面当工作台请求，和以前一样），
 // 只有老的管理员接口和自带 X-CSRF-Token 的请求（美服备份）留着 cookie。认不出来的一律 401 LOGIN_REQUIRED。
-import {AYAH_APPROVER,ayahDeviceRoute,handleAyahDevices} from './ayah-devices.mjs';
 import {museRequest,museGrant,assistantInfo,driveBinding} from './muse.mjs';
 import {randomBytes} from 'node:crypto';
 import {hashPassword,verifyPassword,validatePassword} from '../shared/auth.mjs';
@@ -26,7 +25,6 @@ const configuredOwner=env=>[env.DAILY_NOTES_OWNER_ID,env.PUBLIC_BUSINESS_USER_ID
 const ADMIN_ROUTE=/^\/(?:backup|audit|api-keys(?:\/[^/]+)?|auth\/logout|auth\/password)$/;
 // 自己带凭证、由接口自己核对的：初始化密钥、归档同步密钥、录音搬运签名、日记小标题签名。
 function selfAuthenticated(route,request) {
-  if(route===AYAH_APPROVER)return true;   // 只认私钥签名，见 ayah-devices.mjs
   if(route==='/bootstrap'||route==='/drive-archive/sync'||route==='/drive-archive/sync/v2')return true;
   if(route==='/recording-sync'||route.startsWith('/recording-sync/'))return true;
   return route.startsWith('/diary-titles/')&&(request.headers.has('signature-input')||request.headers.has('signature'));
@@ -330,11 +328,10 @@ const REVOKE=/^\/auth\/connectors\/([0-9a-f-]{36})\/revoke$/;
 // 能读写网站的：AI 连接（MCP）、后台程序钥匙、以前在设置页建的老 API 凭证。
 const CONNECTOR=`(permissions_json LIKE '["mcp"%' OR permissions_json LIKE '["service:%' OR permissions_json LIKE '["read"%' OR permissions_json LIKE '["write"%')`;
 const connectorKind=permissions=>permissions.startsWith('["service:assistant:')?'assistant':permissions.startsWith('["mcp"')?'ai':permissions.startsWith('["service:')?'service':'key';
-export const accountRoute=route=>ACCOUNT_ROUTES.has(route)||REVOKE.test(route)||ayahDeviceRoute(route);
+export const accountRoute=route=>ACCOUNT_ROUTES.has(route)||REVOKE.test(route);
 export async function handleAccount(db,request,route,env,origin,admitted) {
   const session=admitted?.session;
   if(!session)throw fail(403,'FORBIDDEN','请在网站上登录后操作');
-  if(ayahDeviceRoute(route))return handleAyahDevices(db,request,route,origin,session);
   const method=request.method,actor='user:'+session.userId;
   if(route==='/auth/account') {
     if(method!=='GET')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
