@@ -16282,6 +16282,7 @@ function render(root2) {
       void refresh(false);
     }
   }
+  if (ui.detail?.sending) sentNow(ui.detail, findItem(ui.detail.id));
   paintLectureEntry(section);
   applyDetailChrome();
 }
@@ -16832,7 +16833,7 @@ function failHtml(detail) {
     <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}${onDevice(detail) ? "不想要了可以从本机移除，移除后找不回。" : "不想要了可以直接删除，30 天内还能在「最近删除」里找回。"}</p>`;
 }
 function tabsHtml(detail) {
-  if (detail.sending) return '<p class="rl-note rl-sending">原声还在上传，传完会转成文字。中途关掉也不会丢，下次打开网站接着传。</p>';
+  if (detail.sending) return '<p class="rl-note rl-sending">原声还没传完，传完会转成文字。中途关掉也不会丢，下次打开网站接着传。</p>';
   if (detail.status === "transcribing" && !detail.transcript && !detail.readOnly)
     return '<p class="rl-note">原声已保存，后台正在转文字。可以先离开，稍后再打开查看。</p>';
   const organized = detail.organized;
@@ -16973,7 +16974,7 @@ function sentNow(detail, item) {
     void openItem(detail.id);
     return;
   }
-  Object.assign(detail, { sending: false, status: "transcribing", status_label: item.status_label });
+  Object.assign(detail, { sending: false, status: detail.mode === "long" ? "transcribing" : item.status, status_label: item.status_label });
   paneKey = paneKeyOf(detail);
   if (dest) dest.innerHTML = tagHtml(tagsFor(detail, true));
   if (note) note.outerHTML = tabsHtml(detail);
@@ -17143,6 +17144,7 @@ async function openItem(id2, indexed) {
     if (detail.readOnly && !detail.markdown) ui.tab = "text";
     forgetOrganizing(id2);
     displayDetail(detail);
+    if (detail.sending) sentNow(detail, findItem(id2));
   } catch (error2) {
     if (current4() && !isRequestAbort(error2)) {
       if (phone?.has_caption_draft && !phone.deleting && navigator.onLine === false) lectureCommand("read-draft", { id: id2 });

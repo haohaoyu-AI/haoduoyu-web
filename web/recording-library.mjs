@@ -439,6 +439,7 @@ function render(root) {
       void refresh(false);
     }
   }
+  if (ui.detail?.sending) sentNow(ui.detail, findItem(ui.detail.id)); // 人在别的页时传完的，回来就换
   paintLectureEntry(section);
   applyDetailChrome();
 }
@@ -1007,7 +1008,7 @@ function failHtml(detail) {
 // 旧录音不分种类，整理稿和文字稿都能看。
 const tabbed = detail => detail.mode === 'long' || detail.readOnly;
 function tabsHtml(detail) {
-  if (detail.sending) return '<p class="rl-note rl-sending">原声还在上传，传完会转成文字。中途关掉也不会丢，下次打开网站接着传。</p>';
+  if (detail.sending) return '<p class="rl-note rl-sending">原声还没传完，传完会转成文字。中途关掉也不会丢，下次打开网站接着传。</p>';
   if (detail.status === 'transcribing' && !detail.transcript && !detail.readOnly)
     return '<p class="rl-note">原声已保存，后台正在转文字。可以先离开，稍后再打开查看。</p>';
   const organized = detail.organized;
@@ -1146,7 +1147,7 @@ function sentNow(detail, item) {
   if (!item || item.localPending || !root || root.hidden) return;
   const audio = document.getElementById('rl-audio'), box = root.querySelector('.rl-label-new input');
   if (!(audio && (!audio.paused || audio.currentTime > 0)) && !(box && (box.value || document.activeElement === box))) { void openItem(detail.id); return; }
-  Object.assign(detail, {sending:false, status:'transcribing', status_label:item.status_label});
+  Object.assign(detail, {sending:false, status:detail.mode === 'long' ? 'transcribing' : item.status, status_label:item.status_label});
   paneKey = paneKeyOf(detail);
   if (dest) dest.innerHTML = tagHtml(tagsFor(detail, true));
   if (note) note.outerHTML = tabsHtml(detail);
@@ -1305,6 +1306,7 @@ async function openItem(id, indexed) {
     if (detail.readOnly && !detail.markdown) ui.tab = 'text';
     forgetOrganizing(id);
     displayDetail(detail);
+    if (detail.sending) sentNow(detail, findItem(id)); // 请求还在路上时刚好传完的
   } catch (error) {
     if (current() && !isRequestAbort(error)) {
       if (phone?.has_caption_draft && !phone.deleting && navigator.onLine === false) lectureCommand('read-draft', {id});

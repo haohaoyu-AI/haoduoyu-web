@@ -96,7 +96,7 @@ test('还在上传的那条：详情照实说在上传，不说「正在录」�
   const app=await setup(async()=>{throw gone();});
   for(const status of ['recording','transcribing']) {
     const html=app.run(`tabsHtml({mode:'long',status:'${status}',sending:true})`);
-    assert.match(html,/原声还在上传/);assert.doesNotMatch(html,/录完|后台正在转文字/);
+    assert.match(html,/原声还没传完/);assert.doesNotMatch(html,/录完|后台正在转文字/);
   }
   assert.match(app.run("tabsHtml({mode:'long',status:'transcribing'})"),/后台正在转文字/);
 });
