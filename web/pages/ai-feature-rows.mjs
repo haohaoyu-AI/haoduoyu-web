@@ -103,7 +103,7 @@ function featureSwitch(feature,ui) {
   const on=ui.busy==='switch::auto_organize'?!feature.auto_organize:feature.auto_organize; // 正在存：先画成刚拨的样子
   return `<label class="ai-off ai-switch"><input type="checkbox" data-ai-switch="auto_organize" data-feature="${feature.id}"
     data-f="switch:auto_organize"${on?' checked':''}${ui.busy?' disabled':''}>长录音录完自动整理</label>
-    <p class="ai-tip">${on?'以后录完的长录音，打开网站时会自动整理。很短的不整理。':'现在不会自动整理，要整理就在那条录音里点「AI 整理」。'}${
+    <p class="ai-tip">${on?'以后录完的长录音，转好文字后服务器会自动整理，不用开着网页或 App。很短的不整理。':'现在不会自动整理，要整理就在那条录音里点「AI 整理」。'}${
     '打开后按 API 价扣钱：一小时的课请求 AI 1 到 3 次，也算进每天次数。先确认每月送的额度能用在 API 上。'}</p>`;
 }
 function featureRow(feature,ui) {

@@ -15,7 +15,8 @@ import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
 import { checkSwitches } from './ai-switch-notices.mjs';
-import { autoOrganize, forgetOrganizing, organizeRecording, organizeRunning, organizeWords, organizing, watchOrganizing } from './recording-organizer.mjs';
+import { autoOrganize, forgetOrganizing, organizeRecording, organizeRunning, organizeWords, organizing, watchOrganizing,
+  watchServerOrganizing } from './recording-organizer.mjs';
 import { importBusy, importRecordings, organizeImported } from './recording-import.mjs';
 import { LABEL_MAX, LABELS_PER_RECORDING, forgetLabels, labelChoices, labelsOf, labelsReady, loadLabels, saveLabels } from './recording-labels.mjs';
 import { paintNavigation } from './ui/workbench.mjs';
@@ -914,6 +915,10 @@ function organizeHtml(detail) {
     <p class="rl-note">可以先看别的。关掉网页会停下，回来再接着整理。</p>`;
   if (ui.organizeFresh === detail.id) return `<p class="rl-note" role="status">整理好了。</p>
     <button class="btn" type="button" data-rl-action="tab" data-tab="ai">看整理</button>`;
+  // 开了自动整理的由服务器做：说清楚不用等，想马上要也能自己点。
+  if (seen.server && ui.organizeAsk !== detail.id) return `<p class="rl-note${seen.state === 'none' ? '' : ' hdy-wait'}" role="status">${
+    seen.state === 'none' ? '服务器会自动整理这条。' : `服务器正在自动整理，做好 ${seen.done}/${seen.total}。`}</p>
+    <p class="rl-note">不用开着网页或 App，整理好会出现在这里。</p>${button('organize-go', '现在就整理', ' text')}`;
   if (['paused', 'busy', 'stopped'].includes(seen.state)) return `${seen.error ? `<p class="rl-note is-bad" role="alert">${esc(seen.error)}。</p>` : ''}
     ${seen.done ? `<p class="rl-note">已经做好 ${seen.done}/${seen.total}，还要请求 AI 约 ${seen.total - seen.done} 次。</p>` : ''}
     ${button('organize-go', seen.done ? '继续整理' : '再试一次')}`;
@@ -930,6 +935,15 @@ function paintOrganizing(id) {
   const words = organizeRunning(ui.detail.id) && slot.querySelector('.hdy-wait');
   if (words) words.textContent = organizeWords(organizing(ui.detail.id));
   else slot.innerHTML = organizeHtml(ui.detail);
+}
+// 服务器在自动整理的那条：读到新进度就换上。已经不看这条了返回 false，不再问。
+function paintServerOrganizing(id, seen) {
+  const detail = ui.detail;
+  if (detail?.id !== id || libraryRoot()?.hidden !== false) return false;
+  const same = JSON.stringify(detail.organize) === JSON.stringify(seen);
+  detail.organize = seen;
+  if (!same) paintOrganizing();
+  return true;
 }
 function organizeAction(action, id) {
   if (!action.startsWith('organize')) return false;
@@ -1256,6 +1270,7 @@ function displayDetail(detail) {
   if (detail.mode === 'long' && detail.transcript && !detail.organized && !detail.markdown) ui.tab = 'text';
   ui.detail = detail;
   paneKey = '';
+  watchServerOrganizing(detail.id, detail.organize);
   if (detail.audio_store === 'drive' && state.diaryPage) {
     const id = detail.readOnly ? detail.archiveId : linkedFolder(detail);
     const site = !detail.readOnly && allItems().find(row => row.id === detail.id);
@@ -3757,7 +3772,7 @@ async function rename(id) {
 export function install() {
   registerRecordingLibrary({ openSheet, navClock, taking: () => Boolean(rec || starting), archiveHeld, holdVoice, linkVoice, releaseVoice,
     flushVoices: flushOutbox, ensureTab, render, clearHeader, keepForLogin: loginKeepTake, search: searchLibrary, autoOrganize });
-  watchOrganizing(paintOrganizing, organizedDone);
+  watchOrganizing(paintOrganizing, organizedDone, paintServerOrganizing);
   if (installed || typeof document === 'undefined') return;
   installed = true;
   if (hasLectureBridge()) {
