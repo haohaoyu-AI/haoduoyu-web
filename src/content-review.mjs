@@ -1,3 +1,4 @@
+import {saveWriter,writerData} from './review-writers.mjs';
 import {handleReviewAi,isReviewAiRoute} from './review-ai.mjs';
 import {handleArticleDiagnosis,isArticleDiagnosisRoute} from './article-diagnosis.mjs';
 import {handleReviewPrompts,isReviewPromptRoute,reviewCurrentPromptList} from './review-prompts.mjs';
@@ -601,6 +602,31 @@ async function reconcilePublication(db,request,owner,input,env,origin) {
 }
 async function handle(db,request,route,env,origin,initialRevision) {
   const owner=dailyNotesOwner(env),url=new URL(request.url),method=request.method;
+  if(route==='/review/writers'&&!url.search) {
+    if(method==='GET')return consistentRead(db,async store=>{
+      const actor=await actorFor(store,request,owner,env,origin);
+      const archiveAccess=(actor.kind==='session'||env.verifiedLoginUserId===owner)&&await reviewArchiveItemsExist(store);
+      const [articles,snapshots,reports,archives]=await Promise.all([
+        store.all(visibleArticles+" AND a.account IN ('V字','Z极客')"+articleOrder,owner),
+        store.all('SELECT id,article_id,snapshot_date,age_hours,reads,impressions,likes,comments FROM matrix_review_snapshots WHERE user_id=?',owner),
+        store.all('SELECT account,period_start,created_at,verdicts_json FROM matrix_review_reports WHERE user_id=?',owner),
+        archiveAccess?store.all("SELECT legacy_id,association_status,payload_json,verified_json FROM matrix_review_archive_items WHERE user_id=? AND legacy_id IS NOT NULL AND kind='article' AND merged_into IS NULL",owner):[],
+      ]);
+      return json(await writerData(store,owner,{
+        articles:articles.map(r=>({...articleView(r),draftId:reviewReceipt(r).draft_platform_article_id})),
+        snapshots,archives,reports:reports.map(r=>({...r,verdicts:JSON.parse(r.verdicts_json)})),
+      }));
+    },initialRevision);
+    if(method==='POST'){
+      const input=await bodyFor(request);
+      return (await mutate(db,async store=>{
+        const actor=await actorFor(store,request,owner,env,origin,true);
+        writeLimit(actor,owner);
+        const result=await saveWriter(store,owner,input);
+        return {actor,replayed:!result.applied,response:json(result)};
+      })).response;
+    }
+  }
   if(isReviewAiRoute(route))return handleReviewAi({db,request,route,env,origin,owner,actorFor,writeLimit,accountData,account:reviewSpecs.articles.fields.account});
   if(isArticleDiagnosisRoute(route))return handleArticleDiagnosis({db,request,route,env,origin,owner,actorFor,writeLimit});
   if(isReviewPromptRoute(route))return handleReviewPrompts(db,request,route,env,origin,initialRevision,{owner,actorFor,writeLimit});
