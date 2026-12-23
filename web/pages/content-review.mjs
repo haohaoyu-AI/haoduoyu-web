@@ -88,10 +88,11 @@ a.observed_on || '')) || String(b.updated_at || '').localeCompare(String(a.updat
 function healthLabel(row) { return ({normal:'正常','限流':'限流','降权':'降权','封禁':'封禁'})[row?.judgement] || '未记录'; }
 function collapsed(title,body,id = '') { return `<details class="review-panel review-extra"${id ? ` id="${e(id)}"` : ''}><summary>${e(
 title)}</summary>${body}</details>`; }
-export const REVIEW_SECTIONS = [['cockpit','驾驶舱'],['articles','文章详情'],['benchmarks','对标账号'],['rules','规则'],['prompts','提示词'],['library','爆文库']];
+export const REVIEW_SECTIONS = [['cockpit','驾驶舱'],['articles','文章详情'],['writers','写手表现'],
+  ['benchmarks','对标账号'],['rules','规则'],['prompts','提示词'],['library','爆文库']];
 // One flat row of tabs (the 看数据 / 学方法 grouping was removed at the user's request, 2026-11-22).
 export const REVIEW_SECTION_GROUPS = [
-  ['all', '', ['cockpit', 'articles', 'benchmarks', 'library', 'rules', 'prompts']]
+  ['all', '', ['cockpit', 'articles', 'writers', 'benchmarks', 'library', 'rules', 'prompts']]
 ];
 function activeSection(vm) {
   const raw = vm.secondary === 'review' ? 'rules' : vm.secondary === 'trends' ? 'cockpit' : vm.secondary;
@@ -164,6 +165,7 @@ function v13Accounts(data) {
 const REVIEW_BOOK_SECTIONS = ['rules','prompts'];
 const reviewWaitBody = vm => vm.stale ? empty('没读到') : '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取…</p>';
 function sectionBody(selected,data,vm,rows) {
+  if(selected==='writers')return '<div class="writer-report">正在读取写手表现…</div>';
   if (vm.waiting && REVIEW_BOOK_SECTIONS.includes(selected)) return reviewWaitBody(vm);
   if (selected === 'articles') return articleListPanel(rows,vm,data);
   if (selected === 'benchmarks') return v13Accounts(data);
@@ -439,7 +441,7 @@ export function renderContentReviewContent(data,vm) {
   const hasData = ['articles','snapshots','reports','playbooks','benchmarkAccounts','benchmarkArticles','notes','prompts']
     .some(key => (data[key] || []).length);
   const selected = activeSection(vm);
-  const quiet = !hasData && !['articles','trends'].includes(selected);
+  const quiet = !hasData && !['articles','trends','writers'].includes(selected);
   // 手册以外的都还空着时，手册到了才知道是不是真的没有内容。
   const body = archives(data,vm,rows,!hasData && vm.waiting ? reviewWaitBody(vm) : quiet ? empty('暂无内容复盘数据') +
     `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs('刷新')}>${icon('refresh', 20)}</button>` : undefined,archive,tabs);

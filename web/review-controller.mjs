@@ -1,3 +1,5 @@
+import {mountWriters} from './pages/review-writers.mjs';
+let writerState;
 import {loadReviewAi, reviewAiClick, reviewAiInput, reviewAiView, watchReviewAi} from './review-ai-controller.mjs';
 import {currentPrompts} from './core/review-rule-scopes.mjs';
 import {normalizeReviewData} from './core/review-data.mjs';
@@ -290,6 +292,13 @@ export function paintContentReviewPage() {
   const open = new Set([...node.querySelectorAll('[data-review-keep-open][open]')].map(el => el.dataset.reviewKeepOpen));
   vm.waiting = reviewParts.has(data);
   node.innerHTML = renderContentReviewContent(data,vm);
+  const writers=node.querySelector(".writer-report");
+  if(!writers)writerState=null;
+  else {
+    if(writerState?.account!==vm.account||writerState.identity!==identity||writerState.data!==data)
+      writerState={account:vm.account,identity,data,filters:writerState?.account===vm.account&&writerState.identity===identity?writerState.filters:null};
+    void mountWriters(writers,reviewWrite,vm.account,writerState);
+  }
   if (!reviewJustPainted && typeof requestAnimationFrame === 'function') {
     reviewJustPainted = true; requestAnimationFrame(() => { reviewJustPainted = false; });
   }

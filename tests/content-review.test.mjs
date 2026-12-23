@@ -453,3 +453,22 @@ test('playbooks show 最后更新 from edits in place without changing their con
   // The time is read-only: echoing it back is refused like any unknown field, and the write API is unchanged.
   assert.equal((await app.call('playbooks/'+id,'PATCH',{expected_hash:edited.content_hash,updated_at:created})).status,400);
 });
+
+test('writer receipts require review access, preview safely, fill gaps and never overwrite',async t=>{
+  const {call,auth,env}=fixture(t);
+  const record={account:'V字',pgc_id:'999',writer:'Claude',delivered_at:'2026-11-03T20:30:00Z'};
+  const post=(r,apply=true)=>call('writers','POST',{record:r,apply},auth);
+  assert.equal((await call('writers','POST',{record,apply:true},{})).status,403);
+  assert.equal((await call('writers','GET',undefined,{}, {...env,PUBLIC_BUSINESS_MODE:'0'})).status,401);
+  assert.equal((await post(record,false)).data.applied,false);
+  assert.deepEqual((await call('writers')).data.rows,[]);
+  assert.equal((await post(record)).data.applied,true);
+  assert.equal((await post(record)).data.changed,false);
+  assert.deepEqual((await post({...record,writer:'反重力'})).data.conflicts,['writer']);
+  assert.equal((await post({...record,writer_model:'opus'})).data.applied,true);
+  assert.equal((await post({...record,pgc_id:999})).status,400);
+  const [row]=(await call('writers')).data.rows;
+  assert.equal(row.writer,'Claude');
+  assert.equal(row.writer_model,'opus');
+  assert.equal(row.delivery,'2026-11-04');
+});

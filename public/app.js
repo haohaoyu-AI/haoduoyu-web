@@ -1526,18 +1526,18 @@ async function withinTime(work, ms, signal, { stocked, patient = ms } = {}) {
     signal?.removeEventListener("abort", stop);
   }
 }
-async function localFirst({ read: read3, load: load2, show, signal }) {
+async function localFirst({ read: read3, load: load2, show: show2, signal }) {
   let fresh = false, kept;
   const saved = Promise.resolve().then(read3).catch(() => void 0).then((value) => {
     if (value === void 0 || value === null || fresh || signal?.aborted) return;
     kept = { value };
-    show(value, true);
+    show2(value, true);
   });
   try {
     const value = await load2();
     if (signal?.aborted) throw new DOMException("请求已取消", "AbortError");
     fresh = true;
-    show(value, false);
+    show2(value, false);
     return { value };
   } catch (error2) {
     if (signal?.aborted || fresh) throw error2;
@@ -2738,8 +2738,8 @@ function contextFor({ conflict, remote, choice: choice2, uuid: uuid6 }) {
     used.add(value.toLowerCase());
     return value.toLowerCase();
   };
-  const reserve = (values) => {
-    for (const value of values) if (typeof value === "string") used.add(value.toLowerCase());
+  const reserve = (values2) => {
+    for (const value of values2) if (typeof value === "string") used.add(value.toLowerCase());
   };
   return { type, scope, id: id2, local, remote, choice: choice2, fresh, reserve };
 }
@@ -5934,10 +5934,10 @@ function memoReads(context) {
         guard.check();
         return document2;
       }
-      const values = (kind) => entities.filter((row) => row.entity_id.startsWith(kind === "groups" ? "memo-group:" : "memo-note:")).map((row) => memoDocument(row, records, canEdit, true)).filter(Boolean).sort((a3, b) => a3.position - b.position || a3.id.localeCompare(b.id));
+      const values2 = (kind) => entities.filter((row) => row.entity_id.startsWith(kind === "groups" ? "memo-group:" : "memo-note:")).map((row) => memoDocument(row, records, canEdit, true)).filter(Boolean).sort((a3, b) => a3.position - b.position || a3.id.localeCompare(b.id));
       const data2 = {
-        groups: values("groups"),
-        notes: values("notes"),
+        groups: values2("groups"),
+        notes: values2("notes"),
         can_edit: canEdit,
         ...cap?.draft_scope ? { draft_scope: cap.draft_scope } : {}
       };
@@ -7251,7 +7251,7 @@ function registerTouchPress() {
     contact?.control.removeAttribute("data-touch-pressed");
     contact = null;
   }
-  function show() {
+  function show2() {
     contact.control.setAttribute("data-touch-pressed", "");
     contact.shownAt = performance.now();
   }
@@ -7275,8 +7275,8 @@ function registerTouchPress() {
     if (!control || control.matches(":disabled,[aria-disabled=true]")) return;
     const list2 = Boolean(control.closest(".daily-todo-row,.idea-card,[role=listitem],li"));
     contact = { id: event.pointerId, x: event.clientX, y: event.clientY, control, list: list2, shownAt: null };
-    if (list2 && !control.matches(".todo-row-menu")) showTimer = setTimeout(show, 80);
-    else show();
+    if (list2 && !control.matches(".todo-row-menu")) showTimer = setTimeout(show2, 80);
+    else show2();
   }, options3);
   document.addEventListener("pointermove", (event) => {
     if (contact?.id !== event.pointerId) return;
@@ -7286,7 +7286,7 @@ function registerTouchPress() {
   document.addEventListener("pointerup", (event) => {
     if (contact?.id !== event.pointerId) return;
     clearTimeout(showTimer);
-    if (contact.shownAt === null) show();
+    if (contact.shownAt === null) show2();
     contact.id = null;
     const remaining2 = 100 - (performance.now() - contact.shownAt);
     if (remaining2 > 0) releaseTimer = setTimeout(release, remaining2);
@@ -7800,7 +7800,7 @@ function readRoute() {
     mode: ["", ...Object.keys(modeLabels)],
     group: ["", "account", "mode"]
   };
-  for (const [key, values] of Object.entries(allowed2)) if (!values.includes(state.filters[key])) state.filters[key] = defaultFilters()[key];
+  for (const [key, values2] of Object.entries(allowed2)) if (!values2.includes(state.filters[key])) state.filters[key] = defaultFilters()[key];
   const int = (key, def, max) => /^\d+$/.test(params.get(key) || "") && Number(params.get(key)) > 0 && Number(params.get(key)) <= max ? Number(params.get(key)) : def;
   state.listPage = int("list_page", 1, 1e6);
   state.pageSize = int("page_size", 20, 200);
@@ -9254,9 +9254,9 @@ function dueTodos(items, today2 = bjtDate()) {
 function paintDueList() {
   const list2 = $("#todo-due");
   if (!list2) return;
-  const v = current(), today2 = bjtDate(), show = !state.todoPanel && (!state.todoDate || state.todoDate === today2);
-  const due = show ? dueTodos(v.items, today2) : [], dueIds = new Set(due.map((x) => x.id));
-  const nudges = show ? repeatGroups(v.items, today2).filter((group) => needsNudge(group, today2) && !group.open.some((x) => dueIds.has(x.id))) : [];
+  const v = current(), today2 = bjtDate(), show2 = !state.todoPanel && (!state.todoDate || state.todoDate === today2);
+  const due = show2 ? dueTodos(v.items, today2) : [], dueIds = new Set(due.map((x) => x.id));
+  const nudges = show2 ? repeatGroups(v.items, today2).filter((group) => needsNudge(group, today2) && !group.open.some((x) => dueIds.has(x.id))) : [];
   const html = due.map((item) => {
     const check2 = `due-check-${item.id}`, busy3 = v.pending || v.uncertain[item.id], over = daysUntil(item.due_date, today2) < 0;
     return `<li class="daily-todo-row todo-due-row${over ? " is-over" : ""}"><label class="daily-todo-check" for="${e(check2)}"><input id="${e(check2)}" type="checkbox" data-future-todo-id="${e(item.id)}" ${busy3 ? "disabled" : ""}></label><div class="daily-todo-main"><label class="daily-todo-text" for="${e(check2)}">${e(item.text)}</label><span class="todo-future-due is-soon${over ? " is-over" : ""}">${dueLabel(item.due_date, today2)}</span></div></li>`;
@@ -15097,7 +15097,7 @@ async function askOrganizing(id2, alive) {
     }
   }
 }
-async function driveOrganizing(id2, version2, { auto, alive, show }) {
+async function driveOrganizing(id2, version2, { auto, alive, show: show2 }) {
   let retry = !auto, stuck = 0, done3 = 0;
   for (; ; ) {
     let seen, asked = false, moved2 = false;
@@ -15112,7 +15112,7 @@ async function driveOrganizing(id2, version2, { auto, alive, show }) {
       asked = true;
     }
     while (alive() && seen.state === "busy") {
-      show(seen);
+      show2(seen);
       await organizePause(POLL_MS);
       if (alive()) seen = await askOrganizing(id2, alive);
     }
@@ -15123,7 +15123,7 @@ async function driveOrganizing(id2, version2, { auto, alive, show }) {
     stuck = seen.done > done3 ? 0 : stuck + 1;
     if (stuck > STUCK_TRIES) return { ...seen, state: "stopped", error: "一直没有进展，请稍后再点一次" };
     ({ version: version2, done: done3 } = seen);
-    show(seen);
+    show2(seen);
   }
 }
 async function organizeRecording(id2, { version: version2, total = 1, done: done3 = 0, auto = false }) {
@@ -15133,10 +15133,10 @@ async function organizeRecording(id2, { version: version2, total = 1, done: done
     rows2.set(id2, value);
     organizeChanged(id2);
   };
-  const show = (seen) => put({ ...seen, running: true });
-  show({ id: id2, version: version2, total, done: done3, state: "busy" });
+  const show2 = (seen) => put({ ...seen, running: true });
+  show2({ id: id2, version: version2, total, done: done3, state: "busy" });
   try {
-    const seen = await driveOrganizing(id2, version2, { auto, alive, show });
+    const seen = await driveOrganizing(id2, version2, { auto, alive, show: show2 });
     if (!seen) return null;
     if (seen.state === "done") {
       rows2.delete(id2);
@@ -15416,9 +15416,9 @@ var init_audio_split = __esm({
       }
       return out;
     };
-    num2 = (...values) => {
-      const view4 = new DataView(new ArrayBuffer(values.length * 4));
-      values.forEach((value, i) => view4.setUint32(i * 4, value));
+    num2 = (...values2) => {
+      const view4 = new DataView(new ArrayBuffer(values2.length * 4));
+      values2.forEach((value, i) => view4.setUint32(i * 4, value));
       return new Uint8Array(view4.buffer);
     };
     named = (name, ...items) => {
@@ -20407,8 +20407,8 @@ function syncRecordBar(info) {
   const bar = barMount();
   if (!bar) return;
   barWatchNav();
-  const show = isMobileLayout() && barCanEdit && !barEditing && !barKeyboardUp();
-  if (bar.hidden === show) bar.hidden = !show;
+  const show2 = isMobileLayout() && barCanEdit && !barEditing && !barKeyboardUp();
+  if (bar.hidden === show2) bar.hidden = !show2;
   rehomeVoiceButton();
 }
 var BAR_KEYBOARD_PX, BAR_NO_KEYBOARD, barIcon, BAR_PEN, barEl, barCanEdit, barEditing, barFocus, barSawShrink, barWidth, barTall, barNav, barNavWatch;
@@ -22437,8 +22437,8 @@ function retainedDrafts() {
   }
   return result;
 }
-function joinNotesErrors(values) {
-  const messages = values.filter(Boolean).map(String);
+function joinNotesErrors(values2) {
+  const messages = values2.filter(Boolean).map(String);
   return messages.map((message, index) => index < messages.length - 1 ? message.replace(/[。；]+$/u, "") : message).join("；");
 }
 function paintNotesLibrary(root2) {
@@ -22668,14 +22668,14 @@ async function createNoteLabel(root2) {
 function monthTime(value) {
   return value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value)) : "";
 }
-function monthOptions(select, values, current4, allLabel) {
-  select.replaceChildren(...values.map((value) => {
+function monthOptions(select, values2, current4, allLabel) {
+  select.replaceChildren(...values2.map((value) => {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = value || allLabel;
     return option;
   }));
-  select.value = values.includes(current4) ? current4 : "";
+  select.value = values2.includes(current4) ? current4 : "";
 }
 function dayTitle(date2) {
   return `${Number(date2.slice(5, 7))}月${Number(date2.slice(8))}日 ${WEEKDAYS2[(/* @__PURE__ */ new Date(date2 + "T00:00:00Z")).getUTCDay()]}`;
@@ -22690,12 +22690,12 @@ function markUnlabel(element, row, date2) {
   element.dataset.unlabelDate = date2;
 }
 function historyCard(row, date2) {
-  const article = node2("article", "notes-read-entry");
-  markUnlabel(article, row, date2);
+  const article2 = node2("article", "notes-read-entry");
+  markUnlabel(article2, row, date2);
   const head = node2("div", "notes-read-head");
   head.append(node2("span", "notes-read-time", monthTime(row.updated_at)), node2("span", "notes-read-tags", rowLabels(row).join(" · ")));
-  article.append(head, node2("div", "notes-read-text", row.text));
-  return article;
+  article2.append(head, node2("div", "notes-read-text", row.text));
+  return article2;
 }
 function timelineDay(date2, items) {
   const button3 = node2("button", "notes-tl-day");
@@ -23427,8 +23427,8 @@ function findHistoryRow(id2, date2) {
   const days2 = month === historyMonth ? historyDays : historyOlder.get(month) || historyNeighbors.get(month);
   return days2 instanceof Map ? (days2.get(date2) || []).find((row) => row.entity_id === id2) : null;
 }
-function openUnlabelMenu(article) {
-  const { unlabelId, unlabelIds, unlabelDate: date2 } = article.dataset;
+function openUnlabelMenu(article2) {
+  const { unlabelId, unlabelIds, unlabelDate: date2 } = article2.dataset;
   if (!notesVisible()) return;
   const rows2 = (unlabelIds ? unlabelIds.split(" ") : [unlabelId]).map((id2) => findHistoryRow(id2, date2)).filter(Boolean);
   const escape = (value) => value.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -23439,8 +23439,8 @@ function openUnlabelMenu(article) {
     return head + cardLabels(row).map((name) => `<button type="button" role="menuitem" data-unlabel-name="${escape(name)}" data-unlabel-for="${escape(row.entity_id)}" data-unlabel-date="${escape(date2)}">去掉标签「${escape(name)}」</button>`).join("");
   }).join("");
   if (!buttons) return;
-  article.tabIndex = -1;
-  popover(article, buttons, { menu: true, label: "去掉标签" });
+  article2.tabIndex = -1;
+  popover(article2, buttons, { menu: true, label: "去掉标签" });
 }
 async function dropHistoryLabel(button3) {
   const { unlabelName: label, unlabelFor: id2, unlabelDate: date2 } = button3.dataset;
@@ -24579,12 +24579,12 @@ function freshness(c, now = Date.now()) {
     true
   )} · ${days2 === 0 ? "今天更新" : `已 ${days2} 天未更新`}` };
 }
-function dashboardMetric(article, key) {
-  return article.latest_metrics == null ? '<span class="missing-value" title="未采集">—<span class="sr-only">未采集</span></span>' : article.latest_metrics[key] == null ? '<span class="missing-value">未取得</span>' : `<strong class="number">${e(num(article.latest_metrics[key]))}</strong>`;
+function dashboardMetric(article2, key) {
+  return article2.latest_metrics == null ? '<span class="missing-value" title="未采集">—<span class="sr-only">未采集</span></span>' : article2.latest_metrics[key] == null ? '<span class="missing-value">未取得</span>' : `<strong class="number">${e(num(article2.latest_metrics[key]))}</strong>`;
 }
-function metricCoverageHTML(article, key) {
-  const expected = Number(article.coverage?.expected_days || 0), recorded = Number(article.coverage?.metric_days?.[key] || 0);
-  return article.period_metrics?.[key] != null && expected > 0 && recorded < expected ? `<span class="metric-coverage">部分数据 ${recorded}/${expected} 天</span>` : "";
+function metricCoverageHTML(article2, key) {
+  const expected = Number(article2.coverage?.expected_days || 0), recorded = Number(article2.coverage?.metric_days?.[key] || 0);
+  return article2.period_metrics?.[key] != null && expected > 0 && recorded < expected ? `<span class="metric-coverage">部分数据 ${recorded}/${expected} 天</span>` : "";
 }
 function metricSummary(a3) {
   return `<dl class="detail-stats">${["reads", "likes", "comments", ...a3.latest_metrics?.approvals != null ? ["approvals"] : []].map((key) => `<div class="stat"><dt>${e(metrics[key])}${key === "likes" ? dashboardInfo("metrics", "指标口径", "detail") : ""}</dt><dd>${dashboardMetric(
@@ -25755,8 +25755,8 @@ function shiftDay4(value, amount) {
   const date2 = day7(value);
   return date2 && Number.isInteger(amount) ? new Date(Date.parse(`${date2}T00:00:00Z`) + amount * 864e5).toISOString().slice(0, 10) : "";
 }
-function median(values = []) {
-  const sorted = values.map(finiteNumber).filter((value) => value !== null).sort((a3, b) => a3 - b);
+function median(values2 = []) {
+  const sorted = values2.map(finiteNumber).filter((value) => value !== null).sort((a3, b) => a3 - b);
   const middle2 = Math.floor(sorted.length / 2);
   return sorted.length ? sorted.length % 2 ? sorted[middle2] : (sorted[middle2 - 1] + sorted[middle2]) / 2 : null;
 }
@@ -25772,11 +25772,11 @@ function normalizeRules(rules2) {
 function normalizePlaybook(playbook2) {
   return { ...playbook2, rules: normalizeRules(playbook2?.rules ?? playbook2?.rules_json) };
 }
-function appliedRules(article, playbooks = []) {
-  const version2 = finiteNumber(article?.playbook_version_used);
-  const specified = parsed(article?.applied_rule_ids, null);
+function appliedRules(article2, playbooks = []) {
+  const version2 = finiteNumber(article2?.playbook_version_used);
+  const specified = parsed(article2?.applied_rule_ids, null);
   if (version2 === null || !Array.isArray(specified)) return [];
-  const playbook2 = array(playbooks).filter((item) => item.account === article.account && finiteNumber(item.version) === version2).sort((a3, b) => compare(id(a3.id), id(b.id)))[0];
+  const playbook2 = array(playbooks).filter((item) => item.account === article2.account && finiteNumber(item.version) === version2).sort((a3, b) => compare(id(a3.id), id(b.id)))[0];
   if (!playbook2) return [];
   const rules2 = normalizeRules(playbook2.rules ?? playbook2.rules_json);
   return rules2.filter((rule) => specified.includes(rule.rule_id));
@@ -25801,7 +25801,7 @@ function quantile(sorted, fraction) {
   return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)] ?? null;
 }
 function enrichArticles(data2 = {}, { account: account2, baselineData } = {}) {
-  const articles = array(data2.articles).filter((article) => article && (account2 === void 0 || article.account === account2));
+  const articles = array(data2.articles).filter((article2) => article2 && (account2 === void 0 || article2.account === account2));
   const snapshotsByArticle = /* @__PURE__ */ new Map();
   for (const snapshot of array(data2.snapshots)) {
     if (!snapshot) continue;
@@ -25809,15 +25809,15 @@ function enrichArticles(data2 = {}, { account: account2, baselineData } = {}) {
     if (list2) list2.push(snapshot);
     else snapshotsByArticle.set(key, [snapshot]);
   }
-  const rows2 = articles.map((article) => {
-    const sample24h = select24hSnapshot(snapshotsByArticle.get(id(article.id)) || [], article.id);
+  const rows2 = articles.map((article2) => {
+    const sample24h = select24hSnapshot(snapshotsByArticle.get(id(article2.id)) || [], article2.id);
     return {
-      ...article,
+      ...article2,
       sample24h,
       reads_24h: nonnegative(sample24h?.reads),
       ctr_24h: rate(sample24h?.ctr),
       completion_24h: rate(sample24h?.completion_rate),
-      applied_rules: appliedRules(article, data2.playbooks)
+      applied_rules: appliedRules(article2, data2.playbooks)
     };
   });
   const baselineRows = baselineData === void 0 ? rows2 : enrichArticles(baselineData, { account: account2 });
@@ -25825,8 +25825,8 @@ function enrichArticles(data2 = {}, { account: account2, baselineData } = {}) {
   for (const row of rows2) {
     if (!cohorts.has(row.account)) {
       const samples = baselineRows.filter((item) => item.account === row.account && item.reads_24h !== null && reviewPublishState(item) === "published").sort(recentArticles).slice(0, 30);
-      const values = samples.map((item) => item.reads_24h).sort((a3, b) => a3 - b);
-      cohorts.set(row.account, { sample_count: values.length, low: quantile(values, 0.3), high: quantile(values, 0.8), sample_ids: samples.map((item) => item.id) });
+      const values2 = samples.map((item) => item.reads_24h).sort((a3, b) => a3 - b);
+      cohorts.set(row.account, { sample_count: values2.length, low: quantile(values2, 0.3), high: quantile(values2, 0.8), sample_ids: samples.map((item) => item.id) });
     }
     const cohort = cohorts.get(row.account), reliable = cohort.sample_count >= 10 && row.reads_24h !== null;
     let verdict = null;
@@ -25845,9 +25845,9 @@ function enrichArticles(data2 = {}, { account: account2, baselineData } = {}) {
   }
   return rows2.sort(recentArticles);
 }
-function enrichArticle(article, snapshots = [], playbooks = [], reports = [], articles = [article]) {
-  const cohort = [...array(articles).filter((item) => id(item.id) !== id(article.id)), article];
-  return enrichArticles({ articles: cohort, snapshots, playbooks, reports }).find((item) => id(item.id) === id(article.id));
+function enrichArticle(article2, snapshots = [], playbooks = [], reports = [], articles = [article2]) {
+  const cohort = [...array(articles).filter((item) => id(item.id) !== id(article2.id)), article2];
+  return enrichArticles({ articles: cohort, snapshots, playbooks, reports }).find((item) => id(item.id) === id(article2.id));
 }
 function weekBounds(now = (/* @__PURE__ */ new Date()).toISOString(), week2 = "this") {
   const today2 = day7(now instanceof Date ? now.toISOString() : now);
@@ -25917,9 +25917,9 @@ function buildOverview(data2 = {}, options3 = {}) {
   const trend = Array.from({ length: trendDays }, (_2, index) => {
     const date2 = shiftDay4(bounds.today, index - trendDays + 1), daily = cohort(date2, date2), result = { date: date2, count: daily.length, published_count: daily.length };
     for (const field2 of ["reads_24h", "ctr_24h", "completion_24h"]) {
-      const values = daily.map((row) => row[field2]).filter((value) => value !== null);
-      result[field2] = median(values);
-      result[`${field2}_count`] = values.length;
+      const values2 = daily.map((row) => row[field2]).filter((value) => value !== null);
+      result[field2] = median(values2);
+      result[`${field2}_count`] = values2.length;
     }
     return { ...result, reads_median: result.reads_24h, ctr_median: result.ctr_24h, completion_median: result.completion_24h };
   });
@@ -26069,8 +26069,8 @@ var init_review_experiments = __esm({
     EXPERIMENT_SAMPLES = 6;
     RULE_STATUS_LABELS = { candidate: "待确认", trial: "试验中", kept: "已采纳", dropped: "已放弃", hold: "暂缓" };
     measured = (row) => row.reads_24h !== null && row.reads_24h !== void 0;
-    mid = (values) => {
-      const known3 = values.filter((value) => value !== null && value !== void 0);
+    mid = (values2) => {
+      const known3 = values2.filter((value) => value !== null && value !== void 0);
       return known3.length ? median(known3) : null;
     };
     namedPattern = (pattern, names) => names?.has(pattern) ? `${names.get(pattern)}（${pattern}）` : pattern;
@@ -26260,7 +26260,7 @@ function weeklySection(vm2) {
 function patternSection(data2, vm2) {
   const ai2 = vm2.ai, gate = unavailable(ai2), rows2 = enrichArticles(data2, { account: vm2.account });
   const labels5 = ai2?.data?.titles || {}, stats2 = patternStats(rows2, labels5), pending = ai2?.data?.pending?.titles || 0, names = namesOf(data2);
-  const article = (item) => `<li><a class="review-title-button" href="?${e(new URLSearchParams({
+  const article2 = (item) => `<li><a class="review-title-button" href="?${e(new URLSearchParams({
     page: "review",
     account: vm2.account,
     review_section: "articles",
@@ -26274,7 +26274,7 @@ function patternSection(data2, vm2) {
       <span class="review-pattern-figures"><span><b>${item.count}</b> 篇</span><span>阅读中位数 <b>${e(reads(item.reads))}</b></span>
       <span>点击率 <b>${e(rate2(item.ctr))}</b></span><span>爆款 <b>${item.hits}</b></span></span>
       <span class="review-pattern-example">例：${e(best?.title || "未命名文章")}<span class="review-note">（阅读 ${e(reads(best?.reads))}）</span></span></summary>
-      <ul class="review-pattern-articles">${item.articles.map(article).join("")}</ul></details>`;
+      <ul class="review-pattern-articles">${item.articles.map(article2).join("")}</ul></details>`;
   };
   const table2 = stats2.length ? `<div class="review-pattern-list">${stats2.map(block2).join("")}</div>
     <p class="review-note">每个套路下面的“例”是其中阅读最高的一篇，点开可以看全部文章。只统计有 24 小时数据的文章；少于 3 篇的套路仅供参考。</p>` : '<p class="review-note">还没有归类好的标题。</p>';
@@ -26800,8 +26800,8 @@ function renderAudit(audit, keys = []) {
     const heading2 = day11 === g2.day ? "" : `<h3>${e(g2.day === bjtDate() ? "今天" : g2.day === bjtDate(Date.now() - 864e5) ? "昨天" : g2.day)}</h3>`;
     day11 = g2.day;
     return `${heading2}<details class="audit-item"><summary><div><strong>${e(g2.label)} ×${e(num(g2.rows.length))}</strong><div class="audit-meta">${e(actor(g2.actor))} · ${e(time(g2.rows.at(-1).created_at, true))}${g2.rows.length > 1 ? " — " + e(time(g2.rows[0].created_at, true)) : ""}</div></div></summary><ol class="snapshot-timeline">${g2.rows.map((r) => {
-      const article = r.entity_id && typeof r.entity_label === "string" && r.entity_label ? r : null;
-      return `<li>${e(auditLabel(r.action))} · <time datetime="${e(r.created_at)}" title="${e(time(r.created_at))}">${e(displayTime(r.created_at))}</time>${article ? `<br><span class="article-title">${e(article.entity_label)}</span>` : ""}</li>`;
+      const article2 = r.entity_id && typeof r.entity_label === "string" && r.entity_label ? r : null;
+      return `<li>${e(auditLabel(r.action))} · <time datetime="${e(r.created_at)}" title="${e(time(r.created_at))}">${e(displayTime(r.created_at))}</time>${article2 ? `<br><span class="article-title">${e(article2.entity_label)}</span>` : ""}</li>`;
     }).join("")}</ol></details>`;
   }).join("") || empty("暂无操作记录")}</div></section>`;
 }
@@ -27389,7 +27389,7 @@ function normalizeReviewData(input = {}) {
     benchmarkArticles: list(input.benchmarkArticles || input["benchmark-articles"]).filter(Boolean),
     notes: list(input.notes).filter(Boolean),
     accountHealth: list(input.accountHealth || input["account-health"]).filter(Boolean),
-    articles: list(input.articles).filter(Boolean).map((article) => ({ ...article, image_count: finiteNumber2(article.image_count) })),
+    articles: list(input.articles).filter(Boolean).map((article2) => ({ ...article2, image_count: finiteNumber2(article2.image_count) })),
     snapshots: list(input.snapshots).filter(Boolean).map((snapshot) => {
       const normalized = { ...snapshot };
       for (const field2 of SNAPSHOT_NUMBERS) normalized[field2] = finiteNumber2(snapshot[field2]);
@@ -27432,23 +27432,23 @@ function verdictMap(reports = [], { end = "9999-12-31", periodType } = {}) {
 function articleRows(data2 = {}, { start = "", end = "9999-12-31", periodType } = {}) {
   const snapshots = latestSnapshots(data2.snapshots, end);
   const verdicts2 = verdictMap(data2.reports, { end, periodType });
-  return list(data2.articles).filter((article) => {
-    const published = day8(article.published_at);
+  return list(data2.articles).filter((article2) => {
+    const published = day8(article2.published_at);
     return published && (!start || published >= start) && published <= end;
-  }).map((article) => ({
-    ...article,
-    snapshot: snapshots.get(String(article.id)) || null,
-    verdict: verdicts2.get(String(article.id))?.verdict || "",
-    reason: verdicts2.get(String(article.id))?.reason || ""
+  }).map((article2) => ({
+    ...article2,
+    snapshot: snapshots.get(String(article2.id)) || null,
+    verdict: verdicts2.get(String(article2.id))?.verdict || "",
+    reason: verdicts2.get(String(article2.id))?.reason || ""
   })).sort((a3, b) => String(b.published_at).localeCompare(String(a3.published_at)) || String(a3.id).localeCompare(String(b.id)));
 }
 function aggregate(rows2 = []) {
   const result = { count: rows2.length, hits: 0, flops: 0, judged_count: 0, hit_rate: null, coverage: {}, partial: {} };
   for (const field2 of [...SUM_FIELDS, ...AVG_FIELDS]) {
-    const values = rows2.map((row) => finiteNumber2(row.snapshot?.[field2])).filter((value) => value !== null);
-    result.coverage[field2] = values.length;
-    result.partial[field2] = values.length > 0 && values.length < rows2.length;
-    result[field2] = values.length ? values.reduce((sum, value) => sum + value, 0) / (AVG_FIELDS.includes(field2) ? values.length : 1) : null;
+    const values2 = rows2.map((row) => finiteNumber2(row.snapshot?.[field2])).filter((value) => value !== null);
+    result.coverage[field2] = values2.length;
+    result.partial[field2] = values2.length > 0 && values2.length < rows2.length;
+    result[field2] = values2.length ? values2.reduce((sum, value) => sum + value, 0) / (AVG_FIELDS.includes(field2) ? values2.length : 1) : null;
   }
   for (const row of rows2) {
     if (["爆", "中", "扑"].includes(row.verdict)) result.judged_count += 1;
@@ -27510,7 +27510,7 @@ function groupPerformance(rows2 = [], field2 = "topic_category") {
 }
 function dailySeries(data2 = {}, { start = "", end = "9999-12-31" } = {}) {
   const dates = [...new Set(list(data2.snapshots).map((snapshot) => day8(snapshot.snapshot_date)).filter((date2) => date2 && date2 >= start && date2 <= end))].sort();
-  const articles = new Map(list(data2.articles).map((article) => [String(article.id), article]));
+  const articles = new Map(list(data2.articles).map((article2) => [String(article2.id), article2]));
   return dates.map((date2) => {
     const sameDay = list(data2.snapshots).filter((snapshot) => day8(snapshot.snapshot_date) === date2);
     const snapshots = latestSnapshots(sameDay, date2);
@@ -27535,7 +27535,7 @@ function diffRules(previous, current4) {
   return { added, removed: removed4, unchanged: unchanged2, changed: changed4 };
 }
 function metricDiscrepancies(report = {}, computed = {}) {
-  const metrics2 = object3(parseJson(report.metrics, {}));
+  const metrics3 = object3(parseJson(report.metrics, {}));
   const aliases2 = {
     total_reads: "reads",
     average_ctr: "ctr",
@@ -27549,7 +27549,7 @@ function metricDiscrepancies(report = {}, computed = {}) {
     hit_count: "hits",
     flop_count: "flops"
   };
-  return Object.entries(metrics2).map(([key, value]) => {
+  return Object.entries(metrics3).map(([key, value]) => {
     const field2 = aliases2[key] || key;
     const authorValue = finiteNumber2(value), calculated = finiteNumber2(computed[field2]);
     const comparable = authorValue !== null && calculated !== null;
@@ -27573,7 +27573,7 @@ function periodsFor(data2 = {}, type = "daily") {
     periods.set(`${start}/${end}`, { start, end, label: start === end ? end : `${start} — ${end}`, report });
   }
   if (!periods.size) {
-    const dates = [...new Set([...list(data2.snapshots).map((snapshot) => day8(snapshot.snapshot_date)), ...list(data2.articles).map((article) => day8(article.published_at))].filter(Boolean))].sort().reverse();
+    const dates = [...new Set([...list(data2.snapshots).map((snapshot) => day8(snapshot.snapshot_date)), ...list(data2.articles).map((article2) => day8(article2.published_at))].filter(Boolean))].sort().reverse();
     const duration3 = type === "weekly" ? 7 : type === "three_day" ? 3 : 1;
     for (const end of dates) {
       const start = shiftDay5(end, -(duration3 - 1));
@@ -28017,8 +28017,8 @@ var init_review_traffic_card = __esm({
       const n = valid2(value);
       return n === null ? "—" : `¥${n.toFixed(2)}`;
     };
-    scaleOf = (values) => {
-      const numbers = values.map(finiteNumber2).filter((n) => n !== null && n >= 0);
+    scaleOf = (values2) => {
+      const numbers = values2.map(finiteNumber2).filter((n) => n !== null && n >= 0);
       return numbers.length && numbers.every((n) => n <= 1) ? 100 : 1;
     };
     pct = (value, scale2) => {
@@ -28047,7 +28047,7 @@ function trendBounds({ range: range2 = "30d", from = "", to = "", now = (/* @__P
 }
 function summarize(rows2) {
   const sample = (key, max) => rows2.map((row) => number(row.sample24h?.[key], max)).filter((value) => value !== null);
-  const mean = (values) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  const mean = (values2) => values2.length ? values2.reduce((sum, value) => sum + value, 0) / values2.length : null;
   const reads3 = sample("reads"), ctr = sample("ctr", 100), completion = sample("completion_rate", 100), seconds = sample("avg_read_seconds");
   const judged = rows2.filter((row) => row.verdict), verdicts2 = (name) => judged.filter((row) => row.verdict === name).length;
   const hits = verdicts2("爆");
@@ -28136,8 +28136,8 @@ function reviewTrends(data2 = {}, options3 = {}) {
   const selected = between(bounds.start, bounds.end);
   const previous = { start: shiftDay5(bounds.start, -bounds.days), end: shiftDay5(bounds.start, -1) };
   const rolling = (date2, key) => {
-    const values = between(shiftDay5(date2, 1 - ROLLING_DAYS), date2).map((row) => row[key]).filter((value) => value !== null);
-    return values.length >= ROLLING_MIN_SAMPLES ? median(values) : null;
+    const values2 = between(shiftDay5(date2, 1 - ROLLING_DAYS), date2).map((row) => row[key]).filter((value) => value !== null);
+    return values2.length >= ROLLING_MIN_SAMPLES ? median(values2) : null;
   };
   const first = selected.map((row) => day8(row.published_at)).sort()[0];
   const plot = { start: first || bounds.start, end: bounds.end };
@@ -28242,18 +28242,18 @@ function tiles(result) {
       <strong>${e(value)}</strong><small>${e(basis)}</small>${change2(tile)}</article>`;
   }).join("")}</div>`;
 }
-function scale(values, kind, top, bottom) {
+function scale(values2, kind, top, bottom) {
   const height = bottom - top;
   if (kind === "log") {
-    const positive = values.filter((value) => value > 0);
+    const positive = values2.filter((value) => value > 0);
     const floor = Math.floor(Math.log10(positive.length ? Math.min(...positive) : 1));
-    const low = values.includes(0) ? floor - 1 : floor, high = Math.max(low + 1, Math.log10(Math.max(1, ...values)) + 0.12);
+    const low = values2.includes(0) ? floor - 1 : floor, high = Math.max(low + 1, Math.log10(Math.max(1, ...values2)) + 0.12);
     return {
       y: (value) => bottom - (Math.log10(Math.max(value, 10 ** low)) - low) / (high - low) * height,
       ticks: Array.from({ length: Math.floor(high) - low + 1 }, (_2, index) => index === 0 && low < floor ? 0 : 10 ** (low + index))
     };
   }
-  const max = Math.max(5, Math.ceil(Math.max(...values) / 5) * 5);
+  const max = Math.max(5, Math.ceil(Math.max(...values2) / 5) * 5);
   return { y: (value) => bottom - value / max * height, ticks: [0, max / 2, max] };
 }
 function dateLabels(series) {
@@ -28285,8 +28285,8 @@ function figure(result, { key, rolling, kind, title, hint: hint2, format, tick: 
   if (!points.length && !curve.length) return `<section class="review-trend-figure">${head}
     <p class="review-trend-empty" role="status">当前范围没有可绘制的有效数据。缺失值不补零。</p></section>`;
   const top = 7, bottom = 89;
-  const values = [...points.map((point) => point[key]), ...curve.map((day11) => day11[rolling]), ...known2(threshold) ? [threshold] : []];
-  const { y, ticks } = scale(values, kind, top, bottom), x = (position) => `${(position * 100).toFixed(2)}%`;
+  const values2 = [...points.map((point) => point[key]), ...curve.map((day11) => day11[rolling]), ...known2(threshold) ? [threshold] : []];
+  const { y, ticks } = scale(values2, kind, top, bottom), x = (position) => `${(position * 100).toFixed(2)}%`;
   const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark).toFixed(2)}%" y2="${y(mark).toFixed(2)}%"/>
     <text x="-8" y="${y(mark).toFixed(2)}%" dy="4" text-anchor="end">${e(tick2(mark))}</text>`).join("");
   const days2 = dateLabels(result.series).map((day11) => `<text class="review-trend-date" x="${x(day11.position)}" y="97%" text-anchor="middle">${e(day11.date.slice(5))}</text>`).join("");
@@ -28515,7 +28515,7 @@ var init_review_trends2 = __esm({
     readsTick = (value) => value >= 1e4 ? `${value / 1e4} 万` : value.toLocaleString("zh-CN");
     percentTick = (value) => `${value}%`;
     count2 = (value) => known2(value) ? value.toLocaleString("zh-CN") : "—";
-    options = (values, selected) => values.map(([value, label]) => `<option value="${e(value)}"${value === selected ? " selected" : ""}>${e(label)}</option>`).join("");
+    options = (values2, selected) => values2.map(([value, label]) => `<option value="${e(value)}"${value === selected ? " selected" : ""}>${e(label)}</option>`).join("");
   }
 });
 
@@ -28664,8 +28664,8 @@ function metricSample(rows2, valueOf, maximum = Infinity) {
     maxHours: hours.length ? Math.max(...hours) : null
   } };
 }
-function average(values) {
-  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+function average(values2) {
+  return values2.length ? values2.reduce((sum, value) => sum + value, 0) / values2.length : null;
 }
 function mondayOf(today2) {
   const weekday4 = (/* @__PURE__ */ new Date(`${today2}T00:00:00Z`)).getUTCDay();
@@ -28846,11 +28846,11 @@ function articleListDate(value) {
   return [when.slice(5, 10), weekdays[weekday2(when.slice(0, 10))], when.slice(11)].filter(Boolean).join(" ");
 }
 function articlePatternDimensions(tags) {
-  const dimensions = tags?.dimensions || [];
-  const title = dimensions.find((name) => /标题/.test(name));
-  const article = dimensions.find((name) => name !== title && /文章|正文|篇章/.test(name));
-  if (!title && !article && dimensions.length === 2) return dimensions;
-  return [title, article];
+  const dimensions2 = tags?.dimensions || [];
+  const title = dimensions2.find((name) => /标题/.test(name));
+  const article2 = dimensions2.find((name) => name !== title && /文章|正文|篇章/.test(name));
+  if (!title && !article2 && dimensions2.length === 2) return dimensions2;
+  return [title, article2];
 }
 function patternValue(tags, id2, dimension) {
   if (!dimension || !Object.hasOwn(tags?.tags || {}, id2)) return "";
@@ -28859,8 +28859,8 @@ function patternValue(tags, id2, dimension) {
 }
 function patternKind(tags, dimension) {
   if (!dimension) return "";
-  const [title, article] = articlePatternDimensions(tags);
-  return dimension === title ? "title" : dimension === article ? "article" : "";
+  const [title, article2] = articlePatternDimensions(tags);
+  return dimension === title ? "title" : dimension === article2 ? "article" : "";
 }
 function displayPattern(kind, name) {
   if (!name) return "";
@@ -28969,8 +28969,8 @@ function sortReviewArticles(rows2, observations, sort) {
   }
   return [...rows2].sort((a3, b) => compareNullable(metricValue(observations.get(a3.id), key), metricValue(observations.get(b.id), key), direction) || recentArticles(a3, b));
 }
-function viewControls(dimensions, group, count3, density) {
-  const views = [[TABLE_VIEW, "全部文章"], [dimensions[0], "标题套路"], [dimensions[1], "文章套路"]];
+function viewControls(dimensions2, group, count3, density) {
+  const views = [[TABLE_VIEW, "全部文章"], [dimensions2[0], "标题套路"], [dimensions2[1], "文章套路"]];
   const densityButton = (value, label) => `<button type="button" class="btn" data-review-density="${value}" aria-pressed="${density === value}">${label}</button>`;
   return `<div class="segmented review-view-switch" role="group" aria-label="文章列表显示方式">` + views.map(([value, label]) => `<button type="button" class="btn" data-review-view="${e(value || "")}" aria-pressed="${Boolean(value) && group === value}"${value ? "" : ' disabled title="还没有套路标签"'}>${label}</button>`).join("") + `</div><div class="review-view-actions"><span class="review-view-count"><b>${count3}</b> 篇</span><div class="segmented review-density-switch" role="group" aria-label="显示多少指标">${densityButton("compact", "精简")}${densityButton("full", "完整")}</div><button class="btn text" type="button" data-review-action="toggle-fullscreen" aria-pressed="false">全屏展示</button></div>`;
 }
@@ -29048,9 +29048,9 @@ function funnelCell(observation, stats2) {
   if (!result.weak.length) return '<span class="review-funnel-ok" title="点击、完读、展现都不低于中位数的标准">正常</span>';
   return result.weak.map((step) => `<span class="review-funnel-tag is-${e(step.key)}" title="${e(step.reason)}">${e(step.label)}</span>`).join("");
 }
-function rowHtml(row, observation, tags, dimensions, maxLog, cols, stats2) {
+function rowHtml(row, observation, tags, dimensions2, maxLog, cols, stats2) {
   const published = articleListDate(row.published_at);
-  const patterns = [patternButton(tags, row, dimensions[0], "title"), patternButton(tags, row, dimensions[1], "article")].filter(Boolean);
+  const patterns = [patternButton(tags, row, dimensions2[0], "title"), patternButton(tags, row, dimensions2[1], "article")].filter(Boolean);
   const identity6 = `<div class="review-article-identity">${verdictChip(row, observation)}<div class="review-article-main">${titleButton(row)}<div class="review-article-meta"><span class="review-article-date">${e(published)}</span>${patterns.map((item) => '<span aria-hidden="true">·</span>' + item).join("")}</div></div></div>`;
   const readsFormatted = observation.kind === "immature" ? "未满24h" : e(formatReviewListMetric(observation, "reads"));
   const readsVal = metricValue(observation, "reads");
@@ -29109,11 +29109,11 @@ function renderArticleList(rows2, vm2, snapshots, flagged, tag3) {
     filters.pattern = { dimension, name: displayPattern(patternKind(vm2.tags, dimension), name) };
   }
   const density = articleDensity(filters.density), cols = columnsFor(density);
-  const dimensions = availableDimensions(vm2.tags, rows2.filter((row) => reviewPublishState(row) === "published"));
-  const group = filters.group && dimensions.includes(filters.group) ? filters.group : TABLE_VIEW;
+  const dimensions2 = availableDimensions(vm2.tags, rows2.filter((row) => reviewPublishState(row) === "published"));
+  const group = filters.group && dimensions2.includes(filters.group) ? filters.group : TABLE_VIEW;
   const { published, drafts, range: range2 } = filterArticles(rows2, filters, vm2.tags, now);
   const status = draftBox(drafts) + flagged;
-  const top = `<div class="review-view-row">${viewControls(dimensions, group, published.length, density)}</div>` + articleFilters(filters, range2) + (status ? `<div class="review-article-status">${status}</div>` : "");
+  const top = `<div class="review-view-row">${viewControls(dimensions2, group, published.length, density)}</div>` + articleFilters(filters, range2) + (status ? `<div class="review-article-status">${status}</div>` : "");
   if (!published.length) return top + '<div class="review-empty"><strong>当前筛选下没有文章</strong></div>';
   const byArticle = groupBy(snapshots || [], (snapshot) => String(snapshot.article_id));
   const observations = new Map(published.map((row) => {
@@ -29124,7 +29124,7 @@ function renderArticleList(rows2, vm2, snapshots, flagged, tag3) {
   const maxReads = Math.max(10, ...ordered3.map((row) => metricValue(observations.get(row.id), "reads") ?? 0));
   const maxLog = Math.log10(maxReads);
   const stats2 = summary2(ordered3, observations);
-  const lines = (list2) => list2.map((row) => rowHtml(row, observations.get(row.id), vm2.tags, dimensions, maxLog, cols, stats2)).join("");
+  const lines = (list2) => list2.map((row) => rowHtml(row, observations.get(row.id), vm2.tags, dimensions2, maxLog, cols, stats2)).join("");
   const headers3 = columnHeaders(filters.sort, cols);
   const note = '<p class="review-latest-note">「卡在哪」和当前筛选里所有文章的中位数比：点击率不到七成标「点击低」（看标题封面），完读率不到八成标「完读低」（看正文），展现量不到一半标「展现少」（平台没怎么推）。鼠标停在标签上看原因。</p><p class="review-latest-note">* 头条 24 小时数据常常还没有完读率和阅读时长，缺的时候取最近一次采集（鼠标停在数字上看是发布后几小时）；其余指标都是发布后 24 小时。</p>';
   const head = summaryStrip(stats2, ordered3.length, density);
@@ -29188,8 +29188,8 @@ var init_review_article_list = __esm({
     PATTERN_ALIASES = Object.fromEntries(Object.entries(PATTERN_PRESENTATION).map(([kind, entries]) => [kind, new Map(Object.entries(entries).flatMap(([name, { aliases: aliases2 = [] }]) => aliases2.map((alias) => [alias, name])))]));
     RETIRED_PATTERNS = new Set(PATTERN_RETIRED);
     ORPHAN_PATTERNS = new Set(PATTERN_ORPHANS);
-    middle = (values) => {
-      const list2 = values.filter(Number.isFinite).sort((a3, b) => a3 - b);
+    middle = (values2) => {
+      const list2 = values2.filter(Number.isFinite).sort((a3, b) => a3 - b);
       const center = Math.floor(list2.length / 2);
       if (!list2.length) return null;
       return list2.length % 2 ? list2[center] : (list2[center - 1] + list2[center]) / 2;
@@ -29277,10 +29277,10 @@ function number2(value) {
   if (n === null || n < 0) return "";
   return n >= 1e4 ? `${(n / 1e4).toFixed(1)} 万` : n.toLocaleString("zh-CN", { maximumFractionDigits: 1 });
 }
-function articleLink(article, account2) {
-  const external2 = safeUrl2(article.url);
-  const local = `?page=review&account=${encodeURIComponent(account2)}&review_article=${encodeURIComponent(article.id)}`;
-  return `<a href="${e(external2 || local)}"${external2 ? ' target="_blank" rel="noopener noreferrer"' : ""}>${e(article.title || "未命名文章")}</a>`;
+function articleLink(article2, account2) {
+  const external2 = safeUrl2(article2.url);
+  const local = `?page=review&account=${encodeURIComponent(account2)}&review_article=${encodeURIComponent(article2.id)}`;
+  return `<a href="${e(external2 || local)}"${external2 ? ' target="_blank" rel="noopener noreferrer"' : ""}>${e(article2.title || "未命名文章")}</a>`;
 }
 function latestSnapshot(snapshots, articleId) {
   return (snapshots || []).filter((row) => String(row.article_id) === String(articleId)).sort((a3, b) => String(b.snapshot_date || "").localeCompare(String(a3.snapshot_date || "")))[0] || null;
@@ -29303,7 +29303,7 @@ function renderBenchmarkLibrary(data2 = {}, account2 = "") {
   const samples = (data2.benchmarkArticles || []).filter((item) => item.account === account2 && accounts.has(String(item.benchmark_account_id))).map((item) => ({
     item,
     published: reviewDateTime2(item.published_at),
-    used: ownArticles.filter((article) => article.reference_article_id != null && String(article.reference_article_id) === String(item.id))
+    used: ownArticles.filter((article2) => article2.reference_article_id != null && String(article2.reference_article_id) === String(item.id))
   })).filter((row) => row.used.length).sort((a3, b) => {
     const dayOrder = b.published.slice(0, 10).localeCompare(a3.published.slice(0, 10));
     if (dayOrder) return dayOrder;
@@ -29312,15 +29312,15 @@ function renderBenchmarkLibrary(data2 = {}, account2 = "") {
   });
   if (!samples.length) return '<section class="review-benchmark-library"><h2>爆文库</h2><p class="review-note">暂无已仿写爆文</p></section>';
   const usedPairs = samples.flatMap((entry) => entry.used);
-  const pendingCount = usedPairs.filter((article) => reviewPublishState(article) === "pending").length;
-  const verdictOf = (article) => article.verdict || verdictById.get(String(article.id)) || "";
-  const hits = usedPairs.filter((article) => verdictOf(article) === "爆").length;
-  const middles = usedPairs.filter((article) => verdictOf(article) === "中").length;
-  const flops = usedPairs.filter((article) => verdictOf(article) === "扑").length;
+  const pendingCount = usedPairs.filter((article2) => reviewPublishState(article2) === "pending").length;
+  const verdictOf = (article2) => article2.verdict || verdictById.get(String(article2.id)) || "";
+  const hits = usedPairs.filter((article2) => verdictOf(article2) === "爆").length;
+  const middles = usedPairs.filter((article2) => verdictOf(article2) === "中").length;
+  const flops = usedPairs.filter((article2) => verdictOf(article2) === "扑").length;
   const judged = hits + middles + flops;
   const hitRate = judged ? `${(100 * hits / judged).toFixed(1)}%` : "—";
   const sampleReadsMed = number2(median(samples.map((entry) => entry.item.reads))) || "—";
-  const ownSnapshots = usedPairs.filter((article) => reviewPublishState(article) === "published").map((article) => latestSnapshot(data2.snapshots, article.id)).filter(Boolean);
+  const ownSnapshots = usedPairs.filter((article2) => reviewPublishState(article2) === "published").map((article2) => latestSnapshot(data2.snapshots, article2.id)).filter(Boolean);
   const ownReadsMed = number2(median(ownSnapshots.map((snapshot) => snapshot.reads))) || "—";
   const ownCtrRaw = median(ownSnapshots.map((snapshot) => snapshot.ctr).filter((value) => {
     const n = finiteNumber2(value);
@@ -29339,23 +29339,23 @@ function renderBenchmarkLibrary(data2 = {}, account2 = "") {
     "review-lib-cell-own-time",
     "review-lib-cell-metrics"
   ];
-  const body4 = samples.flatMap(({ item, published, used }) => used.map((article, index) => {
+  const body4 = samples.flatMap(({ item, published, used }) => used.map((article2, index) => {
     const owner3 = accounts.get(String(item.benchmark_account_id));
     const target = safeUrl2(item.url);
     const title = e(item.title || "未命名文章");
     const reads3 = number2(item.reads);
-    const state2 = reviewPublishState(article);
-    const verdict = verdictOf(article);
+    const state2 = reviewPublishState(article2);
+    const verdict = verdictOf(article2);
     const verdictClass2 = verdict === "爆" ? "hit" : verdict === "扑" ? "flop" : "middle";
     const chip = state2 === "pending" ? '<span class="review-lib-chip is-pending">待发布</span>' : state2 === "unmatched" ? '<span class="review-lib-chip is-unmatched">未对上</span>' : ["爆", "中", "扑"].includes(verdict) ? `<span class="review-lib-chip ${verdictClass2}">${e(verdict)}</span>` : "";
-    const imitation = state2 === "pending" ? "待发布" : state2 === "unmatched" ? "未能对上" : metricText(latestSnapshot(data2.snapshots, article.id));
+    const imitation = state2 === "pending" ? "待发布" : state2 === "unmatched" ? "未能对上" : metricText(latestSnapshot(data2.snapshots, article2.id));
     const cells = [
       e(owner3.name || "未命名账号"),
       target ? `<a href="${e(target)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title,
       e(published || "未记录"),
       e(reads3 || "—"),
-      `${chip}${articleLink(article, account2)}`,
-      e(reviewDateTime2(article.draft_saved_at || article.created_at) || "未记录"),
+      `${chip}${articleLink(article2, account2)}`,
+      e(reviewDateTime2(article2.draft_saved_at || article2.created_at) || "未记录"),
       e(imitation)
     ];
     const id2 = index === 0 ? ` id="review-benchmark-${e(encodeURIComponent(item.id))}"` : "";
@@ -29462,9 +29462,9 @@ function v13Accounts(data2) {
   const ownArticles = data2.articles || [];
   const accountBySampleId = new Map(benchmarkArticles.map((item) => [String(item.id), String(item.benchmark_account_id)]));
   const imitatedByAccount = /* @__PURE__ */ new Map();
-  for (const article of ownArticles) {
-    if (article.reference_article_id == null) continue;
-    const ownerId = accountBySampleId.get(String(article.reference_article_id));
+  for (const article2 of ownArticles) {
+    if (article2.reference_article_id == null) continue;
+    const ownerId = accountBySampleId.get(String(article2.reference_article_id));
     if (ownerId) imitatedByAccount.set(ownerId, (imitatedByAccount.get(ownerId) || 0) + 1);
   }
   const totalImitations = [...imitatedByAccount.values()].reduce((sum, count3) => sum + count3, 0);
@@ -29505,6 +29505,7 @@ function v13Accounts(data2) {
   return `<div class="review-benchmarks-panel"><div class="review-sub-kpis review-benchmarks-kpis">${kpis}</div><div class="review-benchmark-cards">${cards}</div></div>`;
 }
 function sectionBody(selected, data2, vm2, rows2) {
+  if (selected === "writers") return '<div class="writer-report">正在读取写手表现…</div>';
   if (vm2.waiting && REVIEW_BOOK_SECTIONS.includes(selected)) return reviewWaitBody(vm2);
   if (selected === "articles") return articleListPanel(rows2, vm2, data2);
   if (selected === "benchmarks") return v13Accounts(data2);
@@ -29690,8 +29691,8 @@ function verdictBasis(row) {
 }
 function legacyArticleRecord(row) {
   const fields4 = [["topic_category", "选题分类"], ["title_pattern", "旧标题套路"], ["playbook_version_used", "手册版本"]];
-  const values = fields4.filter(([key]) => row[key] != null && String(row[key]).trim());
-  return values.length ? `<details class="review-article-legacy"><summary>旧记录</summary><dl>${values.map(([key, label]) => `<div><dt>${label}</dt><dd>${e(row[key])}</dd></div>`).join("")}</dl></details>` : "";
+  const values2 = fields4.filter(([key]) => row[key] != null && String(row[key]).trim());
+  return values2.length ? `<details class="review-article-legacy"><summary>旧记录</summary><dl>${values2.map(([key, label]) => `<div><dt>${label}</dt><dd>${e(row[key])}</dd></div>`).join("")}</dl></details>` : "";
 }
 function drawer(data2, rows2, vm2) {
   if (!vm2.article) return "";
@@ -29729,7 +29730,7 @@ function renderContentReviewContent(data2, vm2) {
   const rows2 = enrichArticles(data2, { account: vm2.account });
   const hasData = ["articles", "snapshots", "reports", "playbooks", "benchmarkAccounts", "benchmarkArticles", "notes", "prompts"].some((key) => (data2[key] || []).length);
   const selected = activeSection(vm2);
-  const quiet = !hasData && !["articles", "trends"].includes(selected);
+  const quiet = !hasData && !["articles", "trends", "writers"].includes(selected);
   const body4 = archives(data2, vm2, rows2, !hasData && vm2.waiting ? reviewWaitBody(vm2) : quiet ? empty2("暂无内容复盘数据") + `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("刷新")}>${icon("refresh", 20)}</button>` : void 0, archive, tabs);
   const stale = vm2.stale ? `<p class="review-stale" role="alert">没刷新成功，先显示刚才读到的 <button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("重新读取")}>${icon("refresh", 18)}</button></p>` : "";
   return `<div class="review-body"${vm2.article ? " inert" : ""}>${stale}${body4}</div>${drawer(data2, rows2, vm2)}`;
@@ -29758,9 +29759,17 @@ var init_content_review = __esm({
     panel = (title, body4, note = "", css = "") => `<section class="review-panel ${css}"><div class="review-panel-head"><h2>${e(title)}</h2>${note ? `<span class="review-note">${e(note)}</span>` : ""}</div>${body4}</section>`;
     options2 = (rows2, value) => rows2.map(([id2, label]) => `<option value="${e(id2)}"${String(id2) === String(value) ? " selected" : ""}>${e(label)}</option>`).join("");
     firstSentence2 = (value) => String(value || "").replace(/^#+\s*/gm, "").trim().match(/^[\s\S]*?[。！？!?](?:[”」』])?|^[^\n]+/)?.[0] || "";
-    REVIEW_SECTIONS = [["cockpit", "驾驶舱"], ["articles", "文章详情"], ["benchmarks", "对标账号"], ["rules", "规则"], ["prompts", "提示词"], ["library", "爆文库"]];
+    REVIEW_SECTIONS = [
+      ["cockpit", "驾驶舱"],
+      ["articles", "文章详情"],
+      ["writers", "写手表现"],
+      ["benchmarks", "对标账号"],
+      ["rules", "规则"],
+      ["prompts", "提示词"],
+      ["library", "爆文库"]
+    ];
     REVIEW_SECTION_GROUPS = [
-      ["all", "", ["cockpit", "articles", "benchmarks", "library", "rules", "prompts"]]
+      ["all", "", ["cockpit", "articles", "writers", "benchmarks", "library", "rules", "prompts"]]
     ];
     REVIEW_BOOK_SECTIONS = ["rules", "prompts"];
     reviewWaitBody = (vm2) => vm2.stale ? empty2("没读到") : '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取…</p>';
@@ -29777,6 +29786,299 @@ var init_content_review = __esm({
     v13RuleGroups = [["keep_topic", "选题"], ["drop_topic", "放弃选题"], ["title", "标题"], ["body", "正文"], ["audience", "读者"], ["checklist", "自检清单"]];
     byLastUpdate = (a3, b) => Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a3.updated_at || a3.created_at || 0);
     REVIEW_ACCOUNTS = ["V字", "Z极客"];
+  }
+});
+
+// shared/writer-performance.mjs
+function writerName(s) {
+  const key = s?.trim().toLowerCase().replace(/\s/g, "");
+  return {
+    __proto__: null,
+    claude: "Claude",
+    antigravity: "反重力",
+    反重力: "反重力",
+    geminiweb: "Gemini网页版",
+    gemini网页版: "Gemini网页版"
+  }[key] || s?.trim() || "待补";
+}
+function writerRow(a3, d = {}, now = Date.now()) {
+  const published = !!a3.published_at && (!a3.publish_status || a3.publish_status === "published") && Date.parse(a3.published_at) <= now;
+  const time3 = published ? beijing2(a3.published_at) : "";
+  const mature = published && now - Date.parse(a3.published_at) >= 864e5;
+  const sample = mature ? a3.first : null;
+  const writer = writerName(d.writer);
+  const original = d.title || a3.original_draft_title;
+  const titleChange = !published || !original ? "待补" : a3.title === original ? "原题" : (d.alternate_titles || a3.alternate_titles)?.includes(a3.title) ? "备选" : d.manual_title ? "人工改题" : "改题来源待补";
+  return {
+    ...d,
+    account: a3.account || d.account,
+    id: a3.id,
+    pgc_id: d.pgc_id || a3.platform_article_id,
+    writer,
+    takeover: d.takeover ?? (d.planned_writer && d.writer ? writerName(d.planned_writer) !== writer : null),
+    original,
+    titleChange,
+    final: published ? a3.title : null,
+    url: a3.url,
+    time: time3,
+    published,
+    pending: !published && !d.discard_reason && (a3.publish_status === "pending" || !!d.pending || Date.parse(a3.published_at) > now),
+    delivery: beijing2(d.delivered_at || a3.draft_saved_at).slice(0, 10),
+    slot: time3.length > 10 ? ["00–06", "06–12", "12–18", "18–24"][Math.floor(+time3.slice(11, 13) / 6)] : null,
+    topic: d.topic || a3.topic_category,
+    title_type: d.title_type || a3.title_pattern,
+    edit: d.retention == null ? "待补" : d.retention >= 0.9 ? "轻改" : d.retention >= 0.6 ? "中改" : "大改",
+    sample,
+    verdict: sample ? d.verdict || a3.verdict : null,
+    basis: d.basis || a3.basis
+  };
+}
+function selectRows(rows2, { start, end, ...filters }) {
+  const inside2 = (t) => !!t && t >= start && t <= end;
+  return rows2.filter((r) => Object.keys(dimensions).every((k) => !filters[k] || (r[k] || "待补") === filters[k])).map((r) => ({ ...r, submitted: inside2(r.delivery), live: inside2(r.time.slice(0, 10)) })).filter((r) => r.submitted || r.live);
+}
+function metrics2(rows2) {
+  const sent = rows2.filter((r) => r.submitted), live4 = rows2.filter((r) => r.live), valid3 = live4.filter((r) => r.sample);
+  const judged = valid3.filter((r) => ["爆", "中", "扑"].includes(r.verdict));
+  const out = {};
+  const cell = (k, list2, value = list2.length, note = "") => out[k] = { list: list2, value, note };
+  const ratio = (k, list2, n2, d, scale2 = 100) => cell(k, list2, d ? n2 * scale2 / d : null, n2 + " / " + d);
+  const sum = (list2, key) => list2.reduce((s, r) => s + r.sample[key], 0);
+  const used = sent.filter((r) => r.published);
+  cell("交稿", sent, sent.length || !live4.length ? sent.length : null);
+  cell(
+    "交稿日待补",
+    live4.filter((r) => !r.delivery)
+  );
+  cell("已发", used, out.交稿.value === null ? null : used.length);
+  cell(
+    "待发",
+    sent.filter((r) => r.pending)
+  );
+  ratio("采用率%", sent, used.length, sent.length);
+  cell("实发", live4);
+  cell("有效", valid3);
+  const exposed = valid3.filter((r) => r.sample.impressions != null);
+  const total = sum(exposed, "impressions");
+  cell("总展现", exposed, exposed.length ? total : null);
+  const reads3 = valid3.map((r) => r.sample.reads).sort((a3, b) => a3 - b), n = reads3.length;
+  cell("平均阅读", valid3, n ? sum(valid3, "reads") / n : null, sum(valid3, "reads") + " / " + n);
+  cell("阅读中位数", valid3, n ? (reads3[Math.floor(n / 2)] + reads3[Math.floor((n - 1) / 2)]) / 2 : null);
+  cell(
+    "最高阅读",
+    valid3.filter((r) => r.sample.reads === reads3.at(-1)),
+    reads3.at(-1) ?? null
+  );
+  for (const [k, v] of [
+    ["万读", 1e4],
+    ["十万读", 1e5]
+  ])
+    cell(
+      k,
+      valid3.filter((r) => r.sample.reads >= v)
+    );
+  for (const k of ["爆", "中", "扑"])
+    cell(
+      k,
+      judged.filter((r) => r.verdict === k)
+    );
+  for (const k of ["爆", "扑"]) ratio(k + "文率%", judged, out[k].value, judged.length);
+  ratio("估算阅读率%", exposed, sum(exposed, "reads"), total);
+  for (const [k, v] of [
+    ["千读赞", "likes"],
+    ["千读评", "comments"]
+  ]) {
+    const list2 = valid3.filter((r) => r.sample[v] != null);
+    ratio(k, list2, sum(list2, v), sum(list2, "reads"), 1e3);
+  }
+  cell(
+    "明确弃稿",
+    sent.filter((r) => r.discard_reason)
+  );
+  ratio("标题覆盖%", live4, live4.filter((r) => r.titleChange !== "待补").length, live4.length);
+  for (const k of ["原题", "备选", "人工改题", "改题来源待补"])
+    cell(
+      k,
+      live4.filter((r) => r.titleChange === k)
+    );
+  const edited = live4.filter((r) => r.retention != null);
+  ratio("正文覆盖%", live4, edited.length, live4.length);
+  ratio(
+    "平均保留%",
+    edited,
+    edited.reduce((s, r) => s + r.retention, 0),
+    edited.length
+  );
+  const audited = sent.filter((r) => r.audit);
+  ratio("审稿覆盖%", sent, audited.length, sent.length);
+  for (const [k, key] of [
+    ["事实疑点", "suspect"],
+    ["确认错误", "error"]
+  ]) {
+    cell(
+      k,
+      audited.filter((r) => r.audit[key]),
+      audited.length ? audited.filter((r) => r.audit[key]).length : null
+    );
+    ratio(k + "率%", audited, out[k].list.length, audited.length);
+  }
+  ratio("核查覆盖%", rows2, rows2.filter((r) => r.risks).length, rows2.length);
+  for (const k of riskTypes)
+    cell(
+      k,
+      rows2.filter((r) => r.risks?.some((e2) => e2.type === k)),
+      rows2.some((r) => r.risks) ? rows2.filter((r) => r.risks?.some((e2) => e2.type === k)).length : null
+    );
+  cell(
+    "未核查",
+    rows2.filter((r) => !r.risks)
+  );
+  cell(
+    "已查无提示",
+    rows2.filter((r) => r.risks?.length === 0)
+  );
+  return out;
+}
+var riskTypes, dimensions, beijing2;
+var init_writer_performance = __esm({
+  "shared/writer-performance.mjs"() {
+    riskTypes = ["平台正文AI提示", "图片疑似AI", "作者自声明", "仅推荐给粉丝", "审核未通过", "违规处罚"];
+    dimensions = {
+      account: "账号",
+      writer: "实际主笔",
+      writer_model: "型号",
+      kind: "来源",
+      topic: "题材",
+      title_type: "标题类型",
+      pattern: "文章套路",
+      slot: "实发时段",
+      skill: "技能包",
+      edit: "改稿幅度"
+    };
+    beijing2 = (t) => !t ? "" : t.length === 10 ? t : new Date(Date.parse(t) + 288e5).toISOString().slice(0, 16).replace("T", " ");
+  }
+});
+
+// web/pages/review-writers.mjs
+function article(r) {
+  const s = r.sample, url = safeReviewUrl(r.url);
+  return `<article><strong>${show(r.final || r.original)}</strong> ${url ? `<a href="${e(url)}" target="_blank" rel="noopener noreferrer">原文 ↗</a>` : ""}
+ <p>原题 · ${show(r.original)} ｜ 终题 · ${show(r.final)}（${r.titleChange}）</p>
+ <p>${e(r.account)} · ${show(r.pgc_id)} · ${e(r.writer)} / ${show(r.writer_model)}
+     · 计划 ${show(r.planned_writer)} · ${r.takeover == null ? "接替待补" : r.takeover ? "接替" : "未接替"} · ${show(r.kind)}</p>
+ <p>交稿版本 ${show(r.draft_version)} · 实发版本 ${show(r.final_version)} · 实发编号 ${show(r.final_pgc_id || r.pgc_id)}</p>
+ <p>配图 ${show(r.image_editor)} · 审稿 ${show(r.reviewer)} · ${r.audit ? "疑点 " + Number(r.audit.suspect) + " / 确认错误 " + Number(r.audit.error) : "审稿待补"}
+     · 保留 ${r.retention == null ? "—" : fmt(r.retention * 100) + "%"} ${r.discard_reason ? "弃稿 · " + e(r.discard_reason) : ""}</p>
+ <p>交稿 ${r.delivery || "待补"} · 实发 ${r.time || (r.pending ? "待发" : "待补")} · ${s ? s.age_hours + " 小时" : "无满期样本"}</p>
+ <p>展现 ${fmt(s?.impressions)} · 阅读 ${fmt(s?.reads)} · 赞 ${fmt(s?.likes)} · 评论 ${fmt(s?.comments)} · ${show(r.verdict)} ${e(r.basis)}</p>
+ ${r.risks?.map((i) => `<p>${e(i.type)} ·「${e(i.quote)}」 ${e(i.source)} · ${beijing2(i.at)}</p>`).join("") || (r.risks ? "已查无提示" : "风险未核查")}</article>`;
+}
+async function mountWriters(node4, read3, account2, state2 = {}) {
+  const today2 = beijing2((/* @__PURE__ */ new Date()).toISOString()).slice(0, 10);
+  const f = state2.filters ??= { account: account2, range: "30", start: shiftDay5(today2, -29), end: today2, heat: "阅读中位数" };
+  let rows2;
+  try {
+    ({ rows: rows2 } = await (state2.request ??= read3("/review/writers")));
+  } catch {
+    state2.request = null;
+    node4.innerHTML = '<button class="btn">读取失败，重试</button>';
+    node4.firstChild.onclick = () => mountWriters(node4, read3, account2, state2);
+    return;
+  }
+  const select = (k, label, items) => `<label>${label}<select class="input" name="${k}">
+    ${items.map(([v, l]) => `<option value="${e(v)}" ${f[k] === v ? "selected" : ""}>${e(l)}</option>`).join("")}</select></label>`;
+  const filter = ([k, l]) => select(k, l, [["", "全部"], ...(k === "account" ? ["V字", "Z极客"] : values(rows2, k)).map((v) => [v, v])]);
+  function paint4() {
+    const matched = selectRows(rows2, f), links = [];
+    const button3 = (k, c, heat = "") => `<button data-cell="${links.push([k, c]) - 1}" title="${e(c.note)}" ${c.list.length ? "" : "disabled"}>${fmt(c.value)}${heat}</button>`;
+    const block2 = (account3) => {
+      const subset = matched.filter((r) => r.account === account3);
+      const groups = values(subset, "writer").map((w) => {
+        const items = subset.filter((r) => r.writer === w);
+        return { w, items, m: metrics2(items) };
+      });
+      if (!groups.length) return "";
+      const keys = Object.keys(groups[0].m);
+      if (f.sort) groups.sort((a3, b) => {
+        const x = a3.m[f.sort].value, y = b.m[f.sort].value;
+        return x == null || y == null ? Number(x == null) - Number(y == null) : (x - y) * f.direction;
+      });
+      const table2 = (title, cols, render2, heat2 = false) => `<h3>${title}</h3><div class="writer-scroll"><table><thead><tr><th>实际主笔</th>
+    ${cols.map((k) => `<th>${heat2 ? e(k) : `<button data-sort="${e(k)}">${e(k)}${f.sort === k ? f.direction === 1 ? " ↑" : " ↓" : " ↕"}</button>`}</th>`).join("")}
+    </tr></thead><tbody>
+    ${groups.map((g2) => `<tr><th>${e(g2.w)}${g2.m.有效.value < 5 ? "<small>样本不足 · " + g2.m.有效.value + "篇</small>" : ""}</th>
+    ${cols.map((k) => render2(g2, k)).join("")}</tr>`).join("")}</tbody></table></div>`;
+      const topics = values(subset.filter((r) => r.live), "topic");
+      const heat = groups.map((g2) => topics.map((t) => metrics2(g2.items.filter((r) => (r.topic || "待补") === t))[f.heat]));
+      const max = Math.max(1, ...heat.flat().map((c) => c.value || 0));
+      const regular = (g2, k) => `<td>${button3(k, g2.m[k])}</td>`;
+      return `<section class="review-panel"><h2>${e(account3)} · ${subset.length} 稿</h2>${table2("写手对比", keys.slice(0, keys.indexOf("明确弃稿")), regular)}
+ ${topics.length ? table2("题材热力图 · " + f.heat, topics, (g2, k) => {
+        const c = heat[groups.indexOf(g2)][topics.indexOf(k)];
+        return `<td style="--intensity:${Math.round((c.value || 0) / max * 32)}%">
+    ${button3(k + " · " + f.heat, c, "<small>" + c.list.length + "篇" + (c.list.length < 5 ? " · 不足" : "") + "</small>")}</td>`;
+      }, true) : ""}
+ ${table2("改稿与审稿", keys.slice(keys.indexOf("明确弃稿"), keys.indexOf("核查覆盖%")), regular)}
+ ${table2("风险记录 · 图片提示不归责主笔", keys.slice(keys.indexOf("核查覆盖%")), regular)}</section>`;
+    };
+    node4.innerHTML = `<section class="review-panel"><h2>写手表现</h2><div class="writer-controls">
+ ${select("range", "北京时间", [["7", "近7天"], ["30", "近30天"], ["90", "近90天"], ["custom", "自定义"]])}
+ ${f.range === "custom" ? ["start", "end"].map((k) => `<label>${k === "start" ? "从" : "到"}
+    <input class="input" name="${k}" type="date" value="${e(f[k])}"></label>`).join("") : ""}
+ ${Object.entries(dimensions).slice(0, 2).map(filter).join("")}
+ ${select("heat", "热力图", [["阅读中位数", "阅读中位数"], ["爆文率%", "爆文率%"]])}</div>
+ <details ${node4.querySelector(".writer-more")?.open ? "open" : ""} class="writer-more"><summary>更多筛选 ·
+ ${Object.keys(dimensions).slice(2).filter((k) => f[k]).length} 项已选</summary>
+ <div class="writer-controls">${Object.entries(dimensions).slice(2).map(filter).join("")}</div></details>
+ <p>${e(f.start)} 至 ${e(f.end)} · 横滑查看，点列名排序，点数字看文章。少于 5 篇仅供参考。</p>
+ <details><summary>统计口径与缺失说明</summary>交稿按交稿日（缺时用存稿日），已发、待发追踪该批至今。采用率为已发 / 交稿。
+    实发、改题和阅读按实发日。只取满24小时后首次有阅读的快照。爆扑率分母仅含同号已判稿，原判时长见详情。估算阅读率为有展现数据的阅读合计 / 对应展现合计，互动只用各项有记录的阅读作分母。
+    万读含十万读。正文按去标题、样本、备选、套路、图片和排版后的连续三字片段重复计数交集 / 初稿片段，90% 起轻改，60% 起中改。
+    审稿按交稿、正文按实发看覆盖，疑点和错误率分母为已审稿。风险按选中交稿或实发并集，一稿每类一次。— 表示待补或分母为零。</details></section>
+ ${!f.start || !f.end || f.start > f.end ? "请检查日期" : matched.length ? ["V字", "Z极客"].map(block2).join("") : "这段时间没有匹配的稿件"}
+ <dialog aria-label="文章明细"></dialog>`;
+    node4.onchange = ({ target: t }) => {
+      f[t.name] = t.value;
+      if (t.name === "range" && t.value !== "custom") {
+        f.end = today2;
+        f.start = shiftDay5(today2, 1 - Number(t.value));
+      }
+      paint4();
+    };
+    node4.onclick = (event) => {
+      const b = event.target.closest("button");
+      if (!b) return;
+      if (b.dataset.sort) {
+        const wrap = b.closest(".writer-scroll"), index = [...node4.querySelectorAll(".writer-scroll")].indexOf(wrap), left = wrap.scrollLeft;
+        f.direction = f.sort === b.dataset.sort ? -f.direction : -1;
+        f.sort = b.dataset.sort;
+        paint4();
+        node4.querySelectorAll(".writer-scroll")[index].scrollLeft = left;
+        return;
+      }
+      const dialog = node4.querySelector("dialog");
+      if (b.dataset.cell == null) {
+        dialog.close();
+        return;
+      }
+      const [k, c] = links[b.dataset.cell];
+      dialog.innerHTML = `<button class="btn">关闭</button> <b>${e(k)} · ${c.list.length}篇 ${e(c.note)}</b>${c.list.map(article).join("")}`;
+      dialog.showModal();
+      dialog.scrollTop = 0;
+    };
+  }
+  paint4();
+}
+var fmt, values, show;
+var init_review_writers = __esm({
+  "web/pages/review-writers.mjs"() {
+    init_dom();
+    init_review_markdown();
+    init_review_data();
+    init_writer_performance();
+    fmt = (v) => v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+    values = (rows2, k) => [...new Set(rows2.map((r) => r[k] || "待补"))];
+    show = (v) => e(v ?? "待补");
   }
 });
 
@@ -29988,9 +30290,9 @@ function reviewRoute(href, defaultAccount = vm.account) {
     version: p.get("review_version") || ""
   };
 }
-function writeRoute(values) {
+function writeRoute(values2) {
   const url = new URL(location.href);
-  for (const [key, value] of Object.entries(values)) {
+  for (const [key, value] of Object.entries(values2)) {
     const name = key === "view" ? "tab" : `review_${key}`;
     if (value) url.searchParams.set(name, value);
     else url.searchParams.delete(name);
@@ -30041,6 +30343,13 @@ function paintContentReviewPage() {
   const open = new Set([...node4.querySelectorAll("[data-review-keep-open][open]")].map((el3) => el3.dataset.reviewKeepOpen));
   vm.waiting = reviewParts.has(data);
   node4.innerHTML = renderContentReviewContent(data, vm);
+  const writers = node4.querySelector(".writer-report");
+  if (!writers) writerState = null;
+  else {
+    if (writerState?.account !== vm.account || writerState.identity !== identity5 || writerState.data !== data)
+      writerState = { account: vm.account, identity: identity5, data, filters: writerState?.account === vm.account && writerState.identity === identity5 ? writerState.filters : null };
+    void mountWriters(writers, reviewWrite, vm.account, writerState);
+  }
   if (!reviewJustPainted && typeof requestAnimationFrame === "function") {
     reviewJustPainted = true;
     requestAnimationFrame(() => {
@@ -30492,13 +30801,13 @@ function onReviewClick(event) {
     closeArticle();
     return;
   }
-  const article = target.dataset.reviewArticle || target.dataset.reviewRow;
-  if (article) {
-    returnFocusId = article;
+  const article2 = target.dataset.reviewArticle || target.dataset.reviewRow;
+  if (article2) {
+    returnFocusId = article2;
     returnScroll = window.scrollY;
-    vm.article = article;
+    vm.article = article2;
     vm.benchmark = "";
-    writeRoute({ article, benchmark: "" });
+    writeRoute({ article: article2, benchmark: "" });
     paintContentReviewPage();
   }
 }
@@ -30665,9 +30974,10 @@ function onArticleSearch(event) {
     if (!vm.loading && !vm.error) paintContentReviewPage();
   }, 200);
 }
-var resources, data, sequence3, registered3, identity5, accountViews, vm, root, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, REVIEW_MAIN_RESOURCES, reviewBundleMissing, reviewBundlePath, reviewEarly, reviewBundleBroken, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, reviewParts, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
+var writerState, resources, data, sequence3, registered3, identity5, accountViews, vm, root, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, REVIEW_MAIN_RESOURCES, reviewBundleMissing, reviewBundlePath, reviewEarly, reviewBundleBroken, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, reviewParts, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
 var init_review_controller = __esm({
   "web/review-controller.mjs"() {
+    init_review_writers();
     init_review_ai_controller();
     init_review_rule_scopes();
     init_review_data();
@@ -31404,13 +31714,13 @@ var init_controller = __esm({
 function scoreSummary(rated, titles, titleFor, title) {
   if (!rated.length) return "";
   const [date2, score] = rated.at(-1), name = titleFor(date2) ?? titles.get(date2);
-  const values = rated.map((pair) => pair[1]), high = Math.max(...values);
-  const average2 = (values.reduce((sum, n) => sum + n, 0) / values.length).toFixed(2);
+  const values2 = rated.map((pair) => pair[1]), high = Math.max(...values2);
+  const average2 = (values2.reduce((sum, n) => sum + n, 0) / values2.length).toFixed(2);
   return `<div class="dj-stats"><div>
     <span>最近评分 · ${Number(date2.slice(5, 7))}月${Number(date2.slice(8))}日 ${weekday3(date2)}</span>
     <div><b>${score}</b> 分</div><small>${name ? "「" + e(name) + "」" : ""}</small>
     </div><div><span>${title}平均</span><div><b>${average2}</b></div>
-    <small>${rated.length} 天有分 · 最高 ${high} 分<span>（${values.filter((n) => n === high).length}天）</span></small></div></div>`;
+    <small>${rated.length} 天有分 · 最高 ${high} 分<span>（${values2.filter((n) => n === high).length}天）</span></small></div></div>`;
 }
 function calendarGrid(rows2, month, yearView, today2, selected, { heartDates: heartDates2 = [], canOpenEmpty = false, scoreFor = () => void 0, titleFor = () => void 0 } = {}) {
   const year = Number(month.slice(0, 4)), m = Number(month.slice(5));
@@ -34158,7 +34468,7 @@ async function openWeekly(week2, known3 = null) {
       field2.oninput = () => weeklyUnsaved.set(week2, { version: data2.version, text: field2.value });
       box.querySelector("button").onclick = () => {
         weeklyUnsaved.delete(week2);
-        if (data2.version) show(data2);
+        if (data2.version) show2(data2);
         else closeModal();
       };
       box.querySelector("form").onsubmit = async (event) => {
@@ -34169,7 +34479,7 @@ async function openWeekly(week2, known3 = null) {
           const saved = await apiNetwork(weeklyPath, { method: "POST", body: { week: week2, markdown: field2.value, version: data2.version } });
           weeklyUnsaved.delete(week2);
           weeklySaved(saved);
-          if (active6()) show(saved);
+          if (active6()) show2(saved);
         } catch (error2) {
           if (!active6()) return;
           if (known3 && error2.status === 409) void openWeekly(week2);
@@ -34178,7 +34488,7 @@ async function openWeekly(week2, known3 = null) {
           save.disabled = field2.readOnly = false;
         }
       };
-    }, show = function(row) {
+    }, show2 = function(row) {
       Object.assign(data2, row);
       box.innerHTML = renderVoiceSummary(markdownSections(data2.markdown)) + '<div class="form-actions"><button class="btn primary">编辑</button></div>';
       box.querySelector(".primary").onclick = edit;
@@ -34186,7 +34496,7 @@ async function openWeekly(week2, known3 = null) {
     const data2 = known3 ? { week: week2, markdown: known3.markdown, version: known3.version } : await apiNetwork(weeklyPath + "?week=" + week2);
     if (!active6()) return;
     if (!known3 && data2.version && (weeklySession(), weeklyRows.get(week2)?.version !== data2.version)) weeklySaved(data2);
-    if (data2.version && !weeklyUnsaved.has(week2)) show(data2);
+    if (data2.version && !weeklyUnsaved.has(week2)) show2(data2);
     else edit();
   } catch (error2) {
     if (active6()) box.textContent = error2.message;
@@ -37285,10 +37595,10 @@ async function siteLoginSetupSubmit({ data: data2 }) {
   history.replaceState(null, "", "/");
   await init({ freshLogin: true });
 }
-async function submitAccountForm({ form, data: data2, values }) {
+async function submitAccountForm({ form, data: data2, values: values2 }) {
   const id2 = form.dataset.id, epoch = runtime.sessionEpoch, ticket3 = runtime.modalRequestVersion;
   const profile = String(data2.profile_url || "").trim();
-  const body4 = id2 ? { name: data2.name.trim(), active: values.has("active") } : {};
+  const body4 = id2 ? { name: data2.name.trim(), active: values2.has("active") } : {};
   if (profile || id2 && (state.accountProfiles || []).some((row) => row.account_id === id2)) body4.profile_url = profile;
   const signature2 = JSON.stringify(body4);
   if (form.accountSaveSignature !== signature2) {
@@ -37316,8 +37626,8 @@ async function submitAccountForm({ form, data: data2, values }) {
   renderShell();
   return;
 }
-async function submitKeyForm({ form, data: data2, values }) {
-  const ids = values.getAll("account_ids"), permissions = values.getAll("permissions");
+async function submitKeyForm({ form, data: data2, values: values2 }) {
+  const ids = values2.getAll("account_ids"), permissions = values2.getAll("permissions");
   if (!ids.length) throw new Error("请至少选择一个允许访问的账号。");
   if (!permissions.length) throw new Error("请至少选择一种操作权限。");
   const result = await api("/api-keys", { method: "POST", body: { name: data2.name.trim(), account_ids: ids, permissions } });
@@ -37395,15 +37705,15 @@ async function handleFormSubmit(event) {
   }
   if (!form.matches("#login-form,#key-form,#password-form,#revoke-form,#setup-form,#site-login-password-form,#site-login-everywhere-form,#site-login-revoke-form")) return;
   event.preventDefault();
-  const button3 = $("button[type=submit]", form), message = $(".form-message", form), values = new FormData(form), data2 = Object.fromEntries(
-    values
+  const button3 = $("button[type=submit]", form), message = $(".form-message", form), values2 = new FormData(form), data2 = Object.fromEntries(
+    values2
   );
   if (button3?.disabled) return;
   if (message) message.textContent = "";
   if (button3) button3.disabled = true;
   try {
     const handler = forms[form.id];
-    if (handler) await handler({ form, data: data2, values });
+    if (handler) await handler({ form, data: data2, values: values2 });
   } catch (err) {
     if (err.staleSession || isRequestAbort(err)) return;
     if (message && message.isConnected) message.textContent = err.message;
@@ -37414,7 +37724,7 @@ async function handleFormSubmit(event) {
 }
 
 // web/phone-preview.mjs
-function startPhonePreview(stream, show) {
+function startPhonePreview(stream, show2) {
   if (!window.HaoduoyuApp?.localPreview || !window.HaoduoyuVoicePort?.postMessage) return;
   let context, source, processor, timeout, id2;
   function send2(action, pcm) {
@@ -37440,7 +37750,7 @@ function startPhonePreview(stream, show) {
   }
   function receive(result) {
     if (!id2 || result.id !== id2) return;
-    if (result.text) show(result.text);
+    if (result.text) show2(result.text);
     if (result.end) stop();
   }
   try {
@@ -41151,7 +41461,7 @@ function installIconTips(doc = globalThis.document) {
     cancel();
     blockUntil = shown2 ? Date.now() + 800 : 0;
   };
-  const show = () => {
+  const show2 = () => {
     const target = press?.target;
     if (!target?.isConnected || !target.dataset.tip) return;
     bubble = doc.createElement("div");
@@ -41173,7 +41483,7 @@ function installIconTips(doc = globalThis.document) {
       if (event.pointerType === "mouse" || event.isPrimary === false) return;
       const target = event.target.closest?.("[data-tip]");
       if (!target || target.disabled) return;
-      press = { target, id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(show, HOLD_MS) };
+      press = { target, id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(show2, HOLD_MS) };
     }],
     ["pointermove", (event) => {
       if (press && press.id === event.pointerId && !bubble && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel();

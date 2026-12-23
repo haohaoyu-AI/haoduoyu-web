@@ -245,6 +245,7 @@ test('background keys open only the routes each caller actually uses; deleting, 
     ['GET','/auth/account','denied'],['POST','/auth/sign-out-everywhere','denied'],['GET','/api-keys','denied'],['GET','/audit','denied'],
     ['GET','/some-future-route','denied']]);
   await expect(erha,[
+    ['POST','/review/writers','open'],['GET','/review/writers','denied'],['DELETE','/review/writers','denied'],
     ['GET','/ai-reports','open'],['PUT','/ai-reports/'+id(),'open'],['PATCH','/ai-reports/'+id(),'open'],
     ['GET','/review/reports?account=V%E5%AD%97','open'],['GET','/review/reports/'+id(),'open'],['PUT','/review/reports/'+id(),'open'],
     ['PATCH','/review/reports/'+id(),'open'],

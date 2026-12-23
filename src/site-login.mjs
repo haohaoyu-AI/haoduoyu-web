@@ -51,8 +51,8 @@ const SERVICES={
     one('/review/notes/:id','PUT','PATCH'),
     one('/review/ai/tags','PUT'),
     one('/work-reminders','GET'),one('/work-reminders/:id','PUT')]),
-  // 二哈写作（Claude）：AI 日报，「AI 日报 → 周报」（读同一周那份、新建、改）。
-  erha:allowed([...REPORTS,one('/review/reports','GET'),one('/review/reports/:id','GET','PUT','PATCH')]),
+  // 二哈写作（Claude）：写手交稿预检和补录、AI 日报，「AI 日报 → 周报」（读同一周那份、新建、改）。
+  erha:allowed([...REPORTS,one('/review/writers','POST'),one('/review/reports','GET'),one('/review/reports/:id','GET','PUT','PATCH')]),
   // 美国服务器：每天备份，出问题时记一条待办。
   server:allowed([one('/backup','GET'),one('/todos','POST')]),
   // 东京每天放日记的工具：放完核对一篇（只读这一篇，不碰同步数据和录音）。
