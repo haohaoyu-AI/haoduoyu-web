@@ -1358,6 +1358,8 @@ body.floating-workbench {
 #ai-reports[data-ai-tab="weekly"] .ai-calendar-layout { display:none; }
 #ai-reports #ai-weekly-status:empty { display:none; }
 #ai-reports #ai-weekly-list .review-weekly { margin-top:0; }
+.content-review .review-weekly-link { margin:14px 2px 0; font-size:13.5px; }
+.content-review .review-weekly-link a { color:var(--color-primary); text-decoration:none; font-weight:600; }
 /* 想法池 (2026-11-23) */
 .note-entry-idea{color:var(--color-base-primary,#a44e38)}
 .ideas-page{display:grid;gap:var(--space-16,16px);max-width:880px}
@@ -1914,7 +1916,6 @@ button.rl-time { text-align:left; }
   #notes-recordings.is-detail { padding-bottom:150px; }
   #notes-recordings:not(.is-detail) .rl-pane { display:none; }
   #notes-recordings.is-detail .rl-toolbar,
-  #notes-recordings.is-detail .rl-label-filter,
   #notes-recordings.is-detail .rl-list,
   #notes-recordings.is-detail .rl-foot,
   #notes-recordings.is-detail .rl-quiet { display:none; }
@@ -2040,26 +2041,6 @@ button.rl-time { text-align:left; }
 .rl-archive .rl-item { gap:6px; padding:12px 16px 13px; }
 .rl-archive .rl-day { margin:4px 4px -3px; }
 .rl-archive .rl-day { display:flex; align-items:center; }
-.rl-month { margin:14px 4px -4px; font-size:17px; font-weight:650; color:var(--color-text); }
-.rl-month:first-child { margin-top:0; }
-.rl-kind-tabs { flex:none; }
-.rl-kind-tabs button { min-width:62px; min-height:36px; }
-.rl-label-filter { display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; }
-.rl-label-filter > .rl-chip { flex:none; height:32px; font-size:13.5px; }
-.rl-item > .rl-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
-.rl-label-chip { display:inline-flex; align-items:center; padding:0 9px; border-radius:999px; background:var(--rl-long-soft); color:var(--rl-long);
-  font-size:12.5px; line-height:22px; }
-.rl-labels { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-.rl-labels:empty { display:none; }
-.rl-labels > .rl-chip { border-color:var(--color-divider-strong); background:transparent; }
-.rl-labels > .rl-chip[aria-pressed=true] { border-color:transparent; background:var(--rl-long-soft); color:var(--rl-long); box-shadow:none; }
-@media(max-width:767px) {
-  .rl-lib .rl-toolbar:has(.rl-kind-tabs) { flex-wrap:nowrap; }
-  .rl-archive .rl-kind-tabs { flex:1 1 auto; width:auto; min-width:0; }
-  .rl-kind-tabs button { flex:1; min-width:0; padding-inline:6px; }
-}
-.rl-label-new { display:flex; gap:8px; flex:1 1 100%; max-width:320px; }
-.rl-label-new .input { flex:1; min-width:0; }
 .rl-notes-toggle { margin-left:auto; display:inline-flex; align-items:center; gap:2px; font-weight:400; color:var(--color-text-muted); }
 
 
@@ -2271,19 +2252,9 @@ span.dj-pts { cursor:default; }
 .dj-seg img { display:block; max-width:100%; height:auto; margin:4px 0 16px; border-radius:12px; border:1px solid var(--color-divider); }
 .dj-warn { margin:4px 0 0; color:var(--color-text-secondary); }
 .dj-seg .dj-links { margin-top:8px; }
-/* 日记分块：粗分界线、左侧色条、标题，右边一个箭头收起或展开 */
-.dj-block { min-width:0; border-top:2px solid var(--color-divider-strong); }
-.dj-block > summary { display:flex; align-items:center; gap:10px; min-height:48px; padding:0 2px; border:0; border-radius:0; background:none; cursor:pointer; list-style:none; user-select:none; }
-.dj-block > summary::-webkit-details-marker { display:none; }
-.dj-block > summary::before, .dj-block[open] > summary::before { content:""; flex:none; width:4px; height:18px; border-radius:2px; background:var(--site-accent); }
-.dj-block > summary::after, .dj-block[open] > summary::after { content:""; flex:none; width:8px; height:8px; margin:0 6px 0 auto;
-  border:solid var(--color-text-muted); border-width:1.8px 1.8px 0 0; transform:rotate(45deg); transition:transform .14s ease; }
-.dj-block[open] > summary::after { margin-top:-4px; transform:rotate(135deg); }
-.dj-block > summary > h2 { margin:0; font-size:16.5px; font-weight:650; line-height:1.4; color:var(--color-text); }
-.dj-block-body { display:grid; gap:20px; min-width:0; padding:6px 0 10px; }
-.dj-line { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; }
-.dj-line > p { flex:1 1 100%; margin:0; font-size:18px; line-height:1.8; font-weight:500; color:var(--color-text); overflow-wrap:anywhere; }
-.dj-line > p.dj-warn { font-size:14px; font-weight:400; }
+/* 每日录音整理版：时间旁标「录音总结」默认展开；下方带箭头的「录音原文」折叠行，展开后左侧加细竖线；进入当天碎碎念用浅灰横线分隔 */
+.dj-voice-tag { display:inline-flex; align-items:center; gap:4px; font-size:13.5px; font-weight:500; color:var(--color-text-secondary); }
+.dj-voice-tag > svg { flex:none; color:var(--color-text-muted); }
 .dj-sum h4 { margin:16px 0 4px; font-size:16px; font-weight:650; line-height:1.5; color:var(--color-text); }
 .dj-sum h4:first-child { margin-top:0; }
 .dj-sum ul { margin:0; padding:0 0 0 1.15em; }
@@ -2300,6 +2271,10 @@ span.dj-pts { cursor:default; }
 .dj-orig[open] > summary::before { margin-top:-2px; transform:rotate(135deg); }
 .dj-orig-body { margin:2px 0 2px 5px; padding-left:14px; border-left:1.5px solid var(--color-divider-strong); }
 .dj-orig-body p { font-size:16.5px; line-height:1.85; color:var(--color-text-secondary); }
+.dj-notes-div { display:flex; align-items:center; gap:12px; margin:20px 0 -4px; font-size:13px; font-weight:500;
+  color:var(--color-text-muted); letter-spacing:.02em; }
+.dj-notes-div:first-child { margin-top:0; }
+.dj-notes-div::after { content:""; flex:1; border-top:1px solid var(--color-divider); }
 /* 原声：对应那段旁边一个小播放符号，点了才展开进度条 */
 .dj-play { display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 10px 0 3px; border:0; border-radius:999px; cursor:pointer;
   background:var(--color-primary-muted); color:var(--site-accent-deep,#a44420); font-size:12.5px; font-variant-numeric:tabular-nums; }
@@ -2356,7 +2331,10 @@ body.dj-picking { overflow:hidden; }
 }
 
 /* 同一套总结排版用于日记正文和查一周的保存回读。 */
+.dj-other-div { display:flex;align-items:center;gap:12px;color:var(--color-text-muted);font-size:13px;font-weight:500; }
+.dj-other-div::after { content:"";flex:1;border-top:1px solid var(--color-divider); }
 .dj-seg .dj-orig { margin-top:0; }
+.dj-read > .dj-notes-div { margin-top:0; }
 .dj-compact-orig .dj-seg-h { display:contents; }
 .dj-compact-orig .dj-seg-h time { float:left;line-height:34px;margin-right:14px; }
 .dj-compact-orig .dj-more-btn { float:right; }
@@ -2406,10 +2384,14 @@ body.dj-picking { overflow:hidden; }
 .move-date input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
 
 /* Private, manually added diary section. */
+.dj-heart { min-width:0; margin-top:16px; }
+.dj-heart:first-child { margin-top:0; }
+.dj-heart > h2 { margin:0 0 10px; }
 .dj-heart-entry { overflow-wrap:anywhere; min-width:0; padding-block:8px; }
 .dj-heart-entry + .dj-heart-entry { border-top:1px solid var(--color-divider); }
 .dj-heart-entry h3 { font-size:16px; margin:0 0 6px; }
 .dj-heart-entry p { margin:0; white-space:pre-wrap; font-size:16px; line-height:1.8; }
+.dj-heart-action { margin-top:16px; }
 
 /* ===== 全局搜索 ===== */
 .sidebar-search { flex:none; width:100%; margin-top:var(--space-22,22px); cursor:pointer; font-family:inherit; text-align:left; background:var(--color-white-a-4); border-color:var(--color-divider); }

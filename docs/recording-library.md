@@ -45,6 +45,6 @@ DROP TABLE IF EXISTS matrix_recordings;
 - `GET /api/v1/recording-sync/pending`：待搬的日记和长录音。每条有模式、算进哪天，以及四件套文字（目录、转写、AI 整理、本条说明）。随手记不在里面。
 - `GET /api/v1/recording-sync/diary/{YYYY-MM-DD}`：这一天已转好的日记录音文字。搬进 Drive 之后仍然返回文字。
 - `GET /api/v1/recording-sync/{id}/segments/{seq}/audio`：某一段缓存音频。每一段本身就是完整可播的文件，不能把多段字节接成一个文件。只有一段时，`GET /api/v1/recording-sync/{id}/audio` 仍返回这一段；多段返回 409 `AUDIO_SEGMENTED`。确认搬走之后是 404 `AUDIO_ARCHIVED`。
-- `POST /api/v1/recording-sync/{id}/archived`。多段用 `{drive_path, segments:[{seq, sha256}]}`，校验和按段算。只有一段时，旧的 `{drive_path, sha256}` 仍可用。先把路径记进数据库，再删缓存。同一条路径再确认一次会把没删干净的缓存补掉。整条超过 32 MB 的（多半是导入的），网站不把原声读进内存：核对每段的块数和大小，再拿送来的校验和跟上传时记下的比，对不上就不算归档。
+- `POST /api/v1/recording-sync/{id}/archived`。多段用 `{drive_path, segments:[{seq, sha256}]}`，校验和按段算。只有一段时，旧的 `{drive_path, sha256}` 仍可用。先把路径记进数据库，再删缓存。同一条路径再确认一次会把没删干净的缓存补掉。
 
 GET 签名覆盖方法和目标地址。POST 再绑内容摘要。列表里没有音频字节。

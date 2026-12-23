@@ -167,18 +167,6 @@ export async function visibleRecordingFolders(store,owner,rows,env){
   return ids;
 }
 
-/** 这个归档目录是哪条站内录音的：按目录回执反查，再走一遍上面的核实。没有核实过的配对返回 null。 */
-export async function recordingOfFolder(store,owner,folder,env){
-  const receipt=await store.get('SELECT response_json FROM matrix_idempotency WHERE actor=? AND key=? AND status=200',folderActor,folder);
-  let id;try{id=JSON.parse(receipt.response_json).id;}catch{return null;}
-  if(typeof id!=='string'||!uuid.test(id))return null;
-  const [row]=await liveRecordings(store,owner,[id]);
-  return row&&(await visibleRecordingFolders(store,owner,[row],env)).get(id)===folder?row:null;
-}
-/** 这些编号里还在的（没进最近删除的）站内录音，只读认归档要用的几列。 */
-export const liveRecordings=(store,owner,ids)=>store.all(`SELECT id,user_id,mode,source,status,drive_state,audio_store,version,deleted_at
-  FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))`,owner,JSON.stringify(ids));
-
 // 私有分页仍只返回原三列。另附已核实的关联摘要，绝不把数据库反查号发给同步端。
 export async function recordingIndex(store,after,env,kind=null){
   const owner=trustedOwner(env);

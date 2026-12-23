@@ -1,6 +1,5 @@
 // 「API 管理」里主人自己定的东西：每个功能按什么顺序用哪几家、每家账号的额度和上限。
-// 单独存成一行，不放进旧的 AI 设置：旧页面保存、旧代码读取都碰不到它；没保存过时，一切照原来的钥匙顺序；
-// 其中网页上能选的文字功能，原来的钥匙都用不了时最后接着用 Claude（review-ai.mjs 的 backup）。
+// 单独存成一行，不放进旧的 AI 设置：旧页面保存、旧代码读取都碰不到它；没保存过时，一切照原来的钥匙顺序。
 import {storeFor} from './storage.mjs';
 import {fail} from './security.mjs';
 import {beijingDay} from './lib/time.mjs';
@@ -15,7 +14,7 @@ export const AI_FEATURES={
   transcribe:{name:'录音转文字',capability:'audio',providers:['openai','gemini'],effort:false,live:true},
   todo:{...text,name:'待办和碎碎念识别',claudeEffort:'low'},
   recording:{...text,name:'录音整理',claudeEffort:'medium'},
-  diary:{...text,name:'一句话总结今天',claudeEffort:'low'},
+  diary:{...text,name:'日记整理',claudeEffort:'medium',live:false},
   body:{...text,name:'身体小结',claudeEffort:'medium'},
   // 这个请求只等 45 秒，用低强度。
   // 网页上已经没有入口（2026-11-21 下线），设置里不列；接口和以前存的选择还在。
