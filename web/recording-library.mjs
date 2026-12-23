@@ -1007,7 +1007,7 @@ function failHtml(detail) {
 // 旧录音不分种类，整理稿和文字稿都能看。
 const tabbed = detail => detail.mode === 'long' || detail.readOnly;
 function tabsHtml(detail) {
-  if (detail.sending) return '<p class="rl-note">原声还在上传，传完会转成文字。中途关掉也不会丢，下次打开网站接着传。</p>';
+  if (detail.sending) return '<p class="rl-note rl-sending">原声还在上传，传完会转成文字。中途关掉也不会丢，下次打开网站接着传。</p>';
   if (detail.status === 'transcribing' && !detail.transcript && !detail.readOnly)
     return '<p class="rl-note">原声已保存，后台正在转文字。可以先离开，稍后再打开查看。</p>';
   const organized = detail.organized;
@@ -1140,6 +1140,17 @@ function paintPlayerTime() {
   bar.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
 }
 
+// 开着的那条传完了：重新打开，换成网站上的最新状态。正在听、正在写新标签的不打断，只换那句说明；人在别的页就等回来再说。
+function sentNow(detail, item) {
+  const root = libraryRoot(), note = root?.querySelector('.rl-pane .rl-sending'), dest = root?.querySelector('.rl-pane .rl-dest');
+  if (!item || item.localPending || !root || root.hidden) return;
+  const audio = document.getElementById('rl-audio'), box = root.querySelector('.rl-label-new input');
+  if (!(audio && (!audio.paused || audio.currentTime > 0)) && !(box && (box.value || document.activeElement === box))) { void openItem(detail.id); return; }
+  Object.assign(detail, {sending:false, status:'transcribing', status_label:item.status_label});
+  paneKey = paneKeyOf(detail);
+  if (dest) dest.innerHTML = tagHtml(tagsFor(detail, true));
+  if (note) note.outerHTML = tabsHtml(detail);
+}
 const FLUSH_WAIT_MS = 1500;
 async function refresh(append, active) {
   const owner = checkLibraryOwner(), mine = ++ticket, diaryPage = state.diaryPage, deleted = ui.deleted;
@@ -1190,8 +1201,7 @@ async function refresh(append, active) {
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
-    // 开着的那条刚传完：换成网站上的最新状态。
-    if (ui.detail?.sending && ui.selected === ui.detail.id && !findItem(ui.detail.id)?.localPending) void openItem(ui.detail.id);
+    if (ui.detail?.sending && ui.selected === ui.detail.id) sentNow(ui.detail, findItem(ui.detail.id));
     if (state.me?.login) void readLabels(owner);
     if (state.me?.login) void organizeImported(voiceOwner(), allItems(), { organize: organizeRecording,
       read: id => apiNetwork('/recordings/' + encodeURIComponent(id), { headers: authHeaders(), silent: true }) });

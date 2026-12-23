@@ -5,7 +5,7 @@ import {availablePage} from '../web/core/router.mjs';
 import {mobileNavigation,sidebarNavigation} from '../web/ui/workbench.mjs';
 import {markedIdeaText,renderIdeas} from '../web/pages/ideas.mjs';
 import {renderDailyNotes} from '../web/pages/daily-notes.mjs';
-import {diaryList,diaryDay,diarySearch,daySegments,metaLine,orderButton,pickerSheet} from '../web/pages/diary.mjs';
+import {dayRest,diaryList,diaryDay,diarySearch,daySegments,metaLine,orderButton,pickerSheet} from '../web/pages/diary.mjs';
 import {diaryText,readingBody} from '../web/diary-text.mjs';
 import {dayData,otherDays,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
 import {archiveCard,archiveRows,audioPosition,audioSource,canPlay,combineRecordings,learnDuration,
@@ -591,6 +591,12 @@ test('日记分块：一句话总结在最前，每块一条标题；只有正�
   const early={entries:[],recordings:[],warnings:[],line:{date,text:'先到的一句。',version:1,canWrite:false}};
   assert.match(diaryDay(view,{...early,pending:true}),/先到的一句。[\s\S]*正在看这天有没有内容/);
   assert.doesNotMatch(diaryDay(view,early),/正在看|还没有日记/);
+  // 只换标题、分数、一句话够不够：看其余部分变没变。一天两篇时，改标题会让同名那篇的小标题显出来，就不能只换那几处。
+  const rest=more=>dayRest(view,{...day,...more}).join('\n'),two=[day.entries[0],{id:'f',date,title:'补充一篇',mark:'m',body:'第二篇的正文。'}];
+  const named=title=>({title,canTitle:true,canScore:true,score:null});
+  assert.equal(rest({meta:named('仿真')}),rest({meta:{...named('改过的标题'),score:8},line:null}),'只有一篇：标题、分数、一句话都不影响其余部分');
+  assert.notEqual(rest({entries:two,meta:named('仿真')}),rest({entries:two,meta:named('改过的标题')}),'两篇：同名那篇的小标题要跟着变');
+  assert.equal(rest({entries:two,meta:named('甲')}),rest({entries:two,meta:named('乙')}));
   const old={entries:[{id:'o',date,title:'旧日记',mark:'m',body:'只有正文的旧日记。'}],recordings:[],warnings:[]};
   assert.doesNotMatch(diaryDay(view,old),/dj-block/);
   assert.doesNotMatch(diaryDay(view,{...day,entries:[{id:'w',date,title:'',waiting:true}]}),/data-block="other"/);

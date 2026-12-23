@@ -21,7 +21,8 @@ import {diaryHeading,readingBody} from './diary-text.mjs';
 import {diaryPreview} from './diary-segments.mjs';
 import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
   waiting, watchShown} from './diary-meta.mjs';
-import {dayLineBlock, diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
+import {dayLineBlock, dayRest, diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton,
+  pickerSheet} from './pages/diary.mjs';
 import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween} from './diary-weekly.mjs';
 import {readHeart,readHeartDates} from './diary-heart.mjs';
 import {dayLineSource,readDayLine,writeDayLine} from './diary-line.mjs';
@@ -351,15 +352,12 @@ function paintLine(view,line) {
   foldBlocks(view);
 }
 // 除了标题、分数和「一句话总结」，这一天别处都没变。
-function onlyParts(view,data) {
-  const rest = one => diaryDay(view,{...one, line:null, meta:null});
-  return view.mode === 'day' && Boolean(view.data?.parts) && rest(data) === rest(view.data);
-}
+const onlyParts = (view,data) => view.mode === 'day' && Boolean(view.data?.parts) && dayRest(view,data).join('\n') === dayRest(view,view.data).join('\n');
 // 放着录音时只换这几处（不然点了「让 AI 写一句」没反应，再点就再花一次钱）。别处都没变的话，页面这时已经是新的，停下来不用再整页重画。
 function paintParts(view) {
-  paintMeta(view);
-  if (view.mode !== 'day' || !view.data?.parts) return;
+  if (view.mode !== 'day' || !view.data?.parts) { paintMeta(view); return; }
   const data = composeView(view), settled = !view.slide?.range && onlyParts(view,data);
+  paintMeta(view,data.entries); // 归档的标题、分数可能就是这一趟刚到的
   paintLine(view,data.line);
   if (!settled) return;
   view.data = data;
@@ -368,12 +366,12 @@ function paintParts(view) {
 }
 // 放着录音时整页不重画（会断声），只换标题和分数那一块。
 // 正在起标题（输入框有焦点）时只换分数那部分，不动输入框：换掉它会失焦、触发保存、再换一次。
-function paintMeta(view) {
+function paintMeta(view, shown = view.data?.entries) {
   if (view.slide?.range) return; // 手指还按着打分滑块：松手存的时候再换
   for (const box of view.results.querySelectorAll('.dj-metabox')) {
     if (!box.isConnected) continue;
     const date = box.dataset.meta;
-    const entries = view.mode === 'day' ? view.data?.entries : rowsOfDay(date).map(withText);
+    const entries = view.mode === 'day' ? shown : rowsOfDay(date).map(withText);
     const holder = document.createElement('div');
     holder.innerHTML = metaLine(date, dayMeta(date, entries), view);
     const next = holder.firstElementChild, input = $('.dj-title-in', box);
