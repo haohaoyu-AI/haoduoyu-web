@@ -1,12 +1,9 @@
 import {updateRoute} from './core/router.mjs';
-import {openModal,closeModal} from './ui/modal.mjs';
-import {e} from './core/dom.mjs';
-import {toast} from './ui/toast.mjs';
-import {api,apiNetwork} from './core/api.mjs';
+import {api} from './core/api.mjs';
 import {runtime,state} from './core/state.mjs';
 import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
 import {renderWeeklyReview} from './pages/review-weekly.mjs';
-import {reportContent,paintAiReports,paintAiCalendar,reportDay,reportShownDay,paintAiReportTimeline,paintAiReportDayHead}
+import {paintAiReports,paintAiCalendar,reportDay,reportShownDay,paintAiReportTimeline,paintAiReportDayHead}
   from './pages/ai-reports.mjs';
 
 const AI_DAILY_TABS = Object.freeze(['reports', 'weekly']);
@@ -147,12 +144,6 @@ function registerAiReportEvents() {
   registered = true;
   document.addEventListener('click', event => {
     if (state.page !== 'ai-reports') return;
-    const edit = event.target.closest?.('[data-report-edit]');
-    if (state.me?.login && edit) {
-      const row = allReports?.find(item => item.id === edit.dataset.reportEdit);
-      if (row) editDailyReport(row);
-      return;
-    }
     const tab = event.target.closest?.('[data-ai-daily-tab]')?.dataset.aiDailyTab;
     if (tab) {
       selectDailyTab(tab); updateRoute();
@@ -168,46 +159,4 @@ function registerAiReportEvents() {
         state.aiDailyDate = day; updateRoute(); void loadAiReports(); }
     }
   });
-}
-
-// 网站 211：网页上不再手动新增日报（助理用 write_ai_report 写），这里只改已有的那条。
-function editDailyReport(row) {
-  const epoch = runtime.sessionEpoch, id = row.id, saveId = crypto.randomUUID();
-  const day = reportDay(row);
-  openModal('编辑日报', `<form id="report-editor" method="post" action="/" autocomplete="off">
-    <label class="form-field">工作日期<input class="input" name="day" type="date" value="${e(day)}" max="9999-12-30" required></label>
-    <p class="hint">按北京时间，日报显示在工作日期的次日。</p>
-    <label class="form-field field-spaced">署名<input class="input" name="author" maxlength="120"
-      value="${e(row.author || '')}" readonly required></label>
-    <label class="form-field field-spaced">工作内容<textarea class="input" name="content" rows="9" required></textarea></label>
-    <p class="form-message" role="alert"></p>
-    <div class="form-actions"><button type="button" class="btn" data-action="close-modal">取消</button>
-      <button class="btn primary" type="submit">保存日报</button></div></form>`);
-  const form = document.querySelector('#report-editor'), fields = form.elements;
-  fields.content.value = reportContent(row.content).body;
-  const submit = form.querySelector('[type=submit]'), error = form.querySelector('[role=alert]');
-  form.onsubmit = async event => {
-    event.preventDefault();
-    if (submit.disabled || epoch !== runtime.sessionEpoch) return;
-    if (!fields.content.value.trim()) { error.textContent = '请填写工作内容'; return; }
-    const content = fields.day.value + '\n' + fields.content.value.trim();
-    const body = {content,expected_hash:row.content_hash,save_id:saveId};
-    submit.disabled = true;
-    error.textContent = '';
-    try {
-      const saved = await apiNetwork('/ai-reports/' + id, {method:'PATCH',body});
-      if (epoch !== runtime.sessionEpoch || !form.isConnected) return;
-      const shown = reportShownDay(saved);
-      selectedDate = state.aiDailyDate = shown;
-      visibleMonth = shown.slice(0,7);
-      openReportDay = shown === dailyNotesToday() ? '' : shown;
-      closeModal();
-      updateRoute();
-      toast('日报已保存');
-      await loadAiReports();
-    } catch (err) {
-      error.textContent = err.message || '保存未确认，请用原内容重试。';
-      submit.disabled = false;
-    }
-  };
 }

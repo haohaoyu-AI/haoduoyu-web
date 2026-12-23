@@ -91,11 +91,6 @@ export function paintAiCalendar(selectedDate, visibleMonth = selectedDate.slice(
   root.querySelector('#ai-report-calendar').innerHTML = calendar + '</div>';
 }
 
-function editReport(row) {
-  return state.me?.login && row.content_hash ?
-    `<button type="button" class="btn small" data-report-edit="${e(row.id)}" aria-label="编辑 ${e(row.author)} 的日报">编辑</button>` : '';
-}
-
 export function paintAiReports(items, error = '', loading = false, selectedDate = dailyNotesToday(), visibleMonth = selectedDate.slice(0,7)) {
   const root = document.querySelector('#ai-reports');
   if (!root) return;
@@ -113,7 +108,7 @@ export function paintAiReports(items, error = '', loading = false, selectedDate 
     const author = String(row.author ?? '');
     const group = reportGroup(author);
     groups[group].push(`<article class="card field-spaced ai-report-card" title="提交于 ${e(stamp)}">` +
-      `<p><strong class="${reportAuthorClass(author)}">${e(author)}：</strong>${editReport(row)}</p>` +
+      `<p><strong class="${reportAuthorClass(author)}">${e(author)}：</strong></p>` +
       `<div class="ai-report-markdown">${renderSafeMarkdown(body)}</div></article>`);
   }
   for (const [name, entries] of Object.entries(groups)) {
@@ -175,7 +170,7 @@ function todayReports(today, list) {
   const sorted = [...list].sort((a, b) => order.indexOf(reportGroup(a.author)) - order.indexOf(reportGroup(b.author)) ||
     String(a.created_at).localeCompare(String(b.created_at)));
   return `<section class="ai-today">${head}${sorted.map(row => `<article class="ai-today-report">` +
-    `<p><strong class="${reportAuthorClass(row.author)}">${e(String(row.author ?? ''))}：</strong>${editReport(row)}</p>` +
+    `<p><strong class="${reportAuthorClass(row.author)}">${e(String(row.author ?? ''))}：</strong></p>` +
     `<div class="ai-report-markdown">${renderSafeMarkdown(reportContent(row.content).body)}</div></article>`).join('')}</section>`;
 }
 /** Back link and title above one opened day. */

@@ -35,7 +35,7 @@ test('多篇日记按天分区，菜单及播放仍指向原段号，无文字�
   const html=diaryDay({date:'2026-12-18',today:'2026-12-19'},{parts,recordings:[{title:'原声甲'},{title:'原声乙'}]});
   let pos=-1;
   for(const snippet of ['整理1','整理0','data-index="1"','data-seg="2"','原文1','data-index="0"','data-seg="4"','原文0',
-    'dj-notes-div','想法一','想法二','想法三','其他日记内容','其他一','其他二']) {
+    'data-block="notes"','想法一','想法二','想法三','其他日记内容','其他一','其他二']) {
     assert.ok(html.indexOf(snippet)>pos,snippet);
     assert.equal(html.split(snippet).length,2,snippet);
     pos=html.indexOf(snippet);

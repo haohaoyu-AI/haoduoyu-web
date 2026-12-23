@@ -110,3 +110,60 @@ test('还在看这句话时就能按原文添加：不再等，只加一次，�
   finish({needs_model:true,kind:'once',when:'day',date:'2026-12-23',text:'买绿植'});await started;await settle();
   assert.deepEqual(added,['明天下午买绿植']);assert.equal(signal.aborted,true);assert.equal(root.querySelector('#todo-smart'),null);
 });
+
+// 画在页面上的那张卡片：at 是它在屏幕上的位置，hover、focus 是鼠标和键盘在不在上面。
+function onScreen(t) {
+  const cards=new Map(),mocked={hidden:false,mouse:false};
+  document.querySelectorAll=selector=>selector==='.note-suggest'?[...cards.values()]:[];
+  // 屏幕高 800，最下面 80 是底栏。
+  document.elementFromPoint=(x,y)=>y<0||y>=800?null:y>=720?{}:[...cards.values()].find(card=>y>=card.at.top&&y<card.at.top+card.at.height)||null;
+  Object.defineProperty(document,'hidden',{get:()=>mocked.hidden,configurable:true});
+  globalThis.matchMedia=()=>({matches:mocked.mouse});
+  t.after(()=>{delete document.querySelectorAll;delete document.elementFromPoint;delete document.hidden;delete globalThis.matchMedia;});
+  mocked.put=item=>{
+    cards.clear(); // 一次只摆一张，免得几张叠在一处
+    const card=Object.assign(shown(item).children[0],{at:{left:0,width:300,top:100,height:200},hover:false,focus:false,
+      getBoundingClientRect(){return this.at;},contains(node){return node===this;},matches(){return this.hover;},querySelector(){return this.focus?{}:null;}});
+    cards.set(item.id,card);return card;
+  };
+  mocked.take=item=>cards.delete(item.id);
+  return mocked;
+}
+test('没选标签、没点待办：连着 15 秒看得见又没人碰才收起，也不会再问一遍',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date']});
+  const page=onScreen(t),wait=seconds=>{for(let i=0;i<seconds;i++)t.mock.timers.tick(1000);};
+  let calls=0;
+  globalThis.__suggestApi=async(path,options)=>{calls+=path==='/note-suggest';
+    return path==='/todos'?{id:options.body.id}:{needs_model:true,todos:[{text:'买绿植',when:'none'},{text:'寄快递',when:'none'}],labels:['生活']};};
+  const ask=async()=>{const item=note();await suggest.suggestForNote(item,['生活']);return [item,page.put(item)];};
+  const there=item=>shown(item).children.length>0,stay=suggest.SUGGEST_STAY_MS/1000;
+  // back 以后要重新看满 15 秒：少一秒都还在。
+  const full=(item,label)=>{wait(stay-1);assert.ok(there(item),label+'：没看满还在');wait(1);assert.equal(there(item),false,label+'：看满就收');};
+  const [plain]=await ask();full(plain,'一直看得见');
+  const asked=calls;await suggest.suggestForNote(plain,['生活']);assert.equal(calls,asked,'收起后同一版不再请求 AI');
+  for(const [label,away,back] of [
+    ['页面在后台',()=>{page.hidden=true;},()=>{page.hidden=false;}],
+    ['滚到屏幕外',(item,card)=>{card.at.top=900;},(item,card)=>{card.at.top=100;}],
+    ['大半在底栏后面',(item,card)=>{card.at.top=650;},(item,card)=>{card.at.top=500;}],
+    ['切到别的页，没画出来',item=>page.take(item),item=>page.put(item)],
+    ['鼠标停在上面',(item,card)=>{page.mouse=true;card.hover=true;},(item,card)=>{card.hover=false;}],
+    ['键盘焦点在里面',(item,card)=>{card.focus=true;},(item,card)=>{card.focus=false;}],
+  ]) {
+    const [item,card]=await ask();
+    wait(stay-2);away(item,card);wait(stay*3);assert.ok(there(item),label+'：先不收');
+    back(item,card);full(item,label+'，回来以后');
+  }
+  // 手机点过以后 :hover 一直留着，不能当成鼠标停在上面。
+  page.mouse=false;const [touched,stuck]=await ask();stuck.hover=true;full(touched,'手机点过');
+  // 碰一下、勾掉一件：从头计时。
+  const [poked,surface]=await ask();wait(stay-1);surface.listeners.pointerdown();full(poked,'碰过一下');
+  const [picking]=await ask();wait(stay-1);await act(shown(picking),'pick');assert.match(shown(picking).textContent,/加 1 件到待办/);full(picking,'勾掉一件');
+  // 手机切走时计时器是停着的：一分钟后回来，不能一回来就收。
+  const [slept]=await ask();wait(stay-1);t.mock.timers.tick(60000);full(slept,'手机切走再回来');
+});
+test('录音里自己点的「找出待办」不自动收起',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  globalThis.__suggestApi=async()=>({needs_model:true,todos:[{text:'买绿植',when:'none'}],labels:[]});
+  await suggest.findTodosIn('recording:a',{text:'明天下午买绿植',scope:'看了全文'});
+  t.mock.timers.tick(suggest.SUGGEST_STAY_MS*4);assert.match(shown({id:'recording:a',labels:[]}).textContent,/买绿植/);
+});

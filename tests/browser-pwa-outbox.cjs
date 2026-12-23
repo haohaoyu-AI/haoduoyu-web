@@ -229,7 +229,7 @@ async function recoverOld(page,old,context,attempts,restartOld) {
   const card=id=>page.locator('.rl-item[data-id="'+id+'"]');
   const recovery=page.locator('.rl-recovery');
   await recovery.locator('summary').waitFor();
-  assert.deepEqual(await page.locator('.rl-filters button').allTextContents(),['日记','长录音']);
+  assert.deepEqual(await page.locator('.rl-kind-tabs button').allTextContents(),['全部','长录音','日记']);
   for(const id of ids) {
     await card(id).waitFor({state:'attached'});
     assert.equal(await card(id).isVisible(),false);

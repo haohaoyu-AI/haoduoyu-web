@@ -6,7 +6,6 @@ import {promptPageUpdateRows, renderPromptPage, rulesIntroMarkdown} from './revi
 import {renderArticleList, renderDetailPatterns} from './review-article-list.mjs';
 import {renderImitation} from './review-imitation.mjs';
 import {renderArticleRemarks} from './review-remarks.mjs';
-import {weeklyReviews} from './review-weekly.mjs';
 import {renderBenchmarkLibrary} from './review-benchmark-library.mjs';
 import {e, icon, tipAttrs} from '../core/dom.mjs';
 import {day, finiteNumber, parseJson, reviewDateTime} from '../core/review-data.mjs';
@@ -244,16 +243,7 @@ function overview(data,vm) {
   return `<section class="review-overview-metrics" aria-label="文章指标"><div class="review-filters"><label>统计时间<select class="input" ` +
     `data-review-filter="metricsRange">${options([['this','本周'],['last','上周'],['30d','近30天']],range)}</select></label>` +
     `<button class="icon-btn plain review-inline-refresh" type="button" data-review-action="refresh" ${tipAttrs('刷新')}>${icon('refresh', 20)}</button></div>` +
-    `<div class="review-stats">${cards}</div>${publishSummary}${renderCockpitTrends(data,vm,current.window)}</section>` +
-    weeklyLink(data,vm);
-}
-// The weekly review moved to AI 日报 → 周报 (2026-11-22); the cockpit keeps a one-line way there.
-function weeklyLink(data,vm) {
-  const [latest] = weeklyReviews(data.reports, vm.account);
-  if (!latest) return '';
-  const week = `${String(latest.period_start || '').slice(5).replace('-','月')}日–${String(latest.period_end || '').slice(5).replace('-','月')}日`;
-  return `<p class="review-weekly-link"><a href="?page=ai-reports&amp;ai_tab=weekly&amp;account=${encodeURIComponent(vm.account)}">` +
-    `看周复盘（${e(week)}）→</a></p>`;
+    `<div class="review-stats">${cards}</div>${publishSummary}${renderCockpitTrends(data,vm,current.window)}</section>`;
 }
 function articleListPanel(rows,vm,data) {
   return `<section class="review-panel review-articles-panel" data-review-articles-expanded="true">
