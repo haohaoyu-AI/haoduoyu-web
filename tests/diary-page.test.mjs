@@ -5,7 +5,7 @@ import {availablePage} from '../web/core/router.mjs';
 import {mobileNavigation,sidebarNavigation} from '../web/ui/workbench.mjs';
 import {markedIdeaText,renderIdeas} from '../web/pages/ideas.mjs';
 import {renderDailyNotes} from '../web/pages/daily-notes.mjs';
-import {dayLineRow,dayRest,diaryList,diaryDay,diarySearch,daySegments,metaLine,orderButton,pickerSheet} from '../web/pages/diary.mjs';
+import {dayRest,diaryList,diaryDay,diarySearch,daySegments,metaLine,orderButton,pickerSheet} from '../web/pages/diary.mjs';
 import {diaryText,readingBody} from '../web/diary-text.mjs';
 import {dayData,otherDays,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
 import {archiveCard,archiveRows,audioPosition,audioSource,canPlay,combineRecordings,learnDuration,
@@ -582,14 +582,7 @@ test('日记分块：一句话总结在最前，每块一条标题；只有正�
   assert.ok(order.every((at,i)=>at>(order[i-1]??0)),order.join());
   assert.equal(diaryDay({...view,folded:new Set(['notes'])},day),html,'收起哪块由页面画完再收，不进这里：不然收一块就整页重画，暂停着的录音会回到开头');
   assert.equal(html.match(/<details class="dj-block" data-block="\w+" open>/g).length,4);
-  // 写好了只显示那句话：「重写」在右上角「⋯」里，正文里不放按钮。
-  assert.match(html,/<p>今天&lt;b&gt;很好&lt;\/b&gt;。<\/p>/);assert.doesNotMatch(html,/line-write|重写/);
-  const written=more=>diaryDay(view,{...day,line:{...day.line,...more}});
-  assert.match(written({busy:true}),/很好[\s\S]*role="status">正在重写…</);assert.doesNotMatch(written({busy:true}),/line-write/);
-  assert.match(written({error:'没写成，请再试一次'}),/很好[\s\S]*role="alert">没写成，请再试一次</);
-  assert.match(dayLineRow(day.line).label,/^重写一句话总结.*请求一次 AI/);
-  assert.match(dayLineRow({...day.line,canWrite:false}).note,/暂时不能重写/);
-  for (const line of [null,undefined,{date,text:'',version:0,canWrite:true},{...day.line,busy:true}]) assert.equal(dayLineRow(line),null);
+  assert.match(html,/今天&lt;b&gt;很好&lt;\/b&gt;。[\s\S]*data-dj="line-write">重写</);
   // 没写过、又有内容：给一个按钮；没内容、读不到时整块不出现。
   assert.match(diaryDay(view,{...day,line:{date,text:'',version:0,canWrite:true}}),/data-dj="line-write">让 AI 写一句</);
   assert.match(diaryDay(view,{...day,line:{date,text:'',version:0,canWrite:true,busy:true}}),/data-dj="line-write" disabled>正在写…</);

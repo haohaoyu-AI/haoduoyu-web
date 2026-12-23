@@ -2283,8 +2283,7 @@ span.dj-pts { cursor:default; }
 .dj-block-body { display:grid; gap:20px; min-width:0; padding:6px 0 10px; }
 .dj-line { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; }
 .dj-line > p { flex:1 1 100%; margin:0; font-size:18px; line-height:1.8; font-weight:500; color:var(--color-text); overflow-wrap:anywhere; }
-.dj-line > p.dj-warn, .dj-line > p.hdy-wait { font-size:14px; font-weight:400; }
-.dj-line > p.hdy-wait { color:var(--color-text-muted); }
+.dj-line > p.dj-warn { font-size:14px; font-weight:400; }
 .dj-sum h4 { margin:16px 0 4px; font-size:16px; font-weight:650; line-height:1.5; color:var(--color-text); }
 .dj-sum h4:first-child { margin-top:0; }
 .dj-sum ul { margin:0; padding:0 0 0 1.15em; }
