@@ -7765,6 +7765,7 @@ function resolvedSettingsTab(raw, tabParam) {
   return Object.hasOwn(settingsTabs, tabParam) ? tabParam : "todo";
 }
 function availablePage(page) {
+  if (page === "buddy") return state.me?.login === true;
   return page === "diary" ? state.diaryPage : nav.some((n) => n.id === page);
 }
 function activeNavigation() {
@@ -15702,10 +15703,16 @@ function sidebarNavigation() {
 function settingsNavigation() {
   return navigationLink(nav.find((item) => item.id === "settings"));
 }
+function buddyLink() {
+  if (state.me?.login !== true) return "";
+  const selected = state.page === "buddy";
+  return `<a href="?page=buddy" data-nav="buddy" title="鱼搭子" class="nav-item buddy-link${selected ? " active" : ""}" aria-label="鱼搭子"
+${selected ? 'aria-current="page"' : ""}><img src="/buddy-thumb-1.webp" alt="" width="20" height="20" loading="lazy" decoding="async"><span class="nav-label">鱼搭子</span></a>`;
+}
 function mobileModuleMenu() {
   return `<details class="mobile-media-nav module-menu">
-    <summary aria-label="复盘和日报" aria-expanded="false">${icon("menu", 18)}更多</summary>
-    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find((item) => item.id === "ai-reports"))}</nav>
+    <summary aria-label="${state.me?.login === true ? "复盘、日报和鱼搭子" : "复盘和日报"}" aria-expanded="false">${icon("menu", 18)}更多</summary>
+    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find((item) => item.id === "ai-reports"))}${buddyLink()}</nav>
   </details>`;
 }
 function mobileItems() {
@@ -15750,8 +15757,14 @@ function syncWorkbenchNavigation() {
   const mobile = document.querySelector(".mobile-media-nav");
   if (mobile) {
     mobile.open = false;
-    mobile.classList.toggle("active", active6 || state.page === "ai-reports");
+    mobile.classList.toggle("active", active6 || ["ai-reports", "buddy"].includes(state.page));
     syncMediaExpanded(mobile);
+    const buddy = mobile.querySelector(".buddy-link");
+    if (buddy) {
+      buddy.classList.toggle("active", state.page === "buddy");
+      if (state.page === "buddy") buddy.setAttribute("aria-current", "page");
+      else buddy.removeAttribute("aria-current");
+    }
   }
 }
 function closeMediaNavigation(target = null) {
@@ -27955,6 +27968,515 @@ var init_ai_reports_controller = __esm({
   }
 });
 
+// web/fish-buddy-tasks.mjs
+function buddySplit(text, who2) {
+  const value = String(text || ""), at2 = value.indexOf("【" + who2);
+  return at2 < 0 ? { ask: value.trim(), tail: "" } : { ask: value.slice(0, at2).trim(), tail: value.slice(at2).trim() };
+}
+function buddyTailState(tail, who2, recent) {
+  const close = tail.indexOf("】"), head = close < 0 ? "" : tail.slice(1, close), rest = close < 0 ? "" : tail.slice(close + 1).trim();
+  if (head === who2 + "没办成") return { state: "failed", label: "没办成", detail: rest || "没有办成，接单台没写原因。" };
+  if (head.startsWith(who2 + "已接单")) {
+    const word = head.slice((who2 + "已接单").length).replace(/^\s*·\s*/, "").trim();
+    if (word === "进行中") return { state: "working", label: "进行中", detail: who2 + "正在办。办完结果会写回原来这条碎碎念。" };
+    if (word === "排队中") return { state: "queued", label: "排队中", detail: "已经接单，前面还有一件在办，轮到就开始。" };
+    if (word.startsWith("额度用完")) return { state: "hold", label: "等额度恢复", detail: word + "。" };
+    if (word.startsWith("在等你批准")) return { state: "confirm", label: "等你批准", detail: word + "。", pending: true };
+    return { state: "working", label: word.slice(0, 12) || "已接单", detail: word || "已经接单。" };
+  }
+  if (!head) return null;
+  const check2 = /^待核实/.test(rest) && recent;
+  return { state: "done", label: check2 ? "已完成 · 待你核实" : "已完成", result: head, detail: rest, pending: check2 };
+}
+function buddyTask(note, now = Date.now()) {
+  const key = buddyKeyOf(note?.who), person2 = key && BUDDY_PEOPLE[key];
+  if (!person2 || typeof note.text !== "string" || !person2.call.test(note.text.trimStart())) return null;
+  const { ask: ask2, tail } = buddySplit(note.text, person2.name), created = Date.parse(note.created_at), age = now - created;
+  const recent = buddyDayNumber(buddyBeijingDay(now)) - buddyDayNumber(note.date) < BUDDY_FRESH_DAYS;
+  let status = tail ? buddyTailState(tail, person2.name, recent) : null;
+  if (!status) {
+    if (!(age < BUDDY_SILENT_MS)) return null;
+    status = age < BUDDY_SENT_MS ? { state: "sent", label: "已发出", detail: "已经写进碎碎念，还没有接单回执。接单台正常时一般一分钟内接。" } : { state: "silent", label: "还没接单", detail: key === "aya" ? "还没有接单回执。可能是阿雅没启用、接单台没在运行，也可能是没写清整理哪几天，或者这条不是在开通过的设备上亲手发的。" : "还没有接单回执。可能是二哈没启用、接单台没在运行；另外现在只接「选三个选题」这一种说法。" };
+  }
+  const first = ask2.split("\n")[0].trim();
+  return {
+    id: note.id,
+    key,
+    who: person2.name,
+    date: note.date,
+    category: note.category === "work" ? "work" : "life",
+    created_at: note.created_at,
+    ask: ask2,
+    title: first.length > 60 ? first.slice(0, 60) + "…" : first,
+    clipped: note.clipped === true,
+    open: BUDDY_OPEN.has(status.state),
+    pending: false,
+    ...status
+  };
+}
+function buddyFresh(signal, now = Date.now()) {
+  const at2 = Date.parse(signal?.at);
+  return Number.isFinite(at2) && Math.abs(now - at2) < BUDDY_SIGNAL_MS;
+}
+function buddyPerson(signal, key, now = Date.now(), unreachable2 = false) {
+  const name = BUDDY_PEOPLE[key].name, mine2 = signal?.[key];
+  if (!buddyFresh(signal, now) || !mine2) return { key, name, state: "nosignal", label: unreachable2 ? "读不到" : "无信号", busy: false };
+  if (signal.desk === "paused") return { key, name, state: "off", label: "已暂停", busy: false };
+  if (mine2.on !== true) return { key, name, state: "off", label: "未启用", busy: false };
+  if (signal.desk === "fault") return { key, name, state: "fault", label: "接单台出故障", busy: false };
+  return mine2.busy === true ? { key, name, state: "busy", label: BUDDY_BUSY_WORDS[mine2.kind] || BUDDY_BUSY_WORDS.other, busy: true } : { key, name, state: "idle", label: "休息中", busy: false };
+}
+function buddySignalNote(signal, now = Date.now(), unreachable2 = false) {
+  const fresh = buddyFresh(signal, now);
+  if (unreachable2 && !fresh) return "现在连不上网站，读不到两人的状态。连上后会自己更新。";
+  if (!signal) return "还没有收到后台的状态信号，所以不显示在不在忙。交办记录照常看。";
+  if (!fresh) return "后台已经 " + buddyAgo(Math.max(1, Math.round((now - Date.parse(signal.at)) / BUDDY_MINUTE))) + "没有报状态，现在在不在忙不清楚。";
+  const late = unreachable2 ? "刚才没连上网站，上面是最后一次读到的状态。" : "";
+  if (signal.desk === "paused") return late + "接单台现在是暂停的，新的交办要等它恢复才会接。";
+  if (signal.desk === "fault") return late + "接单台报了故障，新的交办可能接不了，已经在办的可能会晚。";
+  return late;
+}
+function buddyFadesIn(signal, now = Date.now()) {
+  return buddyFresh(signal, now) ? Math.max(1, Date.parse(signal.at) + BUDDY_SIGNAL_MS - now) : 0;
+}
+function buddyAskProblem(key, text, tasks = []) {
+  const person2 = BUDDY_PEOPLE[key], value = String(text || "").trim();
+  if (!person2) return "先选交给谁。";
+  if (!value) return "先写要办的事。";
+  if (!person2.call.test(value)) return "开头要喊「" + person2.name + "，」，接单台才认。";
+  if (value.replace(person2.call, "").trim().length < 2) return "喊完名字，再写要办的事。";
+  if (value.length > BUDDY_TEXT_MAX) return "太长了，最多 " + BUDDY_TEXT_MAX + " 个字。";
+  if (/【(?:阿雅|二哈)/.test(value)) return "不能带「【" + person2.name + "」这样的字样，那是回执的写法。";
+  if (tasks.some((task) => task.open && task.key === key && task.ask === value)) return "同样的一件已经交办过，还在办，不用再发。";
+  return "";
+}
+function buddyAskState({ key, signal, now = Date.now(), device = "allowed", unreachable: unreachable2 = false }) {
+  const person2 = BUDDY_PEOPLE[key];
+  if (person2.ask && device !== "allowed")
+    return {
+      blocked: true,
+      why: "device",
+      sure: false,
+      text: BUDDY_DEVICE_WORDS[device] || BUDDY_DEVICE_WORDS.unknown,
+      go: ["none", "waiting"].includes(device)
+    };
+  const fresh = buddyFresh(signal, now);
+  if (fresh && signal[key]?.on !== true)
+    return { blocked: true, why: "off", sure: false, text: person2.name + "现在没有启用，交办了也没人接。等启用以后再来。", go: false };
+  if (fresh && signal.desk === "ok") return { blocked: false, why: "", sure: true, text: "", go: false };
+  const why = !fresh ? unreachable2 ? "现在读不到接单台的状态" : "现在收不到接单台的信号" : signal.desk === "paused" ? "接单台现在是暂停的" : "接单台报了故障";
+  return { blocked: false, why: fresh ? signal.desk : "nosignal", sure: false, text: why + "。可以先记下，但还没有人确认接单，也说不准什么时候接。", go: false };
+}
+function buddySentWords(ask2) {
+  if (ask2.sure) return "已交办：写进了今天的碎碎念，一般一分钟内接单。";
+  const why = { paused: "接单台现在是暂停的，恢复后才会接", fault: "接单台报了故障", nosignal: "现在收不到接单台的信号" }[ask2.why] || "接单台状态不明";
+  return "已记下：写进了今天的碎碎念。" + why + "，还没有确认接单。";
+}
+async function buddySend({ key, text, attempt = null, today: today2, read: read3, put, uuid: uuid6 }) {
+  const person2 = BUDDY_PEOPLE[key], value = String(text ?? "").replace(/\r\n?/g, "\n").trim(), early = buddyAskProblem(key, value);
+  if (early) return { sent: false, problem: early, attempt };
+  let fresh;
+  try {
+    fresh = await read3(key);
+  } catch (error2) {
+    if (!buddyLost(error2) && !(error2?.status >= 400)) throw error2;
+    return { sent: false, problem: "没连上网站，没法先核对，所以这条还没交办。写的话留着，连上后再点。", attempt };
+  }
+  const mine2 = attempt && attempt.key === key && attempt.text === value && attempt.date === today2 ? attempt : null;
+  const ask2 = buddyAskState({ key, signal: fresh.signal, now: fresh.now, device: fresh.device });
+  const found = (id2) => fresh.notes.some((note) => note.id === id2);
+  if (mine2 && found(mine2.id)) return { sent: true, recovered: true, fresh, id: mine2.id, words: buddySentWords(ask2), attempt: null };
+  if (ask2.blocked) return { sent: false, problem: ask2.text, blocked: ask2.why, fresh, attempt: mine2 };
+  const twice = buddyAskProblem(key, value, buddyTasks(fresh.notes, fresh.now));
+  if (twice) return { sent: false, problem: twice, fresh, attempt: null };
+  const next = mine2 || { key, text: value, date: today2, id: uuid6(), save_id: uuid6() };
+  try {
+    const saved = await put(next, person2.ask === true);
+    return { sent: true, fresh, saved, id: next.id, words: buddySentWords(ask2), attempt: null };
+  } catch (error2) {
+    if (buddyLost(error2)) return {
+      sent: false,
+      fresh,
+      attempt: next,
+      problem: "没收到网站回话，不确定这条写没写上。再点一次会先核对，不会写成两条。"
+    };
+    if (!(error2?.status >= 400)) throw error2;
+    const problem2 = error2.status === 409 ? "网站上这一条已经有了变化，没有再写。看看下面的记录里是不是已经有了。" : error2.message || "没交办成，请稍后再试。";
+    return { sent: false, fresh, attempt: null, problem: problem2, reread: error2.status === 409 };
+  }
+}
+var BUDDY_PEOPLE, BUDDY_TEXT_MAX, BUDDY_MINUTE, BUDDY_SENT_MS, BUDDY_SILENT_MS, BUDDY_FRESH_DAYS, BUDDY_SIGNAL_MS, BUDDY_BUSY_WORDS, BUDDY_OPEN, buddyKeyOf, buddyDayNumber, buddyBeijingDay, buddyTasks, buddyPose, buddyAgo, BUDDY_DEVICE_WORDS, buddyLost;
+var init_fish_buddy_tasks = __esm({
+  "web/fish-buddy-tasks.mjs"() {
+    BUDDY_PEOPLE = Object.freeze({
+      aya: Object.freeze({
+        name: "阿雅",
+        call: /^阿雅[，,]/,
+        job: "阿雅日常",
+        ask: true,
+        hint: "整理某几天的碎碎念，结果写回这一条。要写清哪几天。",
+        presets: Object.freeze([
+          ["这周", "阿雅，把这周的碎碎念按主题整理一下"],
+          ["昨天", "阿雅，把昨天的碎碎念整理一下"],
+          ["上周", "阿雅，把上周的碎碎念按主题整理一下"]
+        ])
+      }),
+      erha: Object.freeze({
+        name: "二哈",
+        call: /^二哈(?:写作)?(?:[，,：:、\s]+|(?=帮我|给我|请|选|挑))/,
+        job: "二哈选题",
+        ask: false,
+        hint: "选三个科技新闻选题，只选题，不写稿、不发布。",
+        presets: Object.freeze([["V字", "二哈，帮我给 V字 选三个科技新闻选题"], ["Z极客", "二哈，帮我给 Z极客 选三个科技新闻选题"]])
+      })
+    });
+    BUDDY_TEXT_MAX = 400;
+    BUDDY_MINUTE = 6e4, BUDDY_SENT_MS = 3 * BUDDY_MINUTE, BUDDY_SILENT_MS = 24 * 60 * BUDDY_MINUTE, BUDDY_FRESH_DAYS = 2;
+    BUDDY_SIGNAL_MS = 5 * BUDDY_MINUTE;
+    BUDDY_BUSY_WORDS = { digest: "整理中", topics: "选题中", writing: "写作中", other: "工作中" };
+    BUDDY_OPEN = /* @__PURE__ */ new Set(["sent", "silent", "queued", "working", "hold", "confirm"]);
+    buddyKeyOf = (who2) => who2 === "阿雅" ? "aya" : who2 === "二哈" ? "erha" : null;
+    buddyDayNumber = (day11) => Math.round(Date.parse(day11 + "T00:00:00Z") / 864e5);
+    buddyBeijingDay = (stamp4) => new Date(stamp4 + 8 * 36e5).toISOString().slice(0, 10);
+    buddyTasks = (notes2, now = Date.now()) => (Array.isArray(notes2) ? notes2 : []).map((note) => buddyTask(note, now)).filter(Boolean);
+    buddyPose = (aya, erha) => (aya.busy ? 1 : 0) | (erha.busy ? 2 : 0);
+    buddyAgo = (minutes) => minutes < 60 ? minutes + " 分钟" : minutes < 1440 ? Math.round(minutes / 60) + " 小时" : Math.round(minutes / 1440) + " 天";
+    BUDDY_DEVICE_WORDS = {
+      checking: "正在核对这台设备能不能交办给阿雅…",
+      closed: "交办给阿雅还没开放，暂时只能看记录。",
+      unknown: "没读到这台设备能不能交办给阿雅，过一会儿再试。",
+      waiting: "这台设备还没开通交办给阿雅。开通一次要你本人在专属聊天里核对，之后才认你在这里发的。",
+      none: "这台设备还没开通交办给阿雅。开通一次要你本人在专属聊天里核对，之后才认你在这里发的。"
+    };
+    buddyLost = (error2) => error2?.code === "NETWORK_UNAVAILABLE" || error2?.status >= 500;
+  }
+});
+
+// web/pages/fish-buddy.mjs
+function buddyClock(stamp4) {
+  const at2 = new Date(Date.parse(stamp4) + 8 * 36e5);
+  return Number.isFinite(at2.getTime()) ? `${at2.getUTCMonth() + 1}月${at2.getUTCDate()}日 ${String(at2.getUTCHours()).padStart(2, "0")}:${String(at2.getUTCMinutes()).padStart(2, "0")}` : "";
+}
+function buddyRich(text) {
+  return String(text || "").split(/(https:\/\/[^\s<>"'，。；）)】]+)/).map((part, index) => index % 2 ? `<a href="${e(part)}" target="_blank" rel="noopener noreferrer">${e(part)}</a>` : e(part)).join("");
+}
+function buddyPeopleNow() {
+  const now = buddyNow(), lost = buddyView.unreachable;
+  const aya = buddyPerson(buddyView.signal, "aya", now, lost), erha = buddyPerson(buddyView.signal, "erha", now, lost);
+  const known3 = [aya, erha].every((person2) => ["busy", "idle"].includes(person2.state));
+  return { aya, erha, pose: buddyPose(aya, erha), known: known3 };
+}
+function buddyHero() {
+  const { aya, erha, pose, known: known3 } = buddyPeopleNow();
+  const note = buddyView.loaded ? buddySignalNote(buddyView.signal, buddyNow(), buddyView.unreachable) : "";
+  const one = (person2) => `<span class="buddy-person" data-who="${person2.key}" data-state="${person2.state}"><i aria-hidden="true"></i>${e(person2.name)} <small>${e(buddyView.loaded ? person2.label : "读取中")}</small></span>`;
+  const images = BUDDY_IMAGES.map((src, index) => `<img class="buddy-img" data-pose-img="${index}" alt="" width="384" height="384" decoding="async" ${index === pose ? `src="${src}"` : `data-src="${src}"`}>`).join("");
+  return `<div class="buddy-hero" data-pose="${pose}" data-known="${known3}" data-aya="${aya.state}" data-erha="${erha.state}">
+<div class="buddy-portrait" role="img" aria-label="${e(BUDDY_ALT[pose])}"><div class="buddy-face"><div class="buddy-frame">${images}${buddyMarks}</div></div>
+<span class="buddy-ring" aria-hidden="true"></span></div>
+<p class="buddy-pair">${one(aya)}${one(erha)}</p>
+<p class="buddy-note" role="status"${note ? "" : " hidden"}>${e(note)}</p></div>`;
+}
+function buddyAskGate(ask2) {
+  if (!ask2.text) return "";
+  const go = ask2.go ? '<button class="btn small" type="button" data-action="settings-tab" data-tab="security">去「账号安全」开通</button>' : "";
+  return `<p class="buddy-gate" role="status" data-why="${e(ask2.why)}">${e(ask2.text)}${go}</p>`;
+}
+function buddyAskForm() {
+  const key = buddyView.who, person2 = BUDDY_PEOPLE[key], ask2 = buddyAskNow(), off = ask2.blocked || buddyView.sending;
+  const tabs = Object.entries(BUDDY_PEOPLE).map(([id2, row]) => `<button type="button" role="radio" aria-checked="${id2 === key}" class="buddy-who-item" data-action="buddy-who" data-who="${id2}">${e(row.job)}</button>`).join("");
+  const presets = person2.presets.map(([label], index) => `<button type="button" class="btn small text buddy-preset" data-action="buddy-preset" data-index="${index}">${e(label)}</button>`).join("");
+  return `<form id="buddy-ask-form" class="buddy-ask" data-who="${key}" novalidate>
+<div class="buddy-who" role="radiogroup" aria-label="交给谁">${tabs}</div>
+<p class="buddy-hint">${e(person2.hint)}</p>
+<div class="buddy-presets" aria-label="常用说法"><span>常用：</span>${presets}</div>
+<textarea class="input buddy-text" name="text" rows="2" maxlength="${BUDDY_TEXT_MAX}" aria-label="要交办的话"${ask2.blocked ? " disabled" : ""}${buddyView.sending ? " readonly" : ""}>${e(buddyDraft(key))}</textarea>
+${buddyAskGate(ask2)}<p class="form-message" role="alert">${e(buddyView.problem)}</p>
+<div class="buddy-ask-foot"><span>会写成今天的一条碎碎念，回执和结果都在那一条下面。</span>
+<button class="btn primary" type="submit"${off ? " disabled" : ""}>${buddyView.sending ? "正在核对、交办…" : ask2.sure ? "交办" : "先记下"}</button></div></form>`;
+}
+function buddyRow(task) {
+  const open = buddyView.open.has(task.id), id2 = "buddy-row-" + e(task.id), work = task.category === "work";
+  const href = `?page=notes&amp;date=${e(task.date)}${work ? "&amp;notes_category=work" : ""}`;
+  const back = buddyAvailable() ? `<a class="buddy-back" href="${href}" data-nav="notes" data-notes-date="${e(task.date)}" data-notes-category="${work ? "work" : "life"}">回到原来这条碎碎念</a>` : "";
+  const more2 = task.ask !== task.title ? `<p class="buddy-said">${e(task.ask)}</p>` : "";
+  return `<article class="buddy-row" data-state="${e(task.state)}"><button type="button" class="buddy-row-head" data-action="buddy-row" data-id="${e(task.id)}" aria-expanded="${open}" aria-controls="${id2}"><span class="buddy-row-main"><b>${e(task.title)}</b><small>${e(task.who)} · 碎碎念 · ${e(buddyClock(task.created_at))}</small></span><span class="buddy-chip" data-state="${e(task.state)}">${e(task.label)}</span><span class="buddy-arrow" aria-hidden="true">›</span></button><div class="buddy-row-body" id="${id2}"${open ? "" : " hidden"}>${more2}${task.result ? `<p class="buddy-result-title">${e(task.result)}</p>` : ""}<div class="buddy-result">${buddyRich(task.detail)}</div>${task.clipped ? '<p class="buddy-hint">太长了，这里只显示前面一部分，全文在原来那条碎碎念里。</p>' : ""}${back}</div></article>`;
+}
+function buddyRecords() {
+  if (buddyView.error && !buddyView.loaded) return `<p class="form-message" role="alert">${e(buddyView.error)}</p><button class="btn" type="button" data-action="buddy-reload">重新读取</button>`;
+  if (!buddyView.loaded) return '<p class="muted hdy-wait">正在读取交办记录…</p>';
+  const tasks = buddyTasks(buddyView.notes, buddyNow()), pending = tasks.filter((task) => task.pending);
+  const stale = buddyView.error ? `<p class="buddy-hint" role="status">刚才没读到最新的：${e(buddyView.error)}</p>` : "";
+  const waiting2 = pending.length ? `<section class="buddy-block buddy-pending" aria-label="等你确认"><h2>等你确认<em>${pending.length} 件</em></h2><div class="buddy-rows">${pending.map(buddyRow).join("")}</div></section>` : "";
+  const rest = tasks.filter((task) => !task.pending);
+  const list2 = rest.length ? rest.map(buddyRow).join("") : tasks.length ? "" : '<p class="buddy-empty">最近两周没有交办过的事。在上面选一个交办，或者照旧在碎碎念里喊「阿雅，…」「二哈，…」。</p>';
+  return stale + waiting2 + (list2 ? `<section class="buddy-block" aria-label="交办记录"><h2>交办记录<em>最近两周</em></h2><div class="buddy-rows">${list2}</div></section>` : "");
+}
+function renderBuddy() {
+  if (!buddyAvailable()) return '<section class="buddy-page" id="fish-buddy"><p class="buddy-empty">鱼搭子要登录后才能看。</p></section>';
+  return `<section class="buddy-page" id="fish-buddy">${buddyHero()}
+<section class="buddy-block" aria-label="交办"><h2>交办</h2>${buddyAskForm()}</section>
+<div class="buddy-records">${buddyRecords()}</div></section>`;
+}
+function buddyPaintHero(root2) {
+  const hero = root2.querySelector(".buddy-hero"), { aya, erha, pose, known: known3 } = buddyPeopleNow();
+  if (!hero) return;
+  const image = hero.querySelector(`[data-pose-img="${pose}"]`);
+  if (image && !image.getAttribute("src")) image.setAttribute("src", image.dataset.src);
+  Object.assign(hero.dataset, { pose: String(pose), known: String(known3), aya: aya.state, erha: erha.state });
+  hero.querySelector(".buddy-portrait")?.setAttribute("aria-label", BUDDY_ALT[pose]);
+  for (const person2 of [aya, erha]) {
+    const node4 = hero.querySelector(`.buddy-person[data-who="${person2.key}"]`), label = node4?.querySelector("small");
+    if (!node4) continue;
+    node4.dataset.state = person2.state;
+    if (label.textContent !== person2.label) label.textContent = person2.label;
+  }
+  const note = hero.querySelector(".buddy-note"), text = buddySignalNote(buddyView.signal, buddyNow(), buddyView.unreachable);
+  if (note) {
+    note.hidden = !text;
+    if (note.textContent !== text) note.textContent = text;
+  }
+}
+function buddyPaint({ form = false } = {}) {
+  const root2 = buddyRoot();
+  if (!root2) return;
+  if (!root2.querySelector(".buddy-hero")) {
+    root2.outerHTML = renderBuddy();
+    return;
+  }
+  buddyPaintHero(root2);
+  const records = root2.querySelector(".buddy-records"), html = buddyRecords();
+  if (records && records.dataset.html !== html) {
+    records.innerHTML = html;
+    records.dataset.html = html;
+  }
+  const old = root2.querySelector("#buddy-ask-form");
+  if (old && (form || !old.contains(document.activeElement))) {
+    const next = buddyAskForm();
+    if (old.dataset.html !== next) {
+      old.outerHTML = next;
+      root2.querySelector("#buddy-ask-form").dataset.html = next;
+    }
+  }
+}
+function buddyKeepDraft() {
+  const field2 = buddyRoot()?.querySelector(".buddy-text");
+  if (field2 && !field2.disabled) buddyView.drafts[buddyView.who] = field2.value;
+}
+async function buddyDevice(context) {
+  try {
+    const data2 = await api("/auth/ayah-devices", { ...context ? { context } : {}, silent: true });
+    return ["allowed", "waiting", "none"].includes(data2?.state) ? data2.state : "unknown";
+  } catch (error2) {
+    if (isRequestAbort(error2) || error2.staleSession) throw error2;
+    return error2.status === 404 ? "closed" : "unknown";
+  }
+}
+function buddyTake(data2, device) {
+  const now = Date.parse(data2?.now);
+  Object.assign(buddyView, {
+    loaded: true,
+    error: "",
+    unreachable: false,
+    signal: data2?.signal || null,
+    device,
+    notes: Array.isArray(data2?.tasks) ? data2.tasks : [],
+    offset: Number.isFinite(now) ? now - Date.now() : 0
+  });
+  const kept = buddyView.attempt;
+  if (kept && buddyView.notes.some((note) => note.id === kept.id)) {
+    Object.assign(buddyView, { attempt: null, problem: "" });
+    buddyView.drafts[kept.key] = BUDDY_PEOPLE[kept.key].presets[0][1];
+    buddyView.open.add(kept.id);
+    toast("刚才那条已经写上了，在下面的记录里。");
+  }
+}
+async function buddyRead(context) {
+  const quiet = !context || Boolean(context.silent);
+  const again = Boolean(context) || !buddyView.loaded || buddyView.who === "aya" && buddyView.device !== "allowed";
+  const [data2, device] = await Promise.all([
+    api("/buddy", { ...context ? { context } : {}, silent: quiet }),
+    again ? buddyDevice(context) : buddyView.device
+  ]);
+  buddyTake(data2, device);
+}
+async function loadBuddy(context) {
+  if (!buddyAvailable()) return;
+  const reading = buddyReading = buddyRead(context).catch((error2) => {
+    if (isRequestAbort(error2) || error2.staleSession) throw error2;
+    Object.assign(buddyView, { unreachable: true, error: error2?.message || "没读出来，请稍后再试。" });
+    if (buddyView.device === "checking") buddyView.device = "unknown";
+  });
+  try {
+    await reading;
+  } finally {
+    if (buddyReading === reading) buddyReading = null;
+  }
+  buddyPaint();
+  buddyWatch();
+  if (!buddyListening && globalThis.document?.addEventListener) {
+    buddyListening = true;
+    document.addEventListener("visibilitychange", buddyVisible);
+    document.addEventListener("input", buddyTyped);
+  }
+}
+function buddyTyped(event) {
+  const field2 = event.target;
+  if (field2?.classList?.contains("buddy-text") && buddyRoot()?.contains(field2)) buddyView.drafts[buddyView.who] = field2.value;
+}
+function buddyWatch() {
+  clearTimeout(buddyTimer);
+  clearTimeout(buddyFadeTimer);
+  buddyTimer = buddyFadeTimer = 0;
+  if (!buddyRoot() || state.page !== "buddy") return;
+  const busy3 = buddyView.sending || buddyTasks(buddyView.notes, buddyNow()).some((task) => ["sent", "queued", "working"].includes(task.state));
+  buddyTimer = setTimeout(async () => {
+    buddyTimer = 0;
+    if (!buddyRoot() || state.page !== "buddy") return;
+    if (document.hidden || buddyReading) {
+      buddyWatch();
+      return;
+    }
+    try {
+      await loadBuddy();
+    } catch {
+      buddyWatch();
+    }
+  }, busy3 ? BUDDY_BUSY_MS : BUDDY_IDLE_MS);
+  const fades = buddyFadesIn(buddyView.signal, buddyNow());
+  if (fades) buddyFadeTimer = setTimeout(() => {
+    buddyFadeTimer = 0;
+    if (buddyRoot() && state.page === "buddy") buddyPaint();
+  }, fades + 500);
+}
+function buddyVisible() {
+  if (!buddyRoot() || state.page !== "buddy" || document.hidden) return;
+  buddyPaint();
+  if (!buddyReading) void loadBuddy().catch(() => {
+  });
+}
+function buddyChooseWho(who2) {
+  if (!Object.hasOwn(BUDDY_PEOPLE, who2) || buddyView.sending || who2 === buddyView.who) return;
+  buddyKeepDraft();
+  Object.assign(buddyView, { who: who2, problem: "" });
+  buddyPaint({ form: true });
+}
+function buddyUsePreset(index) {
+  const preset = BUDDY_PEOPLE[buddyView.who].presets[Number(index)];
+  if (!preset || buddyView.sending) return;
+  buddyView.drafts[buddyView.who] = preset[1];
+  buddyView.problem = "";
+  buddyPaint({ form: true });
+  buddyRoot()?.querySelector(".buddy-text:not(:disabled)")?.focus();
+}
+function buddyToggleRow(id2) {
+  if (buddyView.open.has(id2)) buddyView.open.delete(id2);
+  else buddyView.open.add(id2);
+  buddyPaint();
+}
+async function buddyFreshRead(key) {
+  const [data2, device] = await Promise.all([apiNetwork("/buddy"), BUDDY_PEOPLE[key].ask ? buddyDevice() : buddyView.device]);
+  const now = Date.parse(data2?.now);
+  return { data: data2, device, signal: data2?.signal || null, notes: Array.isArray(data2?.tasks) ? data2.tasks : [], now: Number.isFinite(now) ? now : buddyNow() };
+}
+async function submitBuddyAsk({ form, data: data2 }) {
+  const key = buddyView.who, person2 = BUDDY_PEOPLE[key];
+  if (buddyView.sending || form.dataset.who !== key) return;
+  buddyView.drafts[key] = String(data2.text ?? "");
+  Object.assign(buddyView, { sending: true, problem: "" });
+  buddyPaint({ form: true });
+  let done3 = null;
+  try {
+    done3 = await buddySend({
+      key,
+      text: data2.text,
+      attempt: buddyView.attempt,
+      today: bjtDate(),
+      read: buddyFreshRead,
+      put: buddyPut,
+      uuid: () => crypto.randomUUID()
+    });
+  } catch (error2) {
+    if (!isRequestAbort(error2) && !error2.staleSession) buddyView.problem = error2?.message || "没交办成，请稍后再试。";
+  }
+  if (done3) {
+    buddyView.attempt = done3.attempt;
+    if (done3.fresh) buddyTake(done3.fresh.data, done3.fresh.device);
+    buddyView.problem = done3.sent ? "" : done3.problem;
+    if (done3.sent) {
+      const saved = done3.saved;
+      if (saved?.id && !buddyView.notes.some((note) => note.id === saved.id)) buddyView.notes = [{
+        id: saved.id,
+        who: person2.name,
+        category: saved.category,
+        date: saved.date,
+        text: saved.text,
+        version: saved.version,
+        created_at: saved.created_at,
+        updated_at: saved.updated_at
+      }, ...buddyView.notes];
+      buddyView.drafts[key] = person2.presets[0][1];
+      buddyView.open.add(done3.id);
+      toast(done3.words);
+    }
+  }
+  buddyView.sending = false;
+  buddyPaint({ form: true });
+  buddyWatch();
+  if (done3?.reread) void loadBuddy().catch(() => {
+  });
+}
+var BUDDY_IMAGES, BUDDY_ALT, BUDDY_THUMB, BUDDY_IDLE_MS, BUDDY_BUSY_MS, buddyView, buddyTimer, buddyFadeTimer, buddyReading, buddyListening, buddyAvailable, buddyRoot, buddyNow, buddyDraft, buddyMarks, buddyAskNow, reloadBuddy, buddyPut;
+var init_fish_buddy = __esm({
+  "web/pages/fish-buddy.mjs"() {
+    init_api();
+    init_dom();
+    init_format();
+    init_requests();
+    init_state();
+    init_toast();
+    init_fish_buddy_tasks();
+    BUDDY_IMAGES = ["/buddy-rest-1.webp", "/buddy-aya-1.webp", "/buddy-erha-1.webp", "/buddy-both-1.webp"];
+    BUDDY_ALT = ["阿雅抱着二哈，都在休息", "阿雅在写日记，二哈在睡觉", "二哈戴着耳机用电脑，阿雅抱着它", "阿雅在写日记，二哈戴着耳机用电脑"];
+    BUDDY_THUMB = "/buddy-thumb-1.webp";
+    BUDDY_IDLE_MS = 12e4, BUDDY_BUSY_MS = 3e4;
+    buddyView = {
+      loaded: false,
+      error: "",
+      unreachable: false,
+      signal: null,
+      notes: [],
+      offset: 0,
+      who: "aya",
+      drafts: {},
+      device: "checking",
+      sending: false,
+      attempt: null,
+      open: /* @__PURE__ */ new Set(),
+      problem: ""
+    };
+    buddyTimer = 0, buddyFadeTimer = 0, buddyReading = null, buddyListening = false;
+    buddyAvailable = () => state.me?.login === true;
+    buddyRoot = () => globalThis.document?.querySelector?.("#fish-buddy");
+    buddyNow = () => Date.now() + buddyView.offset;
+    buddyDraft = (key) => buddyView.drafts[key] ?? BUDDY_PEOPLE[key].presets[0][1];
+    buddyMarks = '<svg class="buddy-mark buddy-zzz" viewBox="0 0 887 887" aria-hidden="true"><path class="buddy-z" d="M689 277l30 -3 -26 36 32 -4"/><path class="buddy-z buddy-z-late" d="M689 277l30 -3 -26 36 32 -4"/></svg><svg class="buddy-mark buddy-typing" viewBox="0 0 887 887" aria-hidden="true"><path class="buddy-tap" d="M786 595l-4 -22"/><path class="buddy-tap buddy-tap-2" d="M808 592l11 -35"/><path class="buddy-tap buddy-tap-3" d="M830 599l21 -18"/></svg><svg class="buddy-mark buddy-pen-solo" viewBox="0 0 887 887" aria-hidden="true"><path class="buddy-trace" d="M292 775q14 -15 9 -4t14 -1q4 -4 2 1t12 0q4 -4 5 1t15 0"/><g transform="translate(-568 -4)"><path class="buddy-tap buddy-tap-2 buddy-tap-pen" d="M782 594l-18 -17"/><path class="buddy-tap buddy-tap-pen" d="M804 584l-6 -24"/></g></svg><svg class="buddy-mark buddy-pen-duo" viewBox="0 0 1254 1254" aria-hidden="true"><path class="buddy-trace buddy-trace-wide" d="M393 1081q16 -12 11 -4t17 -2q7 -6 5 1t13 1q7 -6 7 0t20 -1"/><path class="buddy-tap buddy-tap-2 buddy-tap-pen buddy-tap-wide" d="M284 842l-30 -14"/><path class="buddy-tap buddy-tap-pen buddy-tap-wide" d="M308 810l-14 -32"/></svg>';
+    buddyAskNow = () => buddyAskState({
+      key: buddyView.who,
+      signal: buddyView.signal,
+      now: buddyNow(),
+      device: buddyView.device,
+      unreachable: buddyView.unreachable
+    });
+    reloadBuddy = () => loadBuddy();
+    buddyPut = (attempt, asked) => apiNetwork("/note-entries/" + attempt.id, {
+      method: "PUT",
+      body: { category: "life", date: attempt.date, text: attempt.text, version: 0, save_id: attempt.save_id, labels: ["生活"] },
+      headers: { "X-Note-Labels-Version": "3", ...asked ? { "X-Ayah-Request": "1" } : {} }
+    });
+  }
+});
+
 // web/core/review-rule-scopes.mjs
 function applicableScopes(account2) {
   const scope = scopeOf(account2);
@@ -31383,7 +31905,8 @@ function syncLibraryHeading(open) {
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
   const title = defaultTitle, subtitle = defaultSub;
-  const actions2 = `<div class="head-actions">${focusChip()}</div>`;
+  const buddy = buddyAvailable() ? `<a class="buddy-entry${state.page === "buddy" ? " active" : ""}" href="?page=buddy" data-nav="buddy" aria-label="鱼搭子" title="鱼搭子：阿雅和二哈"${state.page === "buddy" ? ' aria-current="page"' : ""}><img src="${BUDDY_THUMB}" alt="" width="32" height="32" decoding="async"></a>` : "";
+  const actions2 = `<div class="head-actions">${focusChip()}${buddy}</div>`;
   return `<div class="heading-left">${backButton()}<div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions2}`;
 }
 function availableSettingsTabs() {
@@ -31491,6 +32014,7 @@ function pageLoading(page) {
   if (page === "ai-reports") return renderAiReports();
   if (page === "diary") return diaryShell();
   if (page === "ideas") return renderIdeas();
+  if (page === "buddy") return renderBuddy();
   return skeleton();
 }
 function setPageBody(html, page, animate = true) {
@@ -31499,7 +32023,7 @@ function setPageBody(html, page, animate = true) {
     else paintContentReviewPage();
   } else if (page === "todos") paintTodos();
   else if (page === "notes") paintDailyNotesPage();
-  else if (page === "ai-reports" || page === "diary") return;
+  else if (page === "ai-reports" || page === "diary" || page === "buddy") return;
   else replacePageContent(html, animate);
 }
 async function renderPage({ foreground = false, signal } = {}) {
@@ -31547,6 +32071,9 @@ async function renderPage({ foreground = false, signal } = {}) {
         break;
       case "ideas":
         html = await loadIdeas(context);
+        break;
+      case "buddy":
+        await loadBuddy(context);
         break;
       case "review":
         await loadContentReview(context);
@@ -31978,6 +32505,7 @@ var init_controller = __esm({
     init_ai_reports();
     init_ai_reports_controller();
     init_ideas();
+    init_fish_buddy();
     init_content_review();
     init_review_controller();
     init_focus_controller();
@@ -31990,6 +32518,7 @@ var init_controller = __esm({
       notes: ["碎碎念", "随时记录想法与状态"],
       diary: ["日记", "一天一篇，说出来就行"],
       ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
+      buddy: ["鱼搭子", "阿雅和二哈在不在忙，交办的事办到哪了"],
       "ai-reports": ["AI 日报", "日报和周报"],
       settings: ["设置", "通用、待办、录音、API 和账号安全"]
     };
@@ -37719,6 +38248,7 @@ init_site_login_account();
 init_todos();
 init_todo_templates();
 init_ideas();
+init_fish_buddy();
 init_todo_actions();
 init_components();
 init_menu();
@@ -37801,6 +38331,10 @@ var actions = {
   "idea-todo": ({ target }) => openIdeaTodo(target.dataset.id),
   "idea-mark": ({ target }) => markIdea(target.dataset.id, target.dataset.to),
   "ideas-reload": () => reloadIdeas(),
+  "buddy-who": ({ target }) => buddyChooseWho(target.dataset.who),
+  "buddy-preset": ({ target }) => buddyUsePreset(target.dataset.index),
+  "buddy-row": ({ target }) => buddyToggleRow(target.dataset.id),
+  "buddy-reload": () => reloadBuddy(),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),
   "todo-restore": ({ target }) => restoreTodo(target.dataset),
   "todo-make-template": ({ target }) => changeTodoTemplate(target.dataset),
@@ -37884,6 +38418,7 @@ init_site_login_account();
 init_todos();
 init_todo_actions();
 init_ideas();
+init_fish_buddy();
 init_todo_templates();
 init_modal();
 init_toast();
@@ -37988,6 +38523,11 @@ var forms = {
 };
 async function handleFormSubmit(event) {
   const form = event.target;
+  if (form.id === "buddy-ask-form") {
+    event.preventDefault();
+    await submitBuddyAsk({ form, data: Object.fromEntries(new FormData(form)) });
+    return;
+  }
   if (form.id === "idea-todo-form") {
     event.preventDefault();
     await submitIdeaTodo({ form, data: Object.fromEntries(new FormData(form)) });
