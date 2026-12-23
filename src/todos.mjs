@@ -94,6 +94,10 @@ async function templateTally(store,userId,templateId) {
   const match=tally.exec(last?.note||'');
   return match?`0/${match[1]} 次`:'';
 }
+export async function addConfirmedTodo(store,actor,input) {
+  const result=await createTodo(store,actor,createInput(input));
+  if(result.replayed)throw fail(409,'FOLLOWUP_STALE','待办已存在，请刷新核对。');
+}
 async function createTodo(store,actor,input) {
   const existing=await store.get('SELECT '+fields+' FROM matrix_todos WHERE user_id=? AND id=?',actor.id,input.id);
   if(existing) {

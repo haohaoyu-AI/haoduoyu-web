@@ -43,6 +43,7 @@ const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {loadContentReview, paintContentReviewPage, prefetchContentReview, syncReviewAccountLinks} from "./review-controller.mjs";
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
 import {loginKeepRecordings, recordingLibraryHooks, voiceOwner} from "./recording-hooks.mjs";
+import {mountFollowups,refreshFollowups} from './followups.mjs';
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
@@ -260,6 +261,7 @@ async function renderPage({foreground = false, signal} = {}) {
     if (!signal?.aborted && version === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
       painted = true;
       setPageBody(html, page, !foreground);
+      if (page === 'todos' || page === 'notes') mountFollowups({open:openFollowupTodo,updated:()=>void loadTodos()});
       if (counter?.isConnected) {
         counter.hidden = true;
         counter.textContent = "";
@@ -293,7 +295,25 @@ let foregroundRead;
 // Auto sync (web/core/auto-sync.mjs) calls this after another device saved. Pages update in place where they can;
 // the rest re-read quietly, keeping scroll. Resolves false when the person is busy here, so sync waits and retries.
 // behind：页面上有拿手机里存的顶上的，连没变化的也要重读一遍。
+async function openFollowupTodo(link) {
+  if (!link) return;
+  state.page='todos';state.todoDate=link.kind==='future'?'':link.date;
+  state.todoPanel=link.kind==='future'?'future':'';
+  updateRoute(true,{mode:'link'});
+  renderShell();
+  const epoch=runtime.sessionEpoch;
+  for(let i=0;i<30&&state.page==='todos'&&epoch===runtime.sessionEpoch;i++) {
+    const row=document.querySelector('#daily-todos [data-id="'+CSS.escape(link.id)+'"]');
+    if(row) {
+      const line=row.closest('li')||row;
+      line.scrollIntoView({block:'center'});line.classList.add('fu-flash');
+      setTimeout(()=>line.classList.remove('fu-flash'),2500);break;
+    }
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+}
 export async function syncVisiblePage(wanted) {
+  if (state.page==='todos'||state.page==='notes') void refreshFollowups();
   runtime.checkingPage = true;
   try { return await readVisiblePage(wanted); } finally { runtime.checkingPage = false; }
 }

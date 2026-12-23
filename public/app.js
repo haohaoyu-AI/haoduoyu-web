@@ -7414,6 +7414,8 @@ async function apiTransport(path3, opts, alive) {
   }
   alive?.();
   if (response.ok && path3 !== "/search" && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
+    if (/^\/(?:todos|unscheduled-todos|todo-carry)(?:\/|$)/.test(path3) && typeof window !== "undefined")
+      window.dispatchEvent(new Event("haoduoyu:todo-changed"));
     if (["/auth/login", "/auth/logout", "/auth/password", "/auth/setup", "/auth/sign-out", "/auth/sign-out-everywhere"].includes(path3))
       resetSessionIndexes();
     else clearArticleIndexes();
@@ -8594,6 +8596,277 @@ var init_todo_assist_hint = __esm({
   }
 });
 
+// web/followups.mjs
+function followActions(item) {
+  const changing = followChoosing?.id === item.id;
+  const date2 = changing ? followChoosing.date : item.target;
+  const match = changing ? followChoosing.match : item.match;
+  const dateField2 = changing ? `<label class="fu-date">安排日期 <input type="date" class="input" data-fu-date
+    value="${e(date2)}" min="${followData.today}"></label>` : "";
+  const when = followButton("change", changing ? "取消改期" : "改日期");
+  const add = followButton("add", "加入" + followLabel(date2), true);
+  const decide = match ? `<div class="fu-match">可能已有 · ${match.completed ? "已完成" : match.kind === "future" ? "未来待办" : followLabel(match.date)}
+    <strong>${e(match.text)}</strong></div>
+    <div class="fu-actions">${followButton("link", "关联这条", true)}${followButton("distinct", "另建一条")}${when}${followButton("ignore", "忽略")}</div>` : `<div class="fu-actions">${add}${when}${followButton("ignore", "忽略")}</div>`;
+  return dateField2 + decide;
+}
+function followCard(item) {
+  const pending = item.state === "pending", open = item.link ? followButton("open", "查看待办") : "";
+  const overdue = item.overdue ? "这件事还要继续吗？" : "";
+  const info = pending && !item.date ? "原话没有明确日期，可自行选择" : item.date && item.date < followData.today && pending ? "原计划 " + followLabel(item.date) : "";
+  return `<article class="fu-item" data-fu-id="${e(item.id)}"><div class="fu-name">${e(item.link?.text || item.text)}</div>
+    <div class="fu-source"><span>${e(followStatus(item))}</span> · ${followLabel(item.recorded)}的工作碎碎念${info ? " · " + info : ""}
+    ${item.mode === "rules" ? " · 按原话识别" : ""}</div>
+    <details class="fu-quote"><summary>看原话</summary><div>${e(item.quote)}</div></details>
+    ${pending ? followActions(item) : `<div class="fu-actions">${overdue}${open}${overdue ? followButton("ack", "不再提醒") : ""}</div>`}</article>`;
+}
+function followWaiting(job) {
+  return `<div class="fu-wait" data-fu-job="${e(job.source)}">${job.retry ? "上次没收到结果，重试可能再次计费。" + followButton("retry", "重新识别") : "正在核对工作碎碎念…"}</div>`;
+}
+function followPanel() {
+  const warning = followError ? `<div class="fu-error" role="alert">${e(followError)} ${followButton("reload", "重新核对")}</div>` : "";
+  if (!followData) return warning;
+  const pending = followData.items.filter((i) => i.state === "pending" || i.overdue);
+  const rest = followData.items.filter((i) => !pending.includes(i));
+  const summary3 = followData.enabled ? pending.length ? pending.length + " 件待确认" : followData.reading.length ? "核对中" : "已开启" : "了解并开启";
+  const settings = `<div class="fu-prefs">
+    <p>只跟进开启后新保存的工作碎碎念。确认后才加入待办，三端同步。使用待办模型时计入 AI 用量，未配置时按原话识别。</p>
+    <p>开启后，工作碎碎念只提示本人承诺，暂停原有的灵感和标签建议。生活碎碎念不受影响。</p>
+    ${followButton("set", followData.enabled ? "暂停跟进" : "开启私人执行助理", !followData.enabled)}${followButton("settings", "收起")}</div>`;
+  const top = `<div class="fu-top">${followHeader()}${followButton("settings", summary3)}</div>`;
+  const history2 = rest.length ? `<div class="fu-history">${followButton("history", (followExpanded ? "收起" : "查看") + "跟进记录 · " + rest.length)}
+    ${followExpanded ? rest.map(followCard).join("") : ""}</div>` : "";
+  return top + (followReview ? settings : "") + warning + followData.reading.map(followWaiting).join("") + pending.map(followCard).join("") + history2;
+}
+function followFill(node4, html) {
+  if (node4.__fuHtml === html) return;
+  node4.__fuHtml = html;
+  node4.hidden = !html;
+  node4.innerHTML = html;
+}
+function paintNoteFollowup(node4, item) {
+  const rows2 = followEnabled() && !item.deleted && !item.dirty ? followData.items.filter((i) => i.source === item.id && i.version === item.version) : [];
+  let box = node4.querySelector(":scope > .fu-note");
+  if (!rows2.length) {
+    box?.remove();
+    return;
+  }
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "fu-note";
+    node4.append(box);
+  }
+  followFill(box, rows2.map(followCard).join("") + (followError ? `<div class="fu-error" role="alert">${e(followError)}${followButton("reload", "重新核对")}</div>` : ""));
+}
+function followPaint() {
+  if (!followVisible() || typeof document === "undefined") return;
+  const node4 = document.querySelector("#followup-panel");
+  if (node4) followFill(node4, followIdentity === followOwner() && followIdentity ? followPanel() : "");
+  if (state.page === "notes") {
+    for (const el3 of document.querySelectorAll(".note-entry-saved[data-note-entry]"))
+      paintNoteFollowup(el3, { id: el3.dataset.noteEntry, version: Number(el3.dataset.fuVersion) });
+    const progress = document.querySelector("#followup-progress");
+    if (progress) followFill(progress, followEnabled() ? followData.reading.map(followWaiting).join("") + (followError ? e(followError) : "") : "");
+  }
+}
+function followReset() {
+  clearTimeout(followTimer);
+  followSequence++;
+  followIdentity = followOwner();
+  followData = null;
+  followError = "";
+  followReview = false;
+  followExpanded = false;
+  followLocked = false;
+  followChoosing = null;
+}
+function followSchedule() {
+  clearTimeout(followTimer);
+  if (followEnabled() && followData.reading.some((job) => !job.retry) && followVisible())
+    followTimer = setTimeout(() => void refreshFollowups(), 3500);
+}
+async function refreshFollowups(force = false) {
+  if (followOwner() !== followIdentity) followReset();
+  if (!followIdentity || followLocked || !force && !followVisible()) {
+    followPaint();
+    return;
+  }
+  const ticket3 = ++followSequence;
+  try {
+    const next = await followRequest();
+    if (ticket3 !== followSequence || followIdentity !== followOwner()) return;
+    followData = next;
+    followError = "";
+    if (followChoosing && !followData.items.some((i) => i.id === followChoosing.id && i.state === "pending")) followChoosing = null;
+  } catch (err) {
+    if (ticket3 !== followSequence || followIdentity !== followOwner() || err.name === "AbortError") return;
+    followData = null;
+    followChoosing = null;
+    followError = "暂时无法核对跟进状态，联网后再试。";
+  }
+  followPaint();
+  followSchedule();
+}
+async function handlesNote(item) {
+  if (!followOwner() || !(item.labels?.includes("工作") || item.category === "work" && !item.labels?.includes("生活"))) return false;
+  const before = followOwner();
+  await refreshFollowups(true);
+  return Boolean(before !== followOwner() || followEnabled() || !followData);
+}
+async function followChange(body4) {
+  if (followLocked || !followIdentity || followIdentity !== followOwner()) return;
+  const ticket3 = ++followSequence;
+  followLocked = true;
+  followError = "";
+  followPaint();
+  try {
+    const result = await followRequest(body4);
+    if (ticket3 !== followSequence || followIdentity !== followOwner()) return;
+    if (body4.action === "match") followChoosing = { id: body4.id, date: body4.date, match: result.match };
+    else {
+      followData = result;
+      followChoosing = null;
+      followReview = false;
+      if (body4.action === "add" || body4.action === "link") {
+        followExpanded = true;
+        if (state.page === "todos") followHandlers?.updated();
+      }
+    }
+  } catch (err) {
+    if (ticket3 !== followSequence || followIdentity !== followOwner()) return;
+    followChoosing = null;
+    try {
+      const next = await followRequest();
+      if (ticket3 !== followSequence || followIdentity !== followOwner()) return;
+      followData = next;
+      const accepted = followData.items.find((i) => i.id === body4.id && i.link);
+      followError = accepted ? "已核对，待办已关联。" : err.status === 409 ? err.message : "已重新核对，请查看最新状态。";
+      if (accepted && state.page === "todos") followHandlers?.updated();
+    } catch {
+      if (ticket3 === followSequence) {
+        followData = null;
+        followError = "暂时不能确认结果，请联网后核对。";
+      }
+    }
+  } finally {
+    if (ticket3 === followSequence) {
+      followLocked = false;
+      followPaint();
+      followSchedule();
+    }
+  }
+}
+function followAction(target, date2) {
+  if (followLocked || !followIdentity || followIdentity !== followOwner()) return;
+  const type = target.dataset.fu;
+  if (type === "reload") return refreshFollowups();
+  if (!followData) return;
+  if (type === "settings") {
+    followReview = !followReview;
+    followPaint();
+    return;
+  }
+  if (type === "history") {
+    followExpanded = !followExpanded;
+    followPaint();
+    return;
+  }
+  if (type === "set") return followChange({ action: "set", enabled: !followData.enabled, revision: followData.version });
+  if (type === "retry") {
+    const job = followData.reading.find((j2) => j2.source === target.closest("[data-fu-job]")?.dataset.fuJob);
+    if (job) return followChange({ action: "retry", source: job.source, version: job.version });
+  }
+  const item = followData.items.find((i) => i.id === target.closest("[data-fu-id]")?.dataset.fuId);
+  if (!item) return;
+  const { id: id2, source, version: version2 } = item, base = { id: id2, source, version: version2 };
+  if (date2) return followChange({ ...base, action: "match", date: date2 });
+  if (type === "open") return followHandlers?.open(item.link);
+  if (type === "change") {
+    followChoosing = followChoosing?.id === id2 ? null : { id: id2, date: item.target, match: item.match };
+    followPaint();
+    document.querySelector("[data-fu-date]")?.focus();
+    return;
+  }
+  const choice2 = followChoosing?.id === id2 ? followChoosing : { date: item.target, match: item.match };
+  const match = choice2.match;
+  const decision = { ...base, action: type, date: choice2.date };
+  if (type === "link") Object.assign(decision, { todo: match.id, todoVersion: match.version });
+  if (type === "distinct") Object.assign(decision, { action: "add", distinct: match.id, todoVersion: match.version });
+  if (type === "ack") Object.assign(decision, { todo: item.todo, todoVersion: item.link.version });
+  return followChange(decision);
+}
+async function movedFollowup(from, to) {
+  if (!followEnabled()) return;
+  try {
+    await followRequest({ action: "moved", from, to });
+  } finally {
+    void refreshFollowups();
+  }
+}
+function mountFollowups(events) {
+  followHandlers = events;
+  if (!followRegistered) {
+    followRegistered = true;
+    document.addEventListener("click", (event) => {
+      const target = event.target.closest?.("[data-fu]");
+      if (target) {
+        event.preventDefault();
+        void followAction(target);
+      }
+    });
+    document.addEventListener("change", (event) => {
+      if (event.target.matches?.("[data-fu-date]") && event.target.value) void followAction(event.target, event.target.value);
+    });
+    window.addEventListener("haoduoyu-todos-reset", () => {
+      followReset();
+      followPaint();
+    });
+    window.addEventListener("haoduoyu:session-ready", () => void refreshFollowups());
+    window.addEventListener("online", () => void refreshFollowups());
+    window.addEventListener("haoduoyu:todo-changed", () => {
+      if (followEnabled()) void refreshFollowups();
+    });
+    window.addEventListener("focus", () => {
+      if (!document.hidden) void refreshFollowups();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) void refreshFollowups();
+    });
+  }
+  followPaint();
+  void refreshFollowups();
+}
+var followOwner, followVisible, followIdentity, followData, followSequence, followLocked, followError, followRegistered, followReview, followExpanded, followTimer, followHandlers, followChoosing, followRequest, followLabel, followButton, followHeader, followEnabled, followStatus;
+var init_followups = __esm({
+  "web/followups.mjs"() {
+    init_api();
+    init_state();
+    init_dom();
+    init_format();
+    followOwner = () => state.me?.login && !state.me.offlineIdentity && state.me.recordingScope ? runtime.sessionEpoch + "-" + state.me.recordingScope : "";
+    followVisible = () => ["notes", "todos"].includes(state.page);
+    followIdentity = "", followData = null, followSequence = 0, followLocked = false, followError = "", followRegistered = false, followReview = false, followExpanded = false;
+    followChoosing = null;
+    followRequest = (body4) => apiNetwork("/followups", {
+      silent: true,
+      headers: { "X-Followup-Owner": state.me?.recordingScope || "" },
+      ...body4 ? { method: "POST", body: body4 } : {}
+    });
+    followLabel = (d) => d === bjtDate() ? "今天" : d === new Date(Date.parse(bjtDate()) + 864e5).toISOString().slice(0, 10) ? "明天" : d ? Number(d.slice(5, 7)) + "月" + Number(d.slice(8, 10)) + "日" : "日期待核对";
+    followButton = (action, title, primary = false) => `<button type="button" class="btn small ${primary ? "primary" : "text"}"
+  data-fu="${action}" ${action === "settings" ? 'aria-expanded="' + followReview + '"' : ""} ${followLocked ? "disabled" : ""}>${e(title)}</button>`;
+    followHeader = () => `<div class="fu-title">${icon("check", 16)}<strong>私人执行助理</strong></div>`;
+    followEnabled = () => followIdentity && followIdentity === followOwner() && followData?.enabled;
+    followStatus = (item) => ({
+      done: "已完成",
+      deleted: "待办已删除，已停止跟进",
+      unknown: "待核对",
+      pending: "等你确认",
+      linked: item.overdue ? "已过期" : item.link?.kind === "future" ? "已关联未来待办" : "已加入" + followLabel(item.link?.date)
+    })[item.state];
+  }
+});
+
 // web/pages/todo-command.mjs
 async function commandCandidates(dayItems = []) {
   const today2 = dayItems.filter((row) => !row.deleted_at && !row.completed).map((row) => ({ row, item: { id: row.id, text: row.text, where: "today", date: row.date } }));
@@ -8622,8 +8895,10 @@ async function runTodoCommand(proposal, rows2) {
         { method: "POST", body: { date: row.date, version: saved.version } }
       ) };
     }
-    await api("/todos", { method: "POST", body: { id: crypto.randomUUID(), date: proposal.date, text: row.text } });
+    const copy = await api("/todos", { method: "POST", body: { id: crypto.randomUUID(), date: proposal.date, text: row.text } });
     await api(`/todos/${id2}`, { method: "DELETE", body: { date: row.date, version: row.version } });
+    await movedFollowup(row.id, copy.id).catch(() => {
+    });
     return { message: `已改到 ${proposal.date}：${row.text}` };
   }
   if (proposal.action === "complete") {
@@ -8649,6 +8924,7 @@ async function runTodoCommand(proposal, rows2) {
 var init_todo_command = __esm({
   "web/pages/todo-command.mjs"() {
     init_api();
+    init_followups();
     init_format();
     init_todo_period();
   }
@@ -10574,6 +10850,8 @@ async function noteMovedCopy(copy, note) {
 async function carryTodoLinks(item, copy) {
   const id2 = copy.row.id, tag3 = todoTagOf(item.id);
   await settleQueuedTodo(copy.to === "future" ? "unscheduled_todo" : "todo", id2);
+  await movedFollowup(item.id, id2).catch(() => {
+  });
   if (tag3) {
     await api(`/todo-tags/${encodeURIComponent(id2)}`, { method: "PUT", body: { tag: tag3 } });
     rememberTodoTag(id2, tag3);
@@ -10602,6 +10880,8 @@ async function undoTodoMove({ day: day11, item, removed: removed4, copy, owner: 
     paintTodos();
   }
   await dropMovedCopy(copy);
+  await movedFollowup(copy.row.id, item.id).catch(() => {
+  });
   if (todoSessionActive(owner3)) paintTodos();
 }
 function moveTodoFailure(error2, left) {
@@ -10696,6 +10976,7 @@ var dayAfter, WEEKDAY;
 var init_todo_move = __esm({
   "web/pages/todo-move.mjs"() {
     init_api();
+    init_followups();
     init_dom();
     init_format();
     init_requests();
@@ -11807,6 +12088,7 @@ function renderTodos() {
   return `<section id="daily-todos" class="daily-todos daily-todos-primary" data-date="${e(day11.date)}" aria-label="每日计划">
 <div id="todo-heading" class="daily-todo-toolbar">${todoHeading(day11)}</div>
 ${renderTodoHistory(day11)}<div id="todo-main" ${["templates", "future"].includes(state.todoPanel) ? "hidden" : ""}><div class="ui-card todo-daycard">${todoDateControls(day11.date)}<div id="todo-form-top"></div>${state.todoPanel === "history" ? "" : todoForm(day11)}${renderInlineTodoTemplates()}</div>
+<section id="followup-panel" class="fu-panel ui-card" aria-label="私人执行助理" hidden></section>
 <div id="todo-feedback" class="form-message" role="alert">${todoFeedback(day11)}</div>
 <p id="todo-status" class="daily-todo-status" role="status">${todoStatus(day11)}</p>
 <div id="todo-undo" class="todo-undo" role="status">${renderTodoUndo(day11)}</div>
@@ -11858,6 +12140,7 @@ function paintTodoDom() {
     const action = active6?.dataset?.action;
     const refocus = active6?.closest?.("#todo-date-bar") ? active6.id === "todo-date" ? "#todo-date" : ["todo-prev", "todo-next", "todo-today"].includes(action) ? `#todo-date-bar [data-action="${action}"]` : "" : "";
     root2.outerHTML = renderTodos();
+    void refreshFollowups();
     if (refocus) $(refocus)?.focus({ preventScroll: true });
     paintTodoTemplates();
     return;
@@ -12307,6 +12590,7 @@ var init_todos = __esm({
     init_unscheduled_todos();
     init_todo_note_field();
     init_todo_count();
+    init_followups();
     init_todo_live_refresh();
     init_focus_controller();
     init_api();
@@ -14001,7 +14285,7 @@ function notesTabs(view4 = "today") {
 }
 function renderDailyNotes() {
   const category = dailyNotesRouteCategory();
-  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '">' + notesTabs() + `<div id="notes-pin-shortcuts" class="segmented notes-pin-shortcuts" role="group" aria-label="置顶标签" hidden></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><button type="button" class="icon-btn notes-manage-labels" data-notes-action="manage-labels" ${tipAttrs("管理标签")}>${icon("tag", 20)}</button><label hidden>日期 <select id="notes-history-date" class="input"></select></label>` + sortButton("desc", 'data-history-order="desc"').replace("sort-btn", "sort-btn notes-timeline-order") + `<div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden><button type="button" data-history-mode="timeline" aria-pressed="true" ${tipAttrs("时间轴")}>${icon("list", 20)}</button><button type="button" data-history-mode="cards" aria-pressed="false" ${tipAttrs("卡片")}>${icon("grid", 20)}</button></div></aside><div class="notes-calendar-main"><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label><button class="icon-btn primary" type="button" data-notes-action="create-label" ${tipAttrs("添加标签")}>${icon("plus", 20)}</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar notes-daycard"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><span id="notes-day-title" class="notes-day-title" aria-hidden="true"></span><input id="notes-date" class="input" type="date" max="` + dailyNotesToday() + `"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text notes-today-link" type="button" data-notes-action="today">回到今天</button></div><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" aria-label="写一条" hidden><span class="notes-add-icon" aria-hidden="true">＋</span><span class="notes-add-text">写一条</span></button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="icon-btn plain" type="button" data-notes-action="collapse" ${tipAttrs("收起，不发送", "收起")}>${icon("close", 20)}</button></div><div id="notes-active-entry"></div>` + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div><button class="btn text notes-recent-deleted" type="button" data-notes-action="recent-deleted" hidden>最近删除</button></div></section>';
+  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '">' + notesTabs() + `<div id="notes-pin-shortcuts" class="segmented notes-pin-shortcuts" role="group" aria-label="置顶标签" hidden></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><button type="button" class="icon-btn notes-manage-labels" data-notes-action="manage-labels" ${tipAttrs("管理标签")}>${icon("tag", 20)}</button><label hidden>日期 <select id="notes-history-date" class="input"></select></label>` + sortButton("desc", 'data-history-order="desc"').replace("sort-btn", "sort-btn notes-timeline-order") + `<div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden><button type="button" data-history-mode="timeline" aria-pressed="true" ${tipAttrs("时间轴")}>${icon("list", 20)}</button><button type="button" data-history-mode="cards" aria-pressed="false" ${tipAttrs("卡片")}>${icon("grid", 20)}</button></div></aside><div class="notes-calendar-main"><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label><button class="icon-btn primary" type="button" data-notes-action="create-label" ${tipAttrs("添加标签")}>${icon("plus", 20)}</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar notes-daycard"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><span id="notes-day-title" class="notes-day-title" aria-hidden="true"></span><input id="notes-date" class="input" type="date" max="` + dailyNotesToday() + `"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text notes-today-link" type="button" data-notes-action="today">回到今天</button></div><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" aria-label="写一条" hidden><span class="notes-add-icon" aria-hidden="true">＋</span><span class="notes-add-text">写一条</span></button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div id="followup-progress" role="status" hidden></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="icon-btn plain" type="button" data-notes-action="collapse" ${tipAttrs("收起，不发送", "收起")}>${icon("close", 20)}</button></div><div id="notes-active-entry"></div>` + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div><button class="btn text notes-recent-deleted" type="button" data-notes-action="recent-deleted" hidden>最近删除</button></div></section>';
 }
 function retainedLegacy(item) {
   return Boolean(item.dirty || item.pending || ["unknown", "conflict", "oversize", "error"].includes(item.phase));
@@ -14110,6 +14394,8 @@ function paintSavedEntry(node4, item) {
   more2.disabled = Boolean(item.pending) || item.dirty;
   more2.dataset.inPool = inPool ? "1" : "";
   paintNoteSuggestion(node4, item);
+  node4.dataset.fuVersion = item.dirty ? "" : String(item.version);
+  paintNoteFollowup(node4, item);
 }
 function paintEntryEditor(node4, item, confirmId, labels5, labelsVerified) {
   paintEntrySummary(node4, item);
@@ -14312,6 +14598,7 @@ var init_daily_notes = __esm({
     init_notes_editor_view();
     init_note_entries_state();
     init_note_suggest();
+    init_followups();
     init_notes_month_controller();
     init_voice_dock();
     statuses = {
@@ -21491,8 +21778,8 @@ async function checkRetainedDraft(io, record) {
   if (row.kind === "legacy") return assessLegacy(record, ...await readLegacyText(io, row.category, row.date));
   return assessDraft(io, record, await tryDraftRequest(() => io.readEntry(row.id)));
 }
-async function draftPutChecked(io, id2, body4, matches3, conflict = "changed") {
-  const result = await tryDraftRequest(() => io.put(id2, body4)), error2 = result.error;
+async function draftPutChecked(io, id2, body4, matches3, conflict = "changed", recordedDay) {
+  const result = await tryDraftRequest(() => io.put(id2, body4, recordedDay)), error2 = result.error;
   if (result.value) {
     return draftSavedAs(result.value, id2, body4) ? { value: result.value } : { reason: "failed", message: "网站回的内容对不上，留着下次再核对。" };
   }
@@ -21506,7 +21793,7 @@ async function draftPutChecked(io, id2, body4, matches3, conflict = "changed") {
 }
 function draftCreate(io, row, version2) {
   const body4 = { version: 0, save_id: io.uuid(), category: row.category, date: io.today, text: version2.text, ...draftLabelBody(row) };
-  return draftPutChecked(io, row.id, body4, draftMatches(body4));
+  return draftPutChecked(io, row.id, body4, draftMatches(body4), "changed", row.date || "unknown");
 }
 async function draftReplace(io, row, server, version2) {
   const body4 = {
@@ -21528,7 +21815,7 @@ async function draftCopy(io, record, version2) {
     return existing.value.deleted !== true && draftMatches(body4)(existing.value) ? { value: existing.value, already: true } : { reason: "failed", message: "另存的那条对不上，请看一眼网站上今天的记录。" };
   }
   if (!existing.missing) return { reason: existing.reason, message: existing.message };
-  return draftPutChecked(io, id2, body4, draftMatches(body4), "failed");
+  return draftPutChecked(io, id2, body4, draftMatches(body4), "failed", row.date || "unknown");
 }
 async function settleRetainedDraft(io, run, record) {
   const verdict = await checkRetainedDraft(io, record);
@@ -21756,9 +22043,15 @@ function pendingDraftIo(offline, active6, liveIds) {
     readLegacy: (category, date2) => read3("/daily-notes?date=" + encodeURIComponent(date2) + (category === "work" ? "&category=work" : "")),
     queueBusy: (id2) => offline.noteQueueBusy ? offline.noteQueueBusy(id2) : false,
     current: (list2) => offline.draftSnapshotsUnchanged ? offline.draftSnapshotsUnchanged(list2) : false,
-    put: (id2, body4) => withinDraftTimeout(
+    put: (id2, body4, recordedDay) => withinDraftTimeout(
       DRAFT_WRITE_MS,
-      (signal) => apiNetwork("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "PUT", body: body4, signal })
+      (signal) => apiNetwork("/note-entries/" + encodeURIComponent(id2), {
+        ...options3,
+        method: "PUT",
+        body: body4,
+        signal,
+        headers: recordedDay ? { ...headers3, "X-Note-Recorded-Day": recordedDay } : headers3
+      })
     ),
     drop: (list2) => offline.dropDraftSnapshots(list2),
     trim: (list2, change3) => offline.trimDraftSnapshots?.(list2, change3) ?? 0
@@ -22045,6 +22338,9 @@ __export(daily_notes_controller_exports, {
   sendFloatingNote: () => sendFloatingNote,
   showRecordedNote: () => showRecordedNote
 });
+async function suggestForNote2(item, labels5) {
+  if (!await handlesNote(item)) return suggestForNote(item, labels5);
+}
 function observeFloatingNotes(callback) {
   floatingNoteObservers.add(callback);
   return () => floatingNoteObservers.delete(callback);
@@ -23016,7 +23312,7 @@ async function handleEntryAction(target, entries) {
     const category = dailyNotesRouteCategory(), date2 = dailyNotesRouteDate();
     const revision2 = editorViews.page(category, date2).revision;
     await entries.save(id2);
-    if (item.phase === "saved" && !item.dirty) void suggestForNote(item, notesLabels);
+    if (item.phase === "saved" && !item.dirty) void suggestForNote2(item, notesLabels);
     if (!item.dirty && !item.pending && ["saved", "queued", "cached"].includes(item.phase)) {
       editorViews.requestCollapse(category, date2, id2, revision2, { explicit: true });
     }
@@ -23610,7 +23906,7 @@ function confirmVoiceNote(item, operation2) {
       voice.confirmed = true;
       if (voice.held) void Promise.resolve(recordingLibraryHooks().archiveHeld({ ...voice.held, text: voice.text, noteId: item.id })).catch(() => {
       });
-      void suggestForNote(item, notesLabels);
+      void suggestForNote2(item, notesLabels);
       return;
     }
     if (voice.held?.blob?.size) unarchivedVoiceEdits.add(item);
@@ -23699,7 +23995,7 @@ async function saveRecordedNote(id2, text, date2) {
     body: { category: "life", date: date2, text, labels: [], version: 0, save_id: id2 }
   });
   if (saved?.id !== id2 || saved?.text !== text || !(saved?.version >= 1)) throw new Error("碎碎念还没存好。");
-  void loadFloatingNotes().then(() => suggestForNote({ ...saved, serverText: text }, notesLabels)).catch(() => {
+  void loadFloatingNotes().then(() => suggestForNote2({ ...saved, serverText: text }, notesLabels)).catch(() => {
   });
 }
 async function showRecordedNote(id2) {
@@ -23707,7 +24003,7 @@ async function showRecordedNote(id2) {
   await loadFloatingNotes();
   if (expected !== notesIdentityNow()) return;
   const item = entryStores.get("life")?.entry(id2);
-  if (item) void suggestForNote(item, notesLabels);
+  if (item) void suggestForNote2(item, notesLabels);
 }
 async function sendFloatingNote() {
   const item = floatingNoteEntry(false), store = item && entryStores.get(item.category);
@@ -23715,7 +24011,7 @@ async function sendFloatingNote() {
   const selectedId = floatingNoteId, selectedDate2 = floatingNoteDate, selectedCategory = floatingNoteCategory;
   item.manualSubmitted = /* @__PURE__ */ Symbol("note-send");
   await store.save(item.id);
-  if (item.phase === "saved" && !item.dirty) void suggestForNote(item, notesLabels);
+  if (item.phase === "saved" && !item.dirty) void suggestForNote2(item, notesLabels);
   if (floatingNoteId === selectedId && floatingNoteDate === selectedDate2 && floatingNoteCategory === selectedCategory && !item.dirty && !item.pending && ["saved", "queued", "cached"].includes(item.phase)) {
     floatingNoteId = "";
     floatingNoteDate = "";
@@ -23762,6 +24058,7 @@ var init_daily_notes_controller = __esm({
     init_document();
     init_conflict_draft_guards();
     init_note_suggest();
+    init_followups();
     init_label_backfill();
     init_retained_drafts();
     init_notes_pending_drafts();
@@ -30913,6 +31210,7 @@ async function renderPage({ foreground = false, signal } = {}) {
     if (!signal?.aborted && version2 === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
       painted = true;
       setPageBody(html, page, !foreground);
+      if (page === "todos" || page === "notes") mountFollowups({ open: openFollowupTodo, updated: () => void loadTodos() });
       if (counter?.isConnected) {
         counter.hidden = true;
         counter.textContent = "";
@@ -30935,7 +31233,28 @@ function editingCurrentPage() {
   if (state.page === "notes") return notesSyncBusy();
   return Array.from(document.querySelectorAll("#main textarea,#main input:is([type=text],[type=search],:not([type]))")).some((field2) => field2.offsetParent !== null && field2.value !== field2.defaultValue);
 }
+async function openFollowupTodo(link) {
+  if (!link) return;
+  state.page = "todos";
+  state.todoDate = link.kind === "future" ? "" : link.date;
+  state.todoPanel = link.kind === "future" ? "future" : "";
+  updateRoute(true, { mode: "link" });
+  renderShell();
+  const epoch = runtime.sessionEpoch;
+  for (let i = 0; i < 30 && state.page === "todos" && epoch === runtime.sessionEpoch; i++) {
+    const row = document.querySelector('#daily-todos [data-id="' + CSS.escape(link.id) + '"]');
+    if (row) {
+      const line = row.closest("li") || row;
+      line.scrollIntoView({ block: "center" });
+      line.classList.add("fu-flash");
+      setTimeout(() => line.classList.remove("fu-flash"), 2500);
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
 async function syncVisiblePage(wanted) {
+  if (state.page === "todos" || state.page === "notes") void refreshFollowups();
   runtime.checkingPage = true;
   try {
     return await readVisiblePage(wanted);
@@ -31335,6 +31654,7 @@ var init_controller = __esm({
     init_review_controller();
     init_focus_controller();
     init_recording_hooks();
+    init_followups();
     init_touch_feedback();
     reviewHomeHref = "?page=review&account=V%E5%AD%97";
     PAGE_HEADERS = {

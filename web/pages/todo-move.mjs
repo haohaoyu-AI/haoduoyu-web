@@ -1,4 +1,5 @@
 import { api } from "../core/api.mjs";
+import { movedFollowup } from "../followups.mjs";
 import { $, e } from "../core/dom.mjs";
 import { bjtDate } from "../core/format.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
@@ -95,6 +96,7 @@ async function noteMovedCopy(copy, note) {
 async function carryTodoLinks(item, copy) {
   const id = copy.row.id, tag = todoTagOf(item.id);
   await settleQueuedTodo(copy.to === "future" ? "unscheduled_todo" : "todo", id);
+  await movedFollowup(item.id,id).catch(()=>{});
   if (tag) {
     await api(`/todo-tags/${encodeURIComponent(id)}`, { method: "PUT", body: { tag } });
     rememberTodoTag(id, tag);
@@ -124,6 +126,7 @@ async function undoTodoMove({ day, item, removed, copy, owner }) {
     paintTodos();
   }
   await dropMovedCopy(copy);
+  await movedFollowup(copy.row.id,item.id).catch(()=>{});
   if (todoSessionActive(owner)) paintTodos();
 }
 function moveTodoFailure(error, left) {
