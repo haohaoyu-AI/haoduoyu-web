@@ -550,16 +550,17 @@ export async function exportBackupFromRead(store,sourceRevision,{todoUserId,work
       // 只接受由服务端写入的完整身份。key、回执内容和任意后缀都不能证明归属。
       // 录音两类还须通过下方 scopedRecordingReceipts 的归属和关联校验。
       if(!workspaceOwner) {
-        tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE actor IN (?,?,?,?,?,?,?,?) ORDER BY rowid`,
+        tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE actor IN (?,?,?,?,?,?,?,?,?) ORDER BY rowid`,
           'user:'+todoUserId,'review-publication:'+todoUserId,'diary-input:'+todoUserId,
           // 保留本账号的删除标记，防止备份恢复后旧请求重新创建已删内容。
           'ai-reports-tombstone:'+todoUserId,'review-tombstones:'+todoUserId,'memo-purged:'+todoUserId,
-          'recording-archive-site','recording-archive-folder');
+          'recording-archive-site','recording-archive-folder','writing:'+todoUserId);
         continue;
       }
-      const prefix='review-publication:',diary='diary-input:';
-      tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE (substr(actor,1,?)<>? OR actor=?) AND (substr(actor,1,?)<>? OR actor=?) ORDER BY rowid`,
-        prefix.length,prefix,prefix+todoUserId,diary.length,diary,diary+todoUserId);
+      const prefix='review-publication:',diary='diary-input:',writing='writing:';
+      tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE (substr(actor,1,?)<>? OR actor=?) AND (substr(actor,1,?)<>? OR actor=?)
+        AND (substr(actor,1,?)<>? OR actor=?) ORDER BY rowid`,
+        prefix.length,prefix,prefix+todoUserId,diary.length,diary,diary+todoUserId,writing.length,writing,writing+todoUserId);
       continue;
     }
     if(name==='recording_segments'||name==='recording_lectures') {
