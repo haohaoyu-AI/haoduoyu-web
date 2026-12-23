@@ -22275,14 +22275,7 @@ function openCategoryNotes(category, expected) {
     loadOperation: (id2) => noteRequest("/note-entries/operations/" + encodeURIComponent(id2)),
     put: (id2, body4, options3) => {
       const voice = voiceDrafts.has(entries.entry(id2)), write2 = voice ? noteRequest : noteWrite;
-      const item = entries.entry(id2), asked = !voice && body4.version === 0 && item?.ayahSend && item.ayahSend === item.manualSubmitted;
-      return write2("/note-entries/" + encodeURIComponent(id2), {
-        ...options3,
-        method: "PUT",
-        body: body4,
-        ...asked ? { headers: { "X-Ayah-Request": "1" } } : {},
-        ...voice ? { recentV3: true } : {}
-      });
+      return write2("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "PUT", body: body4, ...voice ? { recentV3: true } : {} });
     },
     remove: (id2, body4, options3) => noteWrite("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "DELETE", body: body4 }),
     restore: (id2, body4, options3) => noteRequest("/note-entries/" + encodeURIComponent(id2) + "/restore", { ...options3, method: "POST", body: body4 }),
@@ -23039,14 +23032,9 @@ async function handleEntryAction(target, entries) {
   else if (action === "save") {
     const attempt = /* @__PURE__ */ Symbol("note-send");
     item.manualSubmitted = attempt;
-    item.ayahSend = /^阿雅[，,]/.test(item.draft) ? attempt : null;
     const category = dailyNotesRouteCategory(), date2 = dailyNotesRouteDate();
     const revision2 = editorViews.page(category, date2).revision;
-    try {
-      await entries.save(id2);
-    } finally {
-      item.ayahSend = null;
-    }
+    await entries.save(id2);
     if (item.phase === "saved" && !item.dirty) void suggestForNote(item, notesLabels);
     if (!item.dirty && !item.pending && ["saved", "queued", "cached"].includes(item.phase)) {
       editorViews.requestCollapse(category, date2, id2, revision2, { explicit: true });
@@ -26871,78 +26859,6 @@ var init_settings = __esm({
   }
 });
 
-// web/pages/ayah-device.mjs
-function ayahWaitingHtml(data2) {
-  const code = ayahCode && Date.parse(ayahCode.expires_at) > Date.now() ? ayahCode.code : "";
-  if (!code) return `<p>申请过了，但 6 位码只显示一次。</p>${ayahButton("ayah-device-apply", "重新申请")}`;
-  return `<p>到 Orca 里跟阿雅说这一句，只发这一句：</p><p class="ayah-code">允许这台设备 <strong>${e(code)}</strong></p><p class="hint" role="status">等你在 Orca 里说完，这里会自己变。${e(time(data2.expires_at))} 前有效，别把码发给别人。</p>`;
-}
-function ayahDeviceHtml(data2) {
-  const devices = Array.isArray(data2?.devices) ? data2.devices : [], mine2 = data2?.state === "allowed";
-  const body4 = mine2 ? `<p class="ayah-on">这台设备可以交办。</p>` : data2?.state === "waiting" ? ayahWaitingHtml(data2) : `<p>这台设备还不能交办。</p>${ayahButton("ayah-device-apply", "允许这台设备交办给阿雅", "", "primary")}`;
-  const rows2 = devices.map((row) => `<li class="site-login-connector"><div><strong>${e(row.label)}${row.current ? "（这台）" : ""}</strong><div class="cell-sub">${e(time(row.allowed_at))} 允许</div></div>${ayahButton("ayah-device-revoke", "撤销", ` data-id="${e(row.id)}"`)}</li>`).join("");
-  return `<section class="card panel ayah-device" id="ayah-device" data-state="${e(data2?.state || "none")}"><h2>让阿雅整理碎碎念</h2><p class="hint">在碎碎念里新写一条，比如「阿雅，把上周跟装修有关的碎碎念整理一下」，点发送。几分钟内结果写在那一条下面。她只读你写明的那几天，不改别的，也不读日记。助理代写、语音直接存的、改旧的都不算。</p>${body4}${rows2 ? `<ul class="site-login-connector-list">${rows2}</ul>` : ""}</section>`;
-}
-async function ayahDeviceCard(context) {
-  try {
-    const data2 = await api(ayahDevicePath, { context });
-    if (!["none", "waiting", "allowed"].includes(data2?.state)) return "";
-    ayahWatch(data2.state);
-    return ayahDeviceHtml(data2);
-  } catch (error2) {
-    if (isRequestAbort(error2) || error2.staleSession) throw error2;
-    return "";
-  }
-}
-async function ayahRefresh() {
-  const data2 = await api(ayahDevicePath), card4 = ayahCard();
-  if (!card4) return;
-  if (data2.state === "allowed" && card4.dataset.state === "waiting") {
-    ayahCode = null;
-    toast("可以交办了。");
-  }
-  const html = ayahDeviceHtml(data2);
-  if (card4.outerHTML !== html) card4.outerHTML = html;
-  ayahWatch(data2.state);
-}
-function ayahWatch(phase) {
-  clearTimeout(ayahPoll);
-  ayahPoll = null;
-  if (phase !== "waiting" || !ayahCode) return;
-  ayahPoll = setTimeout(async () => {
-    if (!ayahCard() || document.hidden && Date.parse(ayahCode?.expires_at) < Date.now()) return;
-    try {
-      await ayahRefresh();
-    } catch {
-      ayahWatch("waiting");
-    }
-  }, AYAH_POLL_MS);
-}
-async function ayahDeviceApply() {
-  ayahCode = await api(`${ayahDevicePath}/apply`, { method: "POST", body: {} });
-  await ayahRefresh();
-}
-async function ayahDeviceRevoke({ id: id2 }) {
-  await api(`${ayahDevicePath}/revoke`, { method: "POST", body: { id: id2 } });
-  ayahCode = null;
-  toast("已撤销。");
-  await ayahRefresh();
-}
-var ayahDevicePath, AYAH_POLL_MS, ayahCode, ayahPoll, ayahCard, ayahButton;
-var init_ayah_device = __esm({
-  "web/pages/ayah-device.mjs"() {
-    init_api();
-    init_dom();
-    init_format();
-    init_requests();
-    init_toast();
-    ayahDevicePath = "/auth/ayah-devices", AYAH_POLL_MS = 5e3;
-    ayahCode = null, ayahPoll = null;
-    ayahCard = () => globalThis.document?.querySelector?.("#ayah-device");
-    ayahButton = (action, text, more2 = "", kind = "") => `<button class="btn ${more2 ? "small danger" : kind}" type="button" data-action="${action}"${more2}>${text}</button>`;
-  }
-});
-
 // web/pages/site-login-account.mjs
 function siteLoginConnectorRow(row) {
   const used = row.last_used_at ? `最近用过 ${e(time(row.last_used_at))}` : "还没用过";
@@ -26964,8 +26880,7 @@ function siteLoginConnectorsHtml(account2) {
   return `<section class="card panel site-login-connectors"><h2>${CONNECTORS_TITLE}</h2><p class="hint">这里管谁能读写网站，和上面的钥匙无关。</p><p>在助理里添加 MCP 连接器，地址 <code>https://haoduoyu.xyz/mcp</code></p><h3>已连接</h3><p class="hint">不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
 }
 async function siteLoginAccountTab(context) {
-  const [account2, ayah] = await Promise.all([api("/auth/account", { context }), ayahDeviceCard(context)]);
-  return siteLoginAccountHtml(account2) + ayah;
+  return siteLoginAccountHtml(await api("/auth/account", { context }));
 }
 function siteLoginConnectors(context) {
   void fillSiteLoginConnectors(context);
@@ -27019,7 +26934,6 @@ var CONNECTORS_TITLE, siteLoginKinds, connectorsBox;
 var init_site_login_account = __esm({
   "web/pages/site-login-account.mjs"() {
     init_password_length();
-    init_ayah_device();
     init_api();
     init_dom();
     init_format();
@@ -37172,7 +37086,6 @@ init_session_index_state();
 init_state();
 init_login();
 init_settings();
-init_ayah_device();
 init_site_login_account();
 init_todos();
 init_todo_templates();
@@ -37307,8 +37220,6 @@ var actions = {
   "site-login-sign-out": () => siteLoginSignOut(),
   "site-login-everywhere": () => siteLoginEverywhere(),
   "site-login-revoke": siteLoginRevokeAsk,
-  "ayah-device-apply": () => ayahDeviceApply(),
-  "ayah-device-revoke": ayahDeviceRevoke,
   "refresh": actionRefresh,
   "new-key": actionNewKey,
   "revoke-key": actionRevokeKey,

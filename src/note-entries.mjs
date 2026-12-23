@@ -1,4 +1,3 @@
-import {readOwnerRequest,stampOwnerRequest} from './ayah-devices.mjs';
 import {museGrant,diaryActor} from './muse.mjs';
 import {bodyFor,digest,stable,fail,requireOrigin} from './security.mjs';
 import {storeFor,consistentRead,mutate} from './storage.mjs';
@@ -103,11 +102,6 @@ async function readEntries(db,request,route,owner,env,origin,initialRevision) {
       const current=labelsForView(row,labels,aware);
       return json({found:true,...receipt,labels_version:aware,...(aware>=2?{labels:current}:{label:current[0]??null})});
     }
-    const asked=/^\/note-entries\/([^/]+)\/owner-request$/.exec(route);
-    if(asked) {
-      if(!await noteEditor(store,request,owner,env,'notes',origin))throw fail(403,'FORBIDDEN','当前身份无权读取');
-      return readOwnerRequest(store,owner,noteEntryId(asked[1]));
-    }
     const detail=/^\/note-entries\/([^/]+)$/.exec(route);
     if(!detail)throw fail(404,'NOT_FOUND','碎碎念接口不存在');
     const id=noteEntryId(detail[1]),canEdit=Boolean(await noteEditor(store,request,owner,env,'notes',origin)),row=await rowFor(store,owner,id);
@@ -116,7 +110,7 @@ async function readEntries(db,request,route,owner,env,origin,initialRevision) {
     return json(view(row,canEdit,labelsForView(row,labels,aware),aware));
   },initialRevision);
 }
-async function writeEntry(db,request,route,owner,env,origin,session) {
+async function writeEntry(db,request,route,owner,env,origin) {
   const method=request.method,match=/^\/note-entries\/([^/]+)(\/restore)?$/.exec(route);
   if(!match||!['PUT','DELETE','POST'].includes(method)||Boolean(match[2])!==(method==='POST'))
     throw fail(404,'NOT_FOUND','碎碎念接口不存在');
@@ -179,7 +173,6 @@ async function writeEntry(db,request,route,owner,env,origin,session) {
       const values=input.category==='life'?labels.filter(name=>['生活','工作'].includes(name)):labels;
       store.queue('INSERT INTO matrix_note_entry_label_sets(user_id,entry_id,labels_json) VALUES(?,?,?) ON CONFLICT(user_id,entry_id) DO UPDATE SET labels_json=excluded.labels_json',owner,id,JSON.stringify(values));
     }
-    await stampOwnerRequest(store,{request,session,owner,note:value,created:method==='PUT'&&!row});
     const receipt={id,version:value.version,deleted_at:value.deleted_at,change_seq:changeSeq,content_hash:entityHash(value)};
     store.queue('INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)',
       actor.actor,key,hash,JSON.stringify(receipt),time);
@@ -236,5 +229,5 @@ export async function handleNoteEntries(db,request,route,env,origin,initialRevis
   if(route==='/note-entries/month')return handleNoteMonth(db,request,owner,initialRevision);
   if(route==='/note-entries/label-backfill')return handleLabelBackfill(db,request,owner,env,origin);
   if(request.method==='GET')return readEntries(db,request,route,owner,env,origin,initialRevision);
-  return writeEntry(db,request,route,owner,env,origin,session);
+  return writeEntry(db,request,route,owner,env,origin);
 }

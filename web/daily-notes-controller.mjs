@@ -283,10 +283,7 @@ function openCategoryNotes(category, expected) {
     put: (id, body, options) => {
       // Losing a v3 PUT response must keep the original save_id for receipt verification.
       const voice = voiceDrafts.has(entries.entry(id)), write = voice ? noteRequest : noteWrite;
-      // 主人在编辑框里亲手发的新一条「阿雅，…」：告诉网站这是本人交办。语音直存、补发、改旧的都不带。
-      const item = entries.entry(id), asked = !voice && body.version === 0 && item?.ayahSend && item.ayahSend === item.manualSubmitted;
-      return write('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body,
-        ...(asked ? {headers: {'X-Ayah-Request': '1'}} : {}), ...(voice ? {recentV3: true} : {})});
+      return write('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body, ...(voice ? {recentV3: true} : {})});
     },
     remove: (id, body, options) => noteWrite('/note-entries/' + encodeURIComponent(id), {...options, method: 'DELETE', body}),
     restore: (id, body, options) => noteRequest('/note-entries/' + encodeURIComponent(id) + '/restore', {...options, method: 'POST', body}),
@@ -926,10 +923,9 @@ async function handleEntryAction(target, entries) {
   if (action === 'edit') openEditor(id);
   else if (action === 'save') {
     const attempt = Symbol('note-send'); item.manualSubmitted = attempt;
-    item.ayahSend = /^阿雅[，,]/.test(item.draft) ? attempt : null;
     const category = dailyNotesRouteCategory(), date = dailyNotesRouteDate();
     const revision = editorViews.page(category, date).revision;
-    try { await entries.save(id); } finally { item.ayahSend = null; }
+    await entries.save(id);
     if (item.phase === 'saved' && !item.dirty) void suggestForNote(item, notesLabels);
     if (!item.dirty && !item.pending && ['saved', 'queued', 'cached'].includes(item.phase)) {
       editorViews.requestCollapse(category, date, id, revision, {explicit:true});

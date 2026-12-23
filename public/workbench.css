@@ -1324,9 +1324,6 @@ body.floating-workbench {
 }
 .site-login-connector:first-child { border-top:0; }
 .site-login-connector .btn { flex:none; }
-.ayah-device { margin-top:16px; }
-.ayah-code { margin:12px 0; font-size:20px; }
-.ayah-code strong { letter-spacing:.12em; white-space:nowrap; }
 .login-card #setup-form > .hint { margin:0 0 14px; }
 .audit-item {
   padding:12px 14px; margin-bottom:10px; border:1px solid var(--color-divider); border-radius:var(--skin-radius-control, 12px);
