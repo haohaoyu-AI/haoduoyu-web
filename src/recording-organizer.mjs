@@ -1,4 +1,5 @@
-// 长录音的「AI 整理」：整份原文切成几块，网页每次请求做一步，最后再合成一份。
+// 长录音的「AI 整理」：整份原文切成几块，每次请求做一步，最后再合成一份。
+// 谁来一步步推：主人在网页上点的由网页推；打开了自动整理的由归档服务推（东京转完文字顺带来问，网页和 App 都关着也做得完）。
 // 进度放在审计表的一行里（和 AI 设置、用量一样，不加表）；整份做完才写进录音，原文和旧的整理稿在那之前一个字都不动。
 // 每一步只发一次：结果不明或已经花了钱的，不会自己再发，等主人点「继续整理」。
 import {createHash} from 'node:crypto';
@@ -22,6 +23,8 @@ const autoRoom=({used,limit})=>limit-used>Math.ceil(limit/3);
 // 没花钱的失败（额度、上限、没钥匙），自动整理过这么久再试。
 const FREE_REST_MS=6*3600000;
 const AUTO_MIN_CHARS=100,AUTO_ROWS=5;
+// 自动整理先让服务器做：一条录音这么久没人动过，开着的网页才接手（东京停了的时候兜底），免得两边抢同一条。
+const SERVER_FIRST_MS=15*60000;
 const FREE=new Set(['AI_KEYS_UNAVAILABLE','REVIEW_AI_LIMIT','OPENAI_REVIEW_NOT_CONFIGURED','GEMINI_NOT_CONFIGURED','SPEECH_NOT_CONFIGURED',
   'KEY_STORAGE_UNAVAILABLE']);
 const LOST='上次发出去以后没等到结果，这一步可能已经算过一次钱';
@@ -134,7 +137,12 @@ function progress(row,job,stored=null,now=Date.now()) {
   if(job.busy||job.error)return {...view,state:'stopped',error:job.busy?LOST:job.error};
   return {...view,state:'paused'};
 }
-async function readProgress(db,row) {const stored=await readJob(db,row.id);return progress(row,liveJob(row,stored),stored);}
+async function readProgress(db,row) {
+  const stored=await readJob(db,row.id),view=progress(row,liveJob(row,stored),stored);
+  // 服务器会自己接着做的，告诉网页一声：不用开着等。停下要主人点的不算。
+  if(['none','paused','busy'].includes(view.state)&&autoScope(row,(await readProviderSettings(db)).auto_organize))view.server=true;
+  return view;
+}
 const columns='id,mode,status,version,transcript,organized,started_at,duration_ms,deleted_at';
 const ready=row=>row.mode==='long'&&row.status==='done'&&!row.deleted_at&&Boolean(row.transcript?.trim());
 const ownerHere=(request,env,owner)=>Boolean(owner)&&loginRequired(env)&&env.verifiedLoginUserId===owner&&!museGrant(request);
@@ -148,18 +156,22 @@ export async function organizeView(db,request,env,owner,row) {
 // ---- 自动整理：开关默认关，只管打开以后才录完的 ----
 const endedAt=row=>(row.started_at||0)+(row.duration_ms||0);
 export const autoOrganizeOn=async(db,request,env,owner)=>ownerHere(request,env,owner)&&Boolean((await readProviderSettings(db)).auto_organize);
-async function autoQueue(db,owner,since,now=Date.now()) {
+/** 这条归不归自动整理管：开关开着、打开以后才录完、还没有整理稿、不是只有几个字。 */
+const autoScope=(row,on)=>Boolean(on)&&!row.organized&&endedAt(row)>=on.since&&row.transcript.length>=AUTO_MIN_CHARS;
+/** idle：只要这么久没人动过的（给网页兜底用）；服务器自己来问的不等。 */
+async function autoQueue(db,owner,since,{now=Date.now(),idle=0}={}) {
+  const quiet=idle?[now-idle,new Date(now-idle).toISOString()]:[];
   const {results}=await db.prepare(`SELECT r.id,r.version FROM matrix_recordings r LEFT JOIN matrix_audit j ON j.id=?||r.id
     WHERE r.user_id=? AND r.mode='long' AND r.status='done' AND r.deleted_at IS NULL AND coalesce(r.organized,'')=''
     AND r.started_at+coalesce(r.duration_ms,0)>=? AND length(coalesce(r.transcript,''))>=?
     AND (j.id IS NULL OR json_extract(j.detail_json,'$.busy') IS NULL AND
       (json_extract(j.detail_json,'$.error') IS NULL OR json_extract(j.detail_json,'$.rest')<=?))
-    ORDER BY r.started_at LIMIT ?`).bind(prefix,owner,since,AUTO_MIN_CHARS,now,AUTO_ROWS).all();
+    ${idle?'AND r.updated_at<=? AND (j.id IS NULL OR j.created_at<=?)':''}
+    ORDER BY r.started_at LIMIT ?`).bind(prefix,owner,since,AUTO_MIN_CHARS,now,...quiet,AUTO_ROWS).all();
   return results;
 }
 async function checkAuto(db,owner,row,job,now) {
-  const on=(await readProviderSettings(db)).auto_organize;
-  if(!on||row.organized||endedAt(row)<on.since||row.transcript.length<AUTO_MIN_CHARS)
+  if(!autoScope(row,(await readProviderSettings(db)).auto_organize))
     throw fail(409,'AUTO_ORGANIZE_OFF','这条不自动整理');
   if(!waiting(job,now)&&!autoRoom(await reviewAiUsage(db,owner,now)))
     throw fail(409,'AUTO_ORGANIZE_REST','今天的 AI 次数剩得不多，明天再接着自动整理');
@@ -225,7 +237,7 @@ export async function handleOrganize(db,request,route,env,owner,write) {
   if(route==='/recordings/auto-organize') {
     if(request.method!=='GET')throw fail(404,'NOT_FOUND','录音接口不存在');
     const on=(await readProviderSettings(db)).auto_organize;
-    return json({on:Boolean(on),items:on&&autoRoom(await reviewAiUsage(db,owner))?await autoQueue(db,owner,on.since):[]});
+    return json({on:Boolean(on),items:on&&autoRoom(await reviewAiUsage(db,owner))?await autoQueue(db,owner,on.since,{idle:SERVER_FIRST_MS}):[]});
   }
   if(!['GET','POST'].includes(request.method))throw fail(404,'NOT_FOUND','录音接口不存在');
   const id=route.split('/')[2],input=request.method==='POST'?await bodyFor(request):null;
@@ -241,4 +253,37 @@ export async function handleOrganize(db,request,route,env,owner,write) {
   // 关掉页面也尽量把发出去的这一步存下来，免得白花。
   env.aiDefer?.(work.catch(()=>{}));
   return json(await work);
+}
+
+// ---- 服务器自己推：归档服务（东京每五分钟的转写任务）签了名来问，网页和 App 都关着也做得完 ----
+const unread=()=>fail(400,'VALIDATION_ERROR','请求里有不能识别的字段');
+/** 该自动整理的有哪些。没开、没有要做的、今天次数要留给主人：都是空的，也就不会发请求。 */
+export async function serverOrganizeQueue(db,owner) {
+  const on=(await readProviderSettings(db)).auto_organize,rows=on?await autoQueue(db,owner,on.since):[];
+  return {on:Boolean(on),items:rows.length&&autoRoom(await reviewAiUsage(db,owner))?rows:[]};
+}
+async function serverRow(db,owner,id) {
+  const row=await storeFor(db).get(`SELECT ${columns} FROM matrix_recordings WHERE id=? AND user_id=?`,id,owner);
+  if(!row||row.deleted_at)throw fail(404,'NOT_FOUND','没有这条录音');
+  if(!ready(row))throw fail(409,'NOT_READY','这条录音还没有转好的文字');
+  return row;
+}
+/** 这条做到哪了、有没有整理稿：点名补之前先看一眼。只有进度，没有一个字的内容。 */
+export async function serverOrganizeState(db,owner,id) {
+  const row=await serverRow(db,owner,id),{error,...view}=await readProgress(db,row);
+  return {...view,organized:Boolean(row.organized)};
+}
+/** 做一步，和网页上的是同一套：auto 照开关、范围和留给主人的次数来；named 是主人点名补一条，只给还没有整理稿的，换掉旧稿仍然只能主人自己在网页上点。 */
+export async function serverOrganizeStep(db,env,owner,id,raw,write) {
+  let input;
+  try{input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));}catch{throw unread();}
+  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['version','auto','named','retry'].includes(key))||
+    ['auto','named','retry'].some(key=>input[key]!==undefined&&typeof input[key]!=='boolean')||
+    Boolean(input.auto)===Boolean(input.named)||input.retry&&!input.named)throw unread();
+  const row=await serverRow(db,owner,id);
+  if(input.named&&row.organized)throw fail(409,'ALREADY_ORGANIZED','这条已经有整理稿');
+  if(!Number.isSafeInteger(input.version)||input.version!==row.version)throw fail(409,'VERSION_CONFLICT','录音已更新，请刷新后再试');
+  const work=step(db,env,owner,row,{auto:Boolean(input.auto),retry:Boolean(input.retry)},write);
+  env.aiDefer?.(work.catch(()=>{}));
+  return work;
 }

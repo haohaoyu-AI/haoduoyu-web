@@ -94,6 +94,8 @@ test('API 管理：开关在「录音整理」那一行，默认没勾，别的�
   assert.equal(html(false).match(/data-ai-switch/g).length,1);
   assert.match(html(false),/data-f="switch:auto_organize">长录音录完自动整理/);
   assert.match(html(true),/auto_organize" checked>[\s\S]*按 API 价扣钱[\s\S]*先确认/);
+  assert.match(html(true),/转好文字后服务器会自动整理，不用开着网页或 App。很短的不整理。/);assert.doesNotMatch(html(true),/打开网站时/);
+  assert.match(html(false),/现在不会自动整理/);
   assert.match(html(false,'switch::auto_organize'),/checked disabled/);
 });
 
@@ -110,4 +112,48 @@ test('整理好了：往下看原文、在放原声、或是自动整理的，�
   assert.deepEqual(await done('ai'),{tab:'ai',fresh:'',painted:1,version:2});
   assert.deepEqual(await done('ai',{playing:true}),{tab:'ai',fresh:'a',painted:0,version:2});
   assert.deepEqual(await done('ai',{auto:true}),{tab:'ai',fresh:'a',painted:0,version:2});
+});
+
+test('服务器在自动整理的那条：说清楚不用开着等，想马上要也能自己点；不在自动范围的照旧',async()=>{
+  const app=await page();
+  const html=organize=>app.run(`organizeHtml({id:'a',mode:'long',status:'done',version:1,organize:${organize}})`);
+  assert.match(html("{state:'none',done:0,total:3,server:true}"),/服务器会自动整理这条。[\s\S]*不用开着网页或 App[\s\S]*data-rl-action="organize-go" data-id="a">现在就整理</);
+  assert.match(html("{state:'paused',done:1,total:3,server:true}"),/hdy-wait[\s\S]*服务器正在自动整理，做好 1\/3。/);
+  assert.match(html("{state:'busy',done:2,total:3,server:true}"),/做好 2\/3/);
+  assert.doesNotMatch(html("{state:'paused',done:1,total:3}"),/服务器/);
+  assert.match(html("{state:'stopped',done:1,total:3,error:'上次没等到结果'}"),/上次没等到结果[\s\S]*>继续整理</);
+});
+
+test('开着那条等服务器做：15 秒问一次不重发，进度变了才换，做完换上整理稿；换了条、要主人点了就不再问',async()=>{
+  const seen=(state,done,more={})=>({id:'a',version:1,state,done,total:3,server:true,...more});
+  const queue=[seen('none',0),seen('busy',0),seen('paused',1),seen('paused',1),seen('done',3,{version:2,server:undefined})];
+  const app=await page({site:async(path,options)=>{
+    if(path==='/recordings/a'&&!options?.method)return {id:'a',version:2,organized:{one_line:'新的'},organize:{state:'done',done:3,total:3}};
+    assert.equal(path,'/recordings/a/organize');assert.equal(options?.method,undefined,'只问不做');assert.equal(options?.silent,true);
+    return queue.shift();
+  }});
+  await app.settle();
+  const asks=()=>app.shared.asked.filter(one=>one.path.endsWith('/organize')).length;
+  app.run(`state.me={id:'owner',csrfToken:'x',login:true,recordingScope:'s'};shared.painted=0;paintOrganizing=()=>{shared.painted++};paintPane=()=>{};
+    libraryRoot=()=>({hidden:false,querySelector:()=>null});audioNode=()=>null;
+    Object.assign(ui,{detail:{id:'a',version:1,organize:${JSON.stringify(seen('none',0))}},tab:'text'});
+    watchServerOrganizing('a',ui.detail.organize);watchServerOrganizing('a',ui.detail.organize)`);
+  await app.pass(14000,false);assert.equal(asks(),0);
+  await app.pass(1000,false);assert.equal(asks(),1,'同一条只有一个在问');
+  assert.equal(app.shared.painted,0,'没变化不重画');
+  await app.pass(15000,false);assert.deepEqual([asks(),app.shared.painted,app.run('ui.detail.organize.state')],[2,1,'busy']);
+  await app.pass(30000,false);assert.deepEqual([asks(),app.shared.painted,app.run('ui.detail.organize.done')],[4,2,1]);
+  await app.pass(15000,false);
+  assert.deepEqual(plain(app.run('({fresh:ui.organizeFresh,version:ui.detail.version,line:ui.detail.organized.one_line})')),{fresh:'a',version:2,line:'新的'});
+  await app.pass(60000,false);assert.equal(asks(),5,'做完就不再问');
+  assert.ok(app.shared.asked.every(one=>one.method==='GET'),'这一页一次整理请求都没发');
+  // 换到别的录音：不再问原来那条。停下要主人点的（没有 server）也不问。
+  queue.push(seen('paused',1),seen('paused',1));
+  app.run(`ui.detail={id:'a',version:1,organize:${JSON.stringify(seen('paused',1))}};watchServerOrganizing('a',ui.detail.organize)`);
+  app.run(`ui.detail={id:'b',version:1};watchServerOrganizing('b',undefined)`);
+  await app.pass(60000,false);assert.equal(asks(),5);
+  app.run(`ui.detail={id:'a',version:1,organize:${JSON.stringify(seen('paused',1))}};watchServerOrganizing('a',ui.detail.organize)`);
+  queue.length=0;queue.push(seen('stopped',1,{server:undefined,error:'上次没等到结果'}));
+  await app.pass(60000,false);
+  assert.deepEqual([asks(),app.run('ui.detail.organize.state')],[6,'stopped']);
 });
