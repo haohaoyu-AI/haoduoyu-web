@@ -119,3 +119,21 @@ test('有没传完或冲突的内容，「关于与更新」点一个小点，�
   app.run('paintSettingsBadge({pending: 0, conflicts: 0})');
   assert.equal(attributes.size, 0);
 });
+
+test('「让阿雅整理碎碎念」：在账号安全里，说清这台能不能交办；读不到就不出现，不挡账号设置', async () => {
+  const app = await settings(), account = {username: 'haoduoyu', devices: 2, connectors: []}, path = '/auth/ayah-devices';
+  const security = answer => app.body('security', {'/auth/account': account, [path]: answer});
+  const none = await security({state: 'none', expires_at: null, devices: []});
+  assert.match(none, /id="ayah-device" data-state="none"[\s\S]*还不能交办[\s\S]*class="btn primary" type="button" data-action="ayah-device-apply"/);
+  const waiting = await security({state: 'waiting', expires_at: new Date(Date.now() + 60000).toISOString(), devices: []});
+  assert.match(waiting, /6 位码只显示一次[\s\S]*重新申请/);
+  const allowed = await security({state: 'allowed', expires_at: null, devices: [
+    {id: 'a'.repeat(32), label: 'iPhone · Safari', allowed_at: '2026-12-23T00:00:00.000Z', current: true},
+    {id: 'b'.repeat(32), label: '<b>电脑</b>', allowed_at: '2026-12-23T00:00:00.000Z', current: false}]});
+  assert.match(allowed, /这台设备可以交办[\s\S]*iPhone · Safari（这台）[\s\S]*&lt;b&gt;电脑[\s\S]*data-action="ayah-device-revoke" data-id="b{32}"/);
+  assert.doesNotMatch(allowed, /ayah-device-apply/);
+  for (const broken of [{}, {message: '读不到'}]) {
+    const html = await security(broken);
+    assert.doesNotMatch(html, /id="ayah-device"/); assert.match(html, /site-login-password-form/);
+  }
+});
