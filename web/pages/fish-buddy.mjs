@@ -14,7 +14,7 @@ import { BUDDY_PEOPLE, BUDDY_TEXT_MAX, buddyAskProblem, buddyPerson, buddyPose, 
 const BUDDY_IMAGES = ["/buddy-rest-1.webp", "/buddy-aya-1.webp", "/buddy-erha-1.webp", "/buddy-both-1.webp"];
 const BUDDY_ALT = ["阿雅抱着二哈，都在休息", "阿雅在写日记，二哈在睡觉", "二哈戴着耳机用电脑，阿雅抱着它", "阿雅在写日记，二哈戴着耳机用电脑"];
 export const BUDDY_THUMB = "/buddy-thumb-1.webp";
-const BUDDY_IDLE_MS = 60000, BUDDY_BUSY_MS = 20000;
+const BUDDY_IDLE_MS = 120000, BUDDY_BUSY_MS = 30000;
 const buddyView = {loaded: false, error: "", signal: null, notes: [], offset: 0, who: "aya", drafts: {}, device: "unknown",
   sending: false, attempt: null, open: new Set(), problem: ""};
 let buddyTimer = 0, buddyReading = null, buddyListening = false;
@@ -177,7 +177,10 @@ async function buddyDevice(context) {
 }
 async function buddyRead(context) {
   const quiet = !context || Boolean(context.silent); // 自己隔一会儿看一眼时顶上不出加载条
-  const [data, device] = await Promise.all([api("/buddy", {...(context ? {context} : {}), silent: quiet}), buddyDevice(context)]);
+  // 设备能不能交办：进这一页时读一次；之后只有还没开通、又正选着阿雅时才跟着再读。
+  const again = Boolean(context) || !buddyView.loaded || buddyView.who === "aya" && buddyView.device !== "allowed";
+  const [data, device] = await Promise.all([api("/buddy", {...(context ? {context} : {}), silent: quiet}),
+    again ? buddyDevice(context) : buddyView.device]);
   const now = Date.parse(data?.now);
   Object.assign(buddyView, {loaded: true, error: "", signal: data?.signal || null, notes: Array.isArray(data?.tasks) ? data.tasks : [],
     offset: Number.isFinite(now) ? now - Date.now() : 0, device});
@@ -198,7 +201,7 @@ export async function loadBuddy(context) {
     document.addEventListener("visibilitychange", buddyVisible);
   }
 }
-// 开着这一页时隔一会儿看一眼：有事在办 20 秒一次，否则一分钟一次；切到后台、离开这一页就停。
+// 开着这一页时隔一会儿看一眼：有事在办 30 秒一次，否则两分钟一次；切到后台、离开这一页就停。
 function buddyWatch() {
   clearTimeout(buddyTimer); buddyTimer = 0;
   if (!buddyRoot() || buddySite.page !== "buddy") return;

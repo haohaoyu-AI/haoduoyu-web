@@ -236,3 +236,16 @@ test('交办前先核对这句话：要喊对名字、不能太长、不能带�
   const finished=buddyTasks([note('二哈','二哈，帮我给 V字 选三个科技新闻选题\n\n【二哈选题 · V字】待核实，未发布\n\n1. 标题')]);
   assert.equal(buddyAskProblem('erha','二哈，帮我给 V字 选三个科技新闻选题',finished),'');   // 办完了可以再要一次
 });
+
+test('交办走的是原来写碎碎念那条路：只有阿雅带「本人交办」标记；页面不碰接单、派单和批准设备的接口',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const page=await readFile(new URL('../web/pages/fish-buddy.mjs',import.meta.url),'utf8');
+  assert.equal(BUDDY_PEOPLE.aya.ask,true);assert.ok(!BUDDY_PEOPLE.erha.ask);
+  assert.match(page,/apiNetwork\("\/note-entries\/" \+ attempt\.id, \{method: "PUT"/);
+  assert.match(page,/person\.ask \? \{"X-Ayah-Request": "1"\} : \{\}/);
+  assert.match(page,/version: 0, save_id: attempt\.save_id/);
+  // 这一页只有三处读写：鱼搭子自己的读取、设备开通没有（只读）、新写一条碎碎念。
+  const calls=[...page.matchAll(/api(?:Network)?\(\s*"([^"]+)"/g)].map(found=>found[1]).sort();
+  assert.deepEqual(calls,['/auth/ayah-devices','/buddy','/note-entries/']);
+  assert.ok(!/approver|ayah-devices\/(apply|revoke)|buddy\/signal/.test(page));
+});
