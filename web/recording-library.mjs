@@ -16,9 +16,8 @@ import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
 import { checkSwitches } from './ai-switch-notices.mjs';
 import { autoOrganize, forgetOrganizing, organizeRecording, organizeRunning, organizeWords, organizing, watchOrganizing } from './recording-organizer.mjs';
-import { importRecordings, organizeImported } from './recording-import.mjs';
-import { LABEL_MAX, LABELS_PER_RECORDING, forgetLabels, labelChoices, labelsInUse, labelsOf, labelsReady, loadLabels,
-  saveLabels } from './recording-labels.mjs';
+import { importBusy, importRecordings, organizeImported } from './recording-import.mjs';
+import { LABEL_MAX, LABELS_PER_RECORDING, forgetLabels, labelChoices, labelsOf, labelsReady, loadLabels, saveLabels } from './recording-labels.mjs';
 import { paintNavigation } from './ui/workbench.mjs';
 import { TODO_READ_MAX, findTodosIn, noteReadingEnabled, onNoteSuggestRepaint, paintNoteSuggestion, todoReadingText } from './pages/note-suggest.mjs';
 import { dismissVoiceSaved, phoneRecorder, recordingOpen, registerRecordingLibrary,
@@ -512,7 +511,7 @@ function searchLibrary(query) {
   ++ticket;
   clearTimeout(searchTimer);
   clearSelection();
-  Object.assign(ui, {filter:'all', source:'all', query:String(query).slice(0, 40), deleted:false, before:'', days:[], loaded:false});
+  Object.assign(ui, {filter:'all', source:'all', label:'', query:String(query).slice(0, 40), deleted:false, before:'', days:[], loaded:false});
   badgeStarted = false;
   delete libraryRoot()?.dataset.rlReady;
 }
@@ -617,13 +616,13 @@ function clearSelection() {
   ui.detail = null;
   paneKey = '';
 }
-function visibleGroups() {
+function visibleGroups(label = ui.label) {
   const days = libraryDays();
   if (ui.deleted) return days;
   const groups = state.diaryPage ? recordingGroups(days, ui.archive, ui.source, ui.filter) : days;
   return groups.map(group => ({...group, items:group.items.filter(item =>
     !item.pendingKind && ['diary','long'].includes(item.mode) && (ui.filter === 'all' || item.mode === ui.filter) &&
-    (!ui.label || labelsOf(item.id).includes(ui.label))
+    (!label || labelsOf(item.id).includes(label))
   )})).filter(group => group.items.length);
 }
 function recoveryCards(items,desktop,open) {
@@ -700,8 +699,10 @@ const labelChips = item => item.mode === 'long' ? labelsOf(item.id).map(name => 
 function paintLabelFilter(root) {
   const row = root.querySelector('.rl-label-filter');
   if (!row) return;
-  const names = ui.deleted || ui.filter === 'diary' ? [] : labelsInUse();
-  if (ui.label && !names.includes(ui.label)) ui.label = '';
+  if (ui.deleted || ui.filter === 'diary' || !labelChoices().includes(ui.label)) ui.label = '';
+  // 只列眼前这份列表里真有的，点了不会是空的；正选着的那个一直留着，好让人点掉。
+  const here = new Set(ui.deleted || ui.filter === 'diary' ? [] : visibleGroups('').flatMap(day => day.items).flatMap(item => labelsOf(item.id)));
+  const names = labelChoices().filter(name => here.has(name) || name === ui.label);
   row.hidden = !names.length;
   row.innerHTML = names.map(name => `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
     aria-pressed="${name === ui.label}">${esc(name)}</button>`).join('');
@@ -722,7 +723,17 @@ function labelEditor(detail) {
 function paintLabels() {
   paintList(false);
   const slot = libraryRoot()?.querySelector('.rl-labels');
-  if (slot && ui.detail) slot.innerHTML = labelEditor(ui.detail);
+  if (!slot || !ui.detail) return;
+  const next = document.createElement('div');
+  next.innerHTML = labelEditor(ui.detail);
+  // 后台重读列表时多半没变：不动它，正在写的新标签、打到一半的拼音都还在。
+  if (next.innerHTML === slot.innerHTML) return;
+  const old = slot.querySelector('.rl-label-new input'), typed = old?.value || '', writing = old && document.activeElement === old;
+  slot.innerHTML = next.innerHTML;
+  const input = slot.querySelector('.rl-label-new input');
+  if (!input || !typed || labelsOf(ui.detail.id).includes(typed.trim())) return;
+  input.value = typed;
+  if (writing) input.focus();
 }
 async function setLabels(id, names) {
   if (ui.labelBusy) return;
@@ -738,7 +749,13 @@ function labelAction(action, target, id) {
   if (action === 'filter-label') {
     ui.label = ui.label === target.dataset.label ? '' : target.dataset.label;
     clearSelection(); paintList();
-  } else if (action === 'label-edit') { ui.labelEdit = ui.labelEdit === id ? '' : id; paintLabels(); }
+  } else if (action === 'label-edit') {
+    const open = ui.labelEdit === id, own = labelsOf(id);
+    const typed = open && libraryRoot()?.querySelector('.rl-label-new input')?.value.trim();
+    ui.labelEdit = open ? '' : id;
+    // 写好了没点「加上」就点「完成」：也算。
+    if (typed && !own.includes(typed)) void setLabels(id, [...own, typed]); else paintLabels();
+  }
   else if (action === 'label-toggle') {
     const own = labelsOf(id), name = target.dataset.label;
     void setLabels(id, own.includes(name) ? own.filter(item => item !== name) : [...own, name]);
@@ -755,19 +772,23 @@ function onSubmit(event) {
 // 导入：切好的几段照「录好的长录音」放进这台设备的待传队列，之后登记、上传、收尾、断网补传都走原来那条路。
 async function importFiles(files) {
   const owner = voiceOwner();
-  await importRecordings(files, { say: toast, keep: async (parts, title) => {
+  lockTake('import'); // Windows 客户端看到录音锁就不会换新版页面
+  try { await importRecordings(files, { say: toast, keep: async (parts, title) => {
     if (!voiceCanSend(owner)) throw new Error('账号已切换，没有导入');
     const last = parts.at(-1), id = crypto.randomUUID();
     const session = { id, owner, mode: 'long', title: clip(title, 40), startedAt: Date.now() - (last.startMs + last.durationMs), unregistered: true };
     const rows = parts.map((part, at) => sliceRow(session, at + 1, part.blob, part.startMs, part.durationMs, undefined, false));
-    try { for (const row of rows) await outboxPut(row); }
-    catch {
-      for (const row of rows) await outboxDelete(row.id, row).catch(() => {});
-      throw new Error('这台设备空间不够，没有导入');
-    }
-    await rememberFinish(id, owner);
+    // 几段和收尾标记一次存进去：要么都在，要么都不在。半路关掉页面也不会剩半条传上去。
+    try { await outboxPutAll([...rows, { id: id + ':finish', recordingId: id, finish: true, localOnly: false, owner }]); }
+    catch { throw new Error('这台设备空间不够，没有导入'); }
     return id;
-  }, kept: () => { ui.filter = ui.filter === 'diary' ? 'all' : ui.filter; void refresh(false); void flushOutbox().then(() => refresh(false)); } });
+  }, kept: () => {
+    if (ui.filter === 'diary') ui.filter = 'all';
+    ui.label = '';
+    void refresh(false);
+    void flushOutbox().then(() => refresh(false));
+  } }); }
+  finally { unlockTake('import'); }
 }
 function recordingMeta(item) {
   if (!item.category) return clock(item.started_at) + ' · ' + sourceLabel(item.source);
@@ -1168,7 +1189,8 @@ async function refresh(append, active) {
     paintList();
     paintConfirmHint();
     if (state.me?.login) void readLabels(owner);
-    if (state.me?.login) void organizeImported(voiceOwner(), allItems(), organizeRecording);
+    if (state.me?.login) void organizeImported(voiceOwner(), allItems(), { organize: organizeRecording,
+      read: id => apiNetwork('/recordings/' + encodeURIComponent(id), { headers: authHeaders(), silent: true }) });
     if (data.auto_organize) void autoOrganize();
     // 顺带问一句换没换服务；问不成也不碍着列表。
     if (state.me?.login) try { checkSwitches(apiNetwork); } catch { /* 少说一句没关系。 */ }
@@ -3007,6 +3029,18 @@ async function outboxPut(row) {
     });
   } finally { db.close(); }
 }
+/** 几行一次存进去：要么全在，要么一行都没有。 */
+async function outboxPutAll(rows) {
+  const db = await outbox();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('pending', 'readwrite'), store = tx.objectStore('pending');
+      for (const row of rows) store.put(row);
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
 async function outboxDelete(id, source) {
   const db = await outbox(source?.[legacyQueue]);
   try {
@@ -3159,7 +3193,7 @@ async function storeHeld() {
 }
 // 选好种类到存好之间（keepingPicks）、还有声音只在内存里（heldRows）：关页面先问一句，屏幕上一直挂着「先别关」。
 const keepingPicks = new Set();
-const mustStay = () => Boolean(unsafeLegacy.size || heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
+const mustStay = () => Boolean(importBusy() || unsafeLegacy.size || heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
 function paintHeldNotice() {
   try {
     let bar = document.getElementById('rl-held-notice');
@@ -3374,6 +3408,8 @@ async function sendOutbox(retry = '') {
     return await sendRows(retry,[...rows.filter(row => !row[legacyGuard]),...selected],locked);
   } finally { for (const id of locked) unlockTake(id); }
 }
+// 收过尾、网站还在排队转文字的。头一次算有进展，之后每轮只是去问一声，没变就不算：一次导入好几条时，免得列表一直重读。
+const waitingFinish = new Set();
 async function sendRows(retry,rows,locked) {
   let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
   // 同一轮里一个编号只登记一次；登记没成的，这条后面几段这一轮就不再试。
@@ -3442,9 +3478,11 @@ async function sendRows(retry,rows,locked) {
     if (!row.finish || !voiceCanSend(row.owner) || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId, row.owner);
+      const known = waitingFinish.has(row.recordingId);
       if (finished(saved)) { await outboxDelete(row.id,row); heldRows.delete(row.id); paintHeldNotice(); } // 收尾标记也在内存里时，收完撤掉「先别关」
       else if (saved?.status !== 'organizing') again = true;
-      sent++;
+      waitingFinish[finished(saved) ? 'delete' : 'add'](row.recordingId);
+      if (finished(saved) || !known) sent++;
     } catch (error) { await missed(error, row); /* 下次再结束 */ }
   }
   uploadProgress.clear();
@@ -3628,7 +3666,7 @@ async function downloadAudio() {
     return;
   }
   const segments = detail.segments;
-  const ext = detail.audio_type === 'audio/mp4' ? '.m4a' : detail.audio_type === 'audio/mpeg' ? '.mp3' : '.webm';
+  const ext = {'audio/mp4':'.m4a', 'audio/mpeg':'.mp3', 'audio/wav':'.wav', 'audio/ogg':'.ogg'}[detail.audio_type] || '.webm';
   for (const seg of segments) {
     const link = document.createElement('a');
     const many = segments.length > 1;
@@ -3786,7 +3824,7 @@ export async function recordingIndex() {
 export async function openRecordingTools() {
   const scope = catalogScope();
   clearSelection();
-  Object.assign(ui,{filter:'all',source:'all',query:'',deleted:false});
+  Object.assign(ui,{filter:'all',source:'all',label:'',query:'',deleted:false});
   await openLibrary();
   if (scope !== catalogScope() || !libraryRoot() || libraryRoot().hidden) throw new Error('请重新打开录音库');
   return {opened:true};

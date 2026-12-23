@@ -606,3 +606,20 @@ test('没排过顺序的功能：原来的钥匙都用不了时接着用 Claude�
   const only=setup(t);await only.add('claude');
   assert.deepEqual((await only.used(()=>only.run())).types,['claude']);
 });
+test('自动接上的 Claude：自己的两把同时用不了，这一次就轮到它；同一家不拿第二把钥匙再付一遍',async t=>{
+  const quota=()=>Response.json({error:{code:'insufficient_quota',status:'RESOURCE_EXHAUSTED',message:'quota'}},{status:429});
+  for(const names of [['openai','gemini','claude'],['openai','openai','claude'],['openai','openai','gemini','claude']]) {
+    const {add,used,run,answer}=setup(t);await add(...names);answer.openai=answer.gemini=quota;
+    const {types,result}=await used(()=>run());
+    assert.deepEqual(types,[...names.slice(0,2),'claude'],names.join());assert.equal(result.text,'好');
+  }
+  // 两家都连不上也一样，不会一直停在前两家。
+  const lost=setup(t);await lost.add('openai','gemini','claude');lost.answer.openai=lost.answer.gemini=()=>{throw new TypeError('reset');};
+  for(let i=0;i<2;i++)assert.deepEqual((await lost.used(()=>lost.run())).types,['openai','gemini','claude']);
+  const twice=setup(t);await twice.add('claude','claude');twice.answer.claude=()=>claude('',{stop_reason:'refusal'});
+  const {types,result}=await twice.used(()=>twice.run());
+  assert.deepEqual(types,['claude'],'不肯回答的不拿另一把钥匙再问');assert.equal(result.code,'REVIEW_AI_REFUSED');
+  // 一把没额度，还能用第二把：没花钱的失败照旧换。
+  const spare=setup(t);await spare.add('claude','claude');let first=true;spare.answer.claude=()=>first?(first=false,problem(402,'billing_error')()):undefined;
+  assert.deepEqual((await spare.used(()=>spare.run())).types,['claude','claude']);
+});

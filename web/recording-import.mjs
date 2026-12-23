@@ -12,6 +12,8 @@ function readImported() {
 const writeImported = rows => { try { localStorage.setItem(KEY, JSON.stringify(rows)); } catch { /* 记不下就不自动整理，还能手动点 */ } };
 const nameOf = file => String(file.name || '').replace(/\.[^.]+$/, '').trim() || '导入的录音';
 let importing = false;
+/** 正在读文件、切段：这时关页面，还没存进这台设备的就没了。 */
+export const importBusy = () => importing;
 /** keep(parts,title) 存进这台设备的待传队列，返回编号；kept() 有存好的以后叫一次。 */
 export async function importRecordings(files, { keep, kept, say }) {
   if (importing) { say('上一批还在处理，稍等一下再导入', true); return; }
@@ -32,12 +34,21 @@ export async function importRecordings(files, { keep, kept, say }) {
   if (done) { say(`已导入 ${done} 条，正在上传。传完自动转文字，转好后自动整理`); kept(); }
   if (failed.length) say(failed.join('\n'), true);
 }
-/** 导入的那几条转好文字以后，各自动整理一次。先划掉再请求：结果不明时不会重复花钱，还能在详情里手动点。 */
-export async function organizeImported(owner, items, organize) {
-  for (const row of readImported().filter(one => one.owner === owner)) {
-    const item = items.find(one => one.id === row.id);
-    if (!item || item.localPending || item.status !== 'done' || item.mode !== 'long') continue;
-    writeImported(readImported().filter(one => one.id !== row.id));
-    await organize(item.id, { version: item.version }).catch(() => {});
-  }
+let tidying = false;
+/** 导入的那几条转好文字以后，各自动整理一次。先问一遍网站：已经有整理稿，或自动整理、手机上开过头的，不再花一次钱。
+ *  先划掉再请求：结果不明时不会重复请求，还能在详情里手动点。 */
+export async function organizeImported(owner, items, { read, organize }) {
+  if (tidying) return;
+  tidying = true;
+  try {
+    for (const row of readImported().filter(one => one.owner === owner)) {
+      const item = items.find(one => one.id === row.id);
+      if (!item || item.localPending || item.status !== 'done' || item.mode !== 'long') continue;
+      const fresh = await read(item.id).catch(() => null);
+      if (!fresh || fresh.transcript && !fresh.organized && !fresh.organize) continue; // 没连上、进度没读出来：下次读列表时再说
+      writeImported(readImported().filter(one => one.id !== row.id));
+      if (fresh.organized || fresh.organize?.state !== 'none') continue;
+      await organize(item.id, { version: fresh.version, total: fresh.organize.total }).catch(() => {});
+    }
+  } finally { tidying = false; }
 }

@@ -342,6 +342,9 @@ export async function withKeys(db,env,capability,call,preferred='openai',maxAtte
     // 一家有好几把坏钥匙时，也给后面每一家留一次机会。
     if(route&&tried.has(account)&&attempts+others(index+1,account)>=tries)continue;
     if(route&&attempts&&Date.now()-started>=patience)break;
+    // 没排过顺序时：原来的钥匙照旧最多试 maxAttempts 把，自动接上的备用另留一次，不然连着两把用不了时正好轮不到它。
+    const spare=!route&&backup.length&&!backup.includes(k)?1:0;
+    if(spare&&attempts>=tries)continue;
     if(k.type==='compatible')endpoint(k.baseUrl,env);
     tried.add(account);
     try {
@@ -362,10 +365,11 @@ export async function withKeys(db,env,capability,call,preferred='openai',maxAtte
         // 只许试一把的，发出去以后结果不明或已经花了钱，就不再发第二份。
         const again=route?why&&(maxAttempts>1||['model','rejected'].includes(why)):error.aiNext;
         if(!again||!failover||Date.now()-started>=FAILOVER_MS)throw error;
-        if(route&&(why!=='lost'||others(index+1,account)))passed.set(account,why);
+        // 自动接上的备用也一样：同一家没答成就到此为止，不拿它的另一把钥匙再付一遍钱。
+        if(route?why!=='lost'||others(index+1,account):backup.includes(k))passed.set(account,why);
         lost=error;
       }
-      if(++attempts>=tries)break;
+      if(++attempts>=tries+spare)break;
     }
   }
   if(lost)throw lost;

@@ -4,7 +4,7 @@ import {experiments, patternStats, ruleNames} from '../../shared/review-experime
 import {renderReviewMarkdown} from '../core/review-markdown.mjs';
 
 export const AI_FEATURE_LABELS = {weekly:'周报', titles:'标题归类', benchmarks:'爆文拆解', diagnosis:'单篇文章分析', body:'大小便周小结',
-  todo:'待办和碎碎念', recording:'录音整理', diary:'日记录音整理', transcribe:'录音转文字', realtime:'实时字幕'};
+  todo:'待办和碎碎念', recording:'录音整理', diary:'一句话总结今天', transcribe:'录音转文字', realtime:'实时字幕'};
 const PROVIDERS = {openai:'OpenAI', claude:'Claude', gemini:'Gemini', compatible:'兼容服务'};
 export const AI_EFFORT_LABELS = [['','模型默认'],['low','低'],['medium','中'],['high','高']];
 const known = value => value !== null && value !== undefined && Number.isFinite(value);

@@ -1081,6 +1081,10 @@ async function markArchived(db,owner,row,drivePath) {
     return {actor:null,response:null};
   });
 }
+// 导入的录音一条能有一两百 MB，全部读进来核对会超过 Worker 的内存，回执永远成不了，原声就一直占着临时音频库。
+// 超过这个大小的不读原声：每段的块都在、大小对得上，再拿归档那边算出的摘要和上传时记在键里的比，对不上就不算归档。
+const ARCHIVE_READ_MAX=32*1024*1024;
+const hashedKey=seg=>/^[a-f0-9]{64}$/.test(seg.audio_key?.split(':')[2]||'');
 async function confirmArchived(db,env,owner,row,body) {
   const path=drivePathOf(body.drive_path);
   if(row.drive_state==='done'&&row.drive_path===path) {
@@ -1093,20 +1097,23 @@ async function confirmArchived(db,env,owner,row,body) {
   const listed=hashList(body,row);
   if(!listed&&(typeof body.sha256!=='string'||!/^[a-f0-9]{64}$/.test(body.sha256)))throw fail(400,'VALIDATION_ERROR','音频校验和无效');
   const segments=await segmentsOf(db,row.id);
-  const found=row.lecture?[]:await storedSegments(env,segments);
-  if(!row.lecture&&!found.length)throw fail(409,'AUDIO_MISSING','缓存里已经没有这段音频');
+  const inPlace=row.lecture||Number(row.audio_bytes)>ARCHIVE_READ_MAX&&segments.length>0&&segments.every(hashedKey);
+  const found=inPlace?[]:await storedSegments(env,segments);
+  if(!inPlace&&!found.length)throw fail(409,'AUDIO_MISSING','缓存里已经没有这段音频');
   const hashes=found.map(item=>({seq:item.seg.seq,sha256:createHash('sha256').update(item.bytes).digest('hex')}));
-  if(row.lecture) {
+  if(inPlace) {
     // A native file can leave 'recording' only after the whole body matches the
     // key's SHA-256 and the stored block hashes. Check sizes without decoding audio.
-    checkLectureFiles(row,segments,row.final_count);
+    if(row.lecture)checkLectureFiles(row,segments,row.final_count);
     if(segments.reduce((total,seg)=>total+seg.bytes,0)!==row.audio_bytes)
       throw fail(409,'AUDIO_MISSING','原声大小不一致');
     const inventory=await (await requireAudioStore(env)).inventory(row.id);
     for(const seg of segments) {
       const meta=inventory.get(seg.audio_key),hash=seg.audio_key?.split(':')[2];
-      if(!meta||seg.status!=='done'||!hash||meta.size!==seg.bytes||meta.first!==0||meta.last!==meta.n-1||
-          meta.n!==Math.ceil(seg.bytes/RECORDING_PART_BYTES))throw fail(409,'AUDIO_MISSING','原声不完整');
+      // 导入的那种：有一段没转成、主人点了「确实就这些」的也要能归档，所以只看原声是不是完整。
+      const settled=row.lecture?seg.status==='done'&&meta?.n===Math.ceil(seg.bytes/RECORDING_PART_BYTES):seg.status!=='recording';
+      if(!meta||!settled||!hash||meta.size!==seg.bytes||meta.first!==0||meta.last!==meta.n-1)
+        throw fail(409,'AUDIO_MISSING','原声不完整');
       hashes.push({seq:seg.seq,sha256:hash});
     }
   }
@@ -1179,7 +1186,7 @@ export async function handleRecordings(db,request,route,env,origin) {
     if(new URL(request.url).search)throw fail(400,'VALIDATION_ERROR','不接受查询参数');
     return handleOrganize(db,request,route,env,owner,apply=>writeRow(db,request,env,origin,apply));
   }
-  if(route==='/recordings/labels')return handleRecordingLabels(db,request,owner,apply=>writeRow(db,request,env,origin,apply));
+  if(route==='/recordings/labels')return handleRecordingLabels(db,request,env,owner,apply=>writeRow(db,request,env,origin,apply));
   if(route==='/recordings'&&request.method==='GET')return listRecordings(db,request,env,origin,owner);
   if(route==='/recordings'&&request.method==='POST')return createRecording(db,request,env,origin,owner);
   const part=/^\/recordings\/([0-9a-f-]{36})\/segments\/(\d+)\/parts\/(\d+)$/i.exec(route);

@@ -21,7 +21,7 @@ import {diaryHeading,readingBody} from './diary-text.mjs';
 import {diaryPreview} from './diary-segments.mjs';
 import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
   waiting, watchShown} from './diary-meta.mjs';
-import {diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
+import {dayLineBlock, diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
 import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween} from './diary-weekly.mjs';
 import {readHeart,readHeartDates} from './diary-heart.mjs';
 import {dayLineSource,readDayLine,writeDayLine} from './diary-line.mjs';
@@ -65,38 +65,48 @@ function readHeartPart(view,signal) {
     });
   }
 }
-// 一句话总结今天：和心灵交流一样，只有主人自己登录着、连着网站时才读。
+// 一句话总结今天：和心灵交流一样，只有主人自己登录着、连着网站时才读。一天记一份，正在给昨天写的时候翻到今天，两边互不相干。
 function readLinePart(view,signal) {
   if (!canReadDayHeart(view) || view.mode !== 'day' || !signal || signal.aborted) return;
   const {date} = view;
   void readDayLine(date,signal).then(line => {
-    if (!active(view) || signal.aborted || !canReadHeart(view) || view.date !== date || view.line?.busy) return;
-    view.line = line;
-    redraw(view);
+    if (!active(view) || signal.aborted || !canReadHeart(view) || view.lines.get(date)?.busy) return;
+    view.lines.set(date,line);
+    if (view.date === date) redraw(view);
   }).catch(() => {});
 }
+// 这一天的内容没读齐（正文在路上、录音没读出来、还是手机里存的那份）时先不给按钮，免得只拿一部分去写。
+function lineData(view, {entries, parts, pending, warnings}) {
+  const line = canReadHeart(view) ? view.lines.get(view.date) : null;
+  return line && {...line, canWrite:Boolean(line.busy) || view.fresh && !pending && !warnings.length &&
+    !entries.some(item => item.waiting || item.missing) && Boolean(dayLineSource(parts))};
+}
 async function writeLine(view) {
-  const {date, line, epoch} = view, source = dayLineSource(view.data?.parts);
-  if (!canReadDayHeart(view) || line?.date !== date || line.busy || !source) return;
-  const here = () => active(view) && canReadHeart(view) && epoch === runtime.sessionEpoch && view.line === busy;
-  const busy = view.line = {...line, busy:true, error:''};
-  redraw(view);
+  const {date, epoch, lines} = view, line = lines.get(date), source = dayLineSource(view.data?.parts);
+  if (!canReadDayHeart(view) || !line || line.busy || !source) return;
+  const busy = {...line, busy:true, error:''};
+  const mine = () => canReadHeart(view) && epoch === runtime.sessionEpoch && lines.get(date) === busy;
+  // 写的时候离开日记页再回来，接着显示「正在写」，不让人再点一次；写好时人不在日记页，就不留在这儿，回来再读。
+  const put = value => {
+    const here = current?.lines === lines && active(current);
+    if (here) lines.set(date,value); else lines.delete(date);
+    if (here && current.date === date) redraw(current);
+  };
+  put(busy);
   try {
     const saved = await writeDayLine(date,line.version,source);
-    if (!here()) return;
-    view.line = saved;
+    if (!mine()) return;
+    put(saved);
     if (saved.notice) toast(saved.notice);
   } catch (error) {
-    if (!here()) return;
-    view.line = {...line, error:error.message || '没写成，请再试一次'};
+    if (!mine()) return;
+    const failed = {...line, error:error.message || '没写成，请再试一次'};
+    put(failed);
     // 超时、别处改过：可能已经写好了，回读一次为准。
     if (!error.status || error.status === 409 || error.status >= 500) void readDayLine(date).then(fresh => {
-      if (active(view) && canReadHeart(view) && view.date === date && view.line?.version === line.version && fresh.version !== line.version) {
-        view.line = fresh; redraw(view);
-      }
+      if (canReadHeart(view) && lines.get(date) === failed && fresh.version !== line.version) put(fresh);
     }).catch(() => {});
   }
-  redraw(view);
 }
 function pastDraft(view,date) {
   if (!active(view) || !sameOwner(view) || view.mode !== 'day' || view.date !== date ||
@@ -277,9 +287,7 @@ function composeView(view) {
     heart:canReadHeart(view) && view.heartDay?.date === view.date ? view.heartDay.items : [],
     heartUnavailable:canReadDayHeart(view) && view.heartFailure === view.date};
   data.parts = daySegments(data, now);
-  // 正文还没读齐时先不给按钮，免得只拿一半内容去写。
-  if (canReadHeart(view) && view.line?.date === view.date) data.line = {...view.line,
-    canWrite:!data.pending && !entries.some(item => item.waiting || item.missing) && Boolean(dayLineSource(data.parts))};
+  data.line = lineData(view,data);
   data.dayMenu = Boolean(entries.length || data.hasDraft || view.date);
   if (now) view.todayData = data;
   return data;
@@ -298,6 +306,7 @@ function drawView(view) {
     view.results.innerHTML = view.html = html;
     // 点开过的「原文」重画以后还开着。
     for (const node of view.results.querySelectorAll('details[data-orig]')) if (view.opened.has(node.dataset.orig)) node.open = true;
+    foldBlocks(view);
   }
   const order = view.mode === 'list' && view.month !== 'none' ? orderButton(view.order, data.items.length) : '';
   const slot = $('.dj-order', view.root);
@@ -324,6 +333,21 @@ function drawView(view) {
     if (!data.items.some(item => item.waiting)) view.restore = null;
   }
   return true;
+}
+// 收起过的那几块，画完再收。
+function foldBlocks(view) {
+  for (const node of view.results.querySelectorAll('details[data-block]')) if (view.folded.has(node.dataset.block)) node.open = false;
+}
+// 放着录音时也要换「一句话总结」这一块：不然点了没反应，再点就再花一次钱。
+function paintLine(view) {
+  if (view.mode !== 'day' || !view.data?.parts) return;
+  view.data.line = lineData(view,view.data);
+  const holder = document.createElement('div');
+  holder.innerHTML = dayLineBlock(view.data.line);
+  const next = holder.firstElementChild, box = $('[data-block="line"]',view.results);
+  if (box) { if (next) box.replaceWith(next); else box.remove(); }
+  else if (next) $('.dj-read',view.results)?.prepend(next);
+  foldBlocks(view);
 }
 // 放着录音时整页不重画（会断声），只换标题和分数那一块。
 // 正在起标题（输入框有焦点）时只换分数那部分，不动输入框：换掉它会失焦、触发保存、再换一次。
@@ -357,7 +381,7 @@ function paintMeta(view) {
 }
 function redraw(view) {
   if (drawView(view) || !active(view) || view.hold || !playing(view)) return;
-  try { paintMeta(view); } catch (error) { view.late = true; console.warn('[diary]', error); }
+  try { paintMeta(view); paintLine(view); } catch (error) { view.late = true; console.warn('[diary]', error); }
 }
 // 过了北京时间零点，「今天」换成新的一天；正在起标题、正在打分的先让人弄完，仍算原来那天。
 function rolled(view) {
@@ -724,12 +748,13 @@ function finishTitle(view, save) {
   if (view.rollLater) rollover(view);
 }
 export function mountDiary(signal) {
+  const lines = current && sameOwner(current) ? current.lines : new Map();
   current?.player?.dispose();
   current?.request?.abort();
   const root = $('#diary'), today = dailyNotesToday();
   const view = {root, signal, field:$('.dj-tools input',root), results:$('.dj-results',root), today, month:today.slice(0,7), mode:'list',
     epoch:runtime.sessionEpoch, order:savedOrder(diaryOrderKey), opened:new Set(), folded:new Set(),
-    heartDates:[], line:null};
+    heartDates:[], lines};
   current = view;
   claimView(view);
   watchPress(view);
@@ -744,7 +769,7 @@ export function mountDiary(signal) {
     stopMeta();
     stopWeekly();
     view.heartDay = null;
-    view.line = null;
+    for (const [date,line] of view.lines) if (!line.busy) view.lines.delete(date);
     view.heartDates = [];
     // 开着年月滚轮就离开：别把整个网站的滚动锁住，也别再取那一年的正文。
     document.body.classList.remove('dj-picking');
