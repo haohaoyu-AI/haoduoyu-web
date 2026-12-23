@@ -453,3 +453,101 @@ test('playbooks show 最后更新 from edits in place without changing their con
   // The time is read-only: echoing it back is refused like any unknown field, and the write API is unchanged.
   assert.equal((await app.call('playbooks/'+id,'PATCH',{expected_hash:edited.content_hash,updated_at:created})).status,400);
 });
+
+test('writer receipts require review access, preview safely, fill gaps and never overwrite',async t=>{
+  const {call,auth,env}=fixture(t);
+  const record={account:'V字',pgc_id:'999',writer:'Claude',delivered_at:'2026-11-03T20:30:00Z'};
+  const post=(r,apply=true)=>call('writers','POST',{record:r,apply},auth);
+  assert.equal((await call('writers','POST',{record,apply:true},{})).status,403);
+  assert.equal((await call('writers','GET',undefined,{}, {...env,PUBLIC_BUSINESS_MODE:'0'})).status,401);
+  assert.equal((await post(record,false)).data.applied,false);
+  assert.deepEqual((await call('writers')).data.rows,[]);
+  assert.equal((await post(record)).data.applied,true);
+  assert.equal((await post(record)).data.changed,false);
+  assert.deepEqual((await post({...record,writer:'反重力'})).data.conflicts,['writer']);
+  assert.equal((await post({...record,writer_model:'opus'})).data.applied,true);
+  assert.equal((await post({...record,pgc_id:999})).status,400);
+  const [row]=(await call('writers')).data.rows;
+  assert.equal(row.writer,'Claude');
+  assert.equal(row.writer_model,'opus');
+  assert.equal(row.delivery,'2026-11-04');
+});
+
+test('写手排行榜 · 三份合成文件预检后补齐原判与采样小数，不新增快照或改原稿',async t=>{
+  const {preflight}=await import('../scripts/import-review-writers.mjs');
+  const files=['2026-12-24/state.json','复盘进度.json','2026-12-26/review/due-samples.json'];
+  const inputs=files.map(file=>({file,data:JSON.parse(readFileSync(new URL('./fixtures/writer-runs/'+file,import.meta.url)))}));
+  const {records,issues}=preflight(inputs);
+  assert.deepEqual(issues,[]);
+  assert.equal(records.length,1);
+  const [record]=records;
+  assert.equal(record.source_key,'v2');
+  assert.equal(record.source_date,'2026-12-24');
+  assert.equal(record.image_editor,'codex');
+  assert.equal(record.due.age_h,40.5);
+  const id=record.website_article_id,sid=record.due.snapshot_id,pgc=record.pgc_id;
+  const conflict=structuredClone(inputs);
+  conflict[1].data.articles.V字[pgc].source_key='g1';
+  assert.equal(preflight(conflict).records.length,0);
+  const mismatch=structuredClone(inputs);
+  mismatch[2].data[pgc].uuid=randomUUID();
+  assert.equal(preflight(mismatch).records.length,0);
+  const other=structuredClone(inputs);
+  other[2].data[pgc].account='Z极客';
+  assert.ok(preflight(other).issues.length);
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-27T00:00Z')});
+  const {call,sql,auth,owner}=fixture(t);
+  const published=record.due.published_at;
+  sql.prepare('INSERT INTO matrix_review_articles(user_id,id,account,platform_article_id,title,published_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)')
+    .run(owner,id,'V字',pgc,'示例终题',published,published,published);
+  sql.prepare('INSERT INTO matrix_review_snapshots(user_id,id,article_id,snapshot_date,age_hours,reads,impressions,likes,comments) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run(owner,sid,id,'2026-12-26',40,100,2000,2,0);
+  const post=(r,apply=true)=>call('writers','POST',{record:r,apply},auth);
+  const preview=(await post(record,false)).data;
+  assert.deepEqual(preview.conflicts,[]);
+  assert.equal(preview.applied,false);
+  assert.equal(preview.changed,true);
+  assert.equal((await call('writers')).data.rows[0].writer,'待核实');
+  assert.deepEqual((await post({...record,website_article_id:randomUUID()})).data.conflicts,['website_article_id']);
+  assert.deepEqual((await post({...record,due:{...record.due,reads:1}})).data.conflicts,['due']);
+  assert.equal((await post(record)).data.applied,true);
+  assert.equal((await post(record)).data.changed,false);
+  const {rows}=(await call('writers')).data;
+  assert.equal(rows.length,1);
+  const [a]=rows;
+  assert.equal(a.writer,'反重力');
+  assert.equal(a.writer_model,'gemini-4-neon-high');
+  assert.equal(a.takeover,false);
+  assert.equal(a.original,'（二哈反重力原创）示例原题');
+  assert.equal(a.final,'示例终题');
+  assert.equal(a.kind,'原创');
+  assert.equal(a.time,'2026-12-24 13:30');
+  assert.equal(a.weekday,'周四');
+  assert.equal(a.sample.age_hours,40.5);
+  assert.equal(a.sample.comments,0);
+  assert.equal(a.verdict,'中');
+  assert.match(a.basis,/同号 30 篇/);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM matrix_review_snapshots').get().n,1);
+  assert.equal(sql.prepare('SELECT age_hours FROM matrix_review_snapshots').get().age_hours,40);
+});
+
+test('写手排行榜 · 网站仅有带角度标签的四条备选时，三篇终题全部命中，原始标题保持不变',async t=>{
+  const {call,sql,auth,owner}=fixture(t);
+  const day='2026-12-23T08:00:00+08:00';
+  const insert=sql.prepare('INSERT INTO matrix_review_articles(user_id,id,account,platform_article_id,title,alternate_titles_json,published_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)');
+  for(const [index,title] of ['山村公路何时贯通？','两队决赛，谁先得分？','一块奖牌背后的故事'].entries()){
+    const choices=['【中外交锋】'+title,'【引用外媒】示例甲','【身份反差】示例乙','【细节引大案】示例丙'];
+    insert.run(owner,randomUUID(),index===1?'Z极客':'V字',String(index+1),title,JSON.stringify(choices),day,day,day);
+  }
+  const raw=()=>sql.prepare('SELECT id,title,alternate_titles_json,updated_at FROM matrix_review_articles ORDER BY id').all();
+  const initial=raw();
+  const response=await call('writers','GET',undefined,auth);
+  assert.equal(response.status,200);
+  assert.equal(response.data.rows.length,3);
+  for(const row of response.data.rows){
+    assert.equal(row.original,null);
+    assert.equal(row.titleChange,'备选');
+    assert.equal(row.final,initial.find(item=>item.id===row.id).title);
+  }
+  assert.deepEqual(raw(),initial);
+});
