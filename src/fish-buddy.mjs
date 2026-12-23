@@ -9,7 +9,7 @@ import {beijingDay} from './lib/time.mjs';
 import {bodyFor,fail,requireOrigin} from './security.mjs';
 
 const ROW='fish-buddy:signal',BASE='/buddy',SIGNAL=BASE+'/signal';
-const DAY=86400000,DAYS=14,MAX_TASKS=30,MAX_TEXT=8000,FRESH_MS=5*60000,QUIET_MS=20000;
+const DAY=86400000,DAYS=14,MAX_TASKS=30,MAX_TEXT=8000,FRESH_MS=5*60000,QUIET_MS=90000;
 // 和接单台认称呼的写法一致（见接单台 routes.mjs）：称呼后面要有停顿，或直接跟「帮我、给我、请、选、挑」。
 const CALLS=[['阿雅',/^阿雅[，,]/],['二哈',/^二哈(?:写作)?(?:[，,：:、\s]+|(?=帮我|给我|请|选|挑))/]];
 const KINDS={aya:['digest','other'],erha:['topics','writing','other']},DESK=['ok','paused','fault'];
@@ -52,7 +52,7 @@ async function overview(db,owner) {
   }
   return reply({now:new Date(now).toISOString(),signal:signal.results[0]?savedSignal(signal.results[0],now):null,tasks});
 }
-/** 后台每隔一会儿报一次。内容没变、离上次不到 20 秒的不重复写；不动全站改动号，别的页面不会因此重读。 */
+/** 后台每分钟报一次。内容没变、离上次不到 90 秒的不重复写（一天约 720 次写，都是覆盖同一行）；不动全站改动号，别的页面不会因此重读。 */
 async function report(db,request,origin) {
   requireOrigin(request,origin);
   if(request.headers.get('x-public-business')!=='1')throw fail(403,'CSRF','请从网站页面操作');

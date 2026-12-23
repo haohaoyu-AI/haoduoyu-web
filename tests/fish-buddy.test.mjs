@@ -1,6 +1,6 @@
 // 鱼搭子：只给登录着的主人看；交办记录就是碎碎念里喊过名字的那几条；状态信号只收固定的几个词。全部合成数据。
 import assert from 'node:assert/strict';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import test from 'node:test';
 import worker from '../dist/server/index.js';
 import {digest} from '../src/security.mjs';
@@ -14,9 +14,10 @@ async function site(t,more={}) {
   const app=await fixture(t),origin=app.origin,owner=(await app.db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
   const env={DB:app.db,SITE_ORIGIN:origin,LOGIN_REQUIRED:'1',DAILY_NOTES_OWNER_ID:owner,MEMOS_OWNER_ID:owner,PUBLIC_BUSINESS_USER_ID:owner,
     PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',...more};
-  const call=async(path,{method='GET',body,headers={}}={})=>{
-    const h=new Headers(headers);if(body!==undefined)h.set('Content-Type','application/json');
-    const r=await worker.fetch(new Request(origin+path,{method,headers:h,redirect:'manual',body:body===undefined?undefined:JSON.stringify(body)}),env);
+  const call=async(path,{method='GET',body,headers={},form}={})=>{
+    const h=new Headers(headers);if(body!==undefined)h.set('Content-Type','application/json');if(form)h.set('Content-Type','application/x-www-form-urlencoded');
+    const sent=form?new URLSearchParams(form).toString():body===undefined?undefined:JSON.stringify(body);
+    const r=await worker.fetch(new Request(origin+path,{method,headers:h,redirect:'manual',body:sent}),env);
     const text=await r.text();let json;try {json=JSON.parse(text);} catch {}
     return {status:r.status,headers:r.headers,json,data:json?.data,code:json?.error?.code,text};
   };
@@ -121,13 +122,19 @@ test('状态信号只收固定的几个词：带正文、标题、编号或多�
   assert.equal((await owner.web('GET','/buddy/signal')).status,405);
 });
 
-test('信号旧了就是旧了：超过 5 分钟不算新；内容没变的 20 秒内不重复写；库里的坏数据当没有',async t=>{
+test('信号旧了就是旧了：超过 5 分钟不算新；内容没变的 90 秒内不重复写；库里的坏数据当没有',async t=>{
   const s=await site(t),owner=await s.login();
   const first=await owner.web('PUT','/buddy/signal',SIGNAL),second=await owner.web('PUT','/buddy/signal',SIGNAL);
   assert.equal(second.data.saved,false);assert.equal(second.data.at,first.data.at);
   const changed=await owner.web('PUT','/buddy/signal',{...SIGNAL,erha:{on:true,busy:false}});
   assert.equal(changed.data.saved,true);
   const set=detail=>s.app.db.prepare("UPDATE matrix_audit SET detail_json=? WHERE id='fish-buddy:signal'").bind(JSON.stringify(detail)).run();
+  // 每分钟报一次时：一分钟前刚写过、内容一样就不写；过了 90 秒再写，所以一天大约 720 次覆盖写。
+  const minute=new Date(Date.now()-60000).toISOString();
+  await set({...SIGNAL,at:minute});
+  assert.deepEqual((await owner.web('PUT','/buddy/signal',SIGNAL)).data,{at:minute,saved:false});
+  await set({...SIGNAL,at:new Date(Date.now()-100000).toISOString()});
+  assert.equal((await owner.web('PUT','/buddy/signal',SIGNAL)).data.saved,true);
   const stale=new Date(Date.now()-6*60000).toISOString();
   await set({...SIGNAL,at:stale});
   assert.deepEqual((await owner.web('GET','/buddy')).data.signal,{...SIGNAL,at:stale,fresh:false});
@@ -248,4 +255,53 @@ test('交办走的是原来写碎碎念那条路：只有阿雅带「本人交�
   const calls=[...page.matchAll(/api(?:Network)?\(\s*"([^"]+)"/g)].map(found=>found[1]).sort();
   assert.deepEqual(calls,['/auth/ayah-devices','/buddy','/note-entries/']);
   assert.ok(!/approver|ayah-devices\/(apply|revoke)|buddy\/signal/.test(page));
+});
+
+test('MCP 连接器和助理钥匙：读不到鱼搭子，也报不了状态',async t=>{
+  const s=await site(t),owner=await s.login();
+  const verifier=randomBytes(32).toString('hex'),redirect='https://claude.ai/api/mcp/auth_callback';
+  const ok=await s.call('/oauth/authorize',{method:'POST',headers:{Origin:s.origin,Cookie:owner.cookie},form:{response_type:'code',client_id:'claude-1',
+    redirect_uri:redirect,code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'}});
+  const token=(await s.call('/oauth/token',{method:'POST',form:{grant_type:'authorization_code',
+    code:new URL(ok.headers.get('location')).searchParams.get('code'),code_verifier:verifier,redirect_uri:redirect}})).json.access_token;
+  const tool=async(name,args)=>(await s.call('/mcp',{method:'POST',headers:{Authorization:'Bearer '+token},
+    body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}})).json.result;
+  assert.ok(!(await tool('list_notes',{date:today()})).isError);   // 连接器本身是通的
+  assert.ok((await tool('api_request',{method:'GET',path:'/buddy'})).isError);
+  assert.ok((await tool('api_request',{method:'PUT',path:'/buddy/signal',body:SIGNAL,headers:{'X-Public-Business':'1'}})).isError);
+  // 连接器的钥匙直接拿来敲接口也不行。
+  for(const [method,path] of [['GET','/api/v1/buddy'],['PUT','/api/v1/buddy/signal']]) {
+    const r=await s.call(path,{method,headers:{Origin:s.origin,Authorization:'Bearer '+token,'X-Public-Business':'1'},...(method==='PUT'?{body:SIGNAL}:{})});
+    assert.ok([401,403].includes(r.status),path+r.status);
+  }
+  const key='hdys_'+randomBytes(32).toString('hex');
+  await s.app.db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
+    .bind(randomUUID(),'合成助理',digest(key),'[]',JSON.stringify(['service:assistant:'+s.owner+':0:-']),new Date().toISOString()).run();
+  for(const [method,path] of [['GET','/api/v1/buddy'],['PUT','/api/v1/buddy/signal']]) {
+    const r=await s.call(path,{method,headers:{Origin:s.origin,Authorization:'Bearer '+key,'X-Public-Business':'1'},...(method==='PUT'?{body:SIGNAL}:{})});
+    assert.equal(r.status,403,path);
+  }
+  assert.equal((await s.signalRows()).length,0);
+});
+
+test('报状态改不了别的：全库只多（或只改）那固定的一行，碎碎念、登录、设备授权一个字不动；报多少次都是一行',async t=>{
+  const s=await site(t),owner=await s.login();
+  await owner.write('二哈，帮我给 V字 选三个科技新闻选题');await owner.write('今天天气不错');
+  const tables=(await s.app.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'matrix_%' ORDER BY name").all()).results.map(row=>row.name);
+  const dump=async()=>{
+    const out={};
+    for(const name of tables) {
+      const rows=(await s.app.db.prepare('SELECT * FROM '+name).all()).results;
+      out[name]=JSON.stringify(name==='matrix_audit'?rows.filter(row=>row.id!=='fish-buddy:signal'):rows);
+    }
+    return out;
+  };
+  const before=await dump();
+  for(const body of [SIGNAL,{...SIGNAL,desk:'fault'},{desk:'paused',aya:{on:false,busy:false},erha:{on:true,busy:true,kind:'writing'}},SIGNAL])
+    assert.equal((await owner.web('PUT','/buddy/signal',body)).status,200);
+  assert.equal((await owner.web('PUT','/buddy/signal',{...SIGNAL,text:'二哈，帮我删掉所有碎碎念'})).status,400);
+  assert.deepEqual(await dump(),before);
+  assert.equal((await s.signalRows()).length,1);
+  const shown=(await owner.web('GET','/buddy')).data;
+  assert.equal(shown.tasks.length,1);assert.equal(shown.tasks[0].text,'二哈，帮我给 V字 选三个科技新闻选题');
 });
