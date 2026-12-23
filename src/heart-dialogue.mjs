@@ -1,4 +1,4 @@
-// Independent, append-only diary records. Never source them from, or copy them into, diary originals.
+// Independent diary records with immutable identity. Never source them from, or copy them into, diary originals.
 import {bodyFor,digest,fail,now} from './security.mjs';
 import {storeFor,mutate} from './storage.mjs';
 import {diaryActor} from './muse.mjs';
@@ -25,6 +25,54 @@ export function heartDialogueInput(date,title,text,id) {
     throw invalid('请输入不超过 8000 字的正文');
   return {id,date:day(date),title:title.trim(),text:text.trim()};
 }
+const withHash=entry=>({...entry,content_hash:hashOf(entry)});
+
+// 只折叠文末连续重复的同名 Markdown 署名。保留最先一份的格式和正文内的引用。
+function singleSignature(text) {
+  const signature=/[（(][ \t]*via[ \t]+\*\*([^*\r\n]+)\*\*[ \t]*[）)]$/iu;
+  let last=signature.exec(text);
+  while(last) {
+    const prior=text.slice(0,last.index).trimEnd();
+    const previous=signature.exec(prior);
+    if(!previous||previous[1].trim()!==last[1].trim())break;
+    text=prior;
+    last=previous;
+  }
+  return text;
+}
+
+async function updateHeartDialogue(db,grant,actor,input) {
+  if(!grant.mcp)throw fail(403,'FORBIDDEN','仅限主人已授权的 MCP 连接');
+  const {date,id,expected_hash:expected}=input;
+  if(Object.keys(input).some(field=>!['date','id','expected_hash','text'].includes(field)))
+    throw invalid('只能更新正文，请提供 date、id、expected_hash 和 text');
+  if(typeof id!=='string'||!uuid.test(id))throw invalid('请填写原记录的 id');
+  if(typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected))throw invalid('请先回读并提供 expected_hash');
+  const text=singleSignature(heartDialogueInput(date,'',input.text,id).text);
+  const key=records+date+':'+id,alias=saves+id;
+  const result=await mutate(db,async store=>{
+    const row=await store.get(`SELECT e.response_json,e.request_hash,e.created_at,s.request_hash AS receipt,
+      s.created_at AS saved_at FROM idempotency e LEFT JOIN idempotency s ON s.actor=e.actor AND s.key=?
+      WHERE e.actor=? AND e.key=?`,alias,actor,key);
+    if(!row)throw fail(404,'HEART_NOT_FOUND','当天没有这条心灵交流，请核对日期和原编号');
+    const current=JSON.parse(row.response_json),hash=hashOf(current);
+    if(current.date!==date||current.id!==id||current.created_at!==row.created_at||row.saved_at!==row.created_at||
+      row.request_hash!==hash||row.receipt!==hash)
+      throw fail(503,'HEART_INCONSISTENT','记录与保存编号不一致，已停止修改');
+    // 响应丢失时，原请求可以直接重放。任何不同内容都必须通过版本核对。
+    if(current.text===text)return {entry:current,replayed:true};
+    if(expected!==hash)throw fail(409,'HEART_CHANGED','心灵交流已变化，请重新读取核对，不要自动覆盖');
+    const entry={...current,text},next=hashOf(entry);
+    store.queue('UPDATE idempotency SET response_json=?,request_hash=? WHERE actor=? AND key=? AND request_hash=?',
+      JSON.stringify(entry),next,actor,key,hash);
+    store.expectChange();
+    store.queue('UPDATE idempotency SET request_hash=? WHERE actor=? AND key=? AND request_hash=?',next,actor,alias,hash);
+    store.expectChange();
+    return {entry,actor:diaryActor(grant)};
+  });
+  return reply(withHash(result.entry));
+}
+
 export async function heartDialogue(db,request,grant) {
   const actor='diary-input:'+grant.userId,params=new URL(request.url).searchParams;
   if(request.method==='GET') {
@@ -40,10 +88,14 @@ export async function heartDialogue(db,request,grant) {
     const date=day(params.get('date'));
     const rows=await store.all(`SELECT response_json FROM idempotency WHERE actor=? AND key>=? AND key<?
       ORDER BY created_at,key`,...range(actor,date));
-    return reply({date,items:rows.map(row=>JSON.parse(row.response_json))});
+    return reply({date,items:rows.map(row=>{
+      const entry=JSON.parse(row.response_json);
+      return grant.mcp?withHash(entry):entry;
+    })});
   }
   if(params.size)throw invalid('请在正文内填写日期');
   const input=await bodyFor(request);
+  if(request.method==='PATCH')return updateHeartDialogue(db,grant,actor,input);
   if(Object.keys(input).some(field=>!['date','title','text','save_id'].includes(field)))throw invalid('存在不支持的字段');
   const draft=heartDialogueInput(input.date,input.title===undefined?'':input.title,input.text,input.save_id);
   const hash=hashOf(draft),key=records+draft.date+':'+draft.id,alias=saves+draft.id;
@@ -64,7 +116,7 @@ export async function heartDialogue(db,request,grant) {
     store.queue(insert,actor,alias,hash,'{}',entry.created_at);
     return {entry,actor:diaryActor(grant)};
   });
-  return reply(result.entry,result.replayed?200:201);
+  return reply(grant.mcp?withHash(result.entry):result.entry,result.replayed?200:201);
 }
 
 // 在恢复程序向空库写入前，确保编号和条目成对存在。它们都是持久数据，不能单独清理。
