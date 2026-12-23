@@ -28,7 +28,7 @@ export const axes = {
   topic: '题材',
 };
 export function writerName(s) {
-  if (!s || /^(未知|待补|待核实|unknown)$/i.test(s.trim())) return unknown;
+  if (typeof s !== 'string' || !s.trim() || /^(未知|待补|待核实|unknown)$/i.test(s.trim())) return unknown;
   // Only the explicit writer field can name a byline. Never classify from a model or slot.
   const name = s.trim();
   if (/^(反重力|antigravity)(?:[ （(]+(?:gemini|claude)[-a-z0-9. ]*[）)]?)?$/i.test(name)) return '反重力';
@@ -51,6 +51,27 @@ export function dimensionValues(r, k) {
     return r.risks?.length ? [...new Set(r.risks.map((i) => i.type))] : [r.risks ? '已查无提示' : '未核查'];
   return [r[k] || unknown];
 }
+
+// Comparison only. Keep stored titles, punctuation, body whitespace and publication matching untouched.
+const titleMarker =
+  /^(?:（(?:二哈claude仿|二哈claude原创|二哈反重力仿|二哈反重力原创|Gemini网页版|二哈opus原创|Claude版)）|【(?:中外交锋|引用外媒|身份反差|细节引大案)】)\s*/iu;
+function titleText(value) {
+  let text = typeof value === 'string' ? value.trim() : '';
+  while (titleMarker.test(text)) text = text.replace(titleMarker, '');
+  return text;
+}
+function titleOrigin(article, draft, original) {
+  const final = titleText(article.title),
+    primary = titleText(original);
+  if (!final) return '待补';
+  if (primary === final) return '原题';
+  for (const choices of [draft.alternate_titles, article.alternate_titles]) {
+    if (Array.isArray(choices) && choices.some((choice) => titleText(choice) === final)) return '备选';
+  }
+  if (draft.manual_title === true) return '人工改题';
+  return primary ? '改题来源待补' : '待补';
+}
+
 export function writerRow(a, d = {}, now = Date.now()) {
   const published =
     !!a.published_at && (!a.publish_status || a.publish_status === 'published') && Date.parse(a.published_at) <= now;
@@ -61,16 +82,8 @@ export function writerRow(a, d = {}, now = Date.now()) {
   const plan = writerName(d.planned_writer);
   const takeover = d.takeover ?? (plan !== unknown && writer !== unknown ? plan !== writer : null);
   const original = d.title || a.original_draft_title || (a.publish_status === 'pending' ? a.title : null);
-  const titleChange =
-    !published || !original
-      ? '待补'
-      : a.title === original
-        ? '原题'
-        : (d.alternate_titles || a.alternate_titles)?.includes(a.title)
-          ? '备选'
-          : d.manual_title
-            ? '人工改题'
-            : '改题来源待补';
+  const titleChange = published ? titleOrigin(a, d, original) : '待补';
+  const kind = typeof d.kind === 'string' ? d.kind.trim() || undefined : undefined;
   return {
     ...d,
     account: a.account || d.account,
@@ -79,7 +92,7 @@ export function writerRow(a, d = {}, now = Date.now()) {
     writer,
     takeover,
     takeoverText: takeover == null ? null : takeover ? '接替' : '未接替',
-    kind: d.kind === '自选' ? '原创' : d.kind,
+    kind: kind === '自选' ? '原创' : kind,
     source: d.source || a.sample_title || a.sample_url || (a.reference_article_id ? '关联对标' : null),
     sample_url: a.sample_url,
     ...publicationTime(time),
@@ -111,13 +124,15 @@ export function selectRows(rows, { start, end, ...filters }) {
 }
 // Every cell carries exactly the rows used to calculate it.
 export function metrics(rows) {
+  const count = (v) => Number.isFinite(v) && v >= 0;
   const sent = rows.filter((r) => r.submitted),
     live = rows.filter((r) => r.live),
-    valid = live.filter((r) => r.sample);
+    valid = live.filter((r) => count(r.sample?.reads));
   const judged = valid.filter((r) => ['爆', '中', '扑'].includes(r.verdict));
   const out = {};
   const cell = (k, list, value = list.length, note = '') => (out[k] = { list, value, note });
-  const ratio = (k, list, n, d, scale = 100) => cell(k, list, d ? (n * scale) / d : null, n + ' / ' + d);
+  const ratio = (k, list, n, d, scale = 100) =>
+    cell(k, list, count(n) && count(d) && d > 0 ? (n * scale) / d : null, (n ?? '—') + ' / ' + d);
   const sum = (list, key) => list.reduce((s, r) => s + r.sample[key], 0);
   const used = sent.filter((r) => r.published);
   cell('全部稿件', rows);
@@ -136,12 +151,12 @@ export function metrics(rows) {
   cell('有效', valid);
   cell(
     '缺样本',
-    live.filter((r) => !r.sample),
+    live.filter((r) => !count(r.sample?.reads)),
   );
   const aged = valid.filter((r) => Number.isFinite(r.sample.age_hours));
   const ages = aged.map((r) => r.sample.age_hours).sort((a, b) => a - b);
   cell('采样中位小时', aged, median(ages), ages.length ? '范围 ' + ages[0] + '–' + ages.at(-1) + ' 小时' : '');
-  const exposed = valid.filter((r) => r.sample.impressions != null);
+  const exposed = valid.filter((r) => count(r.sample.impressions));
   const total = sum(exposed, 'impressions');
   cell('总展现', exposed, exposed.length ? total : null);
   const reads = valid.map((r) => r.sample.reads).sort((a, b) => a - b),
@@ -169,12 +184,13 @@ export function metrics(rows) {
       judged.length ? undefined : null,
     );
   for (const k of ['爆', '扑']) ratio(k + '文率%', judged, out[k].value, judged.length);
-  ratio('估算阅读率%', exposed, sum(exposed, 'reads'), total);
+  const paired = exposed.filter((r) => r.sample.impressions > 0);
+  ratio('估算阅读率%', paired, sum(paired, 'reads'), total);
   for (const [k, v] of [
     ['千读赞', 'likes'],
     ['千读评', 'comments'],
   ]) {
-    const list = valid.filter((r) => r.sample[v] != null);
+    const list = valid.filter((r) => r.sample.reads > 0 && count(r.sample[v]));
     ratio(k, list, sum(list, v), sum(list, 'reads'), 1000);
   }
   cell(

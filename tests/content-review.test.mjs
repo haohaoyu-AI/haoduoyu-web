@@ -530,3 +530,24 @@ test('写手排行榜 · 三份合成文件预检后补齐原判与采样小数�
   assert.equal(sql.prepare('SELECT count(*) AS n FROM matrix_review_snapshots').get().n,1);
   assert.equal(sql.prepare('SELECT age_hours FROM matrix_review_snapshots').get().age_hours,40);
 });
+
+test('写手排行榜 · 网站仅有带角度标签的四条备选时，三篇终题全部命中，原始标题保持不变',async t=>{
+  const {call,sql,auth,owner}=fixture(t);
+  const day='2026-12-23T08:00:00+08:00';
+  const insert=sql.prepare('INSERT INTO matrix_review_articles(user_id,id,account,platform_article_id,title,alternate_titles_json,published_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)');
+  for(const [index,title] of ['山村公路何时贯通？','两队决赛，谁先得分？','一块奖牌背后的故事'].entries()){
+    const choices=['【中外交锋】'+title,'【引用外媒】示例甲','【身份反差】示例乙','【细节引大案】示例丙'];
+    insert.run(owner,randomUUID(),index===1?'Z极客':'V字',String(index+1),title,JSON.stringify(choices),day,day,day);
+  }
+  const raw=()=>sql.prepare('SELECT id,title,alternate_titles_json,updated_at FROM matrix_review_articles ORDER BY id').all();
+  const initial=raw();
+  const response=await call('writers','GET',undefined,auth);
+  assert.equal(response.status,200);
+  assert.equal(response.data.rows.length,3);
+  for(const row of response.data.rows){
+    assert.equal(row.original,null);
+    assert.equal(row.titleChange,'备选');
+    assert.equal(row.final,initial.find(item=>item.id===row.id).title);
+  }
+  assert.deepEqual(raw(),initial);
+});

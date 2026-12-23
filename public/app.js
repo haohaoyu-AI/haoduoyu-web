@@ -29791,7 +29791,7 @@ var init_content_review = __esm({
 
 // shared/writer-performance.mjs
 function writerName(s) {
-  if (!s || /^(未知|待补|待核实|unknown)$/i.test(s.trim())) return unknown;
+  if (typeof s !== "string" || !s.trim() || /^(未知|待补|待核实|unknown)$/i.test(s.trim())) return unknown;
   const name = s.trim();
   if (/^(反重力|antigravity)(?:[ （(]+(?:gemini|claude)[-a-z0-9. ]*[）)]?)?$/i.test(name)) return "反重力";
   if (/^gemini\s*(?:网页版|web)$/i.test(name)) return "Gemini网页版";
@@ -29813,6 +29813,21 @@ function dimensionValues(r, k) {
     return r.risks?.length ? [...new Set(r.risks.map((i) => i.type))] : [r.risks ? "已查无提示" : "未核查"];
   return [r[k] || unknown];
 }
+function titleText(value) {
+  let text = typeof value === "string" ? value.trim() : "";
+  while (titleMarker.test(text)) text = text.replace(titleMarker, "");
+  return text;
+}
+function titleOrigin(article2, draft3, original) {
+  const final = titleText(article2.title), primary = titleText(original);
+  if (!final) return "待补";
+  if (primary === final) return "原题";
+  for (const choices of [draft3.alternate_titles, article2.alternate_titles]) {
+    if (Array.isArray(choices) && choices.some((choice2) => titleText(choice2) === final)) return "备选";
+  }
+  if (draft3.manual_title === true) return "人工改题";
+  return primary ? "改题来源待补" : "待补";
+}
 function writerRow(a3, d = {}, now = Date.now()) {
   const published = !!a3.published_at && (!a3.publish_status || a3.publish_status === "published") && Date.parse(a3.published_at) <= now;
   const time3 = published ? beijing2(a3.published_at) : "";
@@ -29822,7 +29837,8 @@ function writerRow(a3, d = {}, now = Date.now()) {
   const plan = writerName(d.planned_writer);
   const takeover = d.takeover ?? (plan !== unknown && writer !== unknown ? plan !== writer : null);
   const original = d.title || a3.original_draft_title || (a3.publish_status === "pending" ? a3.title : null);
-  const titleChange = !published || !original ? "待补" : a3.title === original ? "原题" : (d.alternate_titles || a3.alternate_titles)?.includes(a3.title) ? "备选" : d.manual_title ? "人工改题" : "改题来源待补";
+  const titleChange = published ? titleOrigin(a3, d, original) : "待补";
+  const kind = typeof d.kind === "string" ? d.kind.trim() || void 0 : void 0;
   return {
     ...d,
     account: a3.account || d.account,
@@ -29831,7 +29847,7 @@ function writerRow(a3, d = {}, now = Date.now()) {
     writer,
     takeover,
     takeoverText: takeover == null ? null : takeover ? "接替" : "未接替",
-    kind: d.kind === "自选" ? "原创" : d.kind,
+    kind: kind === "自选" ? "原创" : kind,
     source: d.source || a3.sample_title || a3.sample_url || (a3.reference_article_id ? "关联对标" : null),
     sample_url: a3.sample_url,
     ...publicationTime(time3),
@@ -29856,11 +29872,12 @@ function selectRows(rows2, { start, end, ...filters }) {
   return rows2.filter((r) => Object.keys(dimensions).every((k) => !filters[k] || dimensionValues(r, k).includes(filters[k]))).map((r) => ({ ...r, submitted: inside2(r.delivery), live: inside2(r.time.slice(0, 10)) })).filter((r) => r.submitted || r.live);
 }
 function metrics2(rows2) {
-  const sent = rows2.filter((r) => r.submitted), live4 = rows2.filter((r) => r.live), valid3 = live4.filter((r) => r.sample);
+  const count3 = (v) => Number.isFinite(v) && v >= 0;
+  const sent = rows2.filter((r) => r.submitted), live4 = rows2.filter((r) => r.live), valid3 = live4.filter((r) => count3(r.sample?.reads));
   const judged = valid3.filter((r) => ["爆", "中", "扑"].includes(r.verdict));
   const out = {};
   const cell = (k, list2, value = list2.length, note = "") => out[k] = { list: list2, value, note };
-  const ratio = (k, list2, n2, d, scale2 = 100) => cell(k, list2, d ? n2 * scale2 / d : null, n2 + " / " + d);
+  const ratio = (k, list2, n2, d, scale2 = 100) => cell(k, list2, count3(n2) && count3(d) && d > 0 ? n2 * scale2 / d : null, (n2 ?? "—") + " / " + d);
   const sum = (list2, key) => list2.reduce((s, r) => s + r.sample[key], 0);
   const used = sent.filter((r) => r.published);
   cell("全部稿件", rows2);
@@ -29879,12 +29896,12 @@ function metrics2(rows2) {
   cell("有效", valid3);
   cell(
     "缺样本",
-    live4.filter((r) => !r.sample)
+    live4.filter((r) => !count3(r.sample?.reads))
   );
   const aged = valid3.filter((r) => Number.isFinite(r.sample.age_hours));
   const ages = aged.map((r) => r.sample.age_hours).sort((a3, b) => a3 - b);
   cell("采样中位小时", aged, median2(ages), ages.length ? "范围 " + ages[0] + "–" + ages.at(-1) + " 小时" : "");
-  const exposed = valid3.filter((r) => r.sample.impressions != null);
+  const exposed = valid3.filter((r) => count3(r.sample.impressions));
   const total = sum(exposed, "impressions");
   cell("总展现", exposed, exposed.length ? total : null);
   const reads3 = valid3.map((r) => r.sample.reads).sort((a3, b) => a3 - b), n = reads3.length;
@@ -29911,12 +29928,13 @@ function metrics2(rows2) {
       judged.length ? void 0 : null
     );
   for (const k of ["爆", "扑"]) ratio(k + "文率%", judged, out[k].value, judged.length);
-  ratio("估算阅读率%", exposed, sum(exposed, "reads"), total);
+  const paired2 = exposed.filter((r) => r.sample.impressions > 0);
+  ratio("估算阅读率%", paired2, sum(paired2, "reads"), total);
   for (const [k, v] of [
     ["千读赞", "likes"],
     ["千读评", "comments"]
   ]) {
-    const list2 = valid3.filter((r) => r.sample[v] != null);
+    const list2 = valid3.filter((r) => r.sample.reads > 0 && count3(r.sample[v]));
     ratio(k, list2, sum(list2, v), sum(list2, "reads"), 1e3);
   }
   cell(
@@ -29993,7 +30011,7 @@ function compareWriters(rows2, { axis, sort = "阅读中位数", direction = -1 
   if (eligible2.some((g2) => g2.rank)) result.sort((a3, b) => Number(!a3.rank) - Number(!b.rank));
   return result;
 }
-var riskTypes, dimensions, beijing2, unknown, axes;
+var riskTypes, dimensions, beijing2, unknown, axes, titleMarker;
 var init_writer_performance = __esm({
   "shared/writer-performance.mjs"() {
     riskTypes = ["平台正文AI提示", "图片疑似AI", "作者自声明", "仅推荐给粉丝", "审核未通过", "违规处罚"];
@@ -30024,6 +30042,7 @@ var init_writer_performance = __esm({
       weekPart: "周一至五 / 周末",
       topic: "题材"
     };
+    titleMarker = /^(?:（(?:二哈claude仿|二哈claude原创|二哈反重力仿|二哈反重力原创|Gemini网页版|二哈opus原创|Claude版)）|【(?:中外交锋|引用外媒|身份反差|细节引大案)】)\s*/iu;
   }
 });
 
@@ -30062,7 +30081,8 @@ function controls2(rows2, f, open) {
     <p class="review-note">${e(f.start)} 至 ${e(f.end)} · 点列名排序，点数字或主笔查看稿件。</p>
     <details><summary>统计口径与缺失说明</summary>交稿按交稿日（缺时用存稿日），已发、待发追踪该批至今。采用率为已发 / 交稿。
     实发、改题和阅读按实发日。只取满24小时后首次有阅读的快照。缺样本含尚未满期。采样中位小时按实际记录，原判时长可能不同。
-    逐篇合并后计算，爆扑率只含各号已判稿。估算阅读率为有展现数据的阅读合计 / 对应展现合计，互动只用各项有记录的阅读作分母。
+    逐篇合并后计算，爆扑率只含各号已判稿。估算阅读率只用展现大于零的稿件，以总阅读除以对应总展现。千读互动只用阅读大于零且对应互动有记录的稿件。
+    原题与备选同文优先算原题，缺原题也可认出备选。比较时只忽略内部前缀、四种角度标签和首尾空白。
     万读含十万读。正文按去标题、样本、备选、套路、图片和排版后的连续三字片段重复计数交集 / 初稿片段，90% 起轻改，60% 起中改。
     审稿按交稿、正文按实发看覆盖，疑点和错误率分母为已审稿。风险按选中交稿或实发并集，一稿每类一次。— 表示待补或分母为零。</details></section>`;
 }

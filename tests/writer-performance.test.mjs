@@ -284,3 +284,127 @@ test('核实的归档按旧稿 UUID 关联，source_chat 仅提示，不用其�
   assert.equal((await read()).writer, '反重力');
   assert.equal((await read()).writer_model, undefined);
 });
+
+test('改题 · 缺原题时两处备选都能独立命中，只忽略四种开头的角度标签', () => {
+  const rows = ['中外交锋', '引用外媒', '身份反差', '细节引大案'].map((tag, i) => {
+    const title = '示例第' + i + '篇：谁拿到了奖？';
+    const alternate = '  【' + tag + '】  ' + title + '　';
+    const article = { ...base, title, alternate_titles: i % 2 ? [alternate] : ['另一条'] };
+    const draft = { alternate_titles: i % 2 ? [] : [alternate] };
+    const row = writerRow(article, draft);
+    assert.equal(row.original, null);
+    assert.equal(row.final, title);
+    assert.equal(row.titleChange, '备选');
+    assert.equal((i % 2 ? article : draft).alternate_titles[0], alternate);
+    return row;
+  });
+  const m = metrics(selectRows(rows, filters));
+  assert.equal(m.备选.value, 4);
+  assert.equal(m['标题覆盖%'].value, 100);
+  assert.deepEqual(
+    m.备选.list.map((r) => r.final),
+    rows.map((r) => r.final),
+  );
+  assert.equal(writerRow(base, { alternate_titles: ['其他稿件'] }).titleChange, '待补');
+});
+
+test('改题 · 原题与备选同文时原题优先，内部前缀只影响比较，原始显示不变', () => {
+  for (const tag of [
+    '二哈claude仿',
+    '二哈claude原创',
+    '二哈反重力仿',
+    '二哈反重力原创',
+    'Gemini网页版',
+    '二哈opus原创',
+    'Claude版',
+  ]) {
+    const raw = '　（' + tag + '）  （上）山村的早晨！ ';
+    const article = {
+      ...base,
+      title: '（上）山村的早晨！',
+      original_draft_title: raw,
+      alternate_titles: ['【中外交锋】（上）山村的早晨！'],
+    };
+    const row = writerRow(article);
+    assert.equal(row.titleChange, '原题', tag);
+    assert.equal(row.original, raw);
+    assert.equal(row.final, article.title);
+    assert.equal(row.writer, '待核实');
+    assert.equal(row.kind, undefined);
+  }
+  assert.equal(writerRow(base, { title: '终题', alternate_titles: ['终题'] }).titleChange, '原题');
+  assert.equal(
+    writerRow(base, { title: '其他', alternate_titles: ['（二哈Claude仿） 【中外交锋】 终题'] }).titleChange,
+    '备选',
+  );
+  assert.equal(
+    writerRow({ ...base, publish_status: 'pending' }, { alternate_titles: ['【中外交锋】终题'] }).titleChange,
+    '待补',
+  );
+});
+
+test('改题 · 普通括号、未知标签、标点、内文空白、大小写和真实改写均有意义', () => {
+  for (const [initial, final] of [
+    ['（特别报道）出发', '出发'],
+    ['【中外交锋现场】出发', '出发'],
+    ['【新闻】出发', '出发'],
+    ['（Claude谈旅行）出发', '出发'],
+    ['出【中外交锋】发', '出发'],
+    ['出发！', '出发!'],
+    ['今天，出发', '今天出发'],
+    ['今天 出发', '今天出发'],
+    ['A计划', 'a计划'],
+    ['明天出发', '今天出发'],
+  ]) {
+    const article = { ...base, title: final };
+    const d = { title: initial, alternate_titles: ['【中外交锋】' + initial] };
+    assert.equal(writerRow(article, d).titleChange, '改题来源待补', initial);
+    assert.equal(writerRow(article, { ...d, manual_title: true }).titleChange, '人工改题');
+  }
+  assert.equal(writerRow({ ...base, title: '【引用外媒】' }, { title: '（Claude版）' }).titleChange, '待补');
+});
+
+test('实际主笔与类型只认交稿字段，标题标记、稿位和模型均不替代证据', () => {
+  for (const [writer, kind, name, expected] of [
+    ['反重力 gemini-4-neon-high', '自选', '反重力', '原创'],
+    ['Claude Opus 4.6', '仿写', 'Claude', '仿写'],
+    [' Gemini 网页版 ', ' 仿写 ', 'Gemini网页版', '仿写'],
+    ['反重力', ' 自选 ', '反重力', '原创'],
+    ['Claude', '原创', 'Claude', '原创'],
+    ['  ', undefined, '待核实', undefined],
+  ]) {
+    const r = writerRow(base, {
+      writer,
+      kind,
+      title: '（二哈opus原创）终题',
+      writer_model: 'gemini-4-neon-high',
+      source_key: 'v1',
+    });
+    assert.equal(r.writer, name);
+    assert.equal(r.kind, expected);
+    assert.equal(r.writer_model, 'gemini-4-neon-high');
+  }
+});
+
+test('率与千读互动 · 无有效分母显示空值，合计仅用对应样本，真实零保留', () => {
+  const measure = (...samples) => metrics(samples.map((sample) => ({ live: true, sample })));
+  const empty = measure({ reads: 0, impressions: 0, likes: 0, comments: 0 });
+  for (const k of ['采用率%', '估算阅读率%', '爆文率%', '扑文率%', '千读赞', '千读评', '平均保留%', '事实疑点率%'])
+    assert.equal(empty[k].value, null, k);
+  assert.equal(empty.总展现.value, 0);
+  assert.equal(empty.平均阅读.value, 0);
+  const mixed = measure(
+    { reads: 0, impressions: 100, likes: 5, comments: 3 },
+    { reads: 40, impressions: 0, likes: 0, comments: null },
+    { reads: 10, impressions: null, likes: null, comments: 0 },
+    { reads: null, impressions: 5 },
+    { reads: -1, impressions: 8 },
+  );
+  assert.equal(mixed.有效.value, 3);
+  assert.equal(mixed['估算阅读率%'].value, 0);
+  assert.equal(mixed['估算阅读率%'].note, '0 / 100');
+  assert.equal(mixed['千读赞'].note, '0 / 40');
+  assert.equal(mixed['千读评'].note, '0 / 10');
+  assert.equal(mixed['千读评'].value, 0);
+  assert.equal(mixed['千读评'].list.length, 1);
+});
