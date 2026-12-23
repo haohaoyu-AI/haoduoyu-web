@@ -8,16 +8,18 @@ import { bjtDate } from "../core/format.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { state as buddySite } from "../core/state.mjs";
 import { toast } from "../ui/toast.mjs";
-import { BUDDY_PEOPLE, BUDDY_TEXT_MAX, buddyAskProblem, buddyPerson, buddyPose, buddySignalNote, buddyTasks } from "../fish-buddy-tasks.mjs";
+import { BUDDY_PEOPLE, BUDDY_TEXT_MAX, buddyAskState, buddyFadesIn, buddyPerson, buddyPose, buddySend, buddySignalNote,
+  buddyTasks } from "../fish-buddy-tasks.mjs";
 
 // 四种同框各一张图，进到哪种才下载哪张；小头像另有一张 1KB 的。文件名带版本号，换图就换名字。
 const BUDDY_IMAGES = ["/buddy-rest-1.webp", "/buddy-aya-1.webp", "/buddy-erha-1.webp", "/buddy-both-1.webp"];
 const BUDDY_ALT = ["阿雅抱着二哈，都在休息", "阿雅在写日记，二哈在睡觉", "二哈戴着耳机用电脑，阿雅抱着它", "阿雅在写日记，二哈戴着耳机用电脑"];
 export const BUDDY_THUMB = "/buddy-thumb-1.webp";
 const BUDDY_IDLE_MS = 120000, BUDDY_BUSY_MS = 30000;
-const buddyView = {loaded: false, error: "", signal: null, notes: [], offset: 0, who: "aya", drafts: {}, device: "unknown",
+// unreachable：最近一次没读到网站。device 一开始是「正在核对」，读过才知道。
+const buddyView = {loaded: false, error: "", unreachable: false, signal: null, notes: [], offset: 0, who: "aya", drafts: {}, device: "checking",
   sending: false, attempt: null, open: new Set(), problem: ""};
-let buddyTimer = 0, buddyReading = null, buddyListening = false;
+let buddyTimer = 0, buddyFadeTimer = 0, buddyReading = null, buddyListening = false;
 
 export const buddyAvailable = () => buddySite.me?.login === true;
 const buddyRoot = () => globalThis.document?.querySelector?.("#fish-buddy");
@@ -47,13 +49,16 @@ const buddyMarks = '<svg class="buddy-mark buddy-zzz" viewBox="0 0 887 887" aria
   '<path class="buddy-tap buddy-tap-2 buddy-tap-pen buddy-tap-wide" d="M284 842l-30 -14"/>' +
   '<path class="buddy-tap buddy-tap-pen buddy-tap-wide" d="M308 810l-14 -32"/></svg>';
 function buddyPeopleNow() {
-  const aya = buddyPerson(buddyView.signal, "aya"), erha = buddyPerson(buddyView.signal, "erha");
+  // 每次画都按信号自己的时间重算：连不上网站、没有新回包时，满 5 分钟也会变成无信号。
+  const now = buddyNow(), lost = buddyView.unreachable;
+  const aya = buddyPerson(buddyView.signal, "aya", now, lost), erha = buddyPerson(buddyView.signal, "erha", now, lost);
   // 没信号、没启用时不摆任何姿势的动效：画面停在休息那张，文字照实说。
   const known = [aya, erha].every(person => ["busy", "idle"].includes(person.state));
   return {aya, erha, pose: buddyPose(aya, erha), known};
 }
 function buddyHero() {
-  const {aya, erha, pose, known} = buddyPeopleNow(), note = buddyView.loaded ? buddySignalNote(buddyView.signal, buddyNow()) : "";
+  const {aya, erha, pose, known} = buddyPeopleNow();
+  const note = buddyView.loaded ? buddySignalNote(buddyView.signal, buddyNow(), buddyView.unreachable) : "";
   const one = person => `<span class="buddy-person" data-who="${person.key}" data-state="${person.state}"><i aria-hidden="true"></i>${
     e(person.name)} <small>${e(buddyView.loaded ? person.label : "读取中")}</small></span>`;
   const images = BUDDY_IMAGES.map((src, index) => `<img class="buddy-img" data-pose-img="${index}" alt="" width="384" height="384" ` +
@@ -66,17 +71,15 @@ function buddyHero() {
 }
 
 // ---- 交办 ----
-function buddyAskGate() {
-  if (buddyView.who !== "aya" || buddyView.device === "allowed") return "";
-  const text = buddyView.device === "closed" ? "交办给阿雅还没开放，暂时只能看记录。" :
-    buddyView.device === "unknown" ? "没读到这台设备能不能交办给阿雅，过一会儿再试。" :
-    "这台设备还没开通交办给阿雅。开通一次要你本人在专属聊天里核对，之后才认你在这里发的。";
-  const go = ["none", "waiting"].includes(buddyView.device) ?
-    '<button class="btn small" type="button" data-action="settings-tab" data-tab="security">去「账号安全」开通</button>' : "";
-  return `<p class="buddy-gate" role="status">${e(text)}${go}</p>`;
+const buddyAskNow = () => buddyAskState({key: buddyView.who, signal: buddyView.signal, now: buddyNow(), device: buddyView.device,
+  unreachable: buddyView.unreachable});
+function buddyAskGate(ask) {
+  if (!ask.text) return "";
+  const go = ask.go ? '<button class="btn small" type="button" data-action="settings-tab" data-tab="security">去「账号安全」开通</button>' : "";
+  return `<p class="buddy-gate" role="status" data-why="${e(ask.why)}">${e(ask.text)}${go}</p>`;
 }
 function buddyAskForm() {
-  const key = buddyView.who, person = BUDDY_PEOPLE[key], gate = buddyAskGate(), busy = buddyView.sending;
+  const key = buddyView.who, person = BUDDY_PEOPLE[key], ask = buddyAskNow(), off = ask.blocked || buddyView.sending;
   const tabs = Object.entries(BUDDY_PEOPLE).map(([id, row]) => `<button type="button" role="radio" aria-checked="${id === key}" ` +
     `class="buddy-who-item" data-action="buddy-who" data-who="${id}">${e(row.job)}</button>`).join("");
   const presets = person.presets.map(([label], index) => `<button type="button" class="btn small text buddy-preset" data-action="buddy-preset" ` +
@@ -85,11 +88,11 @@ function buddyAskForm() {
 <div class="buddy-who" role="radiogroup" aria-label="交给谁">${tabs}</div>
 <p class="buddy-hint">${e(person.hint)}</p>
 <div class="buddy-presets" aria-label="常用说法"><span>常用：</span>${presets}</div>
-<textarea class="input buddy-text" name="text" rows="2" maxlength="${BUDDY_TEXT_MAX}" aria-label="要交办的话"${gate || busy ? " disabled" : ""}>${
-  e(buddyDraft(key))}</textarea>
-${gate}<p class="form-message" role="alert">${e(buddyView.problem)}</p>
+<textarea class="input buddy-text" name="text" rows="2" maxlength="${BUDDY_TEXT_MAX}" aria-label="要交办的话"${ask.blocked ? " disabled" : ""}${
+  buddyView.sending ? " readonly" : ""}>${e(buddyDraft(key))}</textarea>
+${buddyAskGate(ask)}<p class="form-message" role="alert">${e(buddyView.problem)}</p>
 <div class="buddy-ask-foot"><span>会写成今天的一条碎碎念，回执和结果都在那一条下面。</span>
-<button class="btn primary" type="submit"${gate || busy ? " disabled" : ""}>${busy ? "正在交办…" : "交办"}</button></div></form>`;
+<button class="btn primary" type="submit"${off ? " disabled" : ""}>${buddyView.sending ? "正在核对、交办…" : ask.sure ? "交办" : "先记下"}</button></div></form>`;
 }
 
 // ---- 记录 ----
@@ -143,7 +146,7 @@ function buddyPaintHero(root) {
     node.dataset.state = person.state;
     if (label.textContent !== person.label) label.textContent = person.label;
   }
-  const note = hero.querySelector(".buddy-note"), text = buddySignalNote(buddyView.signal, buddyNow());
+  const note = hero.querySelector(".buddy-note"), text = buddySignalNote(buddyView.signal, buddyNow(), buddyView.unreachable);
   if (note) { note.hidden = !text; if (note.textContent !== text) note.textContent = text; }
 }
 function buddyPaint({form = false} = {}) {
@@ -175,46 +178,67 @@ async function buddyDevice(context) {
     return error.status === 404 ? "closed" : "unknown";
   }
 }
+function buddyTake(data, device) {
+  const now = Date.parse(data?.now);
+  Object.assign(buddyView, {loaded: true, error: "", unreachable: false, signal: data?.signal || null, device,
+    notes: Array.isArray(data?.tasks) ? data.tasks : [], offset: Number.isFinite(now) ? now - Date.now() : 0});
+  // 上次没收到回话的那条，其实已经写上了：认下来，不留着旧编号。
+  const kept = buddyView.attempt;
+  if (kept && buddyView.notes.some(note => note.id === kept.id)) {
+    Object.assign(buddyView, {attempt: null, problem: ""});
+    buddyView.drafts[kept.key] = BUDDY_PEOPLE[kept.key].presets[0][1];
+    buddyView.open.add(kept.id);
+    toast("刚才那条已经写上了，在下面的记录里。");
+  }
+}
 async function buddyRead(context) {
   const quiet = !context || Boolean(context.silent); // 自己隔一会儿看一眼时顶上不出加载条
-  // 设备能不能交办：进这一页时读一次；之后只有还没开通、又正选着阿雅时才跟着再读。
+  // 设备能不能交办：进这一页时读一次；之后只有还没开通、又正选着阿雅时才跟着再读。交办前另外还会再读（见 submitBuddyAsk）。
   const again = Boolean(context) || !buddyView.loaded || buddyView.who === "aya" && buddyView.device !== "allowed";
   const [data, device] = await Promise.all([api("/buddy", {...(context ? {context} : {}), silent: quiet}),
     again ? buddyDevice(context) : buddyView.device]);
-  const now = Date.parse(data?.now);
-  Object.assign(buddyView, {loaded: true, error: "", signal: data?.signal || null, notes: Array.isArray(data?.tasks) ? data.tasks : [],
-    offset: Number.isFinite(now) ? now - Date.now() : 0, device});
+  buddyTake(data, device);
 }
-/** 页面打开、后台自动同步都走这里。读不到时留着上一次的，照实说没读到。 */
+/** 页面打开、后台自动同步都走这里。读不到时留着上一次的，照实说没读到；头像按信号自己的时间重算，不会一直停在「在忙」。 */
 export async function loadBuddy(context) {
   if (!buddyAvailable()) return;
-  buddyKeepDraft();
   const reading = buddyReading = buddyRead(context).catch(error => {
     if (isRequestAbort(error) || error.staleSession) throw error;
-    buddyView.error = error?.message || "没读出来，请稍后再试。";
+    Object.assign(buddyView, {unreachable: true, error: error?.message || "没读出来，请稍后再试。"});
+    if (buddyView.device === "checking") buddyView.device = "unknown";
   });
   try { await reading; } finally { if (buddyReading === reading) buddyReading = null; }
   buddyPaint();
   buddyWatch();
   if (!buddyListening && globalThis.document?.addEventListener) {
-    buddyListening = true; // 切回前台马上看一眼，不等下一次到点
-    document.addEventListener("visibilitychange", buddyVisible);
+    buddyListening = true;
+    document.addEventListener("visibilitychange", buddyVisible); // 切回前台马上重算、再看一眼，不等下一次到点
+    document.addEventListener("input", buddyTyped);              // 每打一个字都记下，读取回来、换页都不丢
   }
 }
-// 开着这一页时隔一会儿看一眼：有事在办 30 秒一次，否则两分钟一次；切到后台、离开这一页就停。
+function buddyTyped(event) {
+  const field = event.target;
+  if (field?.classList?.contains("buddy-text") && buddyRoot()?.contains(field)) buddyView.drafts[buddyView.who] = field.value;
+}
+// 开着这一页时隔一会儿看一眼：刚发出、排队、在办的 30 秒一次；没人接的、等额度的、没事的两分钟一次。切到后台、离开这一页就停。
 function buddyWatch() {
-  clearTimeout(buddyTimer); buddyTimer = 0;
+  clearTimeout(buddyTimer); clearTimeout(buddyFadeTimer); buddyTimer = buddyFadeTimer = 0;
   if (!buddyRoot() || buddySite.page !== "buddy") return;
-  const busy = buddyView.sending || buddyTasks(buddyView.notes, buddyNow()).some(task => task.open && task.state !== "confirm");
+  const busy = buddyView.sending || buddyTasks(buddyView.notes, buddyNow()).some(task => ["sent", "queued", "working"].includes(task.state));
   buddyTimer = setTimeout(async () => {
     buddyTimer = 0;
     if (!buddyRoot() || buddySite.page !== "buddy") return;
     if (document.hidden || buddyReading) { buddyWatch(); return; }
     try { await loadBuddy(); } catch { buddyWatch(); }
   }, busy ? BUDDY_BUSY_MS : BUDDY_IDLE_MS);
+  // 信号到点过期：不等下一次读取，自己重画成无信号。
+  const fades = buddyFadesIn(buddyView.signal, buddyNow());
+  if (fades) buddyFadeTimer = setTimeout(() => { buddyFadeTimer = 0; if (buddyRoot() && buddySite.page === "buddy") buddyPaint(); }, fades + 500);
 }
 function buddyVisible() {
-  if (buddyRoot() && buddySite.page === "buddy" && !document.hidden && !buddyReading) void loadBuddy().catch(() => {});
+  if (!buddyRoot() || buddySite.page !== "buddy" || document.hidden) return;
+  buddyPaint();
+  if (!buddyReading) void loadBuddy().catch(() => {});
 }
 export const reloadBuddy = () => loadBuddy();
 
@@ -236,39 +260,46 @@ export function buddyToggleRow(id) {
   if (buddyView.open.has(id)) buddyView.open.delete(id); else buddyView.open.add(id);
   buddyPaint();
 }
-/** 交办：在今天的碎碎念里新写这一条。没发成再点，用的还是同一个编号和保存号，网站只会存下一条。 */
+/** 交办前现读一遍：最新的记录和状态；交给阿雅时连这台设备还能不能交办一起读。 */
+async function buddyFreshRead(key) {
+  const [data, device] = await Promise.all([apiNetwork("/buddy"), BUDDY_PEOPLE[key].ask ? buddyDevice() : buddyView.device]);
+  const now = Date.parse(data?.now);
+  return {data, device, signal: data?.signal || null, notes: Array.isArray(data?.tasks) ? data.tasks : [], now: Number.isFinite(now) ? now : buddyNow()};
+}
+// 阿雅那边只认主人本人在开通过的设备上亲手发的：和碎碎念里点「发送」带同一个标记。
+const buddyPut = (attempt, asked) => apiNetwork("/note-entries/" + attempt.id, {method: "PUT",
+  body: {category: "life", date: attempt.date, text: attempt.text, version: 0, save_id: attempt.save_id, labels: ["生活"]},
+  headers: {"X-Note-Labels-Version": "3", ...(asked ? {"X-Ayah-Request": "1"} : {})}});
+/** 交办：在今天的碎碎念里新写这一条。先核对再写，过程见 buddySend；这里只管页面。 */
 export async function submitBuddyAsk({form, data}) {
-  const key = buddyView.who, person = BUDDY_PEOPLE[key], text = String(data.text ?? "").replace(/\r\n?/g, "\n").trim();
+  const key = buddyView.who, person = BUDDY_PEOPLE[key];
   if (buddyView.sending || form.dataset.who !== key) return;
-  buddyView.drafts[key] = text;
-  const problem = key === "aya" && buddyView.device !== "allowed" ? "这台设备还不能交办给阿雅。" :
-    buddyAskProblem(key, text, buddyTasks(buddyView.notes, buddyNow()));
-  if (problem) { buddyView.problem = problem; buddyPaint({form: true}); return; }
-  const date = bjtDate(), same = buddyView.attempt;
-  const attempt = same && same.key === key && same.text === text && same.date === date ? same :
-    {key, text, date, id: crypto.randomUUID(), save_id: crypto.randomUUID()};
-  Object.assign(buddyView, {attempt, sending: true, problem: ""});
+  buddyView.drafts[key] = String(data.text ?? "");
+  Object.assign(buddyView, {sending: true, problem: ""});
   buddyPaint({form: true});
+  let done = null;
   try {
-    const saved = await apiNetwork("/note-entries/" + attempt.id, {method: "PUT",
-      body: {category: "life", date, text, version: 0, save_id: attempt.save_id, labels: ["生活"]},
-      // 阿雅那边只认主人本人在开通过的设备上亲手发的：和碎碎念里点「发送」带同一个标记。
-      headers: {"X-Note-Labels-Version": "3", ...(person.ask ? {"X-Ayah-Request": "1"} : {})}});
-    buddyView.attempt = null;
-    buddyView.drafts[key] = person.presets[0][1];
-    if (saved?.id && !buddyView.notes.some(note => note.id === saved.id)) buddyView.notes = [{id: saved.id, who: person.name, category: saved.category,
-      date: saved.date, text: saved.text, version: saved.version, created_at: saved.created_at, updated_at: saved.updated_at}, ...buddyView.notes];
-    buddyView.open.add(attempt.id);
-    toast("已交办：写进了今天的碎碎念，一般一分钟内接单。");
+    done = await buddySend({key, text: data.text, attempt: buddyView.attempt, today: bjtDate(), read: buddyFreshRead, put: buddyPut,
+      uuid: () => crypto.randomUUID()});
   } catch (error) {
-    if (isRequestAbort(error) || error.staleSession) return;
-    // 「只能新增当天的」：刚好跨过零点，下次点会按新的一天另起一条。别的错留着这次的编号，再点不会多出一条。
-    if (error.code === "NOTES_TODAY_ONLY") buddyView.attempt = null;
-    buddyView.problem = error.code === "NETWORK_UNAVAILABLE" ? "没连上网站，这条还没交办。连上后再点一次，不会重复。" :
-      error.status === 409 ? "网站上这一条有变化，先看下面的记录里是不是已经有了。" : (error?.message || "没交办成，请稍后再试。");
-  } finally {
-    buddyView.sending = false;
-    buddyPaint({form: true});
+    if (!isRequestAbort(error) && !error.staleSession) buddyView.problem = error?.message || "没交办成，请稍后再试。";
   }
-  if (!buddyView.problem) void loadBuddy().catch(() => {});
+  if (done) {
+    buddyView.attempt = done.attempt;
+    if (done.fresh) buddyTake(done.fresh.data, done.fresh.device);
+    buddyView.problem = done.sent ? "" : done.problem;
+    if (done.sent) {
+      const saved = done.saved;
+      if (saved?.id && !buddyView.notes.some(note => note.id === saved.id)) buddyView.notes = [{id: saved.id, who: person.name,
+        category: saved.category, date: saved.date, text: saved.text, version: saved.version, created_at: saved.created_at,
+        updated_at: saved.updated_at}, ...buddyView.notes];
+      buddyView.drafts[key] = person.presets[0][1];
+      buddyView.open.add(done.id);
+      toast(done.words);
+    }
+  }
+  buddyView.sending = false;
+  buddyPaint({form: true});
+  buddyWatch();
+  if (done?.reread) void loadBuddy().catch(() => {});
 }

@@ -1,11 +1,12 @@
 // 鱼搭子：只给登录着的主人看；交办记录就是碎碎念里喊过名字的那几条；状态信号只收固定的几个词。全部合成数据。
 import assert from 'node:assert/strict';
-import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import {createHash,generateKeyPairSync,randomBytes,randomUUID,sign} from 'node:crypto';
 import test from 'node:test';
 import worker from '../dist/server/index.js';
 import {digest} from '../src/security.mjs';
 import {fixture,PASSWORD,USERNAME} from './harness.mjs';
-import {BUDDY_PEOPLE,buddyAskProblem,buddyPerson,buddyPose,buddySignalNote,buddySplit,buddyTask,buddyTasks} from '../web/fish-buddy-tasks.mjs';
+import {BUDDY_PEOPLE,buddyAskProblem,buddyAskState,buddyFadesIn,buddyFresh,buddyPerson,buddyPose,buddySend,buddySentWords,buddySignalNote,buddySplit,buddyTask,
+  buddyTasks} from '../web/fish-buddy-tasks.mjs';
 
 const today=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
 const SIGNAL={desk:'ok',aya:{on:true,busy:false},erha:{on:true,busy:true,kind:'topics'}};
@@ -212,7 +213,7 @@ test('在不在忙只看后台信号：没信号、信号旧了、没启用、�
   assert.equal(buddyPerson({...fresh,aya:{on:true,busy:true,kind:'digest'}},'aya').label,'整理中');
   assert.equal(buddyPerson({...fresh,erha:{on:true,busy:true,kind:'writing'}},'erha').label,'写作中');
   assert.equal(buddyPerson({...fresh,erha:{on:true,busy:true}},'erha').label,'工作中');
-  for(const signal of [null,undefined,{...fresh,fresh:false},{at:fresh.at,fresh:true}])
+  for(const signal of [null,undefined,{...fresh,at:new Date(Date.now()-6*60000).toISOString()},{at:fresh.at,fresh:true},{...fresh,at:'昨天'}])
     for(const key of ['aya','erha'])assert.deepEqual(buddyPerson(signal,key),{key,name:BUDDY_PEOPLE[key].name,state:'nosignal',label:'无信号',busy:false});
   assert.equal(buddyPerson({...fresh,aya:{on:false,busy:false}},'aya').label,'未启用');
   assert.equal(buddyPerson({...fresh,desk:'paused'},'erha').label,'已暂停');
@@ -222,8 +223,54 @@ test('在不在忙只看后台信号：没信号、信号旧了、没启用、�
   assert.equal(buddyPose(buddyPerson(null,'aya'),buddyPerson(null,'erha')),0);
   assert.equal(buddySignalNote(fresh),'');
   assert.match(buddySignalNote(null),/还没有收到后台的状态信号/);
-  assert.match(buddySignalNote({...fresh,fresh:false,at:new Date(Date.now()-42*60000).toISOString()}),/已经 42 分钟没有报状态/);
+  assert.match(buddySignalNote({...fresh,at:new Date(Date.now()-42*60000).toISOString()}),/已经 42 分钟没有报状态/);
   assert.match(buddySignalNote({...fresh,desk:'paused'}),/暂停/);assert.match(buddySignalNote({...fresh,desk:'fault'}),/故障/);
+});
+
+test('连不上网站、没有新回包时：网站上次说「新」不作数，按信号自己的时间满 5 分钟就转无信号；和接单台没报状态分开说',()=>{
+  const start=Date.parse('2026-12-23T04:00:00.000Z'),read={...SIGNAL,at:new Date(start).toISOString(),fresh:true};   // 读到时网站说是新的
+  const at=minutes=>start+minutes*60000,look=(minutes,lost=false)=>[buddyPerson(read,'erha',at(minutes),lost).label,buddyPerson(read,'aya',at(minutes),lost).label];
+  assert.deepEqual(look(0),['选题中','休息中']);assert.deepEqual(look(4.9),['选题中','休息中']);
+  assert.deepEqual(look(5),['无信号','无信号']);assert.deepEqual(look(6),['无信号','无信号']);assert.deepEqual(look(180),['无信号','无信号']);
+  assert.equal(buddyPose(buddyPerson(read,'aya',at(180)),buddyPerson(read,'erha',at(180))),0);   // 断网三小时：不再摆「在忙」的样子
+  assert.equal(buddyFresh(read,at(4)),true);assert.equal(buddyFresh(read,at(6)),false);
+  assert.equal(buddyFresh(read,at(-6)),false);   // 时间在将来的也不认
+  assert.match(buddySignalNote(read,at(6)),/已经 6 分钟没有报状态/);
+  // 连不上网站：还在 5 分钟内，照上次读到的显示并说明；过了就说读不到，不说成接单台没报。
+  assert.deepEqual(look(3,true),['选题中','休息中']);assert.match(buddySignalNote(read,at(3),true),/刚才没连上网站，上面是最后一次读到的状态/);
+  assert.deepEqual(look(6,true),['读不到','读不到']);assert.match(buddySignalNote(read,at(6),true),/连不上网站，读不到两人的状态/);
+  assert.match(buddySignalNote(null,at(0),true),/连不上网站/);
+  // 页面按这个时间自己重画：还剩多久过期。
+  assert.equal(buddyFadesIn(read,at(4)),60000);assert.equal(buddyFadesIn(read,at(5)),0);assert.equal(buddyFadesIn(null,at(0)),0);
+});
+
+test('能不能交办跟着状态走：没启用不让发；暂停、故障、没信号可以先记下，但不说会有人接、多久接',()=>{
+  const now=Date.now(),ok={...SIGNAL,at:new Date(now).toISOString()},ask=(key,signal,more={})=>buddyAskState({key,signal,now,...more});
+  assert.deepEqual(ask('erha',ok),{blocked:false,why:'',sure:true,text:'',go:false});
+  assert.equal(buddySentWords(ask('erha',ok)),'已交办：写进了今天的碎碎念，一般一分钟内接单。');
+  for(const key of ['aya','erha']) {
+    const off=ask(key,{...ok,[key]:{on:false,busy:false}});
+    assert.equal(off.blocked,true);assert.equal(off.why,'off');assert.match(off.text,new RegExp(BUDDY_PEOPLE[key].name+'现在没有启用'));
+    assert.equal(ask(key,{...ok,desk:'paused',[key]:{on:false,busy:false}}).blocked,true);   // 暂停着、又没启用：还是不让发
+  }
+  // 信号旧了就不知道启没启用：不拦，但也不承诺。
+  const old={...ok,at:new Date(now-6*60000).toISOString(),erha:{on:false,busy:false}};
+  for(const [signal,why,said] of [[{...ok,desk:'paused'},'paused',/暂停/],[{...ok,desk:'fault'},'fault',/故障/],[null,'nosignal',/收不到接单台的信号/],[old,'nosignal',/收不到/]]) {
+    const state=ask('erha',signal);
+    assert.equal(state.blocked,false);assert.equal(state.sure,false);assert.equal(state.why,why);assert.match(state.text,said);
+    assert.match(state.text,/还没有人确认接单/);
+    const words=buddySentWords(state);
+    assert.match(words,/^已记下：写进了今天的碎碎念。/);assert.match(words,/还没有确认接单/);assert.ok(!/一分钟|马上|很快/.test(words),words);
+  }
+  assert.match(ask('erha',null,{unreachable:true}).text,/读不到接单台的状态/);
+  // 交给阿雅：设备没开通、核对中、读不到，都不让发；只有没开通的给去开通的按钮。
+  for(const [device,go,said] of [['none',true,/还没开通/],['waiting',true,/还没开通/],['unknown',false,/没读到这台设备/],['checking',false,/正在核对这台设备/],
+    ['closed',false,/还没开放/],['乱写',false,/没读到/]]) {
+    const state=ask('aya',ok,{device});
+    assert.equal(state.blocked,true,device);assert.equal(state.why,'device');assert.equal(state.go,go);assert.match(state.text,said);
+  }
+  assert.equal(ask('aya',ok,{device:'allowed'}).sure,true);
+  assert.equal(ask('erha',ok,{device:'none'}).blocked,false);   // 二哈不看设备
 });
 
 test('交办前先核对这句话：要喊对名字、不能太长、不能带回执的写法；同样的一件还在办就不再发',()=>{
@@ -244,15 +291,165 @@ test('交办前先核对这句话：要喊对名字、不能太长、不能带�
   assert.equal(buddyAskProblem('erha','二哈，帮我给 V字 选三个科技新闻选题',finished),'');   // 办完了可以再要一次
 });
 
-test('交办走的是原来写碎碎念那条路：只有阿雅带「本人交办」标记；页面不碰接单、派单和批准设备的接口',async()=>{
+// ---- 交办的整个过程：用页面那一套（buddySend），读写打到真的网站程序上。 ----
+const keys=generateKeyPairSync('ed25519'),APPROVER=keys.publicKey.export({type:'spki',format:'der'}).subarray(-32).toString('base64');
+/** 一台设备 = 一次网页登录。read、put 就是页面做的那两件事；down/lose 用来装断网和丢回话。 */
+async function device(s,{allowed=false}={}) {
+  const who=await s.login(),net={down:false,lose:false,puts:[]},base='/auth/ayah-devices';
+  if(allowed) {
+    const code=(await who.web('POST',base+'/apply',{})).data.code,raw=JSON.stringify({action:'approve',code}),at=Date.now(),target=s.origin+'/api/v1'+base+'/approver';
+    const signed=sign(null,Buffer.from(['POST',target,at,raw].join('\n')),keys.privateKey).toString('base64');
+    const r=await worker.fetch(new Request(target,{method:'POST',headers:{'Content-Type':'application/json','X-Ayah-Signature':'t='+at+',sig='+signed},body:raw}),s.env);
+    assert.equal(r.status,200,await r.text());
+  }
+  const offline=()=>Object.assign(new Error('暂时无法连接网站，请检查网络后重试。'),{code:'NETWORK_UNAVAILABLE'});
+  const need=r=>{if(r.status!==200)throw Object.assign(new Error(r.json?.error?.message||'出错'),{status:r.status,code:r.code});return r.data;};
+  const read=async key=>{
+    if(net.down)throw offline();
+    const data=need(await who.web('GET','/buddy')),state=BUDDY_PEOPLE[key].ask?(await who.web('GET',base)).data?.state??'unknown':'allowed';
+    return {data,device:state,signal:data.signal,notes:data.tasks,now:Date.parse(data.now)};
+  };
+  const put=async(attempt,asked)=>{
+    if(net.down)throw offline();
+    net.puts.push({id:attempt.id,save_id:attempt.save_id,asked});
+    const r=await who.web('PUT','/note-entries/'+attempt.id,{category:'life',date:attempt.date,text:attempt.text,version:0,save_id:attempt.save_id,labels:['生活']},
+      asked?{'X-Ayah-Request':'1'}:{});
+    if(net.lose) {net.lose=false;throw offline();}   // 网站其实写上了，回话在路上丢了
+    return need(r);
+  };
+  let attempt=null;
+  const send=async(key,text)=>{const done=await buddySend({key,text,attempt,today:today(),read,put,uuid:randomUUID});attempt=done.attempt;return done;};
+  return {...who,net,send,attempt:()=>attempt};
+}
+const noteRows=async s=>(await s.app.db.prepare('SELECT id,text,version FROM matrix_note_entries WHERE deleted_at IS NULL ORDER BY created_at').all()).results;
+const proofs=async s=>(await s.app.db.prepare("SELECT entity_id FROM matrix_audit WHERE action='note.owner_request'").all()).results.map(row=>row.entity_id);
+const V='二哈，帮我给 V字 选三个科技新闻选题',WEEK='阿雅，把这周的碎碎念按主题整理一下';
+
+test('两台设备先后交办同一句：第二台发之前先读最新的，认出已经有了，不写第二条',async t=>{
+  const s=await site(t),phone=await device(s),desktop=await device(s);
+  await phone.web('PUT','/buddy/signal',SIGNAL);
+  // 电脑上这一页是早先打开的，手上的列表里没有；手机刚交办完。
+  const first=await phone.send('erha',V);
+  assert.equal(first.sent,true);assert.equal(first.words,'已交办：写进了今天的碎碎念，一般一分钟内接单。');
+  const second=await desktop.send('erha',V);
+  assert.equal(second.sent,false);assert.match(second.problem,/已经交办过，还在办，不用再发/);
+  assert.equal(desktop.net.puts.length,0);assert.equal((await noteRows(s)).length,1);
+  // 接单台办完以后，再要一次是新的一件。
+  const [row]=await noteRows(s);
+  await s.app.db.prepare('UPDATE matrix_note_entries SET text=?,version=version+1 WHERE id=?').bind(V+'\n\n【二哈选题 · V字】待核实，未发布\n\n1. 标题',row.id).run();
+  const again=await desktop.send('erha',V);
+  assert.equal(again.sent,true);assert.equal((await noteRows(s)).length,2);assert.notEqual(again.id,row.id);
+  // 说法不一样的另算一件。
+  assert.equal((await phone.send('erha','二哈，帮我给 Z极客 选三个科技新闻选题')).sent,true);assert.equal((await noteRows(s)).length,3);
+});
+
+test('断网：读不到最新的就不发，写的话留着；连上后再点，只写一条',async t=>{
+  const s=await site(t),phone=await device(s);
+  phone.net.down=true;
+  const blind=await phone.send('erha',V);
+  assert.equal(blind.sent,false);assert.match(blind.problem,/没连上网站，没法先核对，所以这条还没交办。写的话留着/);
+  assert.equal(phone.net.puts.length,0);assert.equal((await noteRows(s)).length,0);
+  phone.net.down=false;
+  const sent=await phone.send('erha',V);
+  assert.equal(sent.sent,true);assert.equal((await noteRows(s)).length,1);
+  // 没有信号：能记下，但不说一分钟、不说会有人接。
+  assert.match(sent.words,/^已记下：写进了今天的碎碎念。现在收不到接单台的信号，还没有确认接单。$/);
+});
+
+test('回话丢了：其实写上了。再点先按原编号核对，认下来，不写第二条，旧编号也不留着',async t=>{
+  const s=await site(t),phone=await device(s);
+  await phone.web('PUT','/buddy/signal',SIGNAL);
+  phone.net.lose=true;
+  const lost=await phone.send('erha',V);
+  assert.equal(lost.sent,false);assert.match(lost.problem,/没收到网站回话，不确定这条写没写上。再点一次会先核对，不会写成两条/);
+  assert.equal((await noteRows(s)).length,1);assert.ok(phone.attempt());
+  const found=await phone.send('erha',V);
+  assert.equal(found.sent,true);assert.equal(found.recovered,true);assert.equal(found.id,lost.attempt.id);
+  assert.equal(phone.net.puts.length,1);assert.equal((await noteRows(s)).length,1);assert.equal(phone.attempt(),null);
+  // 接单台办完后当天再交办同一句：用的是新编号，不会撞上旧的那条。
+  const [row]=await noteRows(s);
+  await s.app.db.prepare('UPDATE matrix_note_entries SET text=?,version=version+1 WHERE id=?').bind(V+'\n\n【二哈没办成】二哈 30 分钟没有回复。',row.id).run();
+  const next=await phone.send('erha',V);
+  assert.equal(next.sent,true);assert.notEqual(next.id,row.id);assert.equal((await noteRows(s)).length,2);
+});
+
+test('回话丢了、其实也没写上：再点用同一个编号和保存号重发，还是只有一条',async t=>{
+  const s=await site(t),phone=await device(s);
+  const real=phone.web;let cut=true;
+  // 第一次写在半路就断了，网站没收到。
+  const put=async(attempt,asked)=>{
+    if(cut) {cut=false;throw Object.assign(new Error('断了'),{code:'NETWORK_UNAVAILABLE'});}
+    const r=await real('PUT','/note-entries/'+attempt.id,{category:'life',date:attempt.date,text:attempt.text,version:0,save_id:attempt.save_id,labels:['生活']});
+    assert.equal(r.status,200,r.text);return r.data;
+  };
+  const read=async()=>{const data=(await real('GET','/buddy')).data;return {data,device:'allowed',signal:data.signal,notes:data.tasks,now:Date.parse(data.now)};};
+  const first=await buddySend({key:'erha',text:V,attempt:null,today:today(),read,put,uuid:randomUUID});
+  assert.equal(first.sent,false);assert.equal((await noteRows(s)).length,0);
+  const second=await buddySend({key:'erha',text:V,attempt:first.attempt,today:today(),read,put,uuid:randomUUID});
+  assert.equal(second.sent,true);assert.equal(second.id,first.attempt.id);assert.equal(second.attempt,null);assert.equal((await noteRows(s)).length,1);
+  // 改了说法就是另一件，不沿用旧编号。
+  const other=await buddySend({key:'erha',text:V+'，偏芯片',attempt:first.attempt,today:today(),read,put,uuid:randomUUID});
+  assert.notEqual(other.id,first.attempt.id);assert.equal((await noteRows(s)).length,2);
+});
+
+test('交给阿雅：没开通的设备一条都写不出去；开通的带「本人交办」标记并留下证明；在别处撤销后，发之前就认出来',async t=>{
+  const s=await site(t,{AYAH_APPROVER_PUBLIC:APPROVER}),plain=await device(s),phone=await device(s,{allowed:true});
+  await phone.web('PUT','/buddy/signal',SIGNAL);
+  const refused=await plain.send('aya',WEEK);
+  assert.equal(refused.sent,false);assert.equal(refused.blocked,'device');assert.match(refused.problem,/这台设备还没开通交办给阿雅/);
+  assert.equal(plain.net.puts.length,0);assert.equal((await noteRows(s)).length,0);
+  const sent=await phone.send('aya',WEEK);
+  assert.equal(sent.sent,true);assert.deepEqual(phone.net.puts.map(put=>put.asked),[true]);
+  assert.deepEqual(await proofs(s),[sent.id]);
+  // 二哈的不带标记，也不留证明。
+  assert.equal((await phone.send('erha',V)).sent,true);assert.equal(phone.net.puts[1].asked,false);assert.equal((await proofs(s)).length,1);
+  // 另一台设备上把手机撤销了；手机这一页还开着，手上记的还是「能交办」。
+  const list=(await plain.web('GET','/auth/ayah-devices')).data.devices;
+  assert.equal((await plain.web('POST','/auth/ayah-devices/revoke',{id:list[0].id})).status,200);
+  const late=await phone.send('aya','阿雅，把昨天的碎碎念整理一下');
+  assert.equal(late.sent,false);assert.equal(late.blocked,'device');assert.equal(phone.net.puts.length,2);assert.equal((await noteRows(s)).length,2);
+});
+
+test('发之前复核状态：后台刚报这一位没启用就不发；暂停、故障照样记下，但说清还没确认接单',async t=>{
+  const s=await site(t,{AYAH_APPROVER_PUBLIC:APPROVER}),phone=await device(s,{allowed:true});
+  // 页面是早先打开的，那时一切正常；现在后台报阿雅没启用。
+  await phone.web('PUT','/buddy/signal',{...SIGNAL,aya:{on:false,busy:false}});
+  const off=await phone.send('aya',WEEK);
+  assert.equal(off.sent,false);assert.equal(off.blocked,'off');assert.match(off.problem,/阿雅现在没有启用，交办了也没人接/);
+  assert.equal(phone.net.puts.length,0);
+  assert.equal((await phone.send('erha',V)).sent,true);   // 二哈开着，不受影响
+  await phone.web('PUT','/buddy/signal',{...SIGNAL,erha:{on:false,busy:false}});
+  assert.equal((await phone.send('erha','二哈，帮我给 Z极客 选三个科技新闻选题')).blocked,'off');
+  await phone.web('PUT','/buddy/signal',{...SIGNAL,desk:'paused'});
+  const paused=await phone.send('aya',WEEK);
+  assert.equal(paused.sent,true);assert.equal(paused.words,'已记下：写进了今天的碎碎念。接单台现在是暂停的，恢复后才会接，还没有确认接单。');
+  await phone.web('PUT','/buddy/signal',{...SIGNAL,desk:'fault'});
+  const fault=await phone.send('aya','阿雅，把昨天的碎碎念整理一下');
+  assert.equal(fault.sent,true);assert.equal(fault.words,'已记下：写进了今天的碎碎念。接单台报了故障，还没有确认接单。');
+  assert.equal((await noteRows(s)).length,3);
+});
+
+test('网站明确不收的：不留旧编号，下次不会一直卡在它上面；这一页只碰三个接口',async t=>{
+  const s=await site(t),phone=await device(s);
+  const read=async()=>{const data=(await phone.web('GET','/buddy')).data;return {data,device:'allowed',signal:data.signal,notes:data.tasks,now:Date.parse(data.now)};};
+  const refuse=status=>async()=>{throw Object.assign(new Error('网站不收'),{status});};
+  const kept={key:'erha',text:V,date:today(),id:randomUUID(),save_id:randomUUID()};
+  const conflict=await buddySend({key:'erha',text:V,attempt:kept,today:today(),read,put:refuse(409),uuid:randomUUID});
+  assert.equal(conflict.sent,false);assert.equal(conflict.attempt,null);assert.equal(conflict.reread,true);assert.match(conflict.problem,/已经有了变化，没有再写/);
+  assert.equal((await buddySend({key:'erha',text:V,attempt:kept,today:today(),read,put:refuse(400),uuid:randomUUID})).attempt,null);
+  // 网站出错（5xx）和断网一样：不确定，留着编号下次核对。
+  assert.deepEqual((await buddySend({key:'erha',text:V,attempt:kept,today:today(),read,put:refuse(503),uuid:randomUUID})).attempt,kept);
+  // 昨天留下的编号不带到今天。
+  const stale={...kept,date:'2026-01-01'};let used;
+  await buddySend({key:'erha',text:V,attempt:stale,today:today(),read,put:async attempt=>{used=attempt;return {id:attempt.id};},uuid:randomUUID});
+  assert.notEqual(used.id,stale.id);assert.equal(used.date,today());
+  // 没喊对名字的，连读都不读。
+  let reads=0;
+  assert.match((await buddySend({key:'erha',text:'选三个选题',today:today(),read:async()=>{reads+=1;},put:refuse(500),uuid:randomUUID})).problem,/开头要喊/);
+  assert.equal(reads,0);
   const {readFile}=await import('node:fs/promises');
   const page=await readFile(new URL('../web/pages/fish-buddy.mjs',import.meta.url),'utf8');
-  assert.equal(BUDDY_PEOPLE.aya.ask,true);assert.ok(!BUDDY_PEOPLE.erha.ask);
-  assert.match(page,/apiNetwork\("\/note-entries\/" \+ attempt\.id, \{method: "PUT"/);
-  assert.match(page,/person\.ask \? \{"X-Ayah-Request": "1"\} : \{\}/);
-  assert.match(page,/version: 0, save_id: attempt\.save_id/);
-  // 这一页只有三处读写：鱼搭子自己的读取、设备开通没有（只读）、新写一条碎碎念。
-  const calls=[...page.matchAll(/api(?:Network)?\(\s*"([^"]+)"/g)].map(found=>found[1]).sort();
+  const calls=[...new Set([...page.matchAll(/api(?:Network)?\(\s*"([^"]+)"/g)].map(found=>found[1]))].sort();
   assert.deepEqual(calls,['/auth/ayah-devices','/buddy','/note-entries/']);
   assert.ok(!/approver|ayah-devices\/(apply|revoke)|buddy\/signal/.test(page));
 });
