@@ -29,6 +29,10 @@ for(const name of ['index.html','app.js','native-record-pcm.js','skin-init.js','
 for (const name of ['icon-192.png', 'icon-512.png']) {
   assets[name] = {type:'image/png', encoding:'base64', content:(await readFile(resolve(publicRoot,name))).toString('base64')};
 }
+// 鱼搭子的头像：四种同框各一张（约 11KB），加一张小头像。文件名带版本号，换图就换名字，浏览器可以一直存着。
+for (const name of ['buddy-rest-1.webp', 'buddy-aya-1.webp', 'buddy-erha-1.webp', 'buddy-both-1.webp', 'buddy-thumb-1.webp']) {
+  assets[name] = {type:'image/webp', encoding:'base64', content:(await readFile(resolve(publicRoot,name))).toString('base64')};
+}
 assets['api-docs']={type:types.html,content:await readFile(resolve(publicRoot,'api-docs.html'),'utf8')};
 assets.privacy={type:types.html,content:await readFile(resolve(publicRoot,'privacy.html'),'utf8')};
 const shell=buildStampedShell({indexHtml:assets['index.html'].content,

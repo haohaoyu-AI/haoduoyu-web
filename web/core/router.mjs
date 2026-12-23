@@ -219,6 +219,8 @@ function resolvedSettingsTab(raw, tabParam) {
   return Object.hasOwn(settingsTabs, tabParam) ? tabParam : "todo";
 }
 export function availablePage(page) {
+  // 鱼搭子不在侧栏和底栏里（电脑从右上角的小头像进，手机从「更多」进），只给登录着的主人。
+  if (page === "buddy") return state.me?.login === true;
   return page === "diary" ? state.diaryPage : nav.some(n => n.id === page);
 }
 export function activeNavigation() {
