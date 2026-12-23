@@ -33,16 +33,6 @@ const LIMITS={note:10*60*1000,diary:180*60*1000,long:180*60*1000};
 const SAVE_NOTE='点「存进碎碎念」后保存', SPARSE='可能没录到说话', PARTIAL='可能没转全', READY='等待整理';
 const MODES=new Set(['note','diary','long']),SOURCES=new Set(['web','app','desktop']);
 const json=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
-// 日记收过尾（/finish、重试、确认）时还有段在转：整条记成「正在转文字」，文字栏一定不留空值（一个字都没有就存空串）。
-// 「正在转文字」加文字栏非空值，就是「手机已经把各段交完」的记号：之后各段都有了结果，网站自己合稿收尾，不再等手机回来。
-// 没收过尾的日记在「正在转文字」时文字栏一律是空值，两种不会混。
-const closingDiary=row=>row.mode==='diary'&&row.status==='transcribing'&&row.transcript!=null;
-// 日记的「失败」只有收尾才会写。各段后来都转好了、整条却还是「失败」（补转写好了分段，没来得及写整条）：合稿里缺着那一段。
-// 等本人确认的三种（没录到说话、可能没转全、没听到说话）不算，那是要人拿主意的。
-const unmergedDiary=(row,segments)=>row.mode==='diary'&&row.status==='failed'&&![SPARSE,PARTIAL,NO_SPEECH].includes(row.error)&&
-  segments.length>0&&segments.every(seg=>seg.status==='done');
-const settling=seg=>['recording','transcribing'].includes(seg.status);
-const systemWrite=(db,apply)=>mutate(db,async store=>{await apply(store);return {actor:null,response:null};});
 // 计数仍走公开笔记的同一套限额。错误码和文案在这里改，不改被钉住的那个文件。
 export function limitRecordingWrites(owner,time) {
   try {limitNoteWrites(owner,'recordings',time);}
@@ -591,7 +581,7 @@ function finishReceipt({row,segments},detail,request) {
   if(detail)return json(uploadReceipt(request,view(row,segments,true)));
   return json(uploadReceipt(request,{id:row.id,status:row.status,status_label:recordingStatusLabel(row,segments.length),error:row.error||''}));
 }
-async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm=false,segments,system=false}={}) {
+async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm=false,segments}={}) {
   if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
   if(row.status==='done'&&!(confirm&&row.mode==='note'&&!row.note_entry_id))return {row,segments:segments??await segmentsOf(db,row.id)};
   segments??=await segmentsOf(db,row.id);
@@ -632,12 +622,9 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
     else if(row.mode!=='note'&&sparseRecording(transcript,heard))error=SPARSE;
   }
   if(row.mode!=='long'||!finish||error||pending) {
-    const write=system?apply=>systemWrite(db,apply):apply=>writeRow(db,request,env,origin,apply);
-    await write(async store=>{
+    await writeRow(db,request,env,origin,async store=>{
       const latest=await store.get('SELECT status,deleted_at,note_entry_id FROM matrix_recordings WHERE id=?',row.id);
       if(latest.deleted_at||latest.status==='done'&&!(confirm&&row.mode==='note'&&!latest.note_entry_id))return;
-      // 网站自己收尾：读分段到写整条之间又有段开始转（有人点了重试），这一次就不写，等它转完。
-      if(system&&await store.get("SELECT 1 AS busy FROM matrix_recording_segments WHERE recording_id=? AND status IN ('recording','transcribing')",row.id))return;
       const now=Date.now();
       let status=pending?'transcribing':error?'failed':'done',reason=error,noteId=latest.note_entry_id;
       if(status==='done'&&row.mode==='note') {
@@ -647,12 +634,10 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
       const automaticTitle=status==='done'&&row.mode==='note'?clipText(transcript,40):null;
       store.queue(`UPDATE matrix_recordings SET status=?,error=?,transcript=?,note_entry_id=?,duration_ms=?,updated_at=?,
         title=CASE WHEN coalesce(title,'') IN ('','随手记') THEN coalesce(?,title) ELSE title END WHERE id=? AND user_id=?`,
-        status,reason,status==='transcribing'&&row.mode==='diary'?(finish||row.transcript!=null?transcript:null):transcript||null,
-        noteId,heard,now,automaticTitle,row.id,owner);
+        status,reason,transcript||null,noteId,heard,now,automaticTitle,row.id,owner);
       store.expectChange();
       // 日记录音转好了：够长的记一笔「待整理」，回完请求后在后台整理成小标题和要点。
     });
-    if(system)return {row,segments};
     return pending?load(db,owner,row.id):afterFinish(db,request,owner,row.id,segments);
   }
   if(request.headers.get('prefer')==='respond-async') {
@@ -710,8 +695,7 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=nul
   segments??=await segmentsOf(db,row.id);
   if(row.lecture&&!row.final_count)throw fail(409,'AUDIO_INCOMPLETE','请先在手机上结束录音');
   // 网页日记、长录音还没收尾（手机没调 /finish）：只重转这一段，整条留给手机收尾。
-  // 收过尾的日记（closingDiary）不算：手机已经交完，这一段转好就接着合稿收尾。
-  const open=!row.lecture&&row.mode!=='note'&&['recording','transcribing'].includes(row.status)&&!closingDiary(row);
+  const open=!row.lecture&&row.mode!=='note'&&['recording','transcribing'].includes(row.status);
   // 手机后台重试不一定会打开列表。只回收本课已超时的转写，迟到写入仍按分段次数隔离。
   const staleAt=Date.now()-RETRY_GAP_MS;
   if(row.lecture&&segments.some(seg=>seg.status==='transcribing'&&seg.updated_at<staleAt)) {
@@ -797,26 +781,6 @@ async function expireNoteAudio(db,env,owner) {
     } catch {/* 音频还在，不能标成已经删掉 */}
   }
 }
-// 网站自己给日记收尾，只拼已有的分段文字，不花转写的钱。两种：
-// 一、收过尾（closingDiary）、已经没有段在转，却还停在「正在转文字」。手机这时多半不会再来（它早先拿到过「失败」，
-//    或者没再打开），等它就永远停住，声音也进不了 Drive。还有失败段的也收：整条记成「失败」，卡片上能点重试，读列表满十分钟会自动补转。
-// 二、整条是「失败」、各段却都转好了（unmergedDiary）：合稿缺段，补转和上面那种都不会再管它。
-// 读列表、归档服务来取待搬清单时各看一眼，一次最多两条，剩下的下次再收。没收过尾的（手机可能还拿着后面几段）、
-// 已删除的、等本人确认的、还有段在转的都不碰。
-async function closeSettledDiaries(db,env,origin,owner) {
-  const busy="SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND ";
-  const {results}=await db.prepare(`SELECT id FROM matrix_recordings WHERE user_id=? AND mode='diary' AND deleted_at IS NULL AND (
-    status='transcribing' AND transcript IS NOT NULL AND NOT EXISTS (${busy}status IN ('recording','transcribing'))
-    OR status='failed' AND coalesce(error,'') NOT IN (?,?,?) AND EXISTS (${busy}status='done')
-      AND NOT EXISTS (${busy}coalesce(status,'')<>'done')) ORDER BY updated_at LIMIT 2`).bind(owner,SPARSE,PARTIAL,NO_SPEECH).all();
-  for(const {id} of results) {
-    try {
-      const {row,segments}=await load(db,owner,id);
-      if(closingDiary(row)&&!segments.some(settling)||unmergedDiary(row,segments))
-        await summarizeSegments(db,null,env,origin,owner,row,true,{segments,system:true});
-    } catch {/* 这一条下一轮再收，别的照常 */}
-  }
-}
 async function maintainRecordings(db,request,env,origin,owner) {
   await purgeOld(db,env,owner);
   await expireNoteAudio(db,env,owner);
@@ -843,7 +807,6 @@ async function maintainRecordings(db,request,env,origin,owner) {
       try {await retryRecording(db,retryReq,env,origin,owner,(await load(db,owner,due.id)).row,{one:true});} catch {/* 列表照样返回，下一轮再试 */}
     }
   }
-  await closeSettledDiaries(db,env,origin,owner).catch(()=>{});
 }
 async function listRecordings(db,request,env,origin,owner) {
   if(!museGrant(request))await maintainRecordings(db,request,env,origin,owner);
@@ -1205,8 +1168,6 @@ async function handleSync(db,request,route,env,origin) {
   await ensureRecordingSchema(db);
   await expireNoteAudio(db,env,owner);
   if(pending||diary) {
-    // 先把该收尾的日记收掉，这一趟就能搬走，不用等主人去打开录音库。
-    await closeSettledDiaries(db,env,origin,owner).catch(()=>{});
     const columns='id,mode,source,business_day,day_basis,title,duration_ms,audio_bytes,audio_type,drive_state,drive_path,started_at,transcript,organized';
     const sql=pending
       ?`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode IN ('diary','long') AND status='done' AND drive_state IN ('pending','failed') ORDER BY started_at,id`
