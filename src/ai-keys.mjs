@@ -378,20 +378,6 @@ export async function withKeys(db,env,capability,call,preferred='openai',maxAtte
     throw noProviderLeft(keys,failures,passed,httpStatus,['transcribe','recording'].includes(feature));
   throw noKeyLeft(failed,keys.length,httpStatus);
 }
-/** 这件事能用的钥匙是不是每一把都额度用完（或到了主人设的上限）、而且都还在歇：是就返回最早能再试的时刻，否则 0。
- * 只读库，不发请求。和 withKeys 开头的判断是同一套：这时候去做，一把钥匙都不会试。只要还有一把能用就不算。 */
-export async function keysExhausted(db,env,capability,preferred='openai',{feature,settings,route,backup=[]}={}) {
-  settings??=await readProviderSettings(db);
-  if(route===undefined&&feature)route=settings.routes[feature];
-  const keys=(route?await routedKeys(db,env,route):[...await availableKeys(db,env,preferred),...backup]).filter(k=>canServe(capability,k.type));
-  if(!keys.length)return 0;
-  const now=Date.now(),troubles=await keyTroubles(storeFor(db)),capped=await cappedAccounts(db,settings,now);
-  const waits=keys.map(k=>{
-    const trouble=troubles.get(k.id);
-    return capped.get(accountOf(k))||(trouble?.reason==='quota'&&trouble.until>now?trouble.until:0);
-  });
-  return waits.every(Boolean)?Math.min(...waits):0;
-}
 const TEST_WORDS={ok:'正常',invalid:'钥匙无效',quota:'额度不足',denied:'钥匙没有权限',busy:'服务商正忙，稍后再测',timeout:'超时',
   unreachable:'地址不通',unknown:'地址能连上，但这家不支持单独检查钥匙'};
 /** 只读一下模型列表（不生成内容、不花钱），看钥匙能不能用。结果里没有钥匙，也不带服务商的原话。 */

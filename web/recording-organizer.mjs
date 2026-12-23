@@ -1,26 +1,22 @@
 // 长录音的「AI 整理」：一次请求做一步，做到第几步由网站记着。网页开着就一步步往下做，切到别的页也接着做；
 // 关掉或断网就停在那一步，回来点「继续整理」。花钱的请求只发一次，没等到结果的先问网站，不自己重发。
-// 打开了「长录音录完自动整理」的由服务器自己推（网页和 App 都关着也做）：这一页只隔一会儿问一次做到哪。
 import { apiNetwork } from './core/api.mjs';
 import { runtime, state } from './core/state.mjs';
 import { voiceOwner } from './recording-hooks.mjs';
 import { toast } from './ui/toast.mjs';
 
 const POLL_MS = 4000, ASK_TRIES = 5, STUCK_TRIES = 5, AUTO_GAP_MS = 60000;
-// 服务器在做的：15 秒问一次，最多问一刻钟。
-const ORGANIZE_SERVER_POLL_MS = 15000, ORGANIZE_SERVER_POLLS = 60;
 const organizeOwner = () => JSON.stringify([runtime.sessionEpoch, voiceOwner()]);
 const emptyOrganizeBox = owner => ({ owner, rows: new Map(), autoAt: -Infinity, autoBusy: false });
 let organizeBox = emptyOrganizeBox('');
-let organizeChanged = () => {}, organizeFinished = () => {}, organizeServed = () => false;
-let organizeServerWatch = null;
+let organizeChanged = () => {}, organizeFinished = () => {};
 function currentOrganizeBox() {
   const owner = organizeOwner();
   if (organizeBox.owner !== owner) organizeBox = emptyOrganizeBox(owner);
   return organizeBox;
 }
-/** changed(id)：进度变了；finished(id, {auto})：整份换上了；served(id, 进度)：服务器那边做到哪了，不再看这条就返回 false。 */
-export function watchOrganizing(changed, finished, served = () => false) { organizeChanged = changed; organizeFinished = finished; organizeServed = served; }
+/** changed(id)：进度变了；finished(id, {auto})：整份换上了。 */
+export function watchOrganizing(changed, finished) { organizeChanged = changed; organizeFinished = finished; }
 /** 这一页正在做、或刚停下的进度；没有就是 null，照网站给的画。 */
 export const organizing = id => currentOrganizeBox().rows.get(id) || null;
 export const organizeRunning = id => Boolean(organizing(id)?.running);
@@ -108,25 +104,4 @@ export async function autoOrganize() {
     }
   } catch { /* 下次打开再看。 */ }
   finally { box.autoBusy = false; }
-}
-
-/** 打开了一条服务器会自己整理的（seen.server）：隔一会儿问一次，做完了换上。换了条、整理完、要主人点了，都不再问。 */
-export function watchServerOrganizing(id, seen) {
-  const owner = organizeOwner(), last = organizeServerWatch;
-  if (seen?.server && last?.id === id && last.owner === owner) return;
-  const watch = organizeServerWatch = seen?.server ? { id, owner } : null;
-  if (!watch) return;
-  void (async () => {
-    for (let polls = 0; polls < ORGANIZE_SERVER_POLLS && organizeServerWatch === watch; polls++) {
-      await organizePause(ORGANIZE_SERVER_POLL_MS);
-      if (organizeServerWatch !== watch || owner !== organizeOwner()) break;
-      if (organizeRunning(id) || typeof document !== 'undefined' && document.hidden) continue;
-      let now;
-      try { now = await apiNetwork(organizePath(id), { silent: true }); } catch { continue; }
-      if (organizeServerWatch !== watch || owner !== organizeOwner()) break;
-      if (now.state === 'done') { organizeServerWatch = null; organizeFinished(id, { auto: true }); return; }
-      if (!organizeServed(id, now) || !now.server) break;
-    }
-    if (organizeServerWatch === watch) organizeServerWatch = null;
-  })();
 }

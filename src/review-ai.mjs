@@ -1,4 +1,4 @@
-import {answerError,anyKeys,claudeKeys,withKeys,checkedFetch,availableKeys,keysExhausted,lostContact,routedKeys,turnedDown} from './ai-keys.mjs';
+import {answerError,anyKeys,claudeKeys,withKeys,checkedFetch,availableKeys,lostContact,routedKeys,turnedDown} from './ai-keys.mjs';
 import {randomUUID} from 'node:crypto';
 import {bodyFor,fail,digest,stable} from './security.mjs';
 import {storeFor,statement,mutate} from './storage.mjs';
@@ -100,11 +100,6 @@ async function usage(db,owner,settings,now=Date.now()) {
 /** 今天（北京时间）一共用了几次、上限几次。长录音自动整理用它给主人留余量。 */
 export async function reviewAiUsage(db,owner,now=Date.now()) {
   return usage(db,owner,await reviewAiSettings(db,owner),now);
-}
-/** 这个功能能用的钥匙是不是额度全用完了、都还在歇：是就返回最早能再试的时刻，否则 0。钥匙的挑法和真去调用时一样。 */
-export async function reviewAiExhausted(db,owner,env,feature) {
-  const choice=await reviewAiChoice(db,owner,env,feature);
-  return keysExhausted(db,env,'text',choice.preferred,{feature,settings:choice.providerSettings,route:choice.route,backup:choice.backup});
 }
 function mergeRuns(rows) {
   const byId=new Map();

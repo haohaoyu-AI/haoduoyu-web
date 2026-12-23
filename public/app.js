@@ -15080,10 +15080,9 @@ function currentOrganizeBox() {
   if (organizeBox.owner !== owner3) organizeBox = emptyOrganizeBox(owner3);
   return organizeBox;
 }
-function watchOrganizing(changed4, finished2, served = () => false) {
+function watchOrganizing(changed4, finished2) {
   organizeChanged = changed4;
   organizeFinished = finished2;
-  organizeServed = served;
 }
 function forgetOrganizing(id2) {
   if (!organizeRunning(id2)) currentOrganizeBox().rows.delete(id2);
@@ -15173,34 +15172,7 @@ async function autoOrganize() {
     box.autoBusy = false;
   }
 }
-function watchServerOrganizing(id2, seen) {
-  const owner3 = organizeOwner(), last2 = organizeServerWatch;
-  if (seen?.server && last2?.id === id2 && last2.owner === owner3) return;
-  const watch = organizeServerWatch = seen?.server ? { id: id2, owner: owner3 } : null;
-  if (!watch) return;
-  void (async () => {
-    for (let polls = 0; polls < ORGANIZE_SERVER_POLLS && organizeServerWatch === watch; polls++) {
-      await organizePause(ORGANIZE_SERVER_POLL_MS);
-      if (organizeServerWatch !== watch || owner3 !== organizeOwner()) break;
-      if (organizeRunning(id2) || typeof document !== "undefined" && document.hidden) continue;
-      let now;
-      try {
-        now = await apiNetwork(organizePath(id2), { silent: true });
-      } catch {
-        continue;
-      }
-      if (organizeServerWatch !== watch || owner3 !== organizeOwner()) break;
-      if (now.state === "done") {
-        organizeServerWatch = null;
-        organizeFinished(id2, { auto: true });
-        return;
-      }
-      if (!organizeServed(id2, now) || !now.server) break;
-    }
-    if (organizeServerWatch === watch) organizeServerWatch = null;
-  })();
-}
-var POLL_MS, ASK_TRIES, STUCK_TRIES, AUTO_GAP_MS, ORGANIZE_SERVER_POLL_MS, ORGANIZE_SERVER_POLLS, organizeOwner, emptyOrganizeBox, organizeBox, organizeChanged, organizeFinished, organizeServed, organizeServerWatch, organizing, organizeRunning, organizeWords, organizePause, organizePath, unanswered;
+var POLL_MS, ASK_TRIES, STUCK_TRIES, AUTO_GAP_MS, organizeOwner, emptyOrganizeBox, organizeBox, organizeChanged, organizeFinished, organizing, organizeRunning, organizeWords, organizePause, organizePath, unanswered;
 var init_recording_organizer = __esm({
   "web/recording-organizer.mjs"() {
     init_api();
@@ -15208,14 +15180,12 @@ var init_recording_organizer = __esm({
     init_recording_hooks();
     init_toast();
     POLL_MS = 4e3, ASK_TRIES = 5, STUCK_TRIES = 5, AUTO_GAP_MS = 6e4;
-    ORGANIZE_SERVER_POLL_MS = 15e3, ORGANIZE_SERVER_POLLS = 60;
     organizeOwner = () => JSON.stringify([runtime.sessionEpoch, voiceOwner()]);
     emptyOrganizeBox = (owner3) => ({ owner: owner3, rows: /* @__PURE__ */ new Map(), autoAt: -Infinity, autoBusy: false });
     organizeBox = emptyOrganizeBox("");
     organizeChanged = () => {
     }, organizeFinished = () => {
-    }, organizeServed = () => false;
-    organizeServerWatch = null;
+    };
     organizing = (id2) => currentOrganizeBox().rows.get(id2) || null;
     organizeRunning = (id2) => Boolean(organizing(id2)?.running);
     organizeWords = ({ done: done3, total }) => total > 1 ? `整理中 ${Math.min(done3 + 1, total)}/${total}` : "整理中";
@@ -16784,8 +16754,6 @@ function organizeHtml(detail) {
     <p class="rl-note">可以先看别的。关掉网页会停下，回来再接着整理。</p>`;
   if (ui.organizeFresh === detail.id) return `<p class="rl-note" role="status">整理好了。</p>
     <button class="btn" type="button" data-rl-action="tab" data-tab="ai">看整理</button>`;
-  if (seen.server && ui.organizeAsk !== detail.id) return `<p class="rl-note${seen.state === "none" ? "" : " hdy-wait"}" role="status">${seen.state === "none" ? "服务器会自动整理这条。" : `服务器正在自动整理，做好 ${seen.done}/${seen.total}。`}</p>
-    <p class="rl-note">不用开着网页或 App，整理好会出现在这里。</p>${button3("organize-go", "现在就整理", " text")}`;
   if (["paused", "busy", "stopped"].includes(seen.state)) return `${seen.error ? `<p class="rl-note is-bad" role="alert">${esc(seen.error)}。</p>` : ""}
     ${seen.done ? `<p class="rl-note">已经做好 ${seen.done}/${seen.total}，还要请求 AI 约 ${seen.total - seen.done} 次。</p>` : ""}
     ${button3("organize-go", seen.done ? "继续整理" : "再试一次")}`;
@@ -16800,14 +16768,6 @@ function paintOrganizing(id2) {
   const words = organizeRunning(ui.detail.id) && slot.querySelector(".hdy-wait");
   if (words) words.textContent = organizeWords(organizing(ui.detail.id));
   else slot.innerHTML = organizeHtml(ui.detail);
-}
-function paintServerOrganizing(id2, seen) {
-  const detail = ui.detail;
-  if (detail?.id !== id2 || libraryRoot()?.hidden !== false) return false;
-  const same3 = JSON.stringify(detail.organize) === JSON.stringify(seen);
-  detail.organize = seen;
-  if (!same3) paintOrganizing();
-  return true;
 }
 function organizeAction(action, id2) {
   if (!action.startsWith("organize")) return false;
@@ -17145,7 +17105,6 @@ function displayDetail(detail) {
   if (detail.mode === "long" && detail.transcript && !detail.organized && !detail.markdown) ui.tab = "text";
   ui.detail = detail;
   paneKey = "";
-  watchServerOrganizing(detail.id, detail.organize);
   if (detail.audio_store === "drive" && state.diaryPage) {
     const id2 = detail.readOnly ? detail.archiveId : linkedFolder(detail);
     const site = !detail.readOnly && allItems().find((row) => row.id === detail.id);
@@ -19999,7 +19958,7 @@ function install() {
     search: searchLibrary,
     autoOrganize
   });
-  watchOrganizing(paintOrganizing, organizedDone, paintServerOrganizing);
+  watchOrganizing(paintOrganizing, organizedDone);
   if (installed || typeof document === "undefined") return;
   installed = true;
   if (hasLectureBridge()) {
@@ -25559,7 +25518,7 @@ function featureSwitch(feature, ui2) {
   const on2 = ui2.busy === "switch::auto_organize" ? !feature.auto_organize : feature.auto_organize;
   return `<label class="ai-off ai-switch"><input type="checkbox" data-ai-switch="auto_organize" data-feature="${feature.id}"
     data-f="switch:auto_organize"${on2 ? " checked" : ""}${ui2.busy ? " disabled" : ""}>长录音录完自动整理</label>
-    <p class="ai-tip">${on2 ? "以后录完的长录音，转好文字后服务器会自动整理，不用开着网页或 App。很短的不整理。" : "现在不会自动整理，要整理就在那条录音里点「AI 整理」。"}${"打开后按 API 价扣钱：一小时的课请求 AI 1 到 3 次，也算进每天次数。先确认每月送的额度能用在 API 上。"}</p>`;
+    <p class="ai-tip">${on2 ? "以后录完的长录音，打开网站时会自动整理。很短的不整理。" : "现在不会自动整理，要整理就在那条录音里点「AI 整理」。"}${"打开后按 API 价扣钱：一小时的课请求 AI 1 到 3 次，也算进每天次数。先确认每月送的额度能用在 API 上。"}</p>`;
 }
 function featureRow(feature, ui2) {
   const draft3 = ui2.drafts[feature.id];
