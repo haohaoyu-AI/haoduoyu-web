@@ -354,18 +354,14 @@ function heartDialogue(items = []) {
   return block('heart','心灵交流',items.map(({title,text}) =>
     `<article class="dj-heart-entry">${title ? `<h3>${e(title)}</h3>` : ''}<p>${e(text)}</p></article>`).join(''));
 }
-// 一句话总结今天：还没写、又有内容可看时给一个按钮，点了才请 AI 写；写好了只显示那句话，「重写」收在这天右上角的「⋯」里（2026-12-23 主人）。
+// 一句话总结今天：写好了显示那句话；还没写、又有内容可看时给一个按钮，点了才请 AI 写。
 export function dayLineBlock(line) {
   if (!line || !line.text && !line.canWrite) return '';
-  const main = line.text ? `<p>${e(line.text)}</p>${line.busy ? '<p class="hdy-wait" role="status">正在重写…</p>' : ''}` :
-    `<button class="btn small" data-dj="line-write"${line.busy ? ' disabled' : ''}>${line.busy ? '正在写…' : '让 AI 写一句'}</button>`;
-  return block('line','一句话总结',`<div class="dj-line">${main}
+  const label = line.busy ? '正在写…' : line.text ? '重写' : '让 AI 写一句';
+  const button = !line.canWrite ? '' :
+    `<button class="${line.text ? 'btn text' : 'btn small'}" data-dj="line-write"${line.busy ? ' disabled' : ''}>${label}</button>`;
+  return block('line','一句话总结',`<div class="dj-line">${line.text ? `<p>${e(line.text)}</p>` : ''}${button}
     ${line.error ? `<p class="dj-warn" role="alert">${e(line.error)}</p>` : ''}</div>`);
-}
-/** 「⋯」里那一项：写过一句的那天才有，正在写时不放。每点一次就请求一次 AI，写明白。 */
-export function dayLineRow(line) {
-  if (!line?.text || line.busy) return null;
-  return line.canWrite ? {label:'重写一句话总结（请求一次 AI）', icon:'refresh'} : {note:'暂时不能重写一句话总结：这天的内容没读齐，或者太少。'};
 }
 // 除了标题分数那一行和「一句话总结」，这一天的其余部分。这些都没变，才可以只换那两处（diary-controller 的 onlyParts）。
 // 一天有好几篇时，和当天标题同名的那篇不重复写小标题，所以改标题也可能动到这里。

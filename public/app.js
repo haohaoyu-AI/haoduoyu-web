@@ -33979,13 +33979,10 @@ function heartDialogue(items = []) {
 }
 function dayLineBlock(line) {
   if (!line || !line.text && !line.canWrite) return "";
-  const main = line.text ? `<p>${e(line.text)}</p>${line.busy ? '<p class="hdy-wait" role="status">正在重写…</p>' : ""}` : `<button class="btn small" data-dj="line-write"${line.busy ? " disabled" : ""}>${line.busy ? "正在写…" : "让 AI 写一句"}</button>`;
-  return block("line", "一句话总结", `<div class="dj-line">${main}
+  const label = line.busy ? "正在写…" : line.text ? "重写" : "让 AI 写一句";
+  const button3 = !line.canWrite ? "" : `<button class="${line.text ? "btn text" : "btn small"}" data-dj="line-write"${line.busy ? " disabled" : ""}>${label}</button>`;
+  return block("line", "一句话总结", `<div class="dj-line">${line.text ? `<p>${e(line.text)}</p>` : ""}${button3}
     ${line.error ? `<p class="dj-warn" role="alert">${e(line.error)}</p>` : ""}</div>`);
-}
-function dayLineRow(line) {
-  if (!line?.text || line.busy) return null;
-  return line.canWrite ? { label: "重写一句话总结（请求一次 AI）", icon: "refresh" } : { note: "暂时不能重写一句话总结：这天的内容没读齐，或者太少。" };
 }
 function dayRest(view4, data2) {
   const now = view4.date === view4.today;
@@ -35347,21 +35344,6 @@ function segmentMenu(view4, key) {
   }
   menu(view4, segment.time || "这一段", rows2);
 }
-function rewriteLine(view4, date2) {
-  if (view4.mode !== "day" || view4.date !== date2) {
-    toast("这一页已经换到别的日子，请重新打开菜单");
-    return;
-  }
-  view4.folded.delete("line");
-  const job = writeLine(view4), box = $('[data-block="line"]', view4.results);
-  if (!view4.lines.get(date2)?.busy) {
-    toast("现在还不能重写，请稍后再试");
-    return;
-  }
-  if (box) box.open = true;
-  window.scrollTo({ top: 0, behavior: "instant" });
-  return job;
-}
 function dayMenu(view4) {
   const { date: date2 } = view4, rows2 = [];
   const entries = view4.data.entries || [];
@@ -35371,8 +35353,6 @@ function dayMenu(view4) {
     rows2.push({ label: entries.length > 1 ? "原文 · " + (diaryHeading(entry.title) || "无标题") : "原文", icon: "cloud", href: driveHref(entry.id) });
   if (view4.data.hasDraft) rows2.push({ label: "查看本机草稿", icon: "edit", run: () => viewDraft(view4) });
   if (date2) rows2.push({ label: (date2 === view4.today ? "今天" : "这天") + "的碎碎念", icon: "list", attrs: `data-nav="notes" data-notes-date="${e(date2)}"`, keep: false });
-  const again = dayLineRow(view4.data.line);
-  if (again) rows2.push(again.note ? again : { ...again, run: () => rewriteLine(view4, date2) });
   menu(view4, date2 || "没日期", rows2);
 }
 async function editVoice(view4, voice) {
