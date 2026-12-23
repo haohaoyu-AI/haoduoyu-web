@@ -10,7 +10,6 @@ import { siteLoginEverywhereSubmit, siteLoginPasswordSubmit, siteLoginRevokeSubm
 import { submitTodo } from "./pages/todos.mjs";
 import { submitTodoCount, submitTodoNote, submitTodoText } from "./pages/todo-actions.mjs";
 import { submitIdeaTodo } from "./pages/ideas.mjs";
-import { submitBuddyAsk } from "./pages/fish-buddy.mjs";
 import { submitTodoTemplateEdit, submitTodoTemplateForm } from "./pages/todo-templates.mjs";
 import { closeModal, openModal } from "./ui/modal.mjs";
 import { toast } from "./ui/toast.mjs";
@@ -107,7 +106,6 @@ const forms = {
 };
 async function handleFormSubmit(event) {
   const form = event.target;
-  if (form.id === 'buddy-ask-form') { event.preventDefault(); await submitBuddyAsk({form,data:Object.fromEntries(new FormData(form))}); return; }
   if (form.id === 'idea-todo-form') { event.preventDefault(); await submitIdeaTodo({form,data:Object.fromEntries(new FormData(form))}); return; }
   if (form.id === 'todo-text-form') { event.preventDefault(); await submitTodoText({form,data:Object.fromEntries(new FormData(form))}); return; }
   if (form.id === 'todo-count-form') { event.preventDefault(); await submitTodoCount({form,data:Object.fromEntries(new FormData(form))}); return; }
