@@ -12,6 +12,7 @@ import { clearArticleIndexes } from "./core/session-index-state.mjs";
 import { state } from "./core/state.mjs";
 import { renderLogin } from "./pages/login.mjs";
 import { keyModal } from "./pages/settings.mjs";
+import { ayahDeviceApply, ayahDeviceRevoke } from "./pages/ayah-device.mjs";
 import { siteLoginEverywhere, siteLoginRevokeAsk, siteLoginSignOut } from "./pages/site-login-account.mjs";
 import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel, retryTodoCreate } from "./pages/todos.mjs";
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
@@ -160,6 +161,8 @@ const actions = {
   "site-login-sign-out": () => siteLoginSignOut(),
   "site-login-everywhere": () => siteLoginEverywhere(),
   "site-login-revoke": siteLoginRevokeAsk,
+  "ayah-device-apply": () => ayahDeviceApply(),
+  "ayah-device-revoke": ayahDeviceRevoke,
   "refresh": actionRefresh,
   "new-key": actionNewKey,
   "revoke-key": actionRevokeKey,

@@ -64,6 +64,7 @@ import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
+import {AYAH_APPROVER,approveDevice} from './ayah-devices.mjs';
 import {voiceSummaries} from './external-voice.mjs';
 import {buddyRoute,handleBuddy} from './fish-buddy.mjs';
 import {loginRequired,diaryOwner,admit,admitService,signIn,setUp,accountRoute,handleAccount,checkCurrentPassword} from './site-login.mjs';
@@ -347,6 +348,7 @@ async function handle(request,env,trace) {
       admitted=await admit(db,request,route,env,origin);
       request=admitted.request;env=admitted.env;
       if(admitted.cookie)trace.setCookie=admitted.cookie;
+      if(route===AYAH_APPROVER)return approveDevice(db,request,env,origin,diaryOwner);
       if(accountRoute(route))return handleAccount(db,request,route,env,origin,admitted);
       if(buddyRoute(route))return handleBuddy(db,request,route,env,origin,admitted);
     }else if(route==='/auth/setup'&&method==='POST') {
