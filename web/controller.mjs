@@ -38,7 +38,6 @@ import {paintSettingsBadge, renderSettingsTab, settingsAbout, settingsSlot} from
 import {renderAiReports} from "./pages/ai-reports.mjs";
 import {loadAiReports} from "./ai-reports-controller.mjs";
 import {loadIdeas, renderIdeas} from "./pages/ideas.mjs";
-import {buddyAvailable, BUDDY_THUMB, loadBuddy, renderBuddy} from "./pages/fish-buddy.mjs";
 import {renderContentReview} from "./pages/content-review.mjs";
 const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {loadContentReview, paintContentReviewPage, prefetchContentReview, syncReviewAccountLinks} from "./review-controller.mjs";
@@ -52,7 +51,6 @@ const PAGE_HEADERS = {
   notes: ["碎碎念", "随时记录想法与状态"],
   diary: ["日记", "一天一篇，说出来就行"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
-  buddy: ["鱼搭子", "阿雅和二哈在不在忙，交办的事办到哪了"],
   "ai-reports": ["AI 日报", "日报和周报"],
   settings: ["设置", "通用、待办、录音、API 和账号安全"]
 };
@@ -69,11 +67,7 @@ function renderPageHeader() {
   const title = defaultTitle, subtitle = defaultSub;
   // 2026-12-16：V字 / Z极客 改成内容复盘页里的顶部标签；AI 日报不再切账号。
   // No login button anywhere: the owner signs in only by opening ?page=login directly.
-  // 电脑右上角的小头像：点进鱼搭子。只是个入口，不带状态，别的页面不会为它多读一次网站。手机上从「更多」进（workbench.mjs）。
-  const buddy = buddyAvailable() ? `<a class="buddy-entry${state.page === "buddy" ? " active" : ""}" href="?page=buddy" data-nav="buddy" ` +
-    `aria-label="鱼搭子" title="鱼搭子：阿雅和二哈"${state.page === "buddy" ? ' aria-current="page"' : ""}><img src="${BUDDY_THUMB}" alt="" ` +
-    `width="32" height="32" decoding="async"></a>` : "";
-  const actions = `<div class="head-actions">${focusChip()}${buddy}</div>`;
+  const actions = `<div class="head-actions">${focusChip()}</div>`;
   return `<div class="heading-left">${backButton()}<div class="page-head-titles"><h1>${e(title)}</h1>\
 <p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
 }
@@ -200,7 +194,6 @@ function pageLoading(page) {
   if (page === "ai-reports") return renderAiReports();
   if (page === "diary") return diaryShell();
   if (page === "ideas") return renderIdeas();
-  if (page === "buddy") return renderBuddy();
   return skeleton();
 }
 function setPageBody(html, page, animate = true) {
@@ -210,7 +203,7 @@ function setPageBody(html, page, animate = true) {
   }
   else if (page === "todos") paintTodos();
   else if (page === "notes") paintDailyNotesPage();
-  else if (page === "ai-reports" || page === "diary" || page === "buddy") return;
+  else if (page === "ai-reports" || page === "diary") return;
   else replacePageContent(html, animate);
 }
 const phoneScope = () => getOfflineRuntime()?.state.scope || "";
@@ -253,9 +246,6 @@ async function renderPage({foreground = false, signal} = {}) {
         break;
       case "ideas":
         html = await loadIdeas(context);
-        break;
-      case "buddy":
-        await loadBuddy(context);
         break;
       case "review":
         await loadContentReview(context);
