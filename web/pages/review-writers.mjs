@@ -4,7 +4,7 @@ import {shiftDay} from '../core/review-data.mjs';
 import {axes,beijing,compareWriters,dimensions,dimensionValues,riskTypes,selectRows,unknown} from '../../shared/writer-performance.mjs';
 
 const fmt = v => v==null?'—':v.toLocaleString('zh-CN',{maximumFractionDigits:2});
-const show = v => e(v||unknown);
+const fieldText = v => e(v||unknown);
 const labels = (rows,k) => [...new Set(rows.flatMap(r=>dimensionValues(r,k)))];
 const link = (value,text) => {
   const url=safeReviewUrl(value);
@@ -15,17 +15,17 @@ const heatKeys = ['阅读中位数','爆文率%','扑文率%','总展现','估�
 function article(r) {
   const s=r.sample;
   const risk=r.risks?.map(i=>`<p>${e(i.type)} ·「${e(i.quote)}」 ${e(i.source)} · ${beijing(i.at)}</p>`).join('');
-  return `<article><strong>${show(r.final||r.original)}</strong> ${link(r.url,'原文')}
-    <p>原题 · ${show(r.original)} ｜ 终题 · ${show(r.final)}（${r.titleChange}）</p>
-    <p>${e(r.account)} · 交稿编号 ${show(r.pgc_id)} · 实发编号 ${show(r.published&&(r.final_pgc_id||r.pgc_id))}</p>
-    <p>${e(r.writer)} / ${show(r.writer_model)} · 计划 ${show(r.planned_writer)} · ${show(r.takeoverText)} · ${show(r.kind)}</p>
-    <p>题材 ${show(r.topic)} · 来源 ${show(r.source)} ${link(r.sample_url,'对标')} · 套路 ${show(r.pattern)}</p>
-    <p>交稿版本 ${show(r.draft_version)} · 实发版本 ${show(r.final_version)}${r.history?' · '+e(r.history):''}</p>
-    <p>配图 ${show(r.image_editor)} · 审稿 ${show(r.reviewer)} · ${r.audit?'疑点 '+Number(r.audit.suspect)+' / 确认错误 '+Number(r.audit.error):'审稿待补'}
+  return `<article><strong>${fieldText(r.final||r.original)}</strong> ${link(r.url,'原文')}
+    <p>原题 · ${fieldText(r.original)} ｜ 终题 · ${fieldText(r.final)}（${r.titleChange}）</p>
+    <p>${e(r.account)} · 交稿编号 ${fieldText(r.pgc_id)} · 实发编号 ${fieldText(r.published&&(r.final_pgc_id||r.pgc_id))}</p>
+    <p>${e(r.writer)} / ${fieldText(r.writer_model)} · 计划 ${fieldText(r.planned_writer)} · ${fieldText(r.takeoverText)} · ${fieldText(r.kind)}</p>
+    <p>题材 ${fieldText(r.topic)} · 来源 ${fieldText(r.source)} ${link(r.sample_url,'对标')} · 套路 ${fieldText(r.pattern)}</p>
+    <p>交稿版本 ${fieldText(r.draft_version)} · 实发版本 ${fieldText(r.final_version)}${r.history?' · '+e(r.history):''}</p>
+    <p>配图 ${fieldText(r.image_editor)} · 审稿 ${fieldText(r.reviewer)} · ${r.audit?'疑点 '+Number(r.audit.suspect)+' / 确认错误 '+Number(r.audit.error):'审稿待补'}
     · 保留 ${r.retention==null?'—':fmt(r.retention*100)+'%'} ${r.discard_reason?'弃稿 · '+e(r.discard_reason):''}</p>
     <p>交稿 ${r.delivery||'待补'} · 实发（北京）${r.time||(r.pending?'待发':'待补')} ${e(r.weekday)} ${e(r.weekPart)} ${e(r.slot)}</p>
     <p>采样 ${s?s.age_hours+' 小时':'无满期样本'} ${s?.sampled_at?beijing(s.sampled_at):''} · 展现 ${fmt(s?.impressions)} · 阅读 ${fmt(s?.reads)}
-    · 赞 ${fmt(s?.likes)} · 评论 ${fmt(s?.comments)} · ${show(r.verdict)} ${e(r.basis)}</p>
+    · 赞 ${fmt(s?.likes)} · 评论 ${fmt(s?.comments)} · ${fieldText(r.verdict)} ${e(r.basis)}</p>
     ${risk||(r.risks?'已查无提示':'风险未核查')}</article>`;
 }
 function select(key,label,pairs,f) {

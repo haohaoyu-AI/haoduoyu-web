@@ -1526,18 +1526,18 @@ async function withinTime(work, ms, signal, { stocked, patient = ms } = {}) {
     signal?.removeEventListener("abort", stop);
   }
 }
-async function localFirst({ read: read3, load: load2, show: show2, signal }) {
+async function localFirst({ read: read3, load: load2, show, signal }) {
   let fresh = false, kept;
   const saved = Promise.resolve().then(read3).catch(() => void 0).then((value) => {
     if (value === void 0 || value === null || fresh || signal?.aborted) return;
     kept = { value };
-    show2(value, true);
+    show(value, true);
   });
   try {
     const value = await load2();
     if (signal?.aborted) throw new DOMException("请求已取消", "AbortError");
     fresh = true;
-    show2(value, false);
+    show(value, false);
     return { value };
   } catch (error2) {
     if (signal?.aborted || fresh) throw error2;
@@ -7251,7 +7251,7 @@ function registerTouchPress() {
     contact?.control.removeAttribute("data-touch-pressed");
     contact = null;
   }
-  function show2() {
+  function show() {
     contact.control.setAttribute("data-touch-pressed", "");
     contact.shownAt = performance.now();
   }
@@ -7275,8 +7275,8 @@ function registerTouchPress() {
     if (!control || control.matches(":disabled,[aria-disabled=true]")) return;
     const list2 = Boolean(control.closest(".daily-todo-row,.idea-card,[role=listitem],li"));
     contact = { id: event.pointerId, x: event.clientX, y: event.clientY, control, list: list2, shownAt: null };
-    if (list2 && !control.matches(".todo-row-menu")) showTimer = setTimeout(show2, 80);
-    else show2();
+    if (list2 && !control.matches(".todo-row-menu")) showTimer = setTimeout(show, 80);
+    else show();
   }, options3);
   document.addEventListener("pointermove", (event) => {
     if (contact?.id !== event.pointerId) return;
@@ -7286,7 +7286,7 @@ function registerTouchPress() {
   document.addEventListener("pointerup", (event) => {
     if (contact?.id !== event.pointerId) return;
     clearTimeout(showTimer);
-    if (contact.shownAt === null) show2();
+    if (contact.shownAt === null) show();
     contact.id = null;
     const remaining2 = 100 - (performance.now() - contact.shownAt);
     if (remaining2 > 0) releaseTimer = setTimeout(release, remaining2);
@@ -9254,9 +9254,9 @@ function dueTodos(items, today2 = bjtDate()) {
 function paintDueList() {
   const list2 = $("#todo-due");
   if (!list2) return;
-  const v = current(), today2 = bjtDate(), show2 = !state.todoPanel && (!state.todoDate || state.todoDate === today2);
-  const due = show2 ? dueTodos(v.items, today2) : [], dueIds = new Set(due.map((x) => x.id));
-  const nudges = show2 ? repeatGroups(v.items, today2).filter((group) => needsNudge(group, today2) && !group.open.some((x) => dueIds.has(x.id))) : [];
+  const v = current(), today2 = bjtDate(), show = !state.todoPanel && (!state.todoDate || state.todoDate === today2);
+  const due = show ? dueTodos(v.items, today2) : [], dueIds = new Set(due.map((x) => x.id));
+  const nudges = show ? repeatGroups(v.items, today2).filter((group) => needsNudge(group, today2) && !group.open.some((x) => dueIds.has(x.id))) : [];
   const html = due.map((item) => {
     const check2 = `due-check-${item.id}`, busy3 = v.pending || v.uncertain[item.id], over = daysUntil(item.due_date, today2) < 0;
     return `<li class="daily-todo-row todo-due-row${over ? " is-over" : ""}"><label class="daily-todo-check" for="${e(check2)}"><input id="${e(check2)}" type="checkbox" data-future-todo-id="${e(item.id)}" ${busy3 ? "disabled" : ""}></label><div class="daily-todo-main"><label class="daily-todo-text" for="${e(check2)}">${e(item.text)}</label><span class="todo-future-due is-soon${over ? " is-over" : ""}">${dueLabel(item.due_date, today2)}</span></div></li>`;
@@ -15097,7 +15097,7 @@ async function askOrganizing(id2, alive) {
     }
   }
 }
-async function driveOrganizing(id2, version2, { auto, alive, show: show2 }) {
+async function driveOrganizing(id2, version2, { auto, alive, show }) {
   let retry = !auto, stuck = 0, done3 = 0;
   for (; ; ) {
     let seen, asked = false, moved2 = false;
@@ -15112,7 +15112,7 @@ async function driveOrganizing(id2, version2, { auto, alive, show: show2 }) {
       asked = true;
     }
     while (alive() && seen.state === "busy") {
-      show2(seen);
+      show(seen);
       await organizePause(POLL_MS);
       if (alive()) seen = await askOrganizing(id2, alive);
     }
@@ -15123,7 +15123,7 @@ async function driveOrganizing(id2, version2, { auto, alive, show: show2 }) {
     stuck = seen.done > done3 ? 0 : stuck + 1;
     if (stuck > STUCK_TRIES) return { ...seen, state: "stopped", error: "一直没有进展，请稍后再点一次" };
     ({ version: version2, done: done3 } = seen);
-    show2(seen);
+    show(seen);
   }
 }
 async function organizeRecording(id2, { version: version2, total = 1, done: done3 = 0, auto = false }) {
@@ -15133,10 +15133,10 @@ async function organizeRecording(id2, { version: version2, total = 1, done: done
     rows2.set(id2, value);
     organizeChanged(id2);
   };
-  const show2 = (seen) => put({ ...seen, running: true });
-  show2({ id: id2, version: version2, total, done: done3, state: "busy" });
+  const show = (seen) => put({ ...seen, running: true });
+  show({ id: id2, version: version2, total, done: done3, state: "busy" });
   try {
-    const seen = await driveOrganizing(id2, version2, { auto, alive, show: show2 });
+    const seen = await driveOrganizing(id2, version2, { auto, alive, show });
     if (!seen) return null;
     if (seen.state === "done") {
       rows2.delete(id2);
@@ -20407,8 +20407,8 @@ function syncRecordBar(info) {
   const bar = barMount();
   if (!bar) return;
   barWatchNav();
-  const show2 = isMobileLayout() && barCanEdit && !barEditing && !barKeyboardUp();
-  if (bar.hidden === show2) bar.hidden = !show2;
+  const show = isMobileLayout() && barCanEdit && !barEditing && !barKeyboardUp();
+  if (bar.hidden === show) bar.hidden = !show;
   rehomeVoiceButton();
 }
 var BAR_KEYBOARD_PX, BAR_NO_KEYBOARD, barIcon, BAR_PEN, barEl, barCanEdit, barEditing, barFocus, barSawShrink, barWidth, barTall, barNav, barNavWatch;
@@ -22275,7 +22275,14 @@ function openCategoryNotes(category, expected) {
     loadOperation: (id2) => noteRequest("/note-entries/operations/" + encodeURIComponent(id2)),
     put: (id2, body4, options3) => {
       const voice = voiceDrafts.has(entries.entry(id2)), write2 = voice ? noteRequest : noteWrite;
-      return write2("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "PUT", body: body4, ...voice ? { recentV3: true } : {} });
+      const item = entries.entry(id2), asked = !voice && body4.version === 0 && item?.ayahSend && item.ayahSend === item.manualSubmitted;
+      return write2("/note-entries/" + encodeURIComponent(id2), {
+        ...options3,
+        method: "PUT",
+        body: body4,
+        ...asked ? { headers: { "X-Ayah-Request": "1" } } : {},
+        ...voice ? { recentV3: true } : {}
+      });
     },
     remove: (id2, body4, options3) => noteWrite("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "DELETE", body: body4 }),
     restore: (id2, body4, options3) => noteRequest("/note-entries/" + encodeURIComponent(id2) + "/restore", { ...options3, method: "POST", body: body4 }),
@@ -23032,9 +23039,14 @@ async function handleEntryAction(target, entries) {
   else if (action === "save") {
     const attempt = /* @__PURE__ */ Symbol("note-send");
     item.manualSubmitted = attempt;
+    item.ayahSend = /^阿雅[，,]/.test(item.draft) ? attempt : null;
     const category = dailyNotesRouteCategory(), date2 = dailyNotesRouteDate();
     const revision2 = editorViews.page(category, date2).revision;
-    await entries.save(id2);
+    try {
+      await entries.save(id2);
+    } finally {
+      item.ayahSend = null;
+    }
     if (item.phase === "saved" && !item.dirty) void suggestForNote(item, notesLabels);
     if (!item.dirty && !item.pending && ["saved", "queued", "cached"].includes(item.phase)) {
       editorViews.requestCollapse(category, date2, id2, revision2, { explicit: true });
@@ -26859,6 +26871,78 @@ var init_settings = __esm({
   }
 });
 
+// web/pages/ayah-device.mjs
+function ayahWaitingHtml(data2) {
+  const code = ayahCode && Date.parse(ayahCode.expires_at) > Date.now() ? ayahCode.code : "";
+  if (!code) return `<p>申请过了，但 6 位码只显示一次。</p>${ayahButton("ayah-device-apply", "重新申请")}`;
+  return `<p>到 Orca 里跟阿雅说这一句，只发这一句：</p><p class="ayah-code">允许这台设备 <strong>${e(code)}</strong></p><p class="hint" role="status">等你在 Orca 里说完，这里会自己变。${e(time(data2.expires_at))} 前有效，别把码发给别人。</p>`;
+}
+function ayahDeviceHtml(data2) {
+  const devices = Array.isArray(data2?.devices) ? data2.devices : [], mine2 = data2?.state === "allowed";
+  const body4 = mine2 ? `<p class="ayah-on">这台设备可以交办。</p>` : data2?.state === "waiting" ? ayahWaitingHtml(data2) : `<p>这台设备还不能交办。</p>${ayahButton("ayah-device-apply", "允许这台设备交办给阿雅", "", "primary")}`;
+  const rows2 = devices.map((row) => `<li class="site-login-connector"><div><strong>${e(row.label)}${row.current ? "（这台）" : ""}</strong><div class="cell-sub">${e(time(row.allowed_at))} 允许</div></div>${ayahButton("ayah-device-revoke", "撤销", ` data-id="${e(row.id)}"`)}</li>`).join("");
+  return `<section class="card panel ayah-device" id="ayah-device" data-state="${e(data2?.state || "none")}"><h2>让阿雅整理碎碎念</h2><p class="hint">在碎碎念里新写一条，比如「阿雅，把上周跟装修有关的碎碎念整理一下」，点发送。几分钟内结果写在那一条下面。她只读你写明的那几天，不改别的，也不读日记。助理代写、语音直接存的、改旧的都不算。</p>${body4}${rows2 ? `<ul class="site-login-connector-list">${rows2}</ul>` : ""}</section>`;
+}
+async function ayahDeviceCard(context) {
+  try {
+    const data2 = await api(ayahDevicePath, { context });
+    if (!["none", "waiting", "allowed"].includes(data2?.state)) return "";
+    ayahWatch(data2.state);
+    return ayahDeviceHtml(data2);
+  } catch (error2) {
+    if (isRequestAbort(error2) || error2.staleSession) throw error2;
+    return "";
+  }
+}
+async function ayahRefresh() {
+  const data2 = await api(ayahDevicePath), card4 = ayahCard();
+  if (!card4) return;
+  if (data2.state === "allowed" && card4.dataset.state === "waiting") {
+    ayahCode = null;
+    toast("可以交办了。");
+  }
+  const html = ayahDeviceHtml(data2);
+  if (card4.outerHTML !== html) card4.outerHTML = html;
+  ayahWatch(data2.state);
+}
+function ayahWatch(phase) {
+  clearTimeout(ayahPoll);
+  ayahPoll = null;
+  if (phase !== "waiting" || !ayahCode) return;
+  ayahPoll = setTimeout(async () => {
+    if (!ayahCard() || document.hidden && Date.parse(ayahCode?.expires_at) < Date.now()) return;
+    try {
+      await ayahRefresh();
+    } catch {
+      ayahWatch("waiting");
+    }
+  }, AYAH_POLL_MS);
+}
+async function ayahDeviceApply() {
+  ayahCode = await api(`${ayahDevicePath}/apply`, { method: "POST", body: {} });
+  await ayahRefresh();
+}
+async function ayahDeviceRevoke({ id: id2 }) {
+  await api(`${ayahDevicePath}/revoke`, { method: "POST", body: { id: id2 } });
+  ayahCode = null;
+  toast("已撤销。");
+  await ayahRefresh();
+}
+var ayahDevicePath, AYAH_POLL_MS, ayahCode, ayahPoll, ayahCard, ayahButton;
+var init_ayah_device = __esm({
+  "web/pages/ayah-device.mjs"() {
+    init_api();
+    init_dom();
+    init_format();
+    init_requests();
+    init_toast();
+    ayahDevicePath = "/auth/ayah-devices", AYAH_POLL_MS = 5e3;
+    ayahCode = null, ayahPoll = null;
+    ayahCard = () => globalThis.document?.querySelector?.("#ayah-device");
+    ayahButton = (action, text, more2 = "", kind = "") => `<button class="btn ${more2 ? "small danger" : kind}" type="button" data-action="${action}"${more2}>${text}</button>`;
+  }
+});
+
 // web/pages/site-login-account.mjs
 function siteLoginConnectorRow(row) {
   const used = row.last_used_at ? `最近用过 ${e(time(row.last_used_at))}` : "还没用过";
@@ -26880,7 +26964,8 @@ function siteLoginConnectorsHtml(account2) {
   return `<section class="card panel site-login-connectors"><h2>${CONNECTORS_TITLE}</h2><p class="hint">这里管谁能读写网站，和上面的钥匙无关。</p><p>在助理里添加 MCP 连接器，地址 <code>https://haoduoyu.xyz/mcp</code></p><h3>已连接</h3><p class="hint">不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
 }
 async function siteLoginAccountTab(context) {
-  return siteLoginAccountHtml(await api("/auth/account", { context }));
+  const [account2, ayah] = await Promise.all([api("/auth/account", { context }), ayahDeviceCard(context)]);
+  return siteLoginAccountHtml(account2) + ayah;
 }
 function siteLoginConnectors(context) {
   void fillSiteLoginConnectors(context);
@@ -26934,6 +27019,7 @@ var CONNECTORS_TITLE, siteLoginKinds, connectorsBox;
 var init_site_login_account = __esm({
   "web/pages/site-login-account.mjs"() {
     init_password_length();
+    init_ayah_device();
     init_api();
     init_dom();
     init_format();
@@ -30050,17 +30136,17 @@ var init_writer_performance = __esm({
 function article(r) {
   const s = r.sample;
   const risk = r.risks?.map((i) => `<p>${e(i.type)} ·「${e(i.quote)}」 ${e(i.source)} · ${beijing2(i.at)}</p>`).join("");
-  return `<article><strong>${show(r.final || r.original)}</strong> ${link(r.url, "原文")}
-    <p>原题 · ${show(r.original)} ｜ 终题 · ${show(r.final)}（${r.titleChange}）</p>
-    <p>${e(r.account)} · 交稿编号 ${show(r.pgc_id)} · 实发编号 ${show(r.published && (r.final_pgc_id || r.pgc_id))}</p>
-    <p>${e(r.writer)} / ${show(r.writer_model)} · 计划 ${show(r.planned_writer)} · ${show(r.takeoverText)} · ${show(r.kind)}</p>
-    <p>题材 ${show(r.topic)} · 来源 ${show(r.source)} ${link(r.sample_url, "对标")} · 套路 ${show(r.pattern)}</p>
-    <p>交稿版本 ${show(r.draft_version)} · 实发版本 ${show(r.final_version)}${r.history ? " · " + e(r.history) : ""}</p>
-    <p>配图 ${show(r.image_editor)} · 审稿 ${show(r.reviewer)} · ${r.audit ? "疑点 " + Number(r.audit.suspect) + " / 确认错误 " + Number(r.audit.error) : "审稿待补"}
+  return `<article><strong>${fieldText(r.final || r.original)}</strong> ${link(r.url, "原文")}
+    <p>原题 · ${fieldText(r.original)} ｜ 终题 · ${fieldText(r.final)}（${r.titleChange}）</p>
+    <p>${e(r.account)} · 交稿编号 ${fieldText(r.pgc_id)} · 实发编号 ${fieldText(r.published && (r.final_pgc_id || r.pgc_id))}</p>
+    <p>${e(r.writer)} / ${fieldText(r.writer_model)} · 计划 ${fieldText(r.planned_writer)} · ${fieldText(r.takeoverText)} · ${fieldText(r.kind)}</p>
+    <p>题材 ${fieldText(r.topic)} · 来源 ${fieldText(r.source)} ${link(r.sample_url, "对标")} · 套路 ${fieldText(r.pattern)}</p>
+    <p>交稿版本 ${fieldText(r.draft_version)} · 实发版本 ${fieldText(r.final_version)}${r.history ? " · " + e(r.history) : ""}</p>
+    <p>配图 ${fieldText(r.image_editor)} · 审稿 ${fieldText(r.reviewer)} · ${r.audit ? "疑点 " + Number(r.audit.suspect) + " / 确认错误 " + Number(r.audit.error) : "审稿待补"}
     · 保留 ${r.retention == null ? "—" : fmt(r.retention * 100) + "%"} ${r.discard_reason ? "弃稿 · " + e(r.discard_reason) : ""}</p>
     <p>交稿 ${r.delivery || "待补"} · 实发（北京）${r.time || (r.pending ? "待发" : "待补")} ${e(r.weekday)} ${e(r.weekPart)} ${e(r.slot)}</p>
     <p>采样 ${s ? s.age_hours + " 小时" : "无满期样本"} ${s?.sampled_at ? beijing2(s.sampled_at) : ""} · 展现 ${fmt(s?.impressions)} · 阅读 ${fmt(s?.reads)}
-    · 赞 ${fmt(s?.likes)} · 评论 ${fmt(s?.comments)} · ${show(r.verdict)} ${e(r.basis)}</p>
+    · 赞 ${fmt(s?.likes)} · 评论 ${fmt(s?.comments)} · ${fieldText(r.verdict)} ${e(r.basis)}</p>
     ${risk || (r.risks ? "已查无提示" : "风险未核查")}</article>`;
 }
 function select(key, label, pairs, f) {
@@ -30254,7 +30340,7 @@ async function mountWriters(node4, request2, state2 = {}) {
   }
   paint4();
 }
-var fmt, show, labels5, link, highlight, heatKeys;
+var fmt, fieldText, labels5, link, highlight, heatKeys;
 var init_review_writers = __esm({
   "web/pages/review-writers.mjs"() {
     init_dom();
@@ -30262,7 +30348,7 @@ var init_review_writers = __esm({
     init_review_data();
     init_writer_performance();
     fmt = (v) => v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
-    show = (v) => e(v || unknown);
+    fieldText = (v) => e(v || unknown);
     labels5 = (rows2, k) => [...new Set(rows2.flatMap((r) => dimensionValues(r, k)))];
     link = (value, text) => {
       const url = safeReviewUrl(value);
@@ -34659,7 +34745,7 @@ async function openWeekly(week2, known3 = null) {
       field2.oninput = () => weeklyUnsaved.set(week2, { version: data2.version, text: field2.value });
       box.querySelector("button").onclick = () => {
         weeklyUnsaved.delete(week2);
-        if (data2.version) show2(data2);
+        if (data2.version) show(data2);
         else closeModal();
       };
       box.querySelector("form").onsubmit = async (event) => {
@@ -34670,7 +34756,7 @@ async function openWeekly(week2, known3 = null) {
           const saved = await apiNetwork(weeklyPath, { method: "POST", body: { week: week2, markdown: field2.value, version: data2.version } });
           weeklyUnsaved.delete(week2);
           weeklySaved(saved);
-          if (active6()) show2(saved);
+          if (active6()) show(saved);
         } catch (error2) {
           if (!active6()) return;
           if (known3 && error2.status === 409) void openWeekly(week2);
@@ -34679,7 +34765,7 @@ async function openWeekly(week2, known3 = null) {
           save.disabled = field2.readOnly = false;
         }
       };
-    }, show2 = function(row) {
+    }, show = function(row) {
       Object.assign(data2, row);
       box.innerHTML = renderVoiceSummary(markdownSections(data2.markdown)) + '<div class="form-actions"><button class="btn primary">编辑</button></div>';
       box.querySelector(".primary").onclick = edit;
@@ -34687,7 +34773,7 @@ async function openWeekly(week2, known3 = null) {
     const data2 = known3 ? { week: week2, markdown: known3.markdown, version: known3.version } : await apiNetwork(weeklyPath + "?week=" + week2);
     if (!active6()) return;
     if (!known3 && data2.version && (weeklySession(), weeklyRows.get(week2)?.version !== data2.version)) weeklySaved(data2);
-    if (data2.version && !weeklyUnsaved.has(week2)) show2(data2);
+    if (data2.version && !weeklyUnsaved.has(week2)) show(data2);
     else edit();
   } catch (error2) {
     if (active6()) box.textContent = error2.message;
@@ -37587,6 +37673,7 @@ init_session_index_state();
 init_state();
 init_login();
 init_settings();
+init_ayah_device();
 init_site_login_account();
 init_todos();
 init_todo_templates();
@@ -37721,6 +37808,8 @@ var actions = {
   "site-login-sign-out": () => siteLoginSignOut(),
   "site-login-everywhere": () => siteLoginEverywhere(),
   "site-login-revoke": siteLoginRevokeAsk,
+  "ayah-device-apply": () => ayahDeviceApply(),
+  "ayah-device-revoke": ayahDeviceRevoke,
   "refresh": actionRefresh,
   "new-key": actionNewKey,
   "revoke-key": actionRevokeKey,
@@ -37915,7 +38004,7 @@ async function handleFormSubmit(event) {
 }
 
 // web/phone-preview.mjs
-function startPhonePreview(stream, show2) {
+function startPhonePreview(stream, show) {
   if (!window.HaoduoyuApp?.localPreview || !window.HaoduoyuVoicePort?.postMessage) return;
   let context, source, processor, timeout, id2;
   function send2(action, pcm) {
@@ -37941,7 +38030,7 @@ function startPhonePreview(stream, show2) {
   }
   function receive(result) {
     if (!id2 || result.id !== id2) return;
-    if (result.text) show2(result.text);
+    if (result.text) show(result.text);
     if (result.end) stop();
   }
   try {
@@ -41652,7 +41741,7 @@ function installIconTips(doc = globalThis.document) {
     cancel();
     blockUntil = shown2 ? Date.now() + 800 : 0;
   };
-  const show2 = () => {
+  const show = () => {
     const target = press?.target;
     if (!target?.isConnected || !target.dataset.tip) return;
     bubble = doc.createElement("div");
@@ -41674,7 +41763,7 @@ function installIconTips(doc = globalThis.document) {
       if (event.pointerType === "mouse" || event.isPrimary === false) return;
       const target = event.target.closest?.("[data-tip]");
       if (!target || target.disabled) return;
-      press = { target, id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(show2, HOLD_MS) };
+      press = { target, id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(show, HOLD_MS) };
     }],
     ["pointermove", (event) => {
       if (press && press.id === event.pointerId && !bubble && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel();

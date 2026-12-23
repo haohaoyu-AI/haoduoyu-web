@@ -69,4 +69,4 @@ node scripts/import-review-writers.mjs --offline "$dir/2026-12-24/state.json" "$
 
 无数据库迁移、定时任务或 Worker 配置改动。写手回执复用 matrix_idempotency 表，按 review-writers 加所有者隔离。验收放行且 PR 最新提交的 Foundation CI 全绿后，合并至 main 自动触发 Cloudflare auto release，核查部署回执的目标提交及 DEPLOYMENT_CONFIRMED。
 
-回退先暂停二哈新增 POST，保留回执，旧版忽略。手动发布只允许已登记版本，需要核实当前 100% 线上版本 UUID 和回退目标白名单。此次开发前 main 的 d0f21c1d 尚未在手动发布清单登记，不能用默认旧版本代替。必要时按仓库流程准备只撤销该 PR 的回退分支、重新构建并通过检查，待获准后执行。
+回退先暂停二哈新增 POST，保留回执，旧版忽略。手动发布只允许已登记版本，需要核实当前 100% 线上版本 UUID 和回退目标白名单。合入本次改动前，网站 254 所在的 83d82eb2 尚未在手动发布清单登记，不能用默认旧版本代替。必要时按仓库流程准备只撤销该 PR 的回退分支、重新构建并通过检查，待获准后执行。
