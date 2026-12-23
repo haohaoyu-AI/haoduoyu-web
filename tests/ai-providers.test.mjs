@@ -97,18 +97,19 @@ test('页面读到的默认样子：照原来的钥匙顺序，每个功能能�
   assert.equal(view.version,0);
   assert.deepEqual(view.providers.map(item=>[item.id,item.state,item.state_text]),[['openai','ok','可用'],['claude','ok','可用'],['gemini','ok','可用']]);
   assert.deepEqual(view.features.map(item=>item.id),['realtime','transcribe','todo','recording','diary','body','diagnosis']);
-  assert.deepEqual(view.features.filter(item=>item.live).map(item=>item.id),['realtime','transcribe','todo','recording','body'],'没有入口的功能不列出来');
+  assert.deepEqual(view.features.filter(item=>item.live).map(item=>item.id),['realtime','transcribe','todo','recording','diary','body'],'没有入口的功能不列出来');
   const todo=feature(view,'todo');
   assert.deepEqual([todo.custom,todo.off,todo.providers.map(item=>[item.provider,item.effective_model]),todo.now],
-    [false,false,[['openai','gpt-4o-mini'],['gemini','gemini-3.1-flash-lite']],{provider:'openai',model:'gpt-4o-mini',effort:''}]);
+    [false,false,[['openai','gpt-4o-mini'],['gemini','gemini-3.1-flash-lite'],['claude','claude-opus-5-6']],{provider:'openai',model:'gpt-4o-mini',effort:''}]);
   const speech=feature(view,'transcribe');
+  assert.deepEqual(speech.providers.map(item=>item.provider),['openai','gemini'],'Claude 听不了语音，不当它的备用');
   assert.deepEqual(speech.now,{provider:'openai',model:'gpt-4o-transcribe',effort:''});
   assert.deepEqual(speech.choices.filter(item=>!item.allowed).map(item=>[item.provider,item.reason]),[['claude','Claude 不支持语音输入'],
     ['compatible','这类服务只用来处理文字']]);
   const live=feature(view,'realtime');
   assert.equal(live.fixed,true);assert.equal(live.now.model,'gpt-4o-mini-transcribe');
   assert.deepEqual(live.choices.filter(item=>item.allowed).map(item=>item.provider),['openai']);
-  assert.equal(feature(view,'diary').live,false);assert.ok(view.info.some(item=>item.id==='widget'));
+  assert.equal(feature(view,'diagnosis').live,false);assert.ok(view.info.some(item=>item.id==='widget'));
   for(const [routes,words] of [[{realtime:list('openai')},/只能用 OpenAI/],[{transcribe:list('claude')},/不支持语音/],[{todo:list()},/至少选一家/],
     [{todo:list('openai','openai')},/只能选一次/],[{weekly:list('openai')},/没有这个功能/],[{todo:{providers:[{provider:'openai',model:'claude-opus-5-6'}]}},/不能用这个模型/],
     [{todo:{providers:[{provider:'claude',model:'gpt-6-luna'}]}},/不能用这个模型/],[{transcribe:{providers:[{provider:'openai',model:'gpt-6-luna'}]}},/不能用这个模型/],
@@ -433,7 +434,7 @@ test('没连上、模型不对时按主人的顺序换；临时重试有次数�
   answer.openai=()=>{throw new TypeError('reset');};answer.gemini=()=>new Response('',{status:503});
   assert.deepEqual((await used(()=>run())).types,['openai','gemini','claude']);
   assert.deepEqual((await used(()=>run())).types,['claude'],'刚没连上的和限流的都先绕开');
-  assert.deepEqual((await used(()=>run('body'))).types,['openai'],'没连上只记在那个功能名下');
+  assert.deepEqual((await used(()=>run('body'))).types,['openai','claude'],'没连上只记在那个功能名下；没排过顺序的功能最后也用 Claude');
   let calls=0;
   await add('claude','claude','claude');
   await assert.rejects(withKeys(db,env,'text',()=>{calls++;return checkedFetch(async()=>new Response('',{status:503}),'https://mock.invalid',{});},'openai',2,
@@ -590,4 +591,18 @@ test('读一次设置页不按功能反复读库',async t=>{
   await save({routes:Object.fromEntries(['todo','recording','body','diagnosis'].map(name=>[name,list('claude','openai','gemini')])),
     accounts:{claude:{cap_usd:5}}});
   const after=await count();assert.equal(after,before,'排了多少个功能都一样');assert.ok(after<=12,String(after));
+});
+
+test('没排过顺序的功能：原来的钥匙都用不了时接着用 Claude，只有 Claude 时也能用；语音和主人排过的不受影响',async t=>{
+  const {api,add,save,used,run,answer}=setup(t);
+  await add('gemini','claude');
+  answer.gemini=()=>Response.json({error:{code:429,status:'RESOURCE_EXHAUSTED',message:'quota'}},{status:429});
+  assert.deepEqual((await used(()=>run())).types,['gemini','claude']);
+  const view=await api('GET',''),todo=feature(view,'todo');
+  assert.deepEqual([todo.custom,todo.providers.map(item=>item.provider),todo.now.provider],[false,['gemini','claude'],'claude']);
+  assert.equal(feature(view,'transcribe').now,null,'录音转文字没有别家可换');
+  await save({routes:{todo:list('gemini')}});
+  await assert.rejects(run(),error=>error.code==='AI_KEYS_UNAVAILABLE');
+  const only=setup(t);await only.add('claude');
+  assert.deepEqual((await only.used(()=>only.run())).types,['claude']);
 });

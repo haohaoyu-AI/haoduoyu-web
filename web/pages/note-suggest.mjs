@@ -40,6 +40,20 @@ function whenLabel(todo, today = bjtDate()) {
   return FUTURE[todo.when] || "今天";
 }
 
+// 看完没点的，过一会儿自己收起来，不一直挂在碎碎念下面（2026-12-23 主人）。手指、鼠标、焦点还在卡片上，或页面在后台时先不收。
+// 收起只留一条看不见的记号，同一版碎碎念不会再问一遍 AI。录音里「找出待办」是主人自己点的，不收。
+export const SUGGEST_STAY_MS = 15000;
+const suggestHeld = () => document.hidden || Boolean(document.querySelector?.(".note-suggest:hover, .note-suggest:focus-within"));
+function leaveLater(id, reading) {
+  clearTimeout(reading.leaving);
+  reading.leaving = setTimeout(() => {
+    if (readings.get(id) !== reading || reading.status === "quiet") return;
+    if (reading.status === "reading" || reading.busy || suggestHeld()) return leaveLater(id, reading);
+    reading.status = "quiet"; repaint();
+  }, SUGGEST_STAY_MS);
+  reading.leaving?.unref?.();
+}
+
 /** Reads a just-sent 碎碎念 once per saved version. labels are the ones that exist; the note's own are left out. */
 export async function suggestForNote(item, labels) {
   const text = String(item?.serverText ?? item?.draft ?? "").trim(), key = `${item?.id}:${item?.version}`;
@@ -70,6 +84,7 @@ async function readNote(item, key, body, tries) {
     else readings.delete(item.id);
   }
   repaint();
+  if (readings.get(item.id) === reading) leaveLater(item.id, reading);
 }
 
 // 录音文字里「找出待办」：同一个接口、同一套勾选，点一下只问一次；选中了文字就只看选中的。
@@ -228,7 +243,9 @@ export async function actOnNoteSuggestion(target, { relabel, current }) {
   if (action === "pick") {
     const index = Number(target.dataset.noteSuggestIndex);
     if (reading.done.todos || !Number.isInteger(index) || !reading.todos[index]) return;
-    reading.picked = reading.picked.map((on, at) => at === index ? !on : on); repaint(); return;
+    reading.picked = reading.picked.map((on, at) => at === index ? !on : on); repaint();
+    if (reading.leaving) leaveLater(id, reading);
+    return;
   }
   reading.busy = true; reading.error = ""; repaint();
   try {
@@ -249,4 +266,5 @@ export async function actOnNoteSuggestion(target, { relabel, current }) {
     }
   } catch (error) { reading.error = error?.message || "没能完成，请稍后再试"; }
   reading.busy = false; repaint();
+  if (reading.leaving) leaveLater(id, reading); // 点过一样，剩下的再留一会儿
 }

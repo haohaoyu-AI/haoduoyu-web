@@ -1061,8 +1061,9 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 .dj-picked { outline:1px solid #e77b45; outline-offset:-1px; border-radius:14px; }
 .dj-return { border:0; background:transparent; color:var(--site-accent-deep,#a44420); font-size:14px; padding:0 6px; min-height:42px; white-space:nowrap; cursor:pointer; }
 @media(max-width:767px) {
-  .dj-calendar { width:100%; max-height:100dvh; border-radius:22px 22px 0 0; align-self:end;
-    padding:calc(12px + env(safe-area-inset-top)) 14px calc(22px + env(safe-area-inset-bottom)); }
+  /* 四边都留白的卡片，停在屏幕中间偏上，不贴底边和手势条。 */
+  .dj-sheet:has(.dj-calendar) { align-items:start; padding:calc(12px + env(safe-area-inset-top)) 12px calc(20px + env(safe-area-inset-bottom)); }
+  .dj-calendar { width:100%; max-height:100%; border-radius:24px; margin-block:clamp(0px,7dvh,64px) 0; padding:14px 14px 18px; }
   .dj-stats { margin:14px 0; padding-bottom:12px; grid-template-columns:46fr 54fr; }
   .dj-stats > div, .dj-stats small, .dj-days > span { font-size:12px; }
   .dj-stats > div + div small { white-space:normal; }

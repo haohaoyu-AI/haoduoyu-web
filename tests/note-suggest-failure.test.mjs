@@ -110,3 +110,31 @@ test('还在看这句话时就能按原文添加：不再等，只加一次，�
   finish({needs_model:true,kind:'once',when:'day',date:'2026-12-23',text:'买绿植'});await started;await settle();
   assert.deepEqual(added,['明天下午买绿植']);assert.equal(signal.aborted,true);assert.equal(root.querySelector('#todo-smart'),null);
 });
+
+test('没选标签、没点待办：过一会儿自己收起，不再挂着，也不会再问一遍；点过一样就从头计时',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let calls=0;
+  globalThis.__suggestApi=async(path,options)=>{calls+=path==='/note-suggest';
+    return path==='/todos'?{id:options.body.id}:{needs_model:true,todos:[{text:'买绿植',when:'none'},{text:'寄快递',when:'none'}],labels:['生活']};};
+  const item=note();
+  await suggest.suggestForNote(item,['生活']);
+  t.mock.timers.tick(suggest.SUGGEST_STAY_MS-1);assert.match(shown(item).textContent,/贴上/);
+  t.mock.timers.tick(1);assert.equal(shown(item).children.length,0,'到点自己收起');
+  await suggest.suggestForNote(item,['生活']);assert.equal(calls,1,'收起后同一版不再请求 AI');
+  // 手指、鼠标还在卡片上，或页面在后台：先不收。
+  const busy=note();await suggest.suggestForNote(busy,['生活']);
+  document.hidden=true;t.mock.timers.tick(suggest.SUGGEST_STAY_MS);assert.ok(shown(busy).children.length);
+  document.hidden=false;document.querySelector=()=>({});t.mock.timers.tick(suggest.SUGGEST_STAY_MS);assert.ok(shown(busy).children.length);
+  delete document.querySelector;t.mock.timers.tick(suggest.SUGGEST_STAY_MS);assert.equal(shown(busy).children.length,0);
+  // 刚勾掉一件：重新计时，别在人还在选的时候收走。
+  const picking=note();await suggest.suggestForNote(picking,['生活']);
+  t.mock.timers.tick(suggest.SUGGEST_STAY_MS-100);await act(shown(picking),'pick');
+  t.mock.timers.tick(200);assert.match(shown(picking).textContent,/加 1 件到待办/);
+  t.mock.timers.tick(suggest.SUGGEST_STAY_MS);assert.equal(shown(picking).children.length,0);
+});
+test('录音里自己点的「找出待办」不自动收起',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  globalThis.__suggestApi=async()=>({needs_model:true,todos:[{text:'买绿植',when:'none'}],labels:[]});
+  await suggest.findTodosIn('recording:a',{text:'明天下午买绿植',scope:'看了全文'});
+  t.mock.timers.tick(suggest.SUGGEST_STAY_MS*4);assert.match(shown({id:'recording:a',labels:[]}).textContent,/买绿植/);
+});

@@ -23,7 +23,8 @@ import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, rea
   waiting, watchShown} from './diary-meta.mjs';
 import {diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
 import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween} from './diary-weekly.mjs';
-import {readHeart,readHeartDates,openHeartEditor} from './diary-heart.mjs';
+import {readHeart,readHeartDates} from './diary-heart.mjs';
+import {dayLineSource,readDayLine,writeDayLine} from './diary-line.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay, pendingSearch = '';
@@ -38,12 +39,11 @@ function sameOwner(view) {
   return view.owner && state.diaryPage && view.epoch === runtime.sessionEpoch && view.owner === draftOwner();
 }
 const canReadHeart = view => sameOwner(view) && state.me?.login && !state.me.offlineIdentity;
-const canAddHeart = view => canReadHeart(view) && validDailyNotesDate(view.date) && view.date <= view.today;
+const canReadDayHeart = view => canReadHeart(view) && validDailyNotesDate(view.date) && view.date <= view.today;
 const heartDates = view => canReadHeart(view) ? view.heartDates : [];
 function readHeartPart(view,signal) {
   if (!canReadHeart(view) || !signal || signal.aborted) return;
-  const version = view.heartVersion;
-  const current = () => active(view) && !signal.aborted && canReadHeart(view) && version === view.heartVersion;
+  const current = () => active(view) && !signal.aborted && canReadHeart(view);
   if (view.mode === 'list') {
     void readHeartDates(signal).then(({dates}) => {
       if (!current()) return;
@@ -51,7 +51,7 @@ function readHeartPart(view,signal) {
       redraw(view);
       if (view.calendar) renderCalendar(view);
     }).catch(() => {});
-  } else if (view.mode === 'day' && canAddHeart(view)) {
+  } else if (view.mode === 'day' && canReadDayHeart(view)) {
     const {date} = view;
     void readHeart(date,signal).then(({items}) => {
       if (!current() || view.date !== date) return;
@@ -65,26 +65,38 @@ function readHeartPart(view,signal) {
     });
   }
 }
-function addHeart(view) {
-  if (view.mode !== 'day' || !canAddHeart(view)) return;
-  const {date, epoch} = view;
-  const same = () => active(view) && canReadHeart(view) && epoch === runtime.sessionEpoch;
-  view.heartEditor = openHeartEditor({
-    date,active:same,pending:view.heartAttempts.get(date),
-    keep:attempt => attempt ? view.heartAttempts.set(date,attempt) : view.heartAttempts.delete(date),
-    accept:entry => {
-      ++view.heartVersion;
-      if (!view.heartDates.includes(date)) view.heartDates.push(date);
-      if (view.mode === 'day' && view.date === date) {
-        const items = view.heartDay?.date === date ? view.heartDay.items : [];
-        view.heartDay = {date,items:[...items.filter(row => row.id !== entry.id),entry]};
-        view.heartFailure = '';
+// 一句话总结今天：和心灵交流一样，只有主人自己登录着、连着网站时才读。
+function readLinePart(view,signal) {
+  if (!canReadDayHeart(view) || view.mode !== 'day' || !signal || signal.aborted) return;
+  const {date} = view;
+  void readDayLine(date,signal).then(line => {
+    if (!active(view) || signal.aborted || !canReadHeart(view) || view.date !== date || view.line?.busy) return;
+    view.line = line;
+    redraw(view);
+  }).catch(() => {});
+}
+async function writeLine(view) {
+  const {date, line, epoch} = view, source = dayLineSource(view.data?.parts);
+  if (!canReadDayHeart(view) || line?.date !== date || line.busy || !source) return;
+  const here = () => active(view) && canReadHeart(view) && epoch === runtime.sessionEpoch && view.line === busy;
+  const busy = view.line = {...line, busy:true, error:''};
+  redraw(view);
+  try {
+    const saved = await writeDayLine(date,line.version,source);
+    if (!here()) return;
+    view.line = saved;
+    if (saved.notice) toast(saved.notice);
+  } catch (error) {
+    if (!here()) return;
+    view.line = {...line, error:error.message || '没写成，请再试一次'};
+    // 超时、别处改过：可能已经写好了，回读一次为准。
+    if (!error.status || error.status === 409 || error.status >= 500) void readDayLine(date).then(fresh => {
+      if (active(view) && canReadHeart(view) && view.date === date && view.line?.version === line.version && fresh.version !== line.version) {
+        view.line = fresh; redraw(view);
       }
-      redraw(view);
-      readHeartPart(view,view.request?.signal);
-      toast('已添加到 '+date);
-    }
-  });
+    }).catch(() => {});
+  }
+  redraw(view);
 }
 function pastDraft(view,date) {
   if (!active(view) || !sameOwner(view) || view.mode !== 'day' || view.date !== date ||
@@ -261,10 +273,13 @@ function composeView(view) {
   const entries = (view.date ? rowsOfDay(view.date) : shownRows(view)).map(row);
   const meta = view.date ? dayMeta(view.date, entries) : null;
   const data = {entries, recordings, input, warnings, meta, pending:Boolean(view.date) && (!view.extra || Boolean(view.extra.reading)),
-    hasDraft:Boolean(pastDraft(view,view.date)),canAddHeart:canAddHeart(view),
+    hasDraft:Boolean(pastDraft(view,view.date)),
     heart:canReadHeart(view) && view.heartDay?.date === view.date ? view.heartDay.items : [],
-    heartUnavailable:canAddHeart(view) && view.heartFailure === view.date};
+    heartUnavailable:canReadDayHeart(view) && view.heartFailure === view.date};
   data.parts = daySegments(data, now);
+  // 正文还没读齐时先不给按钮，免得只拿一半内容去写。
+  if (canReadHeart(view) && view.line?.date === view.date) data.line = {...view.line,
+    canWrite:!data.pending && !entries.some(item => item.waiting || item.missing) && Boolean(dayLineSource(data.parts))};
   data.dayMenu = Boolean(entries.length || data.hasDraft || view.date);
   if (now) view.todayData = data;
   return data;
@@ -451,6 +466,7 @@ function readMetaPart(view,signal,force) {
 }
 async function readView(view,signal,{append,force}) {
   readHeartPart(view,signal);
+  readLinePart(view,signal);
   await Promise.all([openBook(), restoreMeta(), view.mode === 'list' ? openVoiceDays().catch(() => {}) : null]);
   if (signal.aborted) return;
   if (view.mode === 'search') await readSearch(view,signal,append);
@@ -604,6 +620,7 @@ export function diarySessionReady() {
   // 换了人，分数和小标题要按新身份重读。
   if (current.mode !== 'search') void readMetaPart(current,current.request?.signal);
   readHeartPart(current,current.request?.signal);
+  readLinePart(current,current.request?.signal);
   drawView(current);
 }
 function watchPress(view) {
@@ -711,8 +728,8 @@ export function mountDiary(signal) {
   current?.request?.abort();
   const root = $('#diary'), today = dailyNotesToday();
   const view = {root, signal, field:$('.dj-tools input',root), results:$('.dj-results',root), today, month:today.slice(0,7), mode:'list',
-    epoch:runtime.sessionEpoch, order:savedOrder(diaryOrderKey), opened:new Set(),
-    heartDates:[], heartVersion:0, heartAttempts:new Map()};
+    epoch:runtime.sessionEpoch, order:savedOrder(diaryOrderKey), opened:new Set(), folded:new Set(),
+    heartDates:[], line:null};
   current = view;
   claimView(view);
   watchPress(view);
@@ -726,9 +743,8 @@ export function mountDiary(signal) {
   signal.addEventListener('abort', () => {
     stopMeta();
     stopWeekly();
-    if (view.heartEditor?.isConnected) closeModal();
-    view.heartAttempts.clear();
     view.heartDay = null;
+    view.line = null;
     view.heartDates = [];
     // 开着年月滚轮就离开：别把整个网站的滚动锁住，也别再取那一年的正文。
     document.body.classList.remove('dj-picking');
@@ -762,6 +778,8 @@ export function mountDiary(signal) {
   root.addEventListener('toggle',({target}) => {
     const id = target.dataset?.orig;
     if (id) view.opened[target.open ? 'add' : 'delete'](id);
+    const name = target.dataset?.block;
+    if (name && target.isConnected) view.folded[target.open ? 'delete' : 'add'](name);
   },{capture:true, signal});
   const {date, id = '', wait = false, trail} = pendingDay || {}, wanted = pendingSearch;
   pendingDay = null; pendingSearch = '';
@@ -1044,7 +1062,7 @@ async function diaryAction(view,target,event) {
   }
   if (dj === 'seg') return segmentMenu(view, Number(target.dataset.seg));
   if (dj === 'daymenu') return dayMenu(view);
-  if (dj === 'heart-add') return addHeart(view);
+  if (dj === 'line-write') return writeLine(view);
   if (dj === 'heart-retry') return readHeartPart(view,view.request?.signal);
   if (['title','score'].includes(dj)) return metaAction(view, dj, date);
   if (dj === 'more' && (view.mode === 'list' || !view.found)) {

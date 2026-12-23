@@ -4,7 +4,7 @@ import {aiButton,aiMessage} from './ai-provider-cards.mjs';
 
 const ABOUT={realtime:'边说边出字，只能用 OpenAI。',transcribe:'日记、长录音录完转成文字。',
   todo:'一句话加待办、清单指令、读碎碎念、补标签、整理想法都用它。',recording:'录音转成文字后整理要点。',
-  body:'每周把大小便记录整理成一段小结。',diagnosis:'内容复盘里分析一篇文章。'};
+  body:'每周把大小便记录整理成一段小结。',diary:'日记里点一下，把这一天写成一句话。',diagnosis:'内容复盘里分析一篇文章。'};
 export const EFFORTS=[['','自动'],['low','低'],['medium','中'],['high','高']];
 const effortName=value=>EFFORTS.find(([id])=>id===value)?.[1]||'';
 const DEFAULT_MODELS={claude:'claude-opus-5-6'};
@@ -110,7 +110,7 @@ function featureRow(feature,ui) {
   const draft=ui.drafts[feature.id];
   return `<li class="ai-feature" data-ai-feature-row="${feature.id}">
     <header><h3>${e(feature.name)}</h3>${feature.fixed||draft||!ui.keyed?'':
-    aiButton('修改','edit-feature',{id:feature.id,more:` aria-label="修改${e(feature.name)}"`})}
+    aiButton(feature.effort_supported?'选模型和强度':'选模型','edit-feature',{id:feature.id,more:` aria-label="${e(feature.name)}：选服务、模型"`})}
     ${ABOUT[feature.id]?`<p class="ai-tip">${ABOUT[feature.id]}</p>`:''}</header>
     ${draft?featureEditor(feature,draft,ui):`${featureText(feature)}${ui.keyed?nowLine(feature,ui.cards):''}${featureSwitch(feature,ui)}${
       ui.messages[feature.id]?aiMessage(ui.messages[feature.id]):''}`}</li>`;

@@ -152,10 +152,15 @@ function blockHtml(block) {
 }
 // 每日录音的整理版：时间旁标「录音总结」默认展开；原文一个字不少，折在带箭头的「录音原文」折叠行里，展开后左侧加细竖线。
 const NOTES_META = /^(?:网站)?(?:当天)?碎碎念汇总$/;
-const voiceSumTag = `<span class="dj-voice-tag">${icon('mic',14)}录音总结</span>`;
-const notesDivider = '<div class="dj-notes-div" role="separator" aria-label="碎碎念"><span>碎碎念</span></div>';
+// 日记分成几块（2026-12-23 主人）：一句话总结、录音总结、录音原文、碎碎念、心灵交流。每块一条粗分界线加标题，点标题收起或展开。
+// 都默认打开；录音原文那块打开的是录音本身，文字仍折在「看原文」里。收起过的记在 view.folded，翻到别的日子也照旧。
+function block(view, name, title, html) {
+  if (!html) return '';
+  return `<details class="dj-block" data-block="${name}"${view.folded?.has(name) ? '' : ' open'}><summary><h2>${title}</h2></summary>
+    <div class="dj-block-body">${html}</div></details>`;
+}
 function summaryRow(segment, label) {
-  return `<section class="dj-seg"><div class="dj-seg-h">${label}${voiceSumTag}</div>${renderVoiceSummary(segment.sum)}</section>`;
+  return `<section class="dj-seg">${label ? `<div class="dj-seg-h">${label}</div>` : ''}${renderVoiceSummary(segment.sum)}</section>`;
 }
 function segmentHtml(segment, key, recordings, label, originalId) {
   const plays = (segment.plays || []).map(index => playButton(recordings[index], index)).join('');
@@ -164,7 +169,7 @@ function segmentHtml(segment, key, recordings, label, originalId) {
   const head = label || plays || menu ? `<div class="dj-seg-h">${label}${plays}${menu}</div>` : '';
   const blocks = segment.blocks.map(blockHtml).join('');
   const body = originalId && blocks ?
-    `<details class="dj-orig" data-orig="${e(originalId)}"><summary>录音原文</summary><div class="dj-orig-body">${blocks}</div></details>` : blocks;
+    `<details class="dj-orig" data-orig="${e(originalId)}"><summary>看原文</summary><div class="dj-orig-body">${blocks}</div></details>` : blocks;
   const style = originalId && blocks && !plays ? 'dj-seg dj-compact-orig' : 'dj-seg';
   return `<section class="${style}">${head}${body}${segment.extra || ''}</section>`;
 }
@@ -203,8 +208,10 @@ function orderedDayBody(view, data, parts) {
     }
   }
   const [sums, originals, notes, rest] = groups.map(group => group.join(''));
-  const other = rest && (originals || notes) ? '<div class="dj-other-div" role="separator">其他日记内容</div>' : '';
-  return sums + originals + (notes ? notesDivider : '') + notes + other + rest;
+  // 只有正文的旧日记不分块，照原样一篇读下来。正文还在路上时也先不分，免得「正在读」单独占一块。
+  const whole = data.entries?.some(item => item.waiting) || !(sums || originals || notes);
+  return block(view,'sum','录音总结',sums) + block(view,'voice','录音原文',originals) + block(view,'notes','碎碎念',notes) +
+    (whole ? rest : block(view,'other','其他日记内容',rest));
 }
 // 存好了整理版、而且编号和现在的原文对得上，才显示整理版；改过字、还没整理好的照旧显示原文。
 function summed(segment, sections, key) {
@@ -342,28 +349,32 @@ export function daySegments(data, now) {
   });
   return parts;
 }
-function heartDialogue(items = []) {
-  if (!items.length) return '';
-  return `<section class="dj-heart" aria-labelledby="dj-heart-title">
-    <h2 class="dj-notes-div" id="dj-heart-title">心灵交流</h2>
-    ${items.map(({title,text}) => `<article class="dj-heart-entry">${title ? `<h3>${e(title)}</h3>` : ''}<p>${e(text)}</p></article>`).join('')}
-  </section>`;
+function heartDialogue(view, items = []) {
+  return block(view,'heart','心灵交流',items.map(({title,text}) =>
+    `<article class="dj-heart-entry">${title ? `<h3>${e(title)}</h3>` : ''}<p>${e(text)}</p></article>`).join(''));
+}
+// 一句话总结今天：写好了显示那句话；还没写、又有内容可看时给一个按钮，点了才请 AI 写。
+function dayLineBlock(view, line) {
+  if (!line || !line.text && !line.canWrite) return '';
+  const label = line.busy ? '正在写…' : line.text ? '重写' : '让 AI 写一句';
+  const button = !line.canWrite ? '' :
+    `<button class="${line.text ? 'btn text' : 'btn small'}" data-dj="line-write"${line.busy ? ' disabled' : ''}>${label}</button>`;
+  return block(view,'line','一句话总结',`<div class="dj-line">${line.text ? `<p>${e(line.text)}</p>` : ''}${button}
+    ${line.error ? `<p class="dj-warn" role="alert">${e(line.error)}</p>` : ''}</div>`);
 }
 export function diaryDay(view, data) {
   const now = view.date === view.today;
   const parts = data.parts || daySegments(data, now);
   const meta = data.meta;
-  const body = orderedDayBody(view, data, parts) + heartDialogue(data.heart);
+  const body = dayLineBlock(view, data.line) + orderedDayBody(view, data, parts) + heartDialogue(view, data.heart);
   const emptyMessage = data.pending ? `<p class="muted hdy-wait">${now ? '正在看今天写过的内容…' : '正在看这天有没有内容…'}</p>` :
     `<p class="dj-empty">${now ? '今天还没录' : '这天还没有日记'}</p>`;
   const empty = !body.trim() && !data.heartUnavailable && !data.warnings?.length ? emptyMessage : '';
   // 离线功能转发时，没有 crossorigin 的音频请求会丢掉 Range，分块播放就打不开。
   const player = (data.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : '';
   const readIssue = data.heartUnavailable ? '<p class="muted">心灵交流暂未读到。<button class="btn small" data-dj="heart-retry">重试</button></p>' : '';
-  const action = data.canAddHeart && data.heart?.length ?
-    '<div class="dj-heart-action"><button class="btn small" data-dj="heart-add">添加心灵交流</button></div>' : '';
   return dayHead(view, data) + (view.date && meta ? metaLine(view.date, meta, view) : '') +
-    `<div class="dj-read">${body}${empty}${readIssue}</div>${action}${player}` + retryLine(data);
+    `<div class="dj-read">${body}${empty}${readIssue}</div>${player}` + retryLine(data);
 }
 
 // ---- 搜索 ----

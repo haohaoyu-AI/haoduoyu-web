@@ -167,6 +167,7 @@ export async function routedKeys(db,env,route,held) {
 }
 /** 有没有任何一把能用的钥匙，Claude 的也算。 */
 export const anyKeys=async(db,env)=>Boolean((await availableKeys(db,env)).length||(await read(storeFor(db),env,claudeRecordId)).length);
+export const claudeKeys=(db,env,held)=>held?held.claude:read(storeFor(db),env,claudeRecordId);
 /** held 是已经读好的两份钥匙（providerKeys 的结果），有就不再读库。 */
 export async function availableKeys(db,env,preferred='openai',held) {
   const list=held?.main??await read(storeFor(db),env);
@@ -309,11 +310,12 @@ async function settle(db,env,value,{entry,first,reason,until,trouble,id,route,fe
   return {...result,notice:switchText(first.type,entry.type,reason)};
 }
 /** 按顺序用钥匙。没给主人排的顺序（route）时照钥匙列表：prefer 把合适的排到前面，最多试 maxAttempts 把；
+ * backup 是接在最后的备用钥匙，只有会按 Claude 的格式发请求的调用方才能给。
  * failover 为 false 时，没连上就不换下一把（同一件事只发一次）。有顺序时按顺序换下一家，被拒绝的不算等待。 */
-export async function withKeys(db,env,capability,call,preferred='openai',maxAttempts=2,{prefer,failover=true,feature,settings,route}={}) {
+export async function withKeys(db,env,capability,call,preferred='openai',maxAttempts=2,{prefer,failover=true,feature,settings,route,backup=[]}={}) {
   settings??=await readProviderSettings(db);
   if(route===undefined&&feature)route=settings.routes[feature];
-  let keys=(route?await routedKeys(db,env,route):await availableKeys(db,env,preferred)).filter(k=>canServe(capability,k.type));
+  let keys=(route?await routedKeys(db,env,route):[...await availableKeys(db,env,preferred),...backup]).filter(k=>canServe(capability,k.type));
   if(!keys.length)throw fail(503,'SPEECH_NOT_CONFIGURED',route?'选中的服务还没有钥匙，请到设置的「API 管理」里添加':
     capability==='audio'?'长录音转文字尚未开通，请在设置中添加 AI 钥匙':'请先在设置中添加支持此功能的 AI 钥匙');
   if(prefer&&!route)keys=[...keys.filter(prefer),...keys.filter(k=>!prefer(k))];

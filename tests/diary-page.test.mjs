@@ -538,19 +538,17 @@ test('别的日子录过、还没归档成日记的，一天一行补进列表�
   assert.equal(todayHit({entries:[],recordings:[],input:null,meta:{title:''}},today,'看海'),null);
 });
 
-test('心灵交流只在有条目时独立展示，不伪装成日记原文；按纯文本显示',()=>{
+test('心灵交流只在有条目时独立一块，网页只读；按纯文本显示',()=>{
   const view={date,today}, empty={entries:[],recordings:[],warnings:[]};
   for (const state of [{}, {heart:[]}, {pending:true}, {heartUnavailable:true}]) {
-    const day=diaryDay(view,{...empty,canAddHeart:true,...state});
-    assert.doesNotMatch(day,/dj-heart|heart-add/);
+    const day=diaryDay(view,{...empty,...state});
+    assert.doesNotMatch(day,/dj-heart|data-block="heart"/);
     if (state.heartUnavailable) assert.match(day,/data-dj="heart-retry"/);
   }
-  const saved={...empty,heart:[{title:'',text:'合成内容'}]};
-  assert.doesNotMatch(diaryDay(view,saved),/data-dj="heart-add"/);
-  assert.match(diaryDay(view,{...saved,canAddHeart:true}),/data-dj="heart-add"/);
+  assert.doesNotMatch(diaryDay(view,{...empty,heart:[{title:'',text:'合成内容'}]}),/heart-add|添加心灵交流/,'助理写入，网页不放添加按钮');
   const body='<img src=x>\n合成内容';
   const html=diaryDay(view,{...empty,heart:[{title:'<标题>',text:body},{title:'',text:'第二条'}]});
-  assert.match(html,/<section class="dj-heart" aria-labelledby="dj-heart-title">/);
+  assert.match(html,/<details class="dj-block" data-block="heart" open><summary><h2>心灵交流<\/h2><\/summary>/);
   assert.match(html,/&lt;标题&gt;[\s\S]+&lt;img src=x&gt;\n合成内容[\s\S]+第二条/);
   assert.equal(html.split('class="dj-heart-entry"').length-1,2);
   assert.doesNotMatch(html,/<img|这天还没有日记/);
@@ -573,4 +571,22 @@ test('历史月份及没日期不夹今天，当月和全部中保留今天',()=
   const render=month=>diaryList({today},{month,today:{date:today,meta:{}},items:[],next:null});
   for(const month of ['2025-09','none'])assert.doesNotMatch(render(month),/is-today/);
   for(const month of [today.slice(0,7),'all'])assert.equal(render(month).match(/is-today/g).length,1);
+});
+
+test('日记分块：一句话总结在最前，每块能单独收起；只有正文的旧日记和正在读的不分块',()=>{
+  const view={date,today,folded:new Set(['notes'])};
+  const body='# 仿真\n\n## 得到大脑当天语音速记原文\n\n**🎙 录音 · 07:50**\n\n合成录音。\n\n## 网站当天碎碎念汇总\n\n**10:00**\n\n- 合成碎碎念。';
+  const day={entries:[{id:'e',date,title:'仿真',mark:'m',body}],recordings:[],warnings:[],heart:[{title:'',text:'合成交流'}],
+    line:{date,text:'今天<b>很好</b>。',version:1,canWrite:true}};
+  const html=diaryDay(view,day),order=['line','voice','notes','heart'].map(name=>html.indexOf(`data-block="${name}"`));
+  assert.ok(order.every((at,i)=>at>(order[i-1]??0)),order.join());
+  assert.deepEqual([...html.matchAll(/data-block="(\w+)"( open)?/g)].map(([,name,open])=>[name,Boolean(open)]).filter(([,open])=>!open),[['notes',false]]);
+  assert.match(html,/今天&lt;b&gt;很好&lt;\/b&gt;。[\s\S]*data-dj="line-write">重写</);
+  // 没写过、又有内容：给一个按钮；没内容、读不到时整块不出现。
+  assert.match(diaryDay(view,{...day,line:{date,text:'',version:0,canWrite:true}}),/data-dj="line-write">让 AI 写一句</);
+  assert.match(diaryDay(view,{...day,line:{date,text:'',version:0,canWrite:true,busy:true}}),/data-dj="line-write" disabled>正在写…</);
+  for (const line of [undefined,{date,text:'',version:0,canWrite:false}]) assert.doesNotMatch(diaryDay(view,{...day,line}),/data-block="line"/);
+  const old={entries:[{id:'o',date,title:'旧日记',mark:'m',body:'只有正文的旧日记。'}],recordings:[],warnings:[]};
+  assert.doesNotMatch(diaryDay(view,old),/dj-block/);
+  assert.doesNotMatch(diaryDay(view,{...day,entries:[{id:'w',date,title:'',waiting:true}]}),/data-block="other"/);
 });

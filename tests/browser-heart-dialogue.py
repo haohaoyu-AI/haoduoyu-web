@@ -8,6 +8,7 @@ import base64, hashlib, secrets, uuid
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
+expect.set_options(timeout=20_000)  # 慢一点的电脑上，隔离数据库头一次读要几秒
 def check(width):
     server = subprocess.Popen(['node', 'tests/heart-dialogue-browser-server.mjs'], cwd=ROOT, stdout=subprocess.PIPE, text=True)
     try:
@@ -28,16 +29,16 @@ def check(width):
             page.locator('#password').fill(password)
             page.locator('#login-form button[type=submit]').click()
             page.get_by_role('button',name='打开今天的日记').click()
-            add = page.get_by_role('button',name='添加心灵交流')
-            section = page.get_by_role('region',name='心灵交流')
+            section = page.locator('[data-block="heart"]')
+            absent = page.locator('[data-block="heart"],[data-dj="heart-add"]')
             endpoint = origin+'/api/v1/assistant/heart-dialogue'
             def first_write(date, text):
                 result = page.request.post(origin+'/mcp', headers={'Authorization':'Bearer '+token},
                     data={'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'add_heart_dialogue',
                           'arguments':{'date':date,'text':text,'save_id':str(uuid.uuid4())}}})
                 assert result.ok and not result.json()['result'].get('isError')
-            expect(page.get_by_text('录音总结',exact=True)).to_be_visible()
-            expect(page.locator('.dj-heart,.dj-heart-action')).to_have_count(0)
+            expect(page.get_by_role('heading',name='录音总结',exact=True)).to_be_visible()
+            expect(absent).to_have_count(0)
             snapshot = os.environ.get('HEART_SCREENSHOT_DIR')
             if snapshot:
                 Path(snapshot).mkdir(parents=True,exist_ok=True)
@@ -55,13 +56,14 @@ def check(width):
             first_write(day,'今天的合成交流')
             page.reload()
             page.get_by_role('button',name='打开今天的日记').click()
-            expect(add).to_be_visible()
+            expect(page.locator('[data-dj="heart-add"]')).to_have_count(0)
             expect(section.get_by_text('今天的合成交流')).to_be_visible()
-            expect(page.get_by_text('录音总结',exact=True)).to_be_visible()
-            expect(page.get_by_text('录音原文',exact=True)).to_be_visible()
-            expect(page.get_by_role('separator',name='碎碎念')).to_be_visible()
-            expect(page.locator('.dj-read > .dj-heart')).to_have_count(1)
-            expect(page.locator('.dj-read > article .dj-heart')).to_have_count(0)
+            expect(page.get_by_role('heading',name='录音总结',exact=True)).to_be_visible()
+            expect(page.get_by_role('heading',name='录音原文',exact=True)).to_be_visible()
+            expect(page.locator('.dj-orig-body').first).to_be_hidden()
+            expect(page.get_by_role('heading',name='碎碎念',exact=True)).to_be_visible()
+            expect(page.locator('.dj-read > [data-block="heart"]')).to_have_count(1)
+            expect(page.locator('.dj-read > article [data-block="heart"]')).to_have_count(0)
             snapshot = os.environ.get('HEART_SCREENSHOT_DIR')
             if snapshot:
                 target = Path(snapshot)
@@ -72,47 +74,31 @@ def check(width):
             page.get_by_role('button',name='前一天').click()
             retry = page.locator('[data-dj="heart-retry"]')
             expect(retry).to_be_visible()
-            expect(page.locator('.dj-heart,.dj-heart-action')).to_have_count(0)
+            expect(absent).to_have_count(0)
             with page.expect_response(read_previous) as response:
                 retry.click()
             assert response.value.ok
             expect(retry).to_have_count(0)
             expect(page.get_by_text('这天还没有日记')).to_be_visible()
-            expect(page.locator('.dj-heart,.dj-heart-action')).to_have_count(0)
+            expect(absent).to_have_count(0)
             first_write(previous,'历史合成交流')
             page.get_by_role('button',name='后一天').click()
             expect(section.get_by_text('今天的合成交流')).to_be_visible()
             page.get_by_role('button',name='前一天').click()
             expect(section.get_by_text('历史合成交流')).to_be_visible()
-            if width == 1440:
-                add.click()
-                dialog = page.get_by_role('dialog')
-                expect(dialog.get_by_role('heading')).to_have_text(previous+' · 添加心灵交流')
-                dialog.get_by_role('textbox',name='标题（可选）').fill('合成标题一')
-                dialog.get_by_role('textbox',name='内容').fill('合成段落 A\n<img src=x> & 安全转义')
-                attempts = []
-                def lost_response(route):
-                    if route.request.method != 'POST':
-                        return route.continue_()
-                    attempts.append(route.request.post_data_json)
-                    if len(attempts) == 1:
-                        response = route.fetch()
-                        assert response.status == 201
-                        return route.abort()
-                    return route.continue_()
-                page.route(endpoint, lost_response)
-                dialog.get_by_role('button',name='保存',exact=True).click()
-                expect(dialog.get_by_role('alert')).to_contain_text('没确认保存结果')
-                dialog.get_by_role('button',name='核对并重试').click()
-                expect(section.get_by_text('合成标题一')).to_be_visible()
-                assert len(attempts) == 2 and attempts[0] == attempts[1]
-                page.unroute(endpoint, lost_response)
-                expect(section.locator('article')).to_have_count(2)
-            else:
-                add.click()
-                dialog = page.get_by_role('dialog')
-                dialog.get_by_role('textbox',name='内容').fill('合成段落 A\n<img src=x> & 安全转义')
-                dialog.get_by_role('button',name='保存',exact=True).click()
+            first_write(previous,'合成段落 A\n<img src=x> & 安全转义')
+            page.get_by_role('button',name='后一天').click()
+            page.get_by_role('button',name='前一天').click()
+            expect(section.locator('article')).to_have_count(2)
+            # 点标题收起，翻到别的日子再回来仍收着；再点展开。
+            section.locator('summary').click()
+            expect(section.locator('article').first).to_be_hidden()
+            page.get_by_role('button',name='后一天').click()
+            expect(section.locator('article').first).to_be_hidden()
+            page.get_by_role('button',name='前一天').click()
+            expect(section.locator('article')).to_have_count(2)
+            expect(section.locator('article').first).to_be_hidden()
+            section.locator('summary').click()
             expect(section.locator('article')).to_have_count(2)
             expect(section.get_by_text('<img src=x> & 安全转义',exact=False)).to_be_visible()
             expect(section.locator('img')).to_have_count(0)
@@ -132,7 +118,7 @@ def check(width):
             expect(section.locator('article')).to_have_count(2)
             expect(page.get_by_text('全人工合成的日记原文。')).to_have_count(0)
             assert not errors, errors
-            print(f'{width}px: signed-in diary, separate dated section, retained on reload, safe plain text, no overflow')
+            print(f'{width}px: signed-in diary, separate dated section, read-only and foldable, retained on reload, safe plain text, no overflow')
             ctx.close()
             browser.close()
     finally:

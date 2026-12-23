@@ -1,4 +1,4 @@
-import {answerError,anyKeys,withKeys,checkedFetch,availableKeys,lostContact,routedKeys,turnedDown} from './ai-keys.mjs';
+import {answerError,anyKeys,claudeKeys,withKeys,checkedFetch,availableKeys,lostContact,routedKeys,turnedDown} from './ai-keys.mjs';
 import {randomUUID} from 'node:crypto';
 import {bodyFor,fail,digest,stable} from './security.mjs';
 import {storeFor,statement,mutate} from './storage.mjs';
@@ -82,13 +82,15 @@ export async function reviewAiChoice(db,owner,env,feature,override={},held={}) {
   }
   const model=override.model||saved.model||FEATURE_MODELS[feature]||server.model||'gpt-4o-mini';
   const preferred=isGeminiModel(model)?'gemini':'openai';
-  const keys=await availableKeys(db,env,preferred,held.keys);
+  const own=await availableKeys(db,env,preferred,held.keys);
+  // 没排过顺序的功能：原来的钥匙照旧在前，都用不了时接着用 Claude（2026-12-23 主人要把 Claude 也用起来）。
+  const backup=AI_FEATURES[feature]?.live&&!override.model?await claudeKeys(db,env,held.keys):[],keys=[...own,...backup];
   // 主人点名选了模型，就先用能跑这个模型的钥匙；没点名的照钥匙顺序。兼容服务的模型名只有它自己认得，换到别家时用那家的默认模型。
   const compatible=keys.some(k=>k.type==='compatible'&&k.model===model);
   const serves=k=>compatible?k.type==='compatible'&&k.model===model:k.type===preferred;
   const prefer=override.model||saved.model?serves:undefined;
-  const first=preferred==='gemini'&&keys.every(k=>k.id.startsWith('env-'))?keys.find(k=>k.type==='gemini'):prefer&&keys.find(prefer)||keys[0];
-  return {key:first?.key,provider:first?.type||preferred,model,preferred,prefer,modelOf:entry=>modelFor(entry,compatible?'':model,env),
+  const first=preferred==='gemini'&&own.length&&own.every(k=>k.id.startsWith('env-'))?own.find(k=>k.type==='gemini'):prefer&&keys.find(prefer)||keys[0];
+  return {key:first?.key,provider:first?.type||preferred,model,preferred,prefer,backup,modelOf:entry=>modelFor(entry,compatible?'':model,env),
     first,order:prefer?[...keys.filter(prefer),...keys.filter(k=>!prefer(k))]:keys,route,providerSettings,effort:override.effort??saved.effort,settings};
 }
 async function usage(db,owner,settings,now=Date.now()) {
@@ -210,7 +212,7 @@ async function run(db,owner,env,feature,override,call,{once=false}={}) {
       const model=common.model=choice.modelOf(entry),effort=common.effort=effortFor(feature,entry,choice.effort);
       common.provider=entry.type;
       return {...await call({...choice,...entry,model,effort}),model};
-    },choice.preferred,once&&choice.route?1:2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route,
+    },choice.preferred,once&&choice.route?1:2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route,backup:choice.backup,
       failover:!once||Boolean(choice.route)});
     await record(db,owner,'run',log,{...common,phase:'finished',status:'succeeded',elapsed_ms:Date.now()-started,
       input_tokens:result.input_tokens,output_tokens:result.output_tokens,effort_ignored:result.effortIgnored,notice:result.notice});

@@ -24,6 +24,7 @@ import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mj
 import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from './recording-organize.mjs';
 import {autoOrganizeOn,handleOrganize,organizeJobId,organizeView} from './recording-organizer.mjs';
 import {recordingVoiceSummary} from './diary-voice.mjs';
+import {handleRecordingLabels,recordingLabelsId} from './recording-labels.mjs';
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const DAY_MS=86_400_000,KEEP_MS=30*DAY_MS,NOTE_AUDIO_MS=7*DAY_MS,RETRY_GAP_MS=10*60*1000,SEGMENT_MS=5*60*1000,MAX_SEGMENT=12*1024*1024;
@@ -747,7 +748,7 @@ async function purgeOld(db,env,owner) {
     if(!await dropAudio(env,row.id))continue;
     try {
       await mutate(db,async store=>{
-        store.queue('DELETE FROM audit WHERE id=?',organizeJobId(row.id));
+        store.queue('DELETE FROM audit WHERE id IN (?,?)',organizeJobId(row.id),recordingLabelsId(row.id));
         markRecording(store,row,true); // 兼顾升级前已经放进最近删除的记录。
         store.queue('DELETE FROM matrix_recording_segments WHERE recording_id=?',row.id);
         store.queue('DELETE FROM matrix_recordings WHERE id=? AND user_id=? AND deleted_at<?',row.id,owner,cutoff);
@@ -1178,6 +1179,7 @@ export async function handleRecordings(db,request,route,env,origin) {
     if(new URL(request.url).search)throw fail(400,'VALIDATION_ERROR','不接受查询参数');
     return handleOrganize(db,request,route,env,owner,apply=>writeRow(db,request,env,origin,apply));
   }
+  if(route==='/recordings/labels')return handleRecordingLabels(db,request,owner,apply=>writeRow(db,request,env,origin,apply));
   if(route==='/recordings'&&request.method==='GET')return listRecordings(db,request,env,origin,owner);
   if(route==='/recordings'&&request.method==='POST')return createRecording(db,request,env,origin,owner);
   const part=/^\/recordings\/([0-9a-f-]{36})\/segments\/(\d+)\/parts\/(\d+)$/i.exec(route);
