@@ -1157,13 +1157,13 @@ test('日记收过尾以后才转完的段：网站自己合稿收尾，不缺�
   const audio=audioDb();
   const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,REVIEW_AI_FETCH:ai,
     OPENAI_API_KEY:'synthetic-transcription-key',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
-  async function call(path,{method='GET',raw,json,list=false}={},extra) {
+  async function call(path,{method='GET',raw,json,list=false,legacy=false}={},extra) {
     const h={Cookie:session.cookie};
     if(method!=='GET'||list)h['X-CSRF-Token']=session.csrfToken;
     if(method!=='GET')h.Origin=app.origin;
     if(json!==undefined)h['Content-Type']='application/json';
-    if(raw)Object.assign(h,{'Content-Type':'audio/webm','X-Recording-Continues':'1','X-Segment-Duration-Ms':'5000','X-Segment-Max-Rms':'0.03',
-      'X-Segment-Start-Ms':String((raw.length-80)*5000)});
+    if(raw)Object.assign(h,{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'5000','X-Segment-Max-Rms':'0.03',
+      'X-Segment-Start-Ms':String((raw.length-80)*5000),...(legacy?{}:{'X-Recording-Continues':'1'})});
     const response=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,headers:h,body:json!==undefined?JSON.stringify(json):raw}),extra?{...env,...extra}:env);
     const parsed=await response.json().catch(()=>null);
     return {status:response.status,data:parsed?.data,error:parsed?.error};
@@ -1293,6 +1293,74 @@ test('日记收过尾以后才转完的段：网站自己合稿收尾，不缺�
     assert.deepEqual([failed.status,failed.error,failed.transcript],['failed','转写失败，请重试',words[80]+'\n'+words[82]]);
     const retried=await call(path(id)+'/retry/2',{method:'POST'});
     assert.deepEqual([retried.data.status,retried.data.transcript],['done',whole]);
+  }
+
+  // 七、整条已是「失败」，自动补转把第 2 段转好、写进了分段，整条还没来得及写请求就断了：
+  // 各段都转好了、合稿缺第 2 段。读列表或取待搬清单时补上，不重新转写。
+  const lacking=words[80]+'\n'+words[82];
+  async function interrupted(error='转写失败，请重试') {
+    broken.add(81);
+    const id=await record();
+    broken.clear();
+    assert.equal((await call(path(id)+'/finish',{method:'POST'})).data.status,'failed');
+    await app.db.prepare("UPDATE matrix_recording_segments SET status='done',transcript=?,error=NULL,attempts=2 WHERE recording_id=? AND seq=2").bind(words[81],id).run();
+    await app.db.prepare('UPDATE matrix_recordings SET error=? WHERE id=?').bind(error,id).run();
+    assert.deepEqual(Object.values(await rowOf(id)).slice(0,3),['failed',error,lacking]);
+    return id;
+  }
+  {
+    const before=transcribed,byList=await interrupted(),bySync=await interrupted();
+    await call('/recordings');
+    assert.ok((await sync('pending')).items.some(one=>one.id===bySync&&one.transcript===whole));
+    for(const id of [byList,bySync])assert.deepEqual(Object.values(await rowOf(id)).slice(0,3),['done',null,whole]);
+    assert.equal(transcribed,before+4,'只有建这两条时各转了两段，补合稿不再转写');
+  }
+
+  // 八、不该碰的「失败」：等本人确认的三种、还有失败段的、有段正在重转的、已删除的。读列表和取清单都原样不动。
+  {
+    const waiting=[];
+    for(const error of ['可能没录到说话','可能没转全','没听到说话'])waiting.push(await interrupted(error));
+    const exhausted=await interrupted(),retrying=await interrupted(),deleted=await interrupted();
+    await app.db.prepare("UPDATE matrix_recording_segments SET status='failed',transcript=NULL,error='转写失败，请重试',attempts=3 WHERE recording_id=? AND seq=2").bind(exhausted).run();
+    await app.db.prepare("UPDATE matrix_recording_segments SET status='transcribing',updated_at=? WHERE recording_id=? AND seq=2").bind(Date.now(),retrying).run();
+    await app.db.prepare('UPDATE matrix_recordings SET deleted_at=? WHERE id=?').bind(Date.now(),deleted).run();
+    const all=[...waiting,exhausted,retrying,deleted],before=await Promise.all(all.map(rowOf));
+    for(let i=0;i<4;i++){await call('/recordings');await sync('pending');}
+    assert.deepEqual(await Promise.all(all.map(rowOf)),before);
+    // 重转的那一段转完了：下一次读列表就合上。
+    await app.db.prepare("UPDATE matrix_recording_segments SET status='done' WHERE recording_id=? AND seq=2").bind(retrying).run();
+    await call('/recordings');
+    assert.deepEqual(Object.values(await rowOf(retrying)).slice(0,3),['done',null,whole]);
+  }
+
+  // 九、一次最多收两条，剩下的下一次再收；已经收好的再读多少次也不变。
+  {
+    const ids=[await interrupted(),await interrupted(),await interrupted()];
+    const done=async()=>(await Promise.all(ids.map(rowOf))).filter(row=>row.status==='done').length;
+    await call('/recordings');
+    assert.equal(await done(),2);
+    await call('/recordings');
+    assert.equal(await done(),3);
+    const settled=await Promise.all(ids.map(id=>app.db.prepare('SELECT status,transcript,updated_at FROM matrix_recordings WHERE id=?').bind(id).first()));
+    await call('/recordings');
+    await sync('pending');
+    assert.deepEqual(await Promise.all(ids.map(id=>app.db.prepare('SELECT status,transcript,updated_at FROM matrix_recordings WHERE id=?').bind(id).first())),settled);
+  }
+
+  // 十、旧约定（不带「后面还有」标记、最后一段自动收尾）的上传，另一段还在转时不留「收过尾」的记号，网站不替它收尾。
+  {
+    const id=randomUUID();
+    await call('/recordings',{method:'POST',json:{id,mode:'diary',source:'web',started_at:Date.now()-60000}});
+    const delayed=delayedModel();
+    const first=call(path(id)+'/segments/1',{method:'PUT',raw:parts[0]},{REVIEW_AI_FETCH:async()=>Response.json(await delayed.run())});
+    await delayed.wait(first);
+    assert.equal((await call(path(id)+'/segments/2',{method:'PUT',raw:parts[1],legacy:true})).status,200);
+    assert.deepEqual(Object.values(await rowOf(id)).slice(0,3),['transcribing',null,null]);
+    delayed.resolve({text:words[80]});
+    await first;
+    await call('/recordings');
+    await sync('pending');
+    assert.deepEqual(Object.values(await rowOf(id)).slice(0,3),['transcribing',null,null]);
   }
   function path(id){return '/recordings/'+id;}
 });
