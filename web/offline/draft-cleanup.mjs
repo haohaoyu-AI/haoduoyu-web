@@ -122,8 +122,8 @@ const draftStatus = verdict => ({reason: verdict.reason, ...(verdict.message ? {
 const draftSavedAs = (value, id, body) => value?.id === id && value.version === body.version + 1 && value.deleted !== true &&
   draftText(value.text) === body.text && value.labels_version === 3 && (!body.labels || draftSameLabels(value.labels, body.labels));
 // 传一笔。撞上别处刚写的（409）：重读原编号，一模一样才算存上；不一样就留给主人，不会自动改成另存。
-async function draftPutChecked(io, id, body, matches, conflict = 'changed') {
-  const result = await tryDraftRequest(() => io.put(id, body)), error = result.error;
+async function draftPutChecked(io, id, body, matches, conflict = 'changed', recordedDay) {
+  const result = await tryDraftRequest(() => io.put(id, body, recordedDay)), error = result.error;
   if (result.value) {
     return draftSavedAs(result.value, id, body) ? {value: result.value} : {reason: 'failed', message: '网站回的内容对不上，留着下次再核对。'};
   }
@@ -140,7 +140,7 @@ const draftMatches = body => value => draftText(value.text) === body.text && (!b
 // 新条：按原编号存到今天（网站只收当天新建的）。
 function draftCreate(io, row, version) {
   const body = {version: 0, save_id: io.uuid(), category: row.category, date: io.today, text: version.text, ...draftLabelBody(row)};
-  return draftPutChecked(io, row.id, body, draftMatches(body));
+  return draftPutChecked(io, row.id, body, draftMatches(body),'changed',row.date||'unknown');
 }
 // 改过没发、网站还停在起笔那一版：替换。标签只在主人确实改过时才带；没带的标签要是对不上，字存上了也照样留着。
 async function draftReplace(io, row, server, version) {
@@ -159,7 +159,7 @@ async function draftCopy(io, record, version) {
       {value: existing.value, already: true} : {reason: 'failed', message: '另存的那条对不上，请看一眼网站上今天的记录。'};
   }
   if (!existing.missing) return {reason: existing.reason, message: existing.message};
-  return draftPutChecked(io, id, body, draftMatches(body), 'failed');
+  return draftPutChecked(io, id, body, draftMatches(body), 'failed',row.date||'unknown');
 }
 const draftDrop = async (io, records) => io.active() ? io.drop(records) : 0;
 // ↻ 只存上了有字的那一版：手机里这份只留下还没确认的另一版（清空），单独一行留给主人。两版并成那一版，也不会被当成没内容的占位。

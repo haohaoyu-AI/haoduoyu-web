@@ -2,6 +2,7 @@ import {fail,now} from './security.mjs';
 import {authenticateBusiness as authenticate,requireBusinessUser as requireAdmin,requireBusinessCsrf as requireCsrf} from './business-access.mjs';
 import {mutate,storeFor} from './storage.mjs';
 import {beijingDay} from './lib/time.mjs';
+import {transferFollowups,scope as followupScope} from './followup-store.mjs';
 
 /** Days looked back for unfinished one-off to-dos. Older ones are left where they are. */
 export const TODO_CARRY_DAYS = 7;
@@ -32,16 +33,22 @@ export async function handleTodoCarry(db,request,origin) {
       LEFT JOIN matrix_todo_template_links l ON l.user_id=t.user_id AND l.todo_id=t.id
       WHERE t.user_id=? AND t.date>=? AND t.date<? AND t.completed=0 AND t.deleted_at IS NULL AND l.todo_id IS NULL
       ORDER BY t.date,t.created_at,t.rowid LIMIT ?`,actor.id,shift(today,-TODO_CARRY_DAYS),today,CARRY_LIMIT*4);
-    const carried=[],stamp=now();
+    const carried=[],stamp=now(),moves=[];
+    // 助理新建的任务只问一次是否继续，不擅自复制。关联已有任务仍沿用原有顺延规则。
+    const assigned=new Set((await store.all(`SELECT json_extract(i.value,'$.todo') AS id FROM idempotency r,
+      json_each(r.response_json,'$.items') i WHERE r.actor=? AND r.key>='note:' AND r.key<'note;'
+      AND json_extract(i.value,'$.action')='add'`,followupScope(actor.id))).map(x=>x.id));
     for(const row of rows) {
       if(carried.length>=CARRY_LIMIT)break;
-      if(counted(row.text))continue;
+      if(counted(row.text)||assigned.has(row.id))continue;
       const id=await carriedTodoId(row.id);
       if(await store.get('SELECT id FROM matrix_todos WHERE user_id=? AND id=?',actor.id,id))continue;
       store.queue('INSERT INTO matrix_todos(user_id,id,date,text,completed,version,created_at,updated_at,note) VALUES(?,?,?,?,0,1,?,?,?)',
         actor.id,id,today,row.text,stamp,stamp,row.note||'');
       carried.push({id,date:today,text:row.text,from:row.date});
+      moves.push({from:row.id,to:id});
     }
+    await transferFollowups(store,actor.id,moves);
     const response=Response.json({data:{date:today,carried}});
     return carried.length?{actor,response}:{replayed:true,response};
   });

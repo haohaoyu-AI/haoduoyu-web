@@ -24,6 +24,7 @@ import { overviewCache } from './overview-cache.mjs';
 import { requestTrace,traceRoute,withRequestId,logServerFailure } from './lib/request-trace.mjs';
 import {loginRetryAfter} from './lib/login-backoff.mjs';
 import {handleTodos} from './todos.mjs';
+import {handleFollowups} from './followups.mjs';
 import {desktopSyncPrefix,handleDesktopTodos} from './desktop-todo-sync.mjs';
 import {handleTodoCarry} from './todo-carry.mjs';
 import {handleTodoParse} from './todo-parse.mjs';
@@ -384,6 +385,10 @@ async function handle(request,env,trace) {
     const access=await publicBusinessAccess(db,request,route,env,origin);
     const state=admitted?.state||await db.prepare('SELECT initialized,revision FROM matrix_control WHERE id=1').first();
     if(state?.initialized!==1) throw fail(503,'SETUP_REQUIRED',state?.initialized===2?'数据库恢复未完成，服务保持隔离':'请先完成管理员初始化');
+    if(route==='/followups') {
+      if(internal||!admitted?.session)throw fail(403,'FOLLOWUP_SCOPE','私人执行助理仅限本人登录后使用。');
+      return handleFollowups(db,request,env,origin,admitted.session,recordingScope(admitted.session.userId));
+    }
     // Change marker for the pages' auto sync. Every save advances this one global number in the same batch,
     // so an unchanged number means nothing to re-read. Costs the single control-row read above.
     if(route==='/drive-archive/sync/v2'&&method==='POST'&&request.headers.has('X-Diary-Delivery')) {

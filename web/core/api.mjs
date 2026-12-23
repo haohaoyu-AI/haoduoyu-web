@@ -51,6 +51,8 @@ async function apiTransport(path, opts, alive) {
   alive?.();
   // 全局搜索用 POST 只是不想把字放进地址，什么都没改，手上读好的照旧用。
   if (response.ok && path !== "/search" && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
+    if (/^\/(?:todos|unscheduled-todos|todo-carry)(?:\/|$)/.test(path)&&typeof window!=='undefined')
+      window.dispatchEvent(new Event('haoduoyu:todo-changed'));
     if (["/auth/login", "/auth/logout", "/auth/password", "/auth/setup", "/auth/sign-out", "/auth/sign-out-everywhere"].includes(path))
       resetSessionIndexes();
     else clearArticleIndexes();

@@ -83,8 +83,9 @@ function pendingDraftIo(offline, active, liveIds) {
     readLegacy: (category, date) => read('/daily-notes?date=' + encodeURIComponent(date) + (category === 'work' ? '&category=work' : '')),
     queueBusy: id => offline.noteQueueBusy ? offline.noteQueueBusy(id) : false,
     current: list => offline.draftSnapshotsUnchanged ? offline.draftSnapshotsUnchanged(list) : false,
-    put: (id, body) => withinDraftTimeout(DRAFT_WRITE_MS,
-      signal => apiNetwork('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body, signal})),
+    put: (id, body, recordedDay) => withinDraftTimeout(DRAFT_WRITE_MS,
+      signal => apiNetwork('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body, signal,
+        headers:recordedDay?{...headers,'X-Note-Recorded-Day':recordedDay}:headers})),
     drop: list => offline.dropDraftSnapshots(list), trim: (list, change) => offline.trimDraftSnapshots?.(list, change) ?? 0};
 }
 async function preparePendingRun(offline, identity) {

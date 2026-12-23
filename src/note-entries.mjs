@@ -9,6 +9,7 @@ import {NOTE_ENTRY_LIMITS,noteEntryId,noteEntryCategory,noteEntryQuery,noteEntry
 import {handleNoteLabels} from './note-labels.mjs';
 import {handleNoteMonth} from './note-month.mjs';
 import {handleLabelBackfill} from './label-backfill.mjs';
+import {stageFollowup,finishReading,isWork} from './followup-store.mjs';
 
 const json=value=>Response.json({data:value});
 const fields='id,category,date,text,version,change_seq,created_at,updated_at,deleted_at';
@@ -110,7 +111,7 @@ async function readEntries(db,request,route,owner,env,origin,initialRevision) {
     return json(view(row,canEdit,labelsForView(row,labels,aware),aware));
   },initialRevision);
 }
-async function writeEntry(db,request,route,owner,env,origin) {
+async function writeEntry(db,request,route,owner,env,origin,session) {
   const method=request.method,match=/^\/note-entries\/([^/]+)(\/restore)?$/.exec(route);
   if(!match||!['PUT','DELETE','POST'].includes(method)||Boolean(match[2])!==(method==='POST'))
     throw fail(404,'NOT_FOUND','碎碎念接口不存在');
@@ -121,7 +122,7 @@ async function writeEntry(db,request,route,owner,env,origin) {
   const protocol=labelVersion(request),input=noteEntryInput(await bodyFor(request),method,protocol),key='note-entry:'+input.save_id;
   if(museGrant(request)&&!input.text.trim())throw fail(403,'FORBIDDEN','生活助理不能清空记录');
   const hash=digest(JSON.stringify(stable({method,id,restore,...input})));
-  return (await mutate(db,async store=>{
+  const result=await mutate(db,async store=>{
     await ownerExists(store,owner);
     const actor=await noteEditor(store,request,owner,env,'notes',origin,{write:true}),row=await rowFor(store,owner,id);
     const stored=row?await labelsFor(store,owner,[row],protocol):null;
@@ -176,8 +177,15 @@ async function writeEntry(db,request,route,owner,env,origin) {
     const receipt={id,version:value.version,deleted_at:value.deleted_at,change_seq:changeSeq,content_hash:entityHash(value)};
     store.queue('INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)',
       actor.actor,key,hash,JSON.stringify(receipt),time);
-    return {actor,response:json(view(value,true,labels,protocol))};
-  })).response;
+    const job=env.LOGIN_REQUIRED==='1'&&owner===env.PUBLIC_BUSINESS_USER_ID&&(row||isWork(value,labels))?
+      await stageFollowup(store,owner,value,row,labels,session,request.headers.get('X-Note-Recorded-Day')):null;
+    return {actor,response:json(view(value,true,labels,protocol)),job};
+  });
+  if(result.job) {
+    const work=finishReading(db,env,session,result.job).catch(()=>{}); // 超时后显示手动重试，保存原文不受影响
+    if(env.aiDefer)env.aiDefer(work);else await work;
+  }
+  return result.response;
 }
 // Keep the same entry and text. Legacy labels are valid only on life rows, so
 // carry their effective values into the v3 label set in the same transaction.
@@ -229,5 +237,5 @@ export async function handleNoteEntries(db,request,route,env,origin,initialRevis
   if(route==='/note-entries/month')return handleNoteMonth(db,request,owner,initialRevision);
   if(route==='/note-entries/label-backfill')return handleLabelBackfill(db,request,owner,env,origin);
   if(request.method==='GET')return readEntries(db,request,route,owner,env,origin,initialRevision);
-  return writeEntry(db,request,route,owner,env,origin);
+  return writeEntry(db,request,route,owner,env,origin,session);
 }

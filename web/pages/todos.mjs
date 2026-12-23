@@ -2,6 +2,7 @@ import { addFutureTodo, futureTodosBusy, loadDueTodos, loadUnscheduledTodos, pai
   setFutureBridge, syncFutureTodos } from "./unscheduled-todos.mjs";
 import { todoNoteField as renderTodoNote } from "./todo-note-field.mjs";
 import { todoCount } from "../core/todo-count.mjs";
+import {refreshFollowups} from "../followups.mjs";
 import { createTodoDayRefresh } from "../core/todo-live-refresh.mjs";
 import { loadTodoMeta, todoFocusMeta } from "../focus-controller.mjs";
 import { api, apiNetwork } from "../core/api.mjs";
@@ -345,6 +346,7 @@ function renderTodos() {
 ${renderTodoHistory(day)}<div id="todo-main" ${["templates", "future"].includes(state.todoPanel) ? "hidden" : ""}>` +
   `<div class="ui-card todo-daycard">${todoDateControls(day.date)}<div ` +
   `id="todo-form-top"></div>${state.todoPanel === "history" ? "" : todoForm(day)}${renderInlineTodoTemplates()}</div>
+<section id="followup-panel" class="fu-panel ui-card" aria-label="私人执行助理" hidden></section>
 <div id="todo-feedback" class="form-message" role="alert">${todoFeedback(day)}</div>
 <p id="todo-status" class="daily-todo-status" role="status">${todoStatus(day)}</p>
 <div id="todo-undo" class="todo-undo" role="status">${renderTodoUndo(day)}</div>
@@ -390,6 +392,7 @@ function paintTodoDom() {
       (active.id === "todo-date" ? "#todo-date" :
         ["todo-prev", "todo-next", "todo-today"].includes(action) ? `#todo-date-bar [data-action="${action}"]` : "") : "";
     root.outerHTML = renderTodos();
+    void refreshFollowups();
     if (refocus) $(refocus)?.focus({preventScroll: true});
     paintTodoTemplates();
     return;

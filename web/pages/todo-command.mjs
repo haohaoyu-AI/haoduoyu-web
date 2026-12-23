@@ -1,4 +1,5 @@
 import { api } from "../core/api.mjs";
+import { movedFollowup } from "../followups.mjs";
 import { bjtDate } from "../core/format.mjs";
 import { periodFits } from "../../shared/todo-period.mjs";
 
@@ -35,8 +36,9 @@ export async function runTodoCommand(proposal, rows) {
         { method: "POST", body: { date: row.date, version: saved.version } }) };
     }
     // A day's to-do has no move of its own: it is added on the new day, then taken off the old one.
-    await api("/todos", { method: "POST", body: { id: crypto.randomUUID(), date: proposal.date, text: row.text } });
+    const copy=await api("/todos", { method: "POST", body: { id: crypto.randomUUID(), date: proposal.date, text: row.text } });
     await api(`/todos/${id}`, { method: "DELETE", body: { date: row.date, version: row.version } });
+    await movedFollowup(row.id,copy.id).catch(()=>{});
     return { message: `已改到 ${proposal.date}：${row.text}` };
   }
   if (proposal.action === "complete") {

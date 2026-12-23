@@ -4,6 +4,7 @@ import {dailyNotesToday, dailyNotesRouteCategory} from '../core/daily-notes-stat
 import {noteDraftNeedsAttention} from '../core/notes-editor-view.mjs';
 import {noteSendWaiting} from '../core/note-entries-state.mjs';
 import {paintNoteSuggestion} from './note-suggest.mjs';
+import {paintNoteFollowup} from '../followups.mjs';
 import {renderNotesMonthMarkup} from '../notes-month-controller.mjs';
 import {dockVoiceButton} from '../voice-dock.mjs';
 
@@ -87,6 +88,7 @@ export function renderDailyNotes() {
     '<span class="notes-add-icon" aria-hidden="true">＋</span><span class="notes-add-text">写一条</span></button>' +
     '<button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div>' +
     '<span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div>' +
+    '<div id="followup-progress" role="status" hidden></div>' +
     '<div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div>' +
     '<article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden>' +
     '<div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div>' +
@@ -220,6 +222,8 @@ function paintSavedEntry(node, item) {
   more.disabled = Boolean(item.pending) || item.dirty;
   more.dataset.inPool = inPool ? '1' : '';
   paintNoteSuggestion(node, item);
+  node.dataset.fuVersion=item.dirty?'':String(item.version);
+  paintNoteFollowup(node,item);
 }
 function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
   paintEntrySummary(node, item);

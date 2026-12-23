@@ -27,7 +27,11 @@ import {answeredFromPhone, countPageRead, isPhoneAnswer} from './core/page-reads
 import {keepLabelNames, keepNotesAnswer, savedLabelNames, savedNotesOf, withKeptLabels} from './notes-phone-copy.mjs';
 import {isLocalDocument} from './offline/document.mjs';
 import {registerConflictDraftGuard, createNoteConflictDraftGuard} from './offline/conflict-draft-guards.mjs';
-import {actOnNoteSuggestion, setNoteSuggestRepaint, suggestForNote} from './pages/note-suggest.mjs';
+import {actOnNoteSuggestion, setNoteSuggestRepaint, suggestForNote as ordinarySuggestion} from './pages/note-suggest.mjs';
+import {handlesNote} from './followups.mjs';
+async function suggestForNote(item,labels) {
+  if(!await handlesNote(item))return ordinarySuggestion(item,labels);
+}
 import {actOnLabelBackfill, findOldNotes, paintLabelBackfill, setLabelBackfillRepaint} from './pages/label-backfill.mjs';
 import {createDraftRevisionTracker, createEntryRecoveryGuard} from './offline/retained-drafts.mjs';
 import {configurePendingDrafts, paintPendingDrafts, pendingDraftShown, scheduleDraftCleanup} from './notes-pending-drafts.mjs';
