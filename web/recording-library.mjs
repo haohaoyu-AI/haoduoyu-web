@@ -753,8 +753,9 @@ function labelAction(action, target, id) {
     const open = ui.labelEdit === id, own = labelsOf(id);
     const typed = open && libraryRoot()?.querySelector('.rl-label-new input')?.value.trim();
     ui.labelEdit = open ? '' : id;
-    // 写好了没点「加上」就点「完成」：也算。
-    if (typed && !own.includes(typed)) void setLabels(id, [...own, typed]); else paintLabels();
+    // 写好了没点「加上」就点「完成」：也算。存不下（满了、断网）会说一声，编辑框照样收起。
+    if (typed && !own.includes(typed)) void setLabels(id, [...own, typed]);
+    paintLabels();
   }
   else if (action === 'label-toggle') {
     const own = labelsOf(id), name = target.dataset.label;
@@ -771,8 +772,8 @@ function onSubmit(event) {
 }
 // 导入：切好的几段照「录好的长录音」放进这台设备的待传队列，之后登记、上传、收尾、断网补传都走原来那条路。
 async function importFiles(files) {
-  const owner = voiceOwner();
-  lockTake('import'); // Windows 客户端看到录音锁就不会换新版页面
+  const owner = voiceOwner(), first = !importBusy(); // 上一批还没处理完又选了一次：锁是上一批的，别替它松开
+  if (first) lockTake('import'); // Windows 客户端看到录音锁就不会换新版页面
   try { await importRecordings(files, { say: toast, keep: async (parts, title) => {
     if (!voiceCanSend(owner)) throw new Error('账号已切换，没有导入');
     const last = parts.at(-1), id = crypto.randomUUID();
@@ -788,7 +789,7 @@ async function importFiles(files) {
     void refresh(false);
     void flushOutbox().then(() => refresh(false));
   } }); }
-  finally { unlockTake('import'); }
+  finally { if (first) unlockTake('import'); }
 }
 function recordingMeta(item) {
   if (!item.category) return clock(item.started_at) + ' · ' + sourceLabel(item.source);
@@ -1006,6 +1007,7 @@ function failHtml(detail) {
 // 旧录音不分种类，整理稿和文字稿都能看。
 const tabbed = detail => detail.mode === 'long' || detail.readOnly;
 function tabsHtml(detail) {
+  if (detail.sending) return '<p class="rl-note">原声还在上传，传完会转成文字。中途关掉也不会丢，下次打开网站接着传。</p>';
   if (detail.status === 'transcribing' && !detail.transcript && !detail.readOnly)
     return '<p class="rl-note">原声已保存，后台正在转文字。可以先离开，稍后再打开查看。</p>';
   const organized = detail.organized;
@@ -1188,6 +1190,8 @@ async function refresh(append, active) {
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
+    // 开着的那条刚传完：换成网站上的最新状态。
+    if (ui.detail?.sending && ui.selected === ui.detail.id && !findItem(ui.detail.id)?.localPending) void openItem(ui.detail.id);
     if (state.me?.login) void readLabels(owner);
     if (state.me?.login) void organizeImported(voiceOwner(), allItems(), { organize: organizeRecording,
       read: id => apiNetwork('/recordings/' + encodeURIComponent(id), { headers: authHeaders(), silent: true }) });
@@ -1282,8 +1286,11 @@ async function openItem(id, indexed) {
   }
   try {
     // 录音库列表可能早已打开，进入详情时重新取可播范围。
-    const detail = state.diaryPage && local && !local.deleted_at ? await resolveRecording(local,options)
+    const saved = state.diaryPage && local && !local.deleted_at ? await resolveRecording(local,options)
       : await api('/recordings/' + id, options);
+    // 这台设备上还有没传完的几段（导入的、补传的）：网站那边写着「正在录」「正在转文字」，照实说还在上传。
+    const detail = local?.localPending && ['recording', 'transcribing'].includes(saved.status)
+      ? {...saved, sending:true, status_label:uploadProgress.has(id) ? '正在上传' : local.status_label} : saved;
     if (!current() || detail.id !== id || protectedDelete(detail)) return;
     if (detail.readOnly && !detail.markdown) ui.tab = 'text';
     forgetOrganizing(id);
@@ -3297,7 +3304,7 @@ async function localCards() {
         : waitText ? (row.noSpeech ? '没听清，原声暂存在这台设备上' : '还没转成文字，原声暂存在这台设备上，可点重试') : '还没传上去',
       ...(parked ? { pendingKind: true } : {}),
       preview: row.text || '', audio_store: 'none', audio_bytes: 0,
-      drive_state: 'none', segment_count: 0, version: 0, localOnly: Boolean(row.localOnly),
+      drive_state: 'none', segment_count: 0, version: 0, localOnly: Boolean(row.localOnly), sending: sending && !row.pick,
       localPending: !row.localOnly,
     });
   }

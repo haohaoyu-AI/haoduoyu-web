@@ -16595,7 +16595,7 @@ function labelAction(action, target, id2) {
     const typed = open && libraryRoot()?.querySelector(".rl-label-new input")?.value.trim();
     ui.labelEdit = open ? "" : id2;
     if (typed && !own3.includes(typed)) void setLabels(id2, [...own3, typed]);
-    else paintLabels();
+    paintLabels();
   } else if (action === "label-toggle") {
     const own3 = labelsOf2(id2), name = target.dataset.label;
     void setLabels(id2, own3.includes(name) ? own3.filter((item) => item !== name) : [...own3, name]);
@@ -16610,8 +16610,8 @@ function onSubmit(event) {
   if (name && !own3.includes(name)) void setLabels(form.dataset.id, [...own3, name]);
 }
 async function importFiles(files) {
-  const owner3 = voiceOwner();
-  lockTake("import");
+  const owner3 = voiceOwner(), first = !importBusy();
+  if (first) lockTake("import");
   try {
     await importRecordings(files, { say: toast2, keep: async (parts2, title) => {
       if (!voiceCanSend(owner3)) throw new Error("账号已切换，没有导入");
@@ -16631,7 +16631,7 @@ async function importFiles(files) {
       void flushOutbox().then(() => refresh(false));
     } });
   } finally {
-    unlockTake("import");
+    if (first) unlockTake("import");
   }
 }
 function recordingMeta(item) {
@@ -16832,6 +16832,7 @@ function failHtml(detail) {
     <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}${onDevice(detail) ? "不想要了可以从本机移除，移除后找不回。" : "不想要了可以直接删除，30 天内还能在「最近删除」里找回。"}</p>`;
 }
 function tabsHtml(detail) {
+  if (detail.sending) return '<p class="rl-note">原声还在上传，传完会转成文字。中途关掉也不会丢，下次打开网站接着传。</p>';
   if (detail.status === "transcribing" && !detail.transcript && !detail.readOnly)
     return '<p class="rl-note">原声已保存，后台正在转文字。可以先离开，稍后再打开查看。</p>';
   const organized = detail.organized;
@@ -17018,6 +17019,7 @@ async function refresh(append, active6) {
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
+    if (ui.detail?.sending && ui.selected === ui.detail.id && !findItem(ui.detail.id)?.localPending) void openItem(ui.detail.id);
     if (state.me?.login) void readLabels(owner3);
     if (state.me?.login) void organizeImported(voiceOwner(), allItems(), {
       organize: organizeRecording,
@@ -17122,7 +17124,8 @@ async function openItem(id2, indexed) {
     return;
   }
   try {
-    const detail = state.diaryPage && local && !local.deleted_at ? await resolveRecording(local, options3) : await api("/recordings/" + id2, options3);
+    const saved = state.diaryPage && local && !local.deleted_at ? await resolveRecording(local, options3) : await api("/recordings/" + id2, options3);
+    const detail = local?.localPending && ["recording", "transcribing"].includes(saved.status) ? { ...saved, sending: true, status_label: uploadProgress.has(id2) ? "正在上传" : local.status_label } : saved;
     if (!current4() || detail.id !== id2 || protectedDelete(detail)) return;
     if (detail.readOnly && !detail.markdown) ui.tab = "text";
     forgetOrganizing(id2);
@@ -19325,6 +19328,7 @@ async function localCards() {
       segment_count: 0,
       version: 0,
       localOnly: Boolean(row.localOnly),
+      sending: sending && !row.pick,
       localPending: !row.localOnly
     });
   }
@@ -34318,7 +34322,7 @@ function lineData(view4, { entries, parts: parts2, pending, warnings }) {
   return line && { ...line, canWrite: Boolean(line.busy) || view4.fresh && !pending && !warnings.length && !entries.some((item) => item.waiting || item.missing) && Boolean(dayLineSource(parts2)) };
 }
 async function writeLine(view4) {
-  const { date: date2, epoch, lines } = view4, line = lines.get(date2), source = dayLineSource(view4.data?.parts);
+  const { date: date2, epoch, lines } = view4, line = lines.get(date2), source = view4.mode === "day" ? dayLineSource(composeView(view4).parts) : "";
   if (!canReadDayHeart(view4) || !line || line.busy || !source) return;
   const busy3 = { ...line, busy: true, error: "" };
   const mine2 = () => canReadHeart(view4) && epoch === runtime.sessionEpoch && lines.get(date2) === busy3;
@@ -34527,7 +34531,13 @@ function drawView(view4) {
   view4.late = false;
   const data2 = composeView(view4);
   const html = { day: diaryDay, list: diaryList2, search: diarySearch }[view4.mode](view4, data2);
+  const partly = html !== view4.html && view4.html && $("audio", view4.root)?.currentTime > 0 && onlyParts(view4, data2);
   view4.data = data2;
+  if (partly) {
+    paintMeta(view4);
+    paintLine(view4, data2.line);
+    view4.html = html;
+  }
   if (html !== view4.html) {
     view4.player?.dispose();
     view4.results.innerHTML = view4.html = html;
@@ -34562,17 +34572,29 @@ function drawView(view4) {
 function foldBlocks(view4) {
   for (const node4 of view4.results.querySelectorAll("details[data-block]")) if (view4.folded.has(node4.dataset.block)) node4.open = false;
 }
-function paintLine(view4) {
-  if (view4.mode !== "day" || !view4.data?.parts) return;
-  view4.data.line = lineData(view4, view4.data);
+function paintLine(view4, line) {
   const holder = document.createElement("div");
-  holder.innerHTML = dayLineBlock(view4.data.line);
+  holder.innerHTML = dayLineBlock(line);
   const next = holder.firstElementChild, box = $('[data-block="line"]', view4.results);
   if (box) {
     if (next) box.replaceWith(next);
     else box.remove();
   } else if (next) $(".dj-read", view4.results)?.prepend(next);
   foldBlocks(view4);
+}
+function onlyParts(view4, data2) {
+  const rest = (one) => diaryDay(view4, { ...one, line: null, meta: null });
+  return view4.mode === "day" && Boolean(view4.data?.parts) && rest(data2) === rest(view4.data);
+}
+function paintParts(view4) {
+  paintMeta(view4);
+  if (view4.mode !== "day" || !view4.data?.parts) return;
+  const data2 = composeView(view4), settled2 = !view4.slide?.range && onlyParts(view4, data2);
+  paintLine(view4, data2.line);
+  if (!settled2) return;
+  view4.data = data2;
+  view4.html = diaryDay(view4, data2);
+  view4.late = false;
 }
 function paintMeta(view4) {
   if (view4.slide?.range) return;
@@ -34594,7 +34616,7 @@ function paintMeta(view4) {
       if (note) box.append(note);
       continue;
     }
-    if (!input || input !== document.activeElement) {
+    if (!input || input !== document.activeElement || view4.titling !== date2) {
       box.replaceWith(next);
       continue;
     }
@@ -34610,8 +34632,7 @@ function paintMeta(view4) {
 function redraw(view4) {
   if (drawView(view4) || !active5(view4) || view4.hold || !playing(view4)) return;
   try {
-    paintMeta(view4);
-    paintLine(view4);
+    paintParts(view4);
   } catch (error2) {
     view4.late = true;
     console.warn("[diary]", error2);
@@ -35040,7 +35061,7 @@ function mountDiary(signal) {
   watchSlide(view4);
   const stopMeta = onMetaChange((date3) => {
     if (!active5(view4)) return;
-    if (view4.scoring === date3 && !view4.hold && !view4.pressed && view4.results.querySelector(".dj-range")) paintMeta(view4);
+    if (view4.scoring === date3 && !view4.hold && !view4.pressed && view4.results.querySelector(".dj-range")) paintParts(view4);
     else redraw(view4);
   });
   const stopWeekly = onWeeklyChange(() => {
