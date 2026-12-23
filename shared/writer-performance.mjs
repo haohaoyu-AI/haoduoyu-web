@@ -1,9 +1,14 @@
 export const riskTypes = ['平台正文AI提示', '图片疑似AI', '作者自声明', '仅推荐给粉丝', '审核未通过', '违规处罚'];
 export const dimensions = {
-  account: '账号',
   writer: '实际主笔',
-  writer_model: '型号',
-  kind: '来源',
+  writer_model: '模型版本',
+  kind: '仿写 / 原创',
+  takeoverText: '实际接替',
+  source: '来源 / 对标',
+  risk: '平台风险',
+  hour: '实发小时',
+  weekday: '星期',
+  weekPart: '工作日 / 周末',
   topic: '题材',
   title_type: '标题类型',
   pattern: '文章套路',
@@ -13,20 +18,38 @@ export const dimensions = {
 };
 export const beijing = (t) =>
   !t ? '' : t.length === 10 ? t : new Date(Date.parse(t) + 28800000).toISOString().slice(0, 16).replace('T', ' ');
+export const unknown = '待核实';
+export const axes = {
+  kind: '仿写 / 原创',
+  slot: '实发时段',
+  hour: '实发小时',
+  weekday: '星期',
+  weekPart: '周一至五 / 周末',
+  topic: '题材',
+};
 export function writerName(s) {
-  const key = s?.trim().toLowerCase().replace(/\s/g, '');
-  return (
-    {
-      __proto__: null,
-      claude: 'Claude',
-      antigravity: '反重力',
-      反重力: '反重力',
-      geminiweb: 'Gemini网页版',
-      gemini网页版: 'Gemini网页版',
-    }[key] ||
-    s?.trim() ||
-    '待补'
-  );
+  if (!s || /^(未知|待补|待核实|unknown)$/i.test(s.trim())) return unknown;
+  // Only the explicit writer field can name a byline. Never classify from a model or slot.
+  const name = s.trim();
+  if (/^(反重力|antigravity)(?:[ （(]+(?:gemini|claude)[-a-z0-9. ]*[）)]?)?$/i.test(name)) return '反重力';
+  if (/^gemini\s*(?:网页版|web)$/i.test(name)) return 'Gemini网页版';
+  if (/^claude(?:[ （(]+(?:sonnet|opus|haiku)[-a-z0-9. ]*[）)]?)?$/i.test(name)) return 'Claude';
+  return name;
+}
+function publicationTime(time) {
+  if (!time) return {};
+  const day = new Date(time.slice(0, 10) + 'T00:00:00Z').getUTCDay();
+  return {
+    weekday: '周' + '日一二三四五六'[day],
+    weekPart: day === 0 || day === 6 ? '周末' : '周一至五',
+    hour: time.length > 10 ? time.slice(11, 13) + '时' : null,
+    slot: time.length > 10 ? ['00–06', '06–12', '12–18', '18–24'][Math.floor(+time.slice(11, 13) / 6)] : null,
+  };
+}
+export function dimensionValues(r, k) {
+  if (k === 'risk')
+    return r.risks?.length ? [...new Set(r.risks.map((i) => i.type))] : [r.risks ? '已查无提示' : '未核查'];
+  return [r[k] || unknown];
 }
 export function writerRow(a, d = {}, now = Date.now()) {
   const published =
@@ -35,7 +58,9 @@ export function writerRow(a, d = {}, now = Date.now()) {
   const mature = published && now - Date.parse(a.published_at) >= 86400000;
   const sample = mature ? a.first : null;
   const writer = writerName(d.writer);
-  const original = d.title || a.original_draft_title;
+  const plan = writerName(d.planned_writer);
+  const takeover = d.takeover ?? (plan !== unknown && writer !== unknown ? plan !== writer : null);
+  const original = d.title || a.original_draft_title || (a.publish_status === 'pending' ? a.title : null);
   const titleChange =
     !published || !original
       ? '待补'
@@ -52,7 +77,12 @@ export function writerRow(a, d = {}, now = Date.now()) {
     id: a.id,
     pgc_id: d.pgc_id || a.platform_article_id,
     writer,
-    takeover: d.takeover ?? (d.planned_writer && d.writer ? writerName(d.planned_writer) !== writer : null),
+    takeover,
+    takeoverText: takeover == null ? null : takeover ? '接替' : '未接替',
+    kind: d.kind === '自选' ? '原创' : d.kind,
+    source: d.source || a.sample_title || a.sample_url || (a.reference_article_id ? '关联对标' : null),
+    sample_url: a.sample_url,
+    ...publicationTime(time),
     original,
     titleChange,
     final: published ? a.title : null,
@@ -64,10 +94,9 @@ export function writerRow(a, d = {}, now = Date.now()) {
       !d.discard_reason &&
       (a.publish_status === 'pending' || !!d.pending || Date.parse(a.published_at) > now),
     delivery: beijing(d.delivered_at || a.draft_saved_at).slice(0, 10),
-    slot: time.length > 10 ? ['00–06', '06–12', '12–18', '18–24'][Math.floor(+time.slice(11, 13) / 6)] : null,
     topic: d.topic || a.topic_category,
     title_type: d.title_type || a.title_pattern,
-    edit: d.retention == null ? '待补' : d.retention >= 0.9 ? '轻改' : d.retention >= 0.6 ? '中改' : '大改',
+    edit: d.retention == null ? null : d.retention >= 0.9 ? '轻改' : d.retention >= 0.6 ? '中改' : '大改',
     sample,
     verdict: sample ? d.verdict || a.verdict : null,
     basis: d.basis || a.basis,
@@ -76,7 +105,7 @@ export function writerRow(a, d = {}, now = Date.now()) {
 export function selectRows(rows, { start, end, ...filters }) {
   const inside = (t) => !!t && t >= start && t <= end;
   return rows
-    .filter((r) => Object.keys(dimensions).every((k) => !filters[k] || (r[k] || '待补') === filters[k]))
+    .filter((r) => Object.keys(dimensions).every((k) => !filters[k] || dimensionValues(r, k).includes(filters[k])))
     .map((r) => ({ ...r, submitted: inside(r.delivery), live: inside(r.time.slice(0, 10)) }))
     .filter((r) => r.submitted || r.live);
 }
@@ -91,6 +120,7 @@ export function metrics(rows) {
   const ratio = (k, list, n, d, scale = 100) => cell(k, list, d ? (n * scale) / d : null, n + ' / ' + d);
   const sum = (list, key) => list.reduce((s, r) => s + r.sample[key], 0);
   const used = sent.filter((r) => r.published);
+  cell('全部稿件', rows);
   cell('交稿', sent, sent.length || !live.length ? sent.length : null);
   cell(
     '交稿日待补',
@@ -104,13 +134,20 @@ export function metrics(rows) {
   ratio('采用率%', sent, used.length, sent.length);
   cell('实发', live);
   cell('有效', valid);
+  cell(
+    '缺样本',
+    live.filter((r) => !r.sample),
+  );
+  const aged = valid.filter((r) => Number.isFinite(r.sample.age_hours));
+  const ages = aged.map((r) => r.sample.age_hours).sort((a, b) => a - b);
+  cell('采样中位小时', aged, median(ages), ages.length ? '范围 ' + ages[0] + '–' + ages.at(-1) + ' 小时' : '');
   const exposed = valid.filter((r) => r.sample.impressions != null);
   const total = sum(exposed, 'impressions');
   cell('总展现', exposed, exposed.length ? total : null);
   const reads = valid.map((r) => r.sample.reads).sort((a, b) => a - b),
     n = reads.length;
   cell('平均阅读', valid, n ? sum(valid, 'reads') / n : null, sum(valid, 'reads') + ' / ' + n);
-  cell('阅读中位数', valid, n ? (reads[Math.floor(n / 2)] + reads[Math.floor((n - 1) / 2)]) / 2 : null);
+  cell('阅读中位数', valid, median(reads));
   cell(
     '最高阅读',
     valid.filter((r) => r.sample.reads === reads.at(-1)),
@@ -123,11 +160,13 @@ export function metrics(rows) {
     cell(
       k,
       valid.filter((r) => r.sample.reads >= v),
+      n ? undefined : null,
     );
   for (const k of ['爆', '中', '扑'])
     cell(
       k,
       judged.filter((r) => r.verdict === k),
+      judged.length ? undefined : null,
     );
   for (const k of ['爆', '扑']) ratio(k + '文率%', judged, out[k].value, judged.length);
   ratio('估算阅读率%', exposed, sum(exposed, 'reads'), total);
@@ -185,4 +224,35 @@ export function metrics(rows) {
     rows.filter((r) => r.risks?.length === 0),
   );
   return out;
+}
+
+function median(sorted) {
+  const n = sorted.length;
+  return n ? (sorted[Math.floor(n / 2)] + sorted[Math.floor((n - 1) / 2)]) / 2 : null;
+}
+
+// One group per actual writer. A breakdown partitions the same article set, never per-account aggregates.
+export function compareWriters(rows, { axis, sort = '阅读中位数', direction = -1 } = {}) {
+  const groups = new Map();
+  for (const row of rows) {
+    const category = axis ? dimensionValues(row, axis)[0] : '';
+    const key = JSON.stringify([row.writer, category]);
+    if (!groups.has(key)) groups.set(key, { writer: row.writer, category, items: [] });
+    groups.get(key).items.push(row);
+  }
+  const result = [...groups.values()];
+  for (const group of result) group.m = metrics(group.items);
+  result.sort((a, b) => {
+    const x = a.m[sort].value,
+      y = b.m[sort].value;
+    return x == null || y == null ? Number(x == null) - Number(y == null) : (x - y) * direction;
+  });
+  // Rank only the default reading metric. Ties share a position. No aggregate score.
+  const eligible = result.filter((g) => g.writer !== unknown && g.m.有效.value >= 10);
+  if (!axis && sort === '阅读中位数' && direction === -1)
+    eligible.forEach((g, i) => {
+      g.rank = i && g.m[sort].value === eligible[i - 1].m[sort].value ? eligible[i - 1].rank : i + 1;
+    });
+  if (eligible.some((g) => g.rank)) result.sort((a, b) => Number(!a.rank) - Number(!b.rank));
+  return result;
 }

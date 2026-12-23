@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writerData } from '../src/review-writers.mjs';
-import { writerRow, metrics, selectRows } from '../shared/writer-performance.mjs';
-import { extract, retention } from '../scripts/import-review-writers.mjs';
+import { renderContentReviewContent } from '../web/pages/content-review.mjs';
+import { writerRow, metrics, selectRows, compareWriters, writerName } from '../shared/writer-performance.mjs';
+import { extract, retention, preflight } from '../scripts/import-review-writers.mjs';
 const filters = { start: '2026-11-04', end: '2026-11-04' };
 const base = {
   account: 'V字',
@@ -40,7 +41,7 @@ test('same account draft receipt survives retitle, across accounts never joins; 
   assert.equal(a.takeover, true);
   assert.equal(a.titleChange, '备选');
   assert.equal(a.sample.age_hours, 26);
-  assert.equal(rows.find((r) => r.id === 'b').writer, '待补');
+  assert.equal(rows.find((r) => r.id === 'b').writer, '待核实');
   const m = metrics(selectRows(rows, { ...filters, writer: '反重力', topic: '社会' }));
   assert.equal(m.有效.list[0].sample.reads, 0);
   assert.equal(m.平均阅读.value, 0);
@@ -109,4 +110,177 @@ test('version link counts once, respects saved verdict, excludes scheduled and i
     assert.equal(r.sample, null);
     assert.equal(r.pending, hours < 0);
   }
+});
+
+test('写手排行榜 · 两号逐篇重算中位数、率和名次，排序与下钻不分账号', () => {
+  const rows = [];
+  for (const [account, n, reads, impressions, verdict] of [
+    ['V字', 8, 100, 1000, '扑'],
+    ['Z极客', 2, 1000, 2000, '爆'],
+  ]) {
+    for (let i = 0; i < n; i++)
+      rows.push(
+        writerRow(
+          {
+            ...base,
+            account,
+            id: account + i,
+            platform_article_id: String(i),
+            first: { reads, impressions, age_hours: account === 'V字' ? 26 : 40.5, likes: 2, comments: 0 },
+            verdict,
+          },
+          { writer: 'Claude', kind: '仿写', topic: '社会' },
+        ),
+      );
+  }
+  for (let i = 0; i < 10; i++)
+    rows.push(
+      writerRow({ ...base, id: 'b' + i, first: { reads: 120, age_hours: 24 } }, { writer: '反重力', kind: '自选' }),
+    );
+  rows.push(writerRow({ ...base, id: 'c', first: { reads: 9000, age_hours: 25 } }, { writer: 'Gemini网页版' }));
+  rows.push(writerRow({ ...base, id: 'd' }, { writer: 'Gemini网页版' }));
+  const selected = selectRows(rows, filters),
+    groups = compareWriters(selected);
+  assert.equal(groups.length, 3);
+  assert.equal(groups.find((g) => g.writer === '反重力').rank, 1);
+  const gem = groups.find((g) => g.writer === 'Gemini网页版');
+  assert.equal(gem.rank, undefined);
+  assert.equal(gem.m.缺样本.value, 1);
+  const { m, rank } = groups.find((g) => g.writer === 'Claude');
+  assert.equal(rank, 2);
+  assert.equal(m.有效.value, 10);
+  assert.equal(m.阅读中位数.value, 100);
+  assert.equal(m.平均阅读.value, 280);
+  assert.equal(m.采样中位小时.value, 26);
+  assert.equal(m.总展现.value, 12000);
+  assert.equal(m['爆文率%'].value, 20);
+  assert.equal(m['扑文率%'].value, 80);
+  assert.equal(m['估算阅读率%'].note, '2800 / 12000');
+  assert.equal(m['估算阅读率%'].value, (2800 * 100) / 12000);
+  assert.deepEqual(
+    m.爆.list.map((r) => r.id),
+    ['Z极客0', 'Z极客1'],
+  );
+  const parts = compareWriters(selected, { axis: 'kind' });
+  assert.equal(
+    parts.reduce((n, g) => n + g.m.有效.list.length, 0),
+    21,
+  );
+  assert.equal(parts.find((g) => g.writer === 'Claude').m.阅读中位数.list.length, 10);
+  const html = renderContentReviewContent({ articles: [] }, { account: 'V字', secondary: 'writers', filters: {} });
+  assert.match(html, /正在读取写手排行榜/);
+  assert.doesNotMatch(html, /data-review-account=/);
+});
+
+test('12月24日三天两号轮换，每人每号一仿两原创，按实际 writer 和 kind 识别', () => {
+  const people = ['Gemini网页版', 'Claude', '反重力 gemini-4-neon-high'];
+  const inputs = [];
+  for (let day = 0; day < 3; day++) {
+    const data = {};
+    for (const [account, slots] of [
+      ['V字', ['v1', 'v2', 'g1']],
+      ['Z极客', ['z1', 'z2', 'g2']],
+    ]) {
+      slots.forEach(
+        (slot, i) =>
+          (data[slot] = {
+            account,
+            pgc_id: String(100 + day * 10 + i),
+            writer: people[(day + i) % 3],
+            kind: i ? '自选' : '仿写',
+            saved: '2026-12-' + (24 + day) + 'T08:00+08:00',
+            writer_model: i === 1 ? 'gemini-4-neon-high' : undefined,
+          }),
+      );
+    }
+    inputs.push({ file: 'runs/2026-12-' + (24 + day) + '/state.json', data });
+  }
+  const { records, issues } = preflight(inputs);
+  assert.deepEqual(issues, []);
+  assert.equal(records.length, 18);
+  const rows = records.map((r) => writerRow({}, r));
+  for (const account of ['V字', 'Z极客'])
+    for (const name of people.map(writerName)) {
+      const own = rows.filter((r) => r.account === account && r.writer === name);
+      assert.deepEqual(own.map((r) => r.kind).sort(), ['仿写', '原创', '原创']);
+    }
+  assert.equal(rows.find((r) => r.source_key === 'v1').writer, 'Gemini网页版');
+  assert.equal(rows.find((r) => r.source_key === 'z1').writer, 'Gemini网页版');
+  assert.equal(rows.find((r) => r.source_key === 'g2').writer, '反重力');
+  assert.ok(rows.some((r) => r.source_key === 'g1' && r.writer === 'Claude'));
+  assert.equal(
+    writerRow({ ...base, source_chat: 'Claude' }, { source_key: 'g1', writer_model: 'gemini-4-neon-high' }).writer,
+    '待核实',
+  );
+  assert.equal(writerRow(base, { writer: 'Claude' }).writer_model, undefined);
+  assert.equal(
+    preflight([...inputs, { file: 'runs/2026-12-24/别批/state.json', data: inputs[0].data }]).issues.length,
+    6,
+  );
+});
+
+test('组合筛选按北京实发小时、日期与周末，待发、只有存稿时间和空样本不能冒充', () => {
+  const data = {
+    writer: 'Claude',
+    writer_model: 'm1',
+    planned_writer: '反重力',
+    kind: '自选',
+    topic: '社会',
+    risks: [{ type: '作者自声明' }, { type: '图片疑似AI' }],
+  };
+  const rows = ['2026-11-06T15:59:59Z', '2026-11-06T16:00:00Z', '2026-11-07T16:00:00Z'].map((published_at, i) =>
+    writerRow({ ...base, id: String(i), published_at }, data),
+  );
+  rows.push(writerRow({ ...base, publish_status: 'pending', draft_saved_at: '2026-11-06T16:00:00Z' }, data));
+  const f = {
+    start: '2026-11-07',
+    end: '2026-11-07',
+    weekday: '周六',
+    weekPart: '周末',
+    slot: '00–06',
+    hour: '00时',
+    writer: 'Claude',
+    kind: '原创',
+    topic: '社会',
+    writer_model: 'm1',
+    risk: '图片疑似AI',
+    takeoverText: '接替',
+  };
+  const hit = selectRows(rows, f);
+  assert.deepEqual(
+    hit.map((r) => r.id),
+    ['1'],
+  );
+  assert.equal(hit[0].time, '2026-11-07 00:00');
+  assert.equal(rows[3].hour, undefined);
+  assert.equal(selectRows(rows, { ...f, risk: '审核未通过' }).length, 0);
+  const [g] = compareWriters(hit, { axis: 'weekday' });
+  assert.equal(g.category, '周六');
+  assert.equal(g.m.有效.value, 0);
+  assert.equal(g.m.缺样本.value, 1);
+  assert.equal(g.m.阅读中位数.value, null);
+  assert.equal(g.m['爆文率%'].value, null);
+  assert.equal(g.m.爆.value, null);
+  assert.equal(g.rank, undefined);
+});
+
+test('核实的归档按旧稿 UUID 关联，source_chat 仅提示，不用其中的人名归因', async () => {
+  const input = {
+    articles: [{ ...base, source_chat: 'Claude' }],
+    snapshots: [],
+    archives: [
+      {
+        legacy_id: 'a',
+        association_status: 'ambiguous',
+        payload_json: '{"writer":"反重力"}',
+        verified_json: '{"writer":true}',
+      },
+    ],
+  };
+  const read = async () => (await writerData({ all: async () => [] }, 'owner', input)).rows[0];
+  assert.equal((await read()).writer, '待核实');
+  assert.match((await read()).history, /旧来源线索/);
+  input.archives[0].association_status = 'matched';
+  assert.equal((await read()).writer, '反重力');
+  assert.equal((await read()).writer_model, undefined);
 });

@@ -1790,22 +1790,22 @@ function createMemoryDB() {
   function transaction(names, mode, callback) {
     const work = tail.then(async () => {
       const next = structuredClone(tables);
-      const table2 = (name) => {
+      const table3 = (name) => {
         if (!names.includes(name) || !next[name]) throw new Error("Store outside transaction");
         return next[name];
       };
       const api2 = {
-        get: async (name, key) => structuredClone(table2(name).get(key)),
-        getAll: async (name) => structuredClone([...table2(name).values()]),
+        get: async (name, key) => structuredClone(table3(name).get(key)),
+        getAll: async (name) => structuredClone([...table3(name).values()]),
         put: async (name, value) => {
           if (mode !== "readwrite") throw new Error("Readonly transaction");
           assertOfflineData(value);
           if (typeof value.key !== "string") throw new TypeError("Offline record key is required");
-          table2(name).set(value.key, structuredClone(value));
+          table3(name).set(value.key, structuredClone(value));
         },
         delete: async (name, key) => {
           if (mode !== "readwrite") throw new Error("Readonly transaction");
-          table2(name).delete(key);
+          table3(name).delete(key);
         }
       };
       const result = await callback(api2);
@@ -2738,8 +2738,8 @@ function contextFor({ conflict, remote, choice: choice2, uuid: uuid6 }) {
     used.add(value.toLowerCase());
     return value.toLowerCase();
   };
-  const reserve = (values2) => {
-    for (const value of values2) if (typeof value === "string") used.add(value.toLowerCase());
+  const reserve = (values) => {
+    for (const value of values) if (typeof value === "string") used.add(value.toLowerCase());
   };
   return { type, scope, id: id2, local, remote, choice: choice2, fresh, reserve };
 }
@@ -5257,8 +5257,8 @@ async function verifiedAncestors(actor, source, rows2) {
   const seen = /* @__PURE__ */ new Set([source.key]), stamps = [];
   let child = source;
   while (child.recovered_from) {
-    const link = child.recovered_from, parent = byKey.get(link.key);
-    if (!parent || seen.has(parent.key) || parent.write_id !== link.write_id || !follows(child, parent) || !validStamp(link.stamp) || link.stamp !== await linkStamp(actor, child, parent)) break;
+    const link2 = child.recovered_from, parent = byKey.get(link2.key);
+    if (!parent || seen.has(parent.key) || parent.write_id !== link2.write_id || !follows(child, parent) || !validStamp(link2.stamp) || link2.stamp !== await linkStamp(actor, child, parent)) break;
     seen.add(parent.key);
     stamps.push(await sourceStamp(actor, parent));
     child = parent;
@@ -5400,9 +5400,9 @@ async function prepareDraft(raw, owner3, draftOwner2) {
   if (unresolved(row)) snapshot.write_id = crypto.randomUUID();
   const { actor, source } = raw.recoverySource || {};
   if (actor && source && follows(snapshot, source)) {
-    const link = { key: source.key, write_id: source.write_id };
+    const link2 = { key: source.key, write_id: source.write_id };
     try {
-      snapshot.recovered_from = { ...link, stamp: await linkStamp(actor, snapshot, source) };
+      snapshot.recovered_from = { ...link2, stamp: await linkStamp(actor, snapshot, source) };
     } catch {
     }
   }
@@ -5816,7 +5816,7 @@ function searchRow(entity, value, prefix) {
   const source = kind === "note" ? value.category : kind;
   if (!["life", "work"].includes(source) && kind === "note") return null;
   if (["todo", "note"].includes(kind) && !/^\d{4}-\d{2}-\d{2}$/.test(value.date || "")) return null;
-  const labels5 = [value.label, entity.label_evidence?.label, ...Array.isArray(value.labels) ? value.labels : []];
+  const labels6 = [value.label, entity.label_evidence?.label, ...Array.isArray(value.labels) ? value.labels : []];
   return {
     source,
     id: id2,
@@ -5826,7 +5826,7 @@ function searchRow(entity, value, prefix) {
     ...value.note ? { note: value.note } : {},
     ...["todo", "future"].includes(kind) ? { completed: Boolean(value.completed) } : {},
     ...value.category || kind.startsWith("legacy") ? { category: value.category || kind.slice(6).toLowerCase() } : {},
-    ...kind === "note" && labels5.includes(IDEA) ? { idea: true } : {}
+    ...kind === "note" && labels6.includes(IDEA) ? { idea: true } : {}
   };
 }
 function searchRows(entities) {
@@ -5934,10 +5934,10 @@ function memoReads(context) {
         guard.check();
         return document2;
       }
-      const values2 = (kind) => entities.filter((row) => row.entity_id.startsWith(kind === "groups" ? "memo-group:" : "memo-note:")).map((row) => memoDocument(row, records, canEdit, true)).filter(Boolean).sort((a3, b) => a3.position - b.position || a3.id.localeCompare(b.id));
+      const values = (kind) => entities.filter((row) => row.entity_id.startsWith(kind === "groups" ? "memo-group:" : "memo-note:")).map((row) => memoDocument(row, records, canEdit, true)).filter(Boolean).sort((a3, b) => a3.position - b.position || a3.id.localeCompare(b.id));
       const data2 = {
-        groups: values2("groups"),
-        notes: values2("notes"),
+        groups: values("groups"),
+        notes: values("notes"),
         can_edit: canEdit,
         ...cap?.draft_scope ? { draft_scope: cap.draft_scope } : {}
       };
@@ -7800,7 +7800,7 @@ function readRoute() {
     mode: ["", ...Object.keys(modeLabels)],
     group: ["", "account", "mode"]
   };
-  for (const [key, values2] of Object.entries(allowed2)) if (!values2.includes(state.filters[key])) state.filters[key] = defaultFilters()[key];
+  for (const [key, values] of Object.entries(allowed2)) if (!values.includes(state.filters[key])) state.filters[key] = defaultFilters()[key];
   const int = (key, def, max) => /^\d+$/.test(params.get(key) || "") && Number(params.get(key)) > 0 && Number(params.get(key)) <= max ? Number(params.get(key)) : def;
   state.listPage = int("list_page", 1, 1e6);
   state.pageSize = int("page_size", 20, 200);
@@ -9345,8 +9345,8 @@ function heardText(v) {
   return REPEAT_OF[heard.period] ? `认出「${GROUP_NAME[heard.period]}」重复，做完会自动出现${heard.period === "every_week" ? "下周" : "下个月"}的一条` : `认出「${GROUP_NAME[heard.period]}」，会存成「${heard.text}」`;
 }
 function paintHeard(v) {
-  const select = $("#todo-future-period"), line = $("#todo-future-heard");
-  if (select && select.value !== v.newPeriod) select.value = v.newPeriod;
+  const select2 = $("#todo-future-period"), line = $("#todo-future-heard");
+  if (select2 && select2.value !== v.newPeriod) select2.value = v.newPeriod;
   if (line) line.textContent = heardText(v);
 }
 function inputUnscheduledTodo(el3) {
@@ -12819,16 +12819,16 @@ function createEntryReadingActions(context) {
 function createEntryEditingActions(context) {
   const { page, entry, entries, emit: emit2, stopTimer, schedule, makeEntry } = context;
   const { uuid: uuid6 } = context.options;
-  function start(date2, { label = "", labels: labels5 = label ? [label] : [], transcript = "", id: given = "" } = {}) {
+  function start(date2, { label = "", labels: labels6 = label ? [label] : [], transcript = "", id: given = "" } = {}) {
     const current4 = page(date2);
-    if (!validLabels(labels5, context.category)) throw new Error("标签无效。");
+    if (!validLabels(labels6, context.category)) throw new Error("标签无效。");
     if (context.disposed || !transcript && (!current4.loaded || !current4.canEdit) || date2 !== dailyNotesToday()) return;
     const existing = entry(current4.composerId);
     if (!transcript && existing && persistedVersion(existing) === 0 && !existing.deleted && existing.label === label) return existing;
     const id2 = given || uuid6();
     if (!uuidPattern6.test(id2) || entries.has(id2)) throw new Error("暂时无法新建记录，请重试。");
     const item = makeEntry(id2, date2, current4.canEdit);
-    item.labels = [...labels5];
+    item.labels = [...labels6];
     item.label = item.labels[0] || "";
     item.labelKnown = true;
     item.labelComplete = true;
@@ -12856,12 +12856,12 @@ function createEntryEditingActions(context) {
     emit2();
     if (!composing) schedule(item);
   }
-  function relabelDraft(id2, labels5 = []) {
+  function relabelDraft(id2, labels6 = []) {
     const item = entry(id2);
-    if (typeof labels5 === "string") labels5 = labels5 ? [labels5] : [];
-    if (!item || context.disposed || !item.canEdit || item.deleted || item.discarding || item.pending || (!item.labelKnown || context.multiLabels && !item.labelComplete) || !validLabels(labels5, context.category)) return false;
-    item.labels = [...labels5];
-    item.label = labels5[0] || "";
+    if (typeof labels6 === "string") labels6 = labels6 ? [labels6] : [];
+    if (!item || context.disposed || !item.canEdit || item.deleted || item.discarding || item.pending || (!item.labelKnown || context.multiLabels && !item.labelComplete) || !validLabels(labels6, context.category)) return false;
+    item.labels = [...labels6];
+    item.label = labels6[0] || "";
     item.dirty = item.draft !== savedText(item) || !equalLabels(item.labels, item.serverLabels);
     item.phase = item.dirty ? "dirty" : savedPhase(item);
     emit2();
@@ -13388,8 +13388,8 @@ var init_note_entries_state = __esm({
     savedPhase = (item) => item.localBacked ? item.localQueued ? "queued" : "cached" : item.version ? "saved" : "empty";
     labelsOf = (value) => Array.isArray(value?.labels) ? value.labels : value?.label ? [value.label] : [];
     equalLabels = (a3, b) => JSON.stringify([...a3].sort()) === JSON.stringify([...b].sort());
-    validLabels = (labels5) => Array.isArray(labels5) && labels5.every(validNoteLabel) && new Set(labels5).size === labels5.length;
-    validLegacyLabels = (labels5, category) => validLabels(labels5) && (category === "life" || labels5.length === 0) && labels5.every(validCustomNoteLabel);
+    validLabels = (labels6) => Array.isArray(labels6) && labels6.every(validNoteLabel) && new Set(labels6).size === labels6.length;
+    validLegacyLabels = (labels6, category) => validLabels(labels6) && (category === "life" || labels6.length === 0) && labels6.every(validCustomNoteLabel);
     localFailure = (error2) => error2.localNotSaved === true || /^OFFLINE_(?:STORAGE|CACHE|INVALID|SCOPE)/.test(error2.code || "");
     waitingSends = /* @__PURE__ */ new WeakMap();
     noteSendWaiting = (item) => Boolean(item?.pending && waitingSends.has(item.pending));
@@ -13456,10 +13456,10 @@ function leaveLater(id2, reading) {
   };
   wait();
 }
-async function suggestForNote(item, labels5) {
+async function suggestForNote(item, labels6) {
   const text = String(item?.serverText ?? item?.draft ?? "").trim(), key = `${item?.id}:${item?.version}`;
   if (!item?.id || [...text].length < 4 || readings.get(item.id)?.key === key) return;
-  await readNote2(item, key, { text, labels: labels5, current: item.labels || [] }, 0);
+  await readNote2(item, key, { text, labels: labels6, current: item.labels || [] }, 0);
 }
 async function readNote2(item, key, body4, tries) {
   const reading = { key, status: "reading", todo: null, todos: [], picked: [], labels: [], idea: "", done: {}, error: "" };
@@ -14111,7 +14111,7 @@ function paintSavedEntry(node4, item) {
   more2.dataset.inPool = inPool ? "1" : "";
   paintNoteSuggestion(node4, item);
 }
-function paintEntryEditor(node4, item, confirmId, labels5, labelsVerified) {
+function paintEntryEditor(node4, item, confirmId, labels6, labelsVerified) {
   paintEntrySummary(node4, item);
   if (noteSendWaiting(item)) node4.querySelector(".note-entry-status").textContent = "";
   const find = (selector) => node4.querySelector(selector), editor = find("textarea");
@@ -14125,7 +14125,7 @@ function paintEntryEditor(node4, item, confirmId, labels5, labelsVerified) {
   fieldset.hidden = item.deleted;
   fieldset.disabled = !item.canEdit || !item.labelComplete || !labelsVerified || Boolean(item.pending);
   fieldset.title = item.labelComplete && labelsVerified ? "" : "请联网核实标签状态后再修改。";
-  const available = [.../* @__PURE__ */ new Set([...labels5, ...item.labels || []])];
+  const available = [.../* @__PURE__ */ new Set([...labels6, ...item.labels || []])];
   if (JSON.stringify([...options3.querySelectorAll("input")].map((input) => input.value)) !== JSON.stringify(available)) {
     options3.replaceChildren(...available.map((value) => {
       const label = document.createElement("label"), input = document.createElement("input");
@@ -14170,7 +14170,7 @@ function paintEntryEditor(node4, item, confirmId, labels5, labelsVerified) {
   find(".note-entry-conflict pre").textContent = item.remote?.deleted ? "（这条记录已删除）" : item.remote?.text || "（空白）";
   find('[data-note-entry-action="use-draft"]').disabled = !item.remote?.can_edit || item.remote?.deleted;
 }
-function paintActiveEditor(root2, store, active6, legacy2, confirmId, labels5, labelsVerified) {
+function paintActiveEditor(root2, store, active6, legacy2, confirmId, labels6, labelsVerified) {
   const host = root2.querySelector("#notes-active-entry");
   if (!editorNodes.has(root2)) editorNodes.set(root2, /* @__PURE__ */ new Map());
   const nodes = editorNodes.get(root2), item = store.entry(active6);
@@ -14179,7 +14179,7 @@ function paintActiveEditor(root2, store, active6, legacy2, confirmId, labels5, l
     if (!nodes.has(active6)) nodes.set(active6, createEntryElement(item, true));
     const node4 = nodes.get(active6);
     if (host.firstElementChild !== node4) host.replaceChildren(node4);
-    paintEntryEditor(node4, item, confirmId, labels5, labelsVerified);
+    paintEntryEditor(node4, item, confirmId, labels6, labelsVerified);
   }
   dockVoiceButton(item ? nodes.get(active6).querySelector(".note-entry-actions") : null);
   root2.querySelector("#notes-legacy-card").hidden = active6 !== "legacy";
@@ -14252,7 +14252,7 @@ function paintNoteEntries(root2, store, current4, legacy2, {
   active: active6 = "",
   otherLegacy = null,
   otherCategory = "",
-  labels: labels5 = [],
+  labels: labels6 = [],
   labelsVerified = true
 } = {}) {
   const find = (selector) => root2.querySelector(selector), list2 = find("#notes-entry-list");
@@ -14280,7 +14280,7 @@ function paintNoteEntries(root2, store, current4, legacy2, {
     paintSavedEntry(node4, item);
     node4.dataset.sortTime = item.createdAt || item.localCreatedAt || "";
   }
-  paintActiveEditor(root2, store, active6, legacy2, confirmId, labels5, labelsVerified);
+  paintActiveEditor(root2, store, active6, legacy2, confirmId, labels6, labelsVerified);
   paintLegacySummary(root2, legacy2, active6);
   (retainedLegacy(legacy2) ? unpublished2 : list2).append(root2.querySelector("#notes-legacy-saved"));
   root2.querySelector("#notes-legacy-saved").dataset.sortTime = legacy2.updatedAt || "";
@@ -14348,9 +14348,9 @@ var init_sort_order = __esm({
 });
 
 // web/note-label-pins.mjs
-function labelMatches(labels5, selected) {
+function labelMatches(labels6, selected) {
   if (!selected) return true;
-  return labels5.some((label) => label === selected || label.startsWith(selected + "/"));
+  return labels6.some((label) => label === selected || label.startsWith(selected + "/"));
 }
 function readPins() {
   try {
@@ -14694,10 +14694,10 @@ function safeLink(value) {
   }
 }
 function inlineToken(part) {
-  const link = part.match(/^\[([^\[\]\n]+)\]\(([^()\n]+)\)$/);
-  if (link) {
-    const href = safeLink(link[2]);
-    return href ? `<a href="${e(href)}" target="_blank" rel="noopener noreferrer">${e(link[1])}</a>` : e(part);
+  const link2 = part.match(/^\[([^\[\]\n]+)\]\(([^()\n]+)\)$/);
+  if (link2) {
+    const href = safeLink(link2[2]);
+    return href ? `<a href="${e(href)}" target="_blank" rel="noopener noreferrer">${e(link2[1])}</a>` : e(part);
   }
   if (part.startsWith("**") || part.startsWith("__")) return `<strong>${e(part.slice(2, -2))}</strong>`;
   if (part.startsWith("`")) return `<code>${e(part.slice(1, -1))}</code>`;
@@ -14858,12 +14858,12 @@ function combineRecordings(live4, archive) {
 }
 function recordingGroups(days2, archive, source, mode) {
   const groups = /* @__PURE__ */ new Map();
-  const labels5 = new Map(days2.map((day11) => [day11.day, day11.label]));
+  const labels6 = new Map(days2.map((day11) => [day11.day, day11.label]));
   for (const item of combineRecordings(days2.flatMap((day11) => day11.items), archive)) {
     if (mode !== "all" && item.mode !== mode) continue;
     if (source !== "all" && source !== (item.source === "dedao" ? "dedao" : "haoduoyu")) continue;
     const day11 = item.business_day || "";
-    if (!groups.has(day11)) groups.set(day11, { day: day11, label: labels5.get(day11), items: [] });
+    if (!groups.has(day11)) groups.set(day11, { day: day11, label: labels6.get(day11), items: [] });
     groups.get(day11).items.push(item);
   }
   return [...groups.values()].sort((a3, b) => b.day.localeCompare(a3.day));
@@ -15283,8 +15283,8 @@ async function movieBox(file) {
   return null;
 }
 function trackFrames(view4, stbl) {
-  const table2 = (name) => dig(view4, stbl, name), stts = table2("stts"), stsc = table2("stsc"), stsz = table2("stsz");
-  const wide2 = table2("co64"), chunks = wide2 || table2("stco");
+  const table3 = (name) => dig(view4, stbl, name), stts = table3("stts"), stsc = table3("stsc"), stsz = table3("stsz");
+  const wide2 = table3("co64"), chunks = wide2 || table3("stco");
   if (!stts || !stsc || !stsz || !chunks) return [];
   const u32 = (at2) => view4.getUint32(at2), same3 = u32(stsz.body + 4), count3 = u32(stsz.body + 8), frames = [];
   let run = 0, left = 0, delta2 = 0, rule = 0, index = 0;
@@ -15338,11 +15338,11 @@ async function splitM4a(file) {
   const scale2 = mdhd ? view4.getUint32(mdhd.body + (view4.getUint8(mdhd.body) === 1 ? 20 : 12)) : 0;
   const frames = stsd && scale2 ? trackFrames(view4, stbl) : [];
   if (!frames.length || frames.some((frame) => !frame.size || frame.at + frame.size > file.size)) return null;
-  const table2 = new Uint8Array(view4.buffer, stsd.at, stsd.end - stsd.at);
+  const table3 = new Uint8Array(view4.buffer, stsd.at, stsd.end - stsd.at);
   let first = 0;
   return groupUnits(frames.map(({ at: at2, size, delta: delta2 }) => ({ at: at2, size, ms: delta2 * 1e3 / scale2 }))).map((part) => {
-    const own3 = frames.slice(first, first += part.count), size = movie(own3, scale2, table2, 0).length;
-    const head = bytesOf(FTYP, movie(own3, scale2, table2, FTYP.length + size + 8), num2(part.bytes + 8), Uint8Array.from("mdat", (char) => char.charCodeAt(0)));
+    const own3 = frames.slice(first, first += part.count), size = movie(own3, scale2, table3, 0).length;
+    const head = bytesOf(FTYP, movie(own3, scale2, table3, FTYP.length + size + 8), num2(part.bytes + 8), Uint8Array.from("mdat", (char) => char.charCodeAt(0)));
     return placed(part, new Blob([head, ...part.runs.map(([from, to]) => file.slice(from, to))], { type: "audio/mp4" }));
   });
 }
@@ -15416,9 +15416,9 @@ var init_audio_split = __esm({
       }
       return out;
     };
-    num2 = (...values2) => {
-      const view4 = new DataView(new ArrayBuffer(values2.length * 4));
-      values2.forEach((value, i) => view4.setUint32(i * 4, value));
+    num2 = (...values) => {
+      const view4 = new DataView(new ArrayBuffer(values.length * 4));
+      values.forEach((value, i) => view4.setUint32(i * 4, value));
       return new Uint8Array(view4.buffer);
     };
     named = (name, ...items) => {
@@ -15701,21 +15701,21 @@ ${settingsNavigation()}${state.me?.publicBusiness ? "" : `<button class="btn tex
 }
 function syncWorkbenchNavigation() {
   const active6 = mediaPages.has(state.page);
-  for (const link of document.querySelectorAll("[data-nav=review]")) {
-    link.classList.toggle("active", active6);
-    if (active6) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+  for (const link2 of document.querySelectorAll("[data-nav=review]")) {
+    link2.classList.toggle("active", active6);
+    if (active6) link2.setAttribute("aria-current", "page");
+    else link2.removeAttribute("aria-current");
   }
   for (const menu2 of document.querySelectorAll(".notes-nav,.mobile-notes-nav")) {
     menu2.open = state.page === "notes" && menu2.classList.contains("notes-nav");
     menu2.classList.toggle("active", state.page === "notes");
     syncMediaExpanded(menu2);
   }
-  for (const link of document.querySelectorAll("[data-notes-category]")) {
-    const selected = state.page === "notes" && link.dataset.notesCategory === dailyNotesRouteCategory();
-    link.classList.toggle("active", selected);
-    if (selected) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+  for (const link2 of document.querySelectorAll("[data-notes-category]")) {
+    const selected = state.page === "notes" && link2.dataset.notesCategory === dailyNotesRouteCategory();
+    link2.classList.toggle("active", selected);
+    if (selected) link2.setAttribute("aria-current", "page");
+    else link2.removeAttribute("aria-current");
   }
   const mobile = document.querySelector(".mobile-media-nav");
   if (mobile) {
@@ -18529,14 +18529,14 @@ async function readOutbox(legacy2) {
     db.close();
   }
 }
-async function labelRecordedNote(noteId, labels5 = []) {
+async function labelRecordedNote(noteId, labels6 = []) {
   let ok = false;
   try {
     const notes2 = await Promise.resolve().then(() => (init_daily_notes_controller(), daily_notes_controller_exports));
     if (noteId) await notes2.showRecordedNote(noteId);
-    ok = !labels5.length || Boolean(noteId) && await notes2.relabelSavedNote(noteId, labels5);
+    ok = !labels6.length || Boolean(noteId) && await notes2.relabelSavedNote(noteId, labels6);
   } catch {
-    ok = !labels5.length;
+    ok = !labels6.length;
   }
   if (!ok) toast2(noteId ? LABEL_FAILED : LABEL_LATER, true);
 }
@@ -19157,7 +19157,7 @@ async function setStage(recordingId, stage, source) {
   if (source?.[legacyQueue] || rows2[0]?.[legacyQueue]) return protectLegacy(recordingId, stage, rows2);
   for (const row of rows2) if (row.pick) await outboxPut({ ...row, pick: stage });
 }
-async function setPick(recordingId, mode, labels5 = [], memory2 = [], onKept = () => {
+async function setPick(recordingId, mode, labels6 = [], memory2 = [], onKept = () => {
 }) {
   const byId = new Map((await pickRows(recordingId).catch(() => [])).map((row) => [row.id, row]));
   for (const row of memory2) byId.set(row.id, row);
@@ -19174,7 +19174,7 @@ async function setPick(recordingId, mode, labels5 = [], memory2 = [], onKept = (
   for (const row of rows2) {
     const { pick, refused, ...rest } = row;
     if (!pick) continue;
-    const next = mode === "note" ? { ...rest, mode, title: "随手记", text: "", noSpeech: false, direct: true, ...labels5.length ? { labels: labels5 } : {} } : { ...rest, mode };
+    const next = mode === "note" ? { ...rest, mode, title: "随手记", text: "", noSpeech: false, direct: true, ...labels6.length ? { labels: labels6 } : {} } : { ...rest, mode };
     kept.push(next);
     await putOrHold(next);
   }
@@ -19861,24 +19861,24 @@ async function downloadAudio() {
   const segments = detail.segments;
   const ext = { "audio/mp4": ".m4a", "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/ogg": ".ogg" }[detail.audio_type] || ".webm";
   for (const seg of segments) {
-    const link = document.createElement("a");
+    const link2 = document.createElement("a");
     const many = segments.length > 1;
-    link.href = audioSource(detail, seg);
+    link2.href = audioSource(detail, seg);
     if (detail.driveAudio) {
       toast2("正在下载原声");
       try {
-        link.href = await wholeAudio(link.href);
+        link2.href = await wholeAudio(link2.href);
       } catch (error2) {
         toast2(error2?.message || "原声没有下载完，请稍后重试", true);
         return;
       }
-      setTimeout(() => URL.revokeObjectURL(link.href), 6e4);
+      setTimeout(() => URL.revokeObjectURL(link2.href), 6e4);
     }
     const at2 = many && !detail.unknownTiming ? "-" + recClock(seg.start_ms).replaceAll(":", "-") : "";
-    link.download = (itemTitle(detail) || "录音") + at2 + (detail.driveAudio ? seg.extension : ext);
-    document.body.append(link);
-    link.click();
-    link.remove();
+    link2.download = (itemTitle(detail) || "录音") + at2 + (detail.driveAudio ? seg.extension : ext);
+    document.body.append(link2);
+    link2.click();
+    link2.remove();
   }
 }
 async function rename(id2) {
@@ -21145,7 +21145,7 @@ function weeklyTally(days2, shown2, month, knownMonths = /* @__PURE__ */ new Set
     };
   });
 }
-function noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels5, mark }) {
+function noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels6, mark }) {
   const card4 = node("button", "notes-card" + (kind === "pinned" ? " is-pinned" : ""));
   card4.type = "button";
   card4.dataset.historyOpen = row.date;
@@ -21153,7 +21153,7 @@ function noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels5
   const head = node("span", "notes-card-head");
   if (kind === "pinned") head.append(node("span", "notes-card-pin", "📌"));
   head.append(node("span", "notes-card-date", dayTitle2(row.date)), node("span", "notes-card-time", time3(row.updated_at)));
-  const tags = labels5(row).join(" · ");
+  const tags = labels6(row).join(" · ");
   card4.append(head, node("span", "notes-card-text", row.text));
   if (tags) card4.append(node("span", "notes-card-foot", tags));
   mark?.(card4, row, row.date);
@@ -21187,7 +21187,7 @@ function weekCard(week2) {
   card4.append(head, total, bars2);
   return card4;
 }
-function paintNoteCards(list2, { label, rows: rows2, monthDays, knownMonths, month, today: today2, order, dayTitle: dayTitle2, time: time3, labels: labels5, mark }) {
+function paintNoteCards(list2, { label, rows: rows2, monthDays, knownMonths, month, today: today2, order, dayTitle: dayTitle2, time: time3, labels: labels6, mark }) {
   const groups = /* @__PURE__ */ new Map();
   for (const row of rows2) for (const tag3 of cardLabels(row)) {
     if (label && tag3 !== label) continue;
@@ -21208,7 +21208,7 @@ function paintNoteCards(list2, { label, rows: rows2, monthDays, knownMonths, mon
       wrap.append(...weeks.map(weekCard));
     } else {
       const sorted = groups.get(tag3).sort((a3, b) => direction * (a3.date.localeCompare(b.date) || String(a3.updated_at || "").localeCompare(String(b.updated_at || ""))));
-      wrap.append(...sorted.map((row) => noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels5, mark })));
+      wrap.append(...sorted.map((row) => noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels6, mark })));
     }
     if (wrap.childElementCount) {
       section.append(node("h3", "notes-card-group-title", tag3), wrap);
@@ -21668,10 +21668,10 @@ var init_draft_cleanup = __esm({
     DRAFT_MAX_BYTES = 65536;
     draftText = (text) => typeof text === "string" ? text.replace(/\r\n?/g, "\n") : null;
     draftBytes = (text) => new TextEncoder().encode(text).length;
-    draftLabelsKey = (labels5) => JSON.stringify([...labels5].sort());
+    draftLabelsKey = (labels6) => JSON.stringify([...labels6].sort());
     draftSameLabels = (a3, b) => Array.isArray(a3) && Array.isArray(b) && draftLabelsKey(a3) === draftLabelsKey(b);
     draftLabelValid = (value) => typeof value === "string" && value.isWellFormed() && value === value.trim().normalize("NFC") && [...value].length >= 1 && [...value].length <= 32 && !/[\u0000-\u001f\u007f]/.test(value);
-    draftLabelsUsable = (labels5) => Array.isArray(labels5) && labels5.length <= 202 && labels5.every(draftLabelValid) && new Set(labels5).size === labels5.length;
+    draftLabelsUsable = (labels6) => Array.isArray(labels6) && labels6.length <= 202 && labels6.every(draftLabelValid) && new Set(labels6).size === labels6.length;
     draftLabelsMatter = (row) => row.version === 0 || row.dirty === true || Array.isArray(row.pending?.labels);
     draftLabelsOk = (row, entry) => !draftLabelsMatter(row) || row.labelKnown === true && entry?.labels_version === 3 && draftSameLabels(row.labels, entry.labels);
     draftLabelsEdited = (row) => row.labelKnown === true && draftLabelsUsable(row.labels) && (Array.isArray(row.pending?.labels) ? draftSameLabels(row.pending.labels, row.labels) : row.dirty === true && draftText(row.draft) === draftText(row.serverText ?? ""));
@@ -21883,10 +21883,10 @@ function pendingItemNode(group) {
   head.append(when, reason);
   item.append(head, ...pendingTexts(group, status));
   if (status?.reason === "labels" || status?.reason === "empty" && row.labels?.length) {
-    const labels5 = document.createElement("p");
-    labels5.className = "notes-pending-text";
-    labels5.textContent = row.labels?.length ? "手机里这份的标签：" + row.labels.join(" · ") : "手机里这份没有标签";
-    item.append(labels5);
+    const labels6 = document.createElement("p");
+    labels6.className = "notes-pending-text";
+    labels6.textContent = row.labels?.length ? "手机里这份的标签：" + row.labels.join(" · ") : "手机里这份没有标签";
+    item.append(labels6);
   }
   actions2.className = "notes-pending-actions";
   if (!pendingNoRetry.has(status?.reason)) actions2.append(pendingButton("data-pending-retry", "重新上传", "refresh"));
@@ -22201,8 +22201,8 @@ function dailyNotesTransport(category, expected, active6) {
       return await noteRequest(path3, options3);
     } catch (error2) {
       if (error2.code !== "NETWORK_UNAVAILABLE") throw error2;
-      const body4 = options3.body || {}, labels5 = body4.labels;
-      if (labels5)
+      const body4 = options3.body || {}, labels6 = body4.labels;
+      if (labels6)
         throw Object.assign(new Error("多标签修改需要联网，草稿已保留。"), { code: "OFFLINE_MULTI_LABEL", localNotSaved: true });
       const { labels: ignored, ...legacyBody } = body4, { waiting: waiting2, ...rest } = options3;
       waiting2?.leave();
@@ -22336,7 +22336,7 @@ function noteSaved(expected, confirmed2, proof, changed4) {
   changed4();
   if (confirmed2 && pendingDraftShown(confirmed2.id)) scheduleDraftCleanup(1e3, true);
 }
-function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = true) {
+function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select2 = true) {
   const next = notesIdentityNow();
   if (notesIdentity !== next) {
     const same3 = onlyScopeArrived(notesIdentity, next);
@@ -22374,7 +22374,7 @@ function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = tr
     floatingNoteCategory = "life";
     floatingComposingId = "";
   }
-  if (select && notesActiveCategory !== category) {
+  if (select2 && notesActiveCategory !== category) {
     if (category === "work") notesSelectedLabel = "工作";
     else if (notesSelectedLabel === "工作") notesSelectedLabel = "生活";
     notesActiveCategory = category;
@@ -22387,7 +22387,7 @@ function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = tr
     notesStores.set(category, legacy2);
     entryStores.set(category, entries);
   }
-  if (select) {
+  if (select2) {
     notesStore = notesStores.get(category);
     entryStore = entryStores.get(category);
   }
@@ -22437,8 +22437,8 @@ function retainedDrafts() {
   }
   return result;
 }
-function joinNotesErrors(values2) {
-  const messages = values2.filter(Boolean).map(String);
+function joinNotesErrors(values) {
+  const messages = values.filter(Boolean).map(String);
   return messages.map((message, index) => index < messages.length - 1 ? message.replace(/[。；]+$/u, "") : message).join("；");
 }
 function paintNotesLibrary(root2) {
@@ -22451,11 +22451,11 @@ function paintNotesLibrary(root2) {
   const library = root2.querySelector("#notes-recordings");
   if (library) library.hidden = !libraryOn;
   syncLibraryHeading(libraryOn);
-  for (const link of document.querySelectorAll('.library-link, .nav-list [data-nav="notes"], .mobile-nav [data-nav="notes"]')) {
-    const current4 = link.classList.contains("library-link") === libraryOn;
-    link.classList.toggle("active", current4);
-    if (current4) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+  for (const link2 of document.querySelectorAll('.library-link, .nav-list [data-nav="notes"], .mobile-nav [data-nav="notes"]')) {
+    const current4 = link2.classList.contains("library-link") === libraryOn;
+    link2.classList.toggle("active", current4);
+    if (current4) link2.setAttribute("aria-current", "page");
+    else link2.removeAttribute("aria-current");
   }
   const pressed = notesView === "labels" ? "history" : notesView;
   for (const button3 of root2.querySelectorAll("[data-notes-view]"))
@@ -22668,14 +22668,14 @@ async function createNoteLabel(root2) {
 function monthTime(value) {
   return value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value)) : "";
 }
-function monthOptions(select, values2, current4, allLabel) {
-  select.replaceChildren(...values2.map((value) => {
+function monthOptions(select2, values, current4, allLabel) {
+  select2.replaceChildren(...values.map((value) => {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = value || allLabel;
     return option;
   }));
-  select.value = values2.includes(current4) ? current4 : "";
+  select2.value = values.includes(current4) ? current4 : "";
 }
 function dayTitle(date2) {
   return `${Number(date2.slice(5, 7))}月${Number(date2.slice(8))}日 ${WEEKDAYS2[(/* @__PURE__ */ new Date(date2 + "T00:00:00Z")).getUTCDay()]}`;
@@ -22923,8 +22923,8 @@ function applyHistoryMonth(root2, month, days2, chosenDate) {
   root2.querySelector("#notes-history-month").value = month;
   monthOptions(dateSelect, dates, selected, "");
   monthOptions(root2.querySelector("#notes-history-week"), ["", ...weeks.map((_2, index) => String(index + 1))], "", "全部周次");
-  const labels5 = ["", .../* @__PURE__ */ new Set(["生活", "工作", ...[...days2.values()].flat().flatMap((row) => row.displayLabels || [row.displayLabel])])];
-  monthOptions(labelSelect, [.../* @__PURE__ */ new Set([...labels5, ...readPins()])], oldLabel, "全部标签");
+  const labels6 = ["", .../* @__PURE__ */ new Set(["生活", "工作", ...[...days2.values()].flat().flatMap((row) => row.displayLabels || [row.displayLabel])])];
+  monthOptions(labelSelect, [.../* @__PURE__ */ new Set([...labels6, ...readPins()])], oldLabel, "全部标签");
   paintHistoryRows(root2);
 }
 async function loadHistory(month = "", chosenDate = "") {
@@ -23084,14 +23084,14 @@ function historyViewClick(root2, target) {
   return true;
 }
 async function openPinnedLabel(root2, name) {
-  const select = root2.querySelector("#notes-history-label");
-  if (![...select.options].some((option) => option.value === name)) {
+  const select2 = root2.querySelector("#notes-history-label");
+  if (![...select2.options].some((option) => option.value === name)) {
     const option = document.createElement("option");
     option.value = name;
     option.textContent = name;
-    select.append(option);
+    select2.append(option);
   }
-  select.value = name;
+  select2.value = name;
   root2.dataset.historyOpenDay = "";
   notesView = "history";
   historySequence++;
@@ -23236,10 +23236,10 @@ async function noteLabelChoices() {
   const archived = new Set(notesArchivedLabels.map((row) => row.name));
   return { labels: [.../* @__PURE__ */ new Set(["生活", "工作", ...notesLabels])].filter((name) => !archived.has(name)), verified: notesLabelsVerified };
 }
-async function relabelSavedNote(id2, labels5) {
+async function relabelSavedNote(id2, labels6) {
   const store = entryStores.get("life"), item = store?.entry(id2);
   if (item && !notesLabelsVerified) await readNoteLabels();
-  if (!item || !notesLabelsVerified || !store.relabelDraft(id2, labels5)) return false;
+  if (!item || !notesLabelsVerified || !store.relabelDraft(id2, labels6)) return false;
   if (item.dirty) await store.save(id2);
   paintDailyNotesPage();
   return !item.dirty && ["saved", "queued", "cached"].includes(item.phase);
@@ -23312,9 +23312,9 @@ function registerDailyNotesSurfaceEvents() {
     const find = (id2) => [...entryStores.values()].map((store) => [store, store.entry(id2)]).find(([, item]) => item) || [];
     void actOnNoteSuggestion(target, {
       current: (id2) => find(id2)[1]?.labels,
-      async relabel(id2, labels5) {
+      async relabel(id2, labels6) {
         const [store, item] = find(id2);
-        if (!store || !notesLabelsVerified || !store.relabelDraft(id2, labels5)) return false;
+        if (!store || !notesLabelsVerified || !store.relabelDraft(id2, labels6)) return false;
         await store.save(id2);
         paintDailyNotesPage();
         return item.phase === "saved" && !item.dirty;
@@ -23350,19 +23350,19 @@ function registerDailyNotesEvents() {
   window.addEventListener("haoduoyu:before-refresh", (event) => {
     if (typeof event.detail?.waitUntil !== "function" || notesIdentity !== notesIdentityNow()) return;
     const resumes = [], expected = notesIdentityNow(), root2 = document.querySelector("#daily-notes");
-    const controls2 = [...root2?.querySelectorAll("button,input,select") || []].map((control) => [control, control.disabled]);
+    const controls3 = [...root2?.querySelectorAll("button,input,select") || []].map((control) => [control, control.disabled]);
     const field2 = root2?.querySelector("#notes-active-entry textarea"), readOnly = field2?.readOnly;
     const wasInert = root2?.inert;
     notesRefreshPaused = true;
     if (root2) root2.inert = true;
-    for (const [control] of controls2) control.disabled = true;
+    for (const [control] of controls3) control.disabled = true;
     if (field2) field2.readOnly = true;
     event.detail.onFailure?.(() => {
       for (const resume of resumes) resume();
       if (expected !== notesIdentityNow()) return;
       notesRefreshPaused = false;
       if (root2) root2.inert = wasInert;
-      for (const [control, disabled] of controls2) control.disabled = disabled;
+      for (const [control, disabled] of controls3) control.disabled = disabled;
       if (field2) field2.readOnly = readOnly;
       paintDailyNotesPage();
     });
@@ -23465,9 +23465,9 @@ async function removeLabelFromOldNote(row, label) {
   if (!store.entry(row.id)) await store.read(row.date);
   const item = store.entry(row.id);
   if (!item || item.deleted) return "找不到这条记录，请刷新后再试。";
-  const labels5 = (item.labels || []).filter((name) => name !== label);
-  if (labels5.length === (item.labels || []).length) return "";
-  if (!store.relabelDraft(row.id, labels5)) return "现在改不了标签，请联网后再试。";
+  const labels6 = (item.labels || []).filter((name) => name !== label);
+  if (labels6.length === (item.labels || []).length) return "";
+  if (!store.relabelDraft(row.id, labels6)) return "现在改不了标签，请联网后再试。";
   await store.save(row.id);
   return !item.dirty && ["saved", "queued", "cached"].includes(item.phase) ? "" : item.error || "没改成功，请稍后再试。";
 }
@@ -23475,9 +23475,9 @@ async function putInIdeaPool(target) {
   const id2 = target.dataset.noteId || target.closest("[data-note-entry]")?.dataset.noteEntry;
   const [store, item] = [...entryStores.values()].map((source) => [source, source.entry(id2)]).find(([, row]) => row) || [];
   if (!store || !item || target.disabled) return;
-  const labels5 = [.../* @__PURE__ */ new Set([...item.labels || [], IDEA_LABEL2])];
+  const labels6 = [.../* @__PURE__ */ new Set([...item.labels || [], IDEA_LABEL2])];
   target.disabled = true;
-  if (!notesLabelsVerified || !store.relabelDraft(id2, labels5)) {
+  if (!notesLabelsVerified || !store.relabelDraft(id2, labels6)) {
     item.error = "现在放不进想法池：请联网后再试，或点「编辑」手动勾选「想法池」标签。";
     paintDailyNotesPage();
     return;
@@ -23610,10 +23610,10 @@ function editFloatingNote(text, composing = false) {
   const item = floatingNoteEntry(true);
   if (item) entryStores.get(item.category).edit(item.id, text, { composing });
 }
-function labelFloatingNote(labels5) {
+function labelFloatingNote(labels6) {
   const item = floatingNoteEntry(true);
   if (!item || !notesLabelsVerified) return false;
-  return entryStores.get(item.category).relabelDraft(item.id, labels5);
+  return entryStores.get(item.category).relabelDraft(item.id, labels6);
 }
 function confirmVoiceNote(item, operation2) {
   const voice = voiceDrafts.get(item);
@@ -23668,8 +23668,8 @@ async function saveVoiceNote(text, held2, expected, warning, into) {
   registerDailyNotesEvents();
   ensureDailyNotesStore();
   const legacy2 = ensureDailyNotesStore("life", false), store = entryStores.get("life"), date2 = dailyNotesToday();
-  const labels5 = Array.isArray(into?.labels) ? into.labels : [];
-  const item = store.start(date2, { transcript: text, id: held2?.id, labels: labels5 });
+  const labels6 = Array.isArray(into?.labels) ? into.labels : [];
+  const item = store.start(date2, { transcript: text, id: held2?.id, labels: labels6 });
   if (!item) throw new Error("语音草稿暂不可用。");
   if (into) into.id = item.id;
   const voice = { text, held: held2, warning, confirmed: false };
@@ -23688,7 +23688,7 @@ async function saveVoiceNote(text, held2, expected, warning, into) {
     return "draft";
   }
   if (expected !== notesIdentityNow() || store.entry(item.id) !== item) return;
-  if (item.draft !== text || item.labels.join("\n") !== labels5.join("\n") || item.pending || item.version || item.localVersion) return "draft";
+  if (item.draft !== text || item.labels.join("\n") !== labels6.join("\n") || item.pending || item.version || item.localVersion) return "draft";
   const page = store.page(date2);
   if (page.error || !page.loaded || !page.canEdit || notesRefreshPaused) {
     item.phase = "error";
@@ -25755,8 +25755,8 @@ function shiftDay4(value, amount) {
   const date2 = day7(value);
   return date2 && Number.isInteger(amount) ? new Date(Date.parse(`${date2}T00:00:00Z`) + amount * 864e5).toISOString().slice(0, 10) : "";
 }
-function median(values2 = []) {
-  const sorted = values2.map(finiteNumber).filter((value) => value !== null).sort((a3, b) => a3 - b);
+function median(values = []) {
+  const sorted = values.map(finiteNumber).filter((value) => value !== null).sort((a3, b) => a3 - b);
   const middle2 = Math.floor(sorted.length / 2);
   return sorted.length ? sorted.length % 2 ? sorted[middle2] : (sorted[middle2 - 1] + sorted[middle2]) / 2 : null;
 }
@@ -25825,8 +25825,8 @@ function enrichArticles(data2 = {}, { account: account2, baselineData } = {}) {
   for (const row of rows2) {
     if (!cohorts.has(row.account)) {
       const samples = baselineRows.filter((item) => item.account === row.account && item.reads_24h !== null && reviewPublishState(item) === "published").sort(recentArticles).slice(0, 30);
-      const values2 = samples.map((item) => item.reads_24h).sort((a3, b) => a3 - b);
-      cohorts.set(row.account, { sample_count: values2.length, low: quantile(values2, 0.3), high: quantile(values2, 0.8), sample_ids: samples.map((item) => item.id) });
+      const values = samples.map((item) => item.reads_24h).sort((a3, b) => a3 - b);
+      cohorts.set(row.account, { sample_count: values.length, low: quantile(values, 0.3), high: quantile(values, 0.8), sample_ids: samples.map((item) => item.id) });
     }
     const cohort = cohorts.get(row.account), reliable = cohort.sample_count >= 10 && row.reads_24h !== null;
     let verdict = null;
@@ -25917,9 +25917,9 @@ function buildOverview(data2 = {}, options3 = {}) {
   const trend = Array.from({ length: trendDays }, (_2, index) => {
     const date2 = shiftDay4(bounds.today, index - trendDays + 1), daily = cohort(date2, date2), result = { date: date2, count: daily.length, published_count: daily.length };
     for (const field2 of ["reads_24h", "ctr_24h", "completion_24h"]) {
-      const values2 = daily.map((row) => row[field2]).filter((value) => value !== null);
-      result[field2] = median(values2);
-      result[`${field2}_count`] = values2.length;
+      const values = daily.map((row) => row[field2]).filter((value) => value !== null);
+      result[field2] = median(values);
+      result[`${field2}_count`] = values.length;
     }
     return { ...result, reads_median: result.reads_24h, ctr_median: result.ctr_24h, completion_median: result.completion_24h };
   });
@@ -26012,10 +26012,10 @@ function splitPattern(label) {
   const text = String(label ?? "").trim(), match = /^([A-Za-z]{1,3}\d{1,3})[\s·:：.、-]+(\S[\s\S]*)$/.exec(text);
   return match ? { code: match[1], name: match[2].trim() } : { code: "", name: text };
 }
-function patternStats(rows2 = [], labels5 = {}) {
+function patternStats(rows2 = [], labels6 = {}) {
   const groups = /* @__PURE__ */ new Map();
   for (const row of rows2) {
-    const label = row.title_pattern || labels5[row.id];
+    const label = row.title_pattern || labels6[row.id];
     if (!label || !measured(row)) continue;
     const { code, name } = splitPattern(label);
     if (!groups.has(name)) groups.set(name, { code: "", items: [] });
@@ -26069,8 +26069,8 @@ var init_review_experiments = __esm({
     EXPERIMENT_SAMPLES = 6;
     RULE_STATUS_LABELS = { candidate: "待确认", trial: "试验中", kept: "已采纳", dropped: "已放弃", hold: "暂缓" };
     measured = (row) => row.reads_24h !== null && row.reads_24h !== void 0;
-    mid = (values2) => {
-      const known3 = values2.filter((value) => value !== null && value !== void 0);
+    mid = (values) => {
+      const known3 = values.filter((value) => value !== null && value !== void 0);
       return known3.length ? median(known3) : null;
     };
     namedPattern = (pattern, names) => names?.has(pattern) ? `${names.get(pattern)}（${pattern}）` : pattern;
@@ -26259,7 +26259,7 @@ function weeklySection(vm2) {
 }
 function patternSection(data2, vm2) {
   const ai2 = vm2.ai, gate = unavailable(ai2), rows2 = enrichArticles(data2, { account: vm2.account });
-  const labels5 = ai2?.data?.titles || {}, stats2 = patternStats(rows2, labels5), pending = ai2?.data?.pending?.titles || 0, names = namesOf(data2);
+  const labels6 = ai2?.data?.titles || {}, stats2 = patternStats(rows2, labels6), pending = ai2?.data?.pending?.titles || 0, names = namesOf(data2);
   const article2 = (item) => `<li><a class="review-title-button" href="?${e(new URLSearchParams({
     page: "review",
     account: vm2.account,
@@ -26276,11 +26276,11 @@ function patternSection(data2, vm2) {
       <span class="review-pattern-example">例：${e(best?.title || "未命名文章")}<span class="review-note">（阅读 ${e(reads(best?.reads))}）</span></span></summary>
       <ul class="review-pattern-articles">${item.articles.map(article2).join("")}</ul></details>`;
   };
-  const table2 = stats2.length ? `<div class="review-pattern-list">${stats2.map(block2).join("")}</div>
+  const table3 = stats2.length ? `<div class="review-pattern-list">${stats2.map(block2).join("")}</div>
     <p class="review-note">每个套路下面的“例”是其中阅读最高的一篇，点开可以看全部文章。只统计有 24 小时数据的文章；少于 3 篇的套路仅供参考。</p>` : '<p class="review-note">还没有归类好的标题。</p>';
   return `<section class="review-ai-block" aria-label="标题套路"><div class="review-ai-head"><h2>标题套路</h2>
     <span class="review-note">${pending ? `${pending} 篇还没归类` : "全部已归类"}</span></div>
-    ${gate || (pending ? runControls(ai2, "titles", `归类 ${Math.min(pending, 60)} 篇`) : "")}${notice(ai2, "titles")}${table2}</section>`;
+    ${gate || (pending ? runControls(ai2, "titles", `归类 ${Math.min(pending, 60)} 篇`) : "")}${notice(ai2, "titles")}${table3}</section>`;
 }
 function renderReportReview(data2, vm2) {
   return `<div class="review-weekly-page">${weeklySection(vm2)}</div>`;
@@ -26745,7 +26745,7 @@ function renderKeys(keys) {
   }).join("") + "</tbody></table></div>" : empty("暂无凭证", "供自动化工具按账号范围读取或录入数据。")}</section>`;
 }
 function auditLabel(action) {
-  const labels5 = [
+  const labels6 = [
     ["合并存稿", "PATCH /articles"],
     ["新增文章", "article.create", "POST /articles"],
     ["修改文章", "article.update", "PUT /articles/:id"],
@@ -26779,7 +26779,7 @@ function auditLabel(action) {
     ["初始化网站", "auth.bootstrap"]
   ];
   const route2 = String(action || "").replace(/^(PUT|DELETE) \/(articles|accounts|api-keys)\/[^/]+$/, "$1 /$2/:id");
-  return labels5.find((row) => row.includes(route2))?.[0] || route2 || "未知操作";
+  return labels6.find((row) => row.includes(route2))?.[0] || route2 || "未知操作";
 }
 function renderSecurity() {
   const logoutSection = state.me && !state.me.publicBusiness ? `<div class="detail-section security-logout"><h3>工作台会话</h3><p class="hint">退出当前账号登录状态。</p><button class="btn" type="button" data-action="logout">${icon("logout", 14)}退出登录</button></div>` : "";
@@ -27445,10 +27445,10 @@ function articleRows(data2 = {}, { start = "", end = "9999-12-31", periodType } 
 function aggregate(rows2 = []) {
   const result = { count: rows2.length, hits: 0, flops: 0, judged_count: 0, hit_rate: null, coverage: {}, partial: {} };
   for (const field2 of [...SUM_FIELDS, ...AVG_FIELDS]) {
-    const values2 = rows2.map((row) => finiteNumber2(row.snapshot?.[field2])).filter((value) => value !== null);
-    result.coverage[field2] = values2.length;
-    result.partial[field2] = values2.length > 0 && values2.length < rows2.length;
-    result[field2] = values2.length ? values2.reduce((sum, value) => sum + value, 0) / (AVG_FIELDS.includes(field2) ? values2.length : 1) : null;
+    const values = rows2.map((row) => finiteNumber2(row.snapshot?.[field2])).filter((value) => value !== null);
+    result.coverage[field2] = values.length;
+    result.partial[field2] = values.length > 0 && values.length < rows2.length;
+    result[field2] = values.length ? values.reduce((sum, value) => sum + value, 0) / (AVG_FIELDS.includes(field2) ? values.length : 1) : null;
   }
   for (const row of rows2) {
     if (["爆", "中", "扑"].includes(row.verdict)) result.judged_count += 1;
@@ -28017,8 +28017,8 @@ var init_review_traffic_card = __esm({
       const n = valid2(value);
       return n === null ? "—" : `¥${n.toFixed(2)}`;
     };
-    scaleOf = (values2) => {
-      const numbers = values2.map(finiteNumber2).filter((n) => n !== null && n >= 0);
+    scaleOf = (values) => {
+      const numbers = values.map(finiteNumber2).filter((n) => n !== null && n >= 0);
       return numbers.length && numbers.every((n) => n <= 1) ? 100 : 1;
     };
     pct = (value, scale2) => {
@@ -28047,18 +28047,18 @@ function trendBounds({ range: range2 = "30d", from = "", to = "", now = (/* @__P
 }
 function summarize(rows2) {
   const sample = (key, max) => rows2.map((row) => number(row.sample24h?.[key], max)).filter((value) => value !== null);
-  const mean = (values2) => values2.length ? values2.reduce((sum, value) => sum + value, 0) / values2.length : null;
+  const mean = (values) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
   const reads3 = sample("reads"), ctr = sample("ctr", 100), completion = sample("completion_rate", 100), seconds = sample("avg_read_seconds");
   const judged = rows2.filter((row) => row.verdict), verdicts2 = (name) => judged.filter((row) => row.verdict === name).length;
   const hits = verdicts2("爆");
-  const unknown = rows2.filter((row) => !confirmed(row)).length;
+  const unknown2 = rows2.filter((row) => !confirmed(row)).length;
   const dates = rows2.map((row) => day8(row.sample24h?.snapshot_date)).filter(Boolean).sort();
   const ages = rows2.map((row) => number(row.sample24h?.age_hours)).filter((value) => value !== null);
   return {
     record_count: rows2.length,
-    published_count: unknown ? null : rows2.length,
-    confirmed_count: rows2.length - unknown,
-    unverified_count: unknown,
+    published_count: unknown2 ? null : rows2.length,
+    confirmed_count: rows2.length - unknown2,
+    unverified_count: unknown2,
     median_reads: median(reads3),
     median_ctr: median(ctr),
     average_reads: mean(reads3),
@@ -28076,7 +28076,7 @@ function summarize(rows2) {
       average_seconds: seconds.length,
       hits: judged.length,
       hit_rate: judged.length,
-      published_count: rows2.length - unknown,
+      published_count: rows2.length - unknown2,
       record_count: rows2.length
     },
     provisional_count: rows2.filter((row) => row.trend_provisional).length,
@@ -28136,8 +28136,8 @@ function reviewTrends(data2 = {}, options3 = {}) {
   const selected = between(bounds.start, bounds.end);
   const previous = { start: shiftDay5(bounds.start, -bounds.days), end: shiftDay5(bounds.start, -1) };
   const rolling = (date2, key) => {
-    const values2 = between(shiftDay5(date2, 1 - ROLLING_DAYS), date2).map((row) => row[key]).filter((value) => value !== null);
-    return values2.length >= ROLLING_MIN_SAMPLES ? median(values2) : null;
+    const values = between(shiftDay5(date2, 1 - ROLLING_DAYS), date2).map((row) => row[key]).filter((value) => value !== null);
+    return values.length >= ROLLING_MIN_SAMPLES ? median(values) : null;
   };
   const first = selected.map((row) => day8(row.published_at)).sort()[0];
   const plot = { start: first || bounds.start, end: bounds.end };
@@ -28242,18 +28242,18 @@ function tiles(result) {
       <strong>${e(value)}</strong><small>${e(basis)}</small>${change2(tile)}</article>`;
   }).join("")}</div>`;
 }
-function scale(values2, kind, top, bottom) {
+function scale(values, kind, top, bottom) {
   const height = bottom - top;
   if (kind === "log") {
-    const positive = values2.filter((value) => value > 0);
+    const positive = values.filter((value) => value > 0);
     const floor = Math.floor(Math.log10(positive.length ? Math.min(...positive) : 1));
-    const low = values2.includes(0) ? floor - 1 : floor, high = Math.max(low + 1, Math.log10(Math.max(1, ...values2)) + 0.12);
+    const low = values.includes(0) ? floor - 1 : floor, high = Math.max(low + 1, Math.log10(Math.max(1, ...values)) + 0.12);
     return {
       y: (value) => bottom - (Math.log10(Math.max(value, 10 ** low)) - low) / (high - low) * height,
       ticks: Array.from({ length: Math.floor(high) - low + 1 }, (_2, index) => index === 0 && low < floor ? 0 : 10 ** (low + index))
     };
   }
-  const max = Math.max(5, Math.ceil(Math.max(...values2) / 5) * 5);
+  const max = Math.max(5, Math.ceil(Math.max(...values) / 5) * 5);
   return { y: (value) => bottom - value / max * height, ticks: [0, max / 2, max] };
 }
 function dateLabels(series) {
@@ -28285,8 +28285,8 @@ function figure(result, { key, rolling, kind, title, hint: hint2, format, tick: 
   if (!points.length && !curve.length) return `<section class="review-trend-figure">${head}
     <p class="review-trend-empty" role="status">当前范围没有可绘制的有效数据。缺失值不补零。</p></section>`;
   const top = 7, bottom = 89;
-  const values2 = [...points.map((point) => point[key]), ...curve.map((day11) => day11[rolling]), ...known2(threshold) ? [threshold] : []];
-  const { y, ticks } = scale(values2, kind, top, bottom), x = (position) => `${(position * 100).toFixed(2)}%`;
+  const values = [...points.map((point) => point[key]), ...curve.map((day11) => day11[rolling]), ...known2(threshold) ? [threshold] : []];
+  const { y, ticks } = scale(values, kind, top, bottom), x = (position) => `${(position * 100).toFixed(2)}%`;
   const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark).toFixed(2)}%" y2="${y(mark).toFixed(2)}%"/>
     <text x="-8" y="${y(mark).toFixed(2)}%" dy="4" text-anchor="end">${e(tick2(mark))}</text>`).join("");
   const days2 = dateLabels(result.series).map((day11) => `<text class="review-trend-date" x="${x(day11.position)}" y="97%" text-anchor="middle">${e(day11.date.slice(5))}</text>`).join("");
@@ -28515,7 +28515,7 @@ var init_review_trends2 = __esm({
     readsTick = (value) => value >= 1e4 ? `${value / 1e4} 万` : value.toLocaleString("zh-CN");
     percentTick = (value) => `${value}%`;
     count2 = (value) => known2(value) ? value.toLocaleString("zh-CN") : "—";
-    options = (values2, selected) => values2.map(([value, label]) => `<option value="${e(value)}"${value === selected ? " selected" : ""}>${e(label)}</option>`).join("");
+    options = (values, selected) => values.map(([value, label]) => `<option value="${e(value)}"${value === selected ? " selected" : ""}>${e(label)}</option>`).join("");
   }
 });
 
@@ -28664,8 +28664,8 @@ function metricSample(rows2, valueOf, maximum = Infinity) {
     maxHours: hours.length ? Math.max(...hours) : null
   } };
 }
-function average(values2) {
-  return values2.length ? values2.reduce((sum, value) => sum + value, 0) / values2.length : null;
+function average(values) {
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 }
 function mondayOf(today2) {
   const weekday4 = (/* @__PURE__ */ new Date(`${today2}T00:00:00Z`)).getUTCDay();
@@ -29000,11 +29000,11 @@ function patternButton(tags, row, dimension, kind) {
   return `<button type="button" class="review-pattern-label is-${kind}" data-review-pattern="${e(name)}" data-review-dimension="${e(dimension)}" title="${kind === "title" ? "标题套路" : "文章套路"}：${e(name)}，点击只看这一类">${e(name)}</button>`;
 }
 function renderDetailPatterns(row, tags) {
-  const labels5 = ["标题套路", "文章套路"];
+  const labels6 = ["标题套路", "文章套路"];
   return `<dl class="review-detail-patterns">${articlePatternDimensions(tags).map((dimension, index) => {
     const raw = patternValue(tags, row.id, dimension);
     const shown2 = displayPattern(patternKind(tags, dimension), raw) || raw;
-    return `<div><dt>${labels5[index]}</dt><dd>${e(shown2 || "—")}</dd></div>`;
+    return `<div><dt>${labels6[index]}</dt><dd>${e(shown2 || "—")}</dd></div>`;
   }).join("")}</dl>`;
 }
 function verdictChip(row, observation) {
@@ -29188,8 +29188,8 @@ var init_review_article_list = __esm({
     PATTERN_ALIASES = Object.fromEntries(Object.entries(PATTERN_PRESENTATION).map(([kind, entries]) => [kind, new Map(Object.entries(entries).flatMap(([name, { aliases: aliases2 = [] }]) => aliases2.map((alias) => [alias, name])))]));
     RETIRED_PATTERNS = new Set(PATTERN_RETIRED);
     ORPHAN_PATTERNS = new Set(PATTERN_ORPHANS);
-    middle = (values2) => {
-      const list2 = values2.filter(Number.isFinite).sort((a3, b) => a3 - b);
+    middle = (values) => {
+      const list2 = values.filter(Number.isFinite).sort((a3, b) => a3 - b);
       const center = Math.floor(list2.length / 2);
       if (!list2.length) return null;
       return list2.length % 2 ? list2[center] : (list2[center - 1] + list2[center]) / 2;
@@ -29423,10 +29423,10 @@ function chart(points, { small = false } = {}) {
     });
     flush();
   }
-  const labels5 = [.../* @__PURE__ */ new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])].map((i) => `<text x="${x(i).toFixed(2)}" y="${bottom + 24}" text-anchor="${i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}">${e(String(points[i].date).slice(5))}</text>`).join("");
+  const labels6 = [.../* @__PURE__ */ new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])].map((i) => `<text x="${x(i).toFixed(2)}" y="${bottom + 24}" text-anchor="${i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}">${e(String(points[i].date).slice(5))}</text>`).join("");
   const bandWidth = (right - left) / Math.max(points.length - 1, 1);
   const hover = small ? "" : points.map((p, i) => `<rect class="review-hover-band" x="${Math.max(left, x(i) - bandWidth / 2).toFixed(2)}" y="${top}" width="${(i === 0 || i === points.length - 1 ? bandWidth / 2 : bandWidth).toFixed(2)}" height="${height}" tabindex="0"><title>${e(p.date)} · 当日 ${e(p.count ?? 0)} 篇 · 阅读中位数 ${e(reviewNumber(p.reads_24h))} · CTR 中位数 ${e(reviewNumber(p.ctr_24h, "ctr"))}</title></rect>`).join("");
-  return `<div class="review-chart"><div class="review-chart-legend"><span class="reads">${small ? "阅读" : "阅读中位数"}</span><span class="ctr">${small ? "CTR" : "CTR 中位数"}</span>${small ? "" : '<span class="review-note">独立纵轴 · 悬停或聚焦查看当日篇数</span>'}</div><svg viewBox="0 0 ${width} ${bottom + 36}" role="img" aria-label="阅读和 CTR 趋势，两条线分别按各自纵轴绘制"><line class="review-axis" x1="${left}" x2="${right}" y1="${bottom}" y2="${bottom}"/>${lines}${dots2}${hover}${labels5}</svg><div class="review-chart-scale"><span>阅读轴 0 – ${e(reviewNumber(max("reads_24h")))}</span><span>CTR 轴 0 – ${e(reviewNumber(max("ctr_24h"), "ctr"))}</span></div></div>`;
+  return `<div class="review-chart"><div class="review-chart-legend"><span class="reads">${small ? "阅读" : "阅读中位数"}</span><span class="ctr">${small ? "CTR" : "CTR 中位数"}</span>${small ? "" : '<span class="review-note">独立纵轴 · 悬停或聚焦查看当日篇数</span>'}</div><svg viewBox="0 0 ${width} ${bottom + 36}" role="img" aria-label="阅读和 CTR 趋势，两条线分别按各自纵轴绘制"><line class="review-axis" x1="${left}" x2="${right}" y1="${bottom}" y2="${bottom}"/>${lines}${dots2}${hover}${labels6}</svg><div class="review-chart-scale"><span>阅读轴 0 – ${e(reviewNumber(max("reads_24h")))}</span><span>CTR 轴 0 – ${e(reviewNumber(max("ctr_24h"), "ctr"))}</span></div></div>`;
 }
 function articleReason(row, data2, account2) {
   return (data2.reports || []).filter((report) => report.account === account2).map((report) => report.verdicts?.[row.id]).filter(Boolean).map((v) => typeof v === "object" ? v.reason : "").find(Boolean) || "";
@@ -29497,15 +29497,15 @@ function v13Accounts(data2) {
     ].filter(Boolean).join("");
     const cadence = String(account2.posting_cadence || "").trim();
     const cadenceHtml = cadence ? `<p class="review-account-cadence${/封号|停用/.test(cadence) ? " is-stopped" : ""}">${e(cadence)}</p>` : "";
-    const link = profile ? `<a class="review-account-link" href="${e(profile)}" target="_blank" rel="noopener noreferrer">${name}</a>` : name;
+    const link2 = profile ? `<a class="review-account-link" href="${e(profile)}" target="_blank" rel="noopener noreferrer">${name}</a>` : name;
     const pillRow = pills ? `<div class="review-account-pills">${pills}</div>` : "";
     const features = details || "<p>暂无特点记录</p>";
-    return `<section class="review-v13-benchmark-group"><div class="review-v13-group-head"><h3>${link}</h3>${pillRow}</div>${cadenceHtml}<div class="review-v13-account-features">${features}</div></section>`;
+    return `<section class="review-v13-benchmark-group"><div class="review-v13-group-head"><h3>${link2}</h3>${pillRow}</div>${cadenceHtml}<div class="review-v13-account-features">${features}</div></section>`;
   }).join("");
   return `<div class="review-benchmarks-panel"><div class="review-sub-kpis review-benchmarks-kpis">${kpis}</div><div class="review-benchmark-cards">${cards}</div></div>`;
 }
 function sectionBody(selected, data2, vm2, rows2) {
-  if (selected === "writers") return '<div class="writer-report">正在读取写手表现…</div>';
+  if (selected === "writers") return '<div class="writer-report">正在读取写手排行榜…</div>';
   if (vm2.waiting && REVIEW_BOOK_SECTIONS.includes(selected)) return reviewWaitBody(vm2);
   if (selected === "articles") return articleListPanel(rows2, vm2, data2);
   if (selected === "benchmarks") return v13Accounts(data2);
@@ -29592,8 +29592,8 @@ function evidence(value) {
   if (value === null || value === void 0 || value === "") return "—";
   if (typeof value !== "object") return String(value);
   if (!value.metric) return "—";
-  const labels5 = { ctr: "CTR", ctr_24h: "CTR", reads: "阅读", reads_24h: "阅读", completion_rate: "完读率", completion_24h: "完读率", avg_read_seconds: "平均阅读时长" };
-  const key = value.metric, label = labels5[key] || key;
+  const labels6 = { ctr: "CTR", ctr_24h: "CTR", reads: "阅读", reads_24h: "阅读", completion_rate: "完读率", completion_24h: "完读率", avg_read_seconds: "平均阅读时长" };
+  const key = value.metric, label = labels6[key] || key;
   return `命中 ${reviewNumber(value.n_with)} 篇，${label} ${reviewNumber(value.with_median, key)}；未命中 ${reviewNumber(value.n_without)} 篇，${label} ${reviewNumber(value.without_median, key)}`;
 }
 function ruleCard2(rule, index = "", historical = false) {
@@ -29691,8 +29691,8 @@ function verdictBasis(row) {
 }
 function legacyArticleRecord(row) {
   const fields4 = [["topic_category", "选题分类"], ["title_pattern", "旧标题套路"], ["playbook_version_used", "手册版本"]];
-  const values2 = fields4.filter(([key]) => row[key] != null && String(row[key]).trim());
-  return values2.length ? `<details class="review-article-legacy"><summary>旧记录</summary><dl>${values2.map(([key, label]) => `<div><dt>${label}</dt><dd>${e(row[key])}</dd></div>`).join("")}</dl></details>` : "";
+  const values = fields4.filter(([key]) => row[key] != null && String(row[key]).trim());
+  return values.length ? `<details class="review-article-legacy"><summary>旧记录</summary><dl>${values.map(([key, label]) => `<div><dt>${label}</dt><dd>${e(row[key])}</dd></div>`).join("")}</dl></details>` : "";
 }
 function drawer(data2, rows2, vm2) {
   if (!vm2.article) return "";
@@ -29724,7 +29724,7 @@ function scopedReviewData(data2, account2) {
 function renderContentReviewContent(data2, vm2) {
   data2 = scopedReviewData(data2, vm2.account);
   const archive = "";
-  const tabs = reviewAccountTabs(vm2.account);
+  const tabs = activeSection(vm2) === "writers" ? "" : reviewAccountTabs(vm2.account);
   if (vm2.loading) return tabs + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取完整数据…</p>';
   if (vm2.error) return tabs + `<div class="review-empty" role="alert"><strong>内容复盘读取失败</strong><p>${e(vm2.error)}</p><button class="btn" type="button" data-review-action="refresh">重新读取</button></div>`;
   const rows2 = enrichArticles(data2, { account: vm2.account });
@@ -29762,7 +29762,7 @@ var init_content_review = __esm({
     REVIEW_SECTIONS = [
       ["cockpit", "驾驶舱"],
       ["articles", "文章详情"],
-      ["writers", "写手表现"],
+      ["writers", "写手排行榜"],
       ["benchmarks", "对标账号"],
       ["rules", "规则"],
       ["prompts", "提示词"],
@@ -29791,15 +29791,27 @@ var init_content_review = __esm({
 
 // shared/writer-performance.mjs
 function writerName(s) {
-  const key = s?.trim().toLowerCase().replace(/\s/g, "");
+  if (!s || /^(未知|待补|待核实|unknown)$/i.test(s.trim())) return unknown;
+  const name = s.trim();
+  if (/^(反重力|antigravity)(?:[ （(]+(?:gemini|claude)[-a-z0-9. ]*[）)]?)?$/i.test(name)) return "反重力";
+  if (/^gemini\s*(?:网页版|web)$/i.test(name)) return "Gemini网页版";
+  if (/^claude(?:[ （(]+(?:sonnet|opus|haiku)[-a-z0-9. ]*[）)]?)?$/i.test(name)) return "Claude";
+  return name;
+}
+function publicationTime(time3) {
+  if (!time3) return {};
+  const day11 = (/* @__PURE__ */ new Date(time3.slice(0, 10) + "T00:00:00Z")).getUTCDay();
   return {
-    __proto__: null,
-    claude: "Claude",
-    antigravity: "反重力",
-    反重力: "反重力",
-    geminiweb: "Gemini网页版",
-    gemini网页版: "Gemini网页版"
-  }[key] || s?.trim() || "待补";
+    weekday: "周" + "日一二三四五六"[day11],
+    weekPart: day11 === 0 || day11 === 6 ? "周末" : "周一至五",
+    hour: time3.length > 10 ? time3.slice(11, 13) + "时" : null,
+    slot: time3.length > 10 ? ["00–06", "06–12", "12–18", "18–24"][Math.floor(+time3.slice(11, 13) / 6)] : null
+  };
+}
+function dimensionValues(r, k) {
+  if (k === "risk")
+    return r.risks?.length ? [...new Set(r.risks.map((i) => i.type))] : [r.risks ? "已查无提示" : "未核查"];
+  return [r[k] || unknown];
 }
 function writerRow(a3, d = {}, now = Date.now()) {
   const published = !!a3.published_at && (!a3.publish_status || a3.publish_status === "published") && Date.parse(a3.published_at) <= now;
@@ -29807,7 +29819,9 @@ function writerRow(a3, d = {}, now = Date.now()) {
   const mature = published && now - Date.parse(a3.published_at) >= 864e5;
   const sample = mature ? a3.first : null;
   const writer = writerName(d.writer);
-  const original = d.title || a3.original_draft_title;
+  const plan = writerName(d.planned_writer);
+  const takeover = d.takeover ?? (plan !== unknown && writer !== unknown ? plan !== writer : null);
+  const original = d.title || a3.original_draft_title || (a3.publish_status === "pending" ? a3.title : null);
   const titleChange = !published || !original ? "待补" : a3.title === original ? "原题" : (d.alternate_titles || a3.alternate_titles)?.includes(a3.title) ? "备选" : d.manual_title ? "人工改题" : "改题来源待补";
   return {
     ...d,
@@ -29815,7 +29829,12 @@ function writerRow(a3, d = {}, now = Date.now()) {
     id: a3.id,
     pgc_id: d.pgc_id || a3.platform_article_id,
     writer,
-    takeover: d.takeover ?? (d.planned_writer && d.writer ? writerName(d.planned_writer) !== writer : null),
+    takeover,
+    takeoverText: takeover == null ? null : takeover ? "接替" : "未接替",
+    kind: d.kind === "自选" ? "原创" : d.kind,
+    source: d.source || a3.sample_title || a3.sample_url || (a3.reference_article_id ? "关联对标" : null),
+    sample_url: a3.sample_url,
+    ...publicationTime(time3),
     original,
     titleChange,
     final: published ? a3.title : null,
@@ -29824,10 +29843,9 @@ function writerRow(a3, d = {}, now = Date.now()) {
     published,
     pending: !published && !d.discard_reason && (a3.publish_status === "pending" || !!d.pending || Date.parse(a3.published_at) > now),
     delivery: beijing2(d.delivered_at || a3.draft_saved_at).slice(0, 10),
-    slot: time3.length > 10 ? ["00–06", "06–12", "12–18", "18–24"][Math.floor(+time3.slice(11, 13) / 6)] : null,
     topic: d.topic || a3.topic_category,
     title_type: d.title_type || a3.title_pattern,
-    edit: d.retention == null ? "待补" : d.retention >= 0.9 ? "轻改" : d.retention >= 0.6 ? "中改" : "大改",
+    edit: d.retention == null ? null : d.retention >= 0.9 ? "轻改" : d.retention >= 0.6 ? "中改" : "大改",
     sample,
     verdict: sample ? d.verdict || a3.verdict : null,
     basis: d.basis || a3.basis
@@ -29835,7 +29853,7 @@ function writerRow(a3, d = {}, now = Date.now()) {
 }
 function selectRows(rows2, { start, end, ...filters }) {
   const inside2 = (t) => !!t && t >= start && t <= end;
-  return rows2.filter((r) => Object.keys(dimensions).every((k) => !filters[k] || (r[k] || "待补") === filters[k])).map((r) => ({ ...r, submitted: inside2(r.delivery), live: inside2(r.time.slice(0, 10)) })).filter((r) => r.submitted || r.live);
+  return rows2.filter((r) => Object.keys(dimensions).every((k) => !filters[k] || dimensionValues(r, k).includes(filters[k]))).map((r) => ({ ...r, submitted: inside2(r.delivery), live: inside2(r.time.slice(0, 10)) })).filter((r) => r.submitted || r.live);
 }
 function metrics2(rows2) {
   const sent = rows2.filter((r) => r.submitted), live4 = rows2.filter((r) => r.live), valid3 = live4.filter((r) => r.sample);
@@ -29845,6 +29863,7 @@ function metrics2(rows2) {
   const ratio = (k, list2, n2, d, scale2 = 100) => cell(k, list2, d ? n2 * scale2 / d : null, n2 + " / " + d);
   const sum = (list2, key) => list2.reduce((s, r) => s + r.sample[key], 0);
   const used = sent.filter((r) => r.published);
+  cell("全部稿件", rows2);
   cell("交稿", sent, sent.length || !live4.length ? sent.length : null);
   cell(
     "交稿日待补",
@@ -29858,12 +29877,19 @@ function metrics2(rows2) {
   ratio("采用率%", sent, used.length, sent.length);
   cell("实发", live4);
   cell("有效", valid3);
+  cell(
+    "缺样本",
+    live4.filter((r) => !r.sample)
+  );
+  const aged = valid3.filter((r) => Number.isFinite(r.sample.age_hours));
+  const ages = aged.map((r) => r.sample.age_hours).sort((a3, b) => a3 - b);
+  cell("采样中位小时", aged, median2(ages), ages.length ? "范围 " + ages[0] + "–" + ages.at(-1) + " 小时" : "");
   const exposed = valid3.filter((r) => r.sample.impressions != null);
   const total = sum(exposed, "impressions");
   cell("总展现", exposed, exposed.length ? total : null);
   const reads3 = valid3.map((r) => r.sample.reads).sort((a3, b) => a3 - b), n = reads3.length;
   cell("平均阅读", valid3, n ? sum(valid3, "reads") / n : null, sum(valid3, "reads") + " / " + n);
-  cell("阅读中位数", valid3, n ? (reads3[Math.floor(n / 2)] + reads3[Math.floor((n - 1) / 2)]) / 2 : null);
+  cell("阅读中位数", valid3, median2(reads3));
   cell(
     "最高阅读",
     valid3.filter((r) => r.sample.reads === reads3.at(-1)),
@@ -29875,12 +29901,14 @@ function metrics2(rows2) {
   ])
     cell(
       k,
-      valid3.filter((r) => r.sample.reads >= v)
+      valid3.filter((r) => r.sample.reads >= v),
+      n ? void 0 : null
     );
   for (const k of ["爆", "中", "扑"])
     cell(
       k,
-      judged.filter((r) => r.verdict === k)
+      judged.filter((r) => r.verdict === k),
+      judged.length ? void 0 : null
     );
   for (const k of ["爆", "扑"]) ratio(k + "文率%", judged, out[k].value, judged.length);
   ratio("估算阅读率%", exposed, sum(exposed, "reads"), total);
@@ -29939,15 +29967,46 @@ function metrics2(rows2) {
   );
   return out;
 }
-var riskTypes, dimensions, beijing2;
+function median2(sorted) {
+  const n = sorted.length;
+  return n ? (sorted[Math.floor(n / 2)] + sorted[Math.floor((n - 1) / 2)]) / 2 : null;
+}
+function compareWriters(rows2, { axis, sort = "阅读中位数", direction = -1 } = {}) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const row of rows2) {
+    const category = axis ? dimensionValues(row, axis)[0] : "";
+    const key = JSON.stringify([row.writer, category]);
+    if (!groups.has(key)) groups.set(key, { writer: row.writer, category, items: [] });
+    groups.get(key).items.push(row);
+  }
+  const result = [...groups.values()];
+  for (const group of result) group.m = metrics2(group.items);
+  result.sort((a3, b) => {
+    const x = a3.m[sort].value, y = b.m[sort].value;
+    return x == null || y == null ? Number(x == null) - Number(y == null) : (x - y) * direction;
+  });
+  const eligible2 = result.filter((g2) => g2.writer !== unknown && g2.m.有效.value >= 10);
+  if (!axis && sort === "阅读中位数" && direction === -1)
+    eligible2.forEach((g2, i) => {
+      g2.rank = i && g2.m[sort].value === eligible2[i - 1].m[sort].value ? eligible2[i - 1].rank : i + 1;
+    });
+  if (eligible2.some((g2) => g2.rank)) result.sort((a3, b) => Number(!a3.rank) - Number(!b.rank));
+  return result;
+}
+var riskTypes, dimensions, beijing2, unknown, axes;
 var init_writer_performance = __esm({
   "shared/writer-performance.mjs"() {
     riskTypes = ["平台正文AI提示", "图片疑似AI", "作者自声明", "仅推荐给粉丝", "审核未通过", "违规处罚"];
     dimensions = {
-      account: "账号",
       writer: "实际主笔",
-      writer_model: "型号",
-      kind: "来源",
+      writer_model: "模型版本",
+      kind: "仿写 / 原创",
+      takeoverText: "实际接替",
+      source: "来源 / 对标",
+      risk: "平台风险",
+      hour: "实发小时",
+      weekday: "星期",
+      weekPart: "工作日 / 周末",
       topic: "题材",
       title_type: "标题类型",
       pattern: "文章套路",
@@ -29956,120 +30015,226 @@ var init_writer_performance = __esm({
       edit: "改稿幅度"
     };
     beijing2 = (t) => !t ? "" : t.length === 10 ? t : new Date(Date.parse(t) + 288e5).toISOString().slice(0, 16).replace("T", " ");
+    unknown = "待核实";
+    axes = {
+      kind: "仿写 / 原创",
+      slot: "实发时段",
+      hour: "实发小时",
+      weekday: "星期",
+      weekPart: "周一至五 / 周末",
+      topic: "题材"
+    };
   }
 });
 
 // web/pages/review-writers.mjs
 function article(r) {
-  const s = r.sample, url = safeReviewUrl(r.url);
-  return `<article><strong>${show(r.final || r.original)}</strong> ${url ? `<a href="${e(url)}" target="_blank" rel="noopener noreferrer">原文 ↗</a>` : ""}
- <p>原题 · ${show(r.original)} ｜ 终题 · ${show(r.final)}（${r.titleChange}）</p>
- <p>${e(r.account)} · ${show(r.pgc_id)} · ${e(r.writer)} / ${show(r.writer_model)}
-     · 计划 ${show(r.planned_writer)} · ${r.takeover == null ? "接替待补" : r.takeover ? "接替" : "未接替"} · ${show(r.kind)}</p>
- <p>交稿版本 ${show(r.draft_version)} · 实发版本 ${show(r.final_version)} · 实发编号 ${show(r.final_pgc_id || r.pgc_id)}</p>
- <p>配图 ${show(r.image_editor)} · 审稿 ${show(r.reviewer)} · ${r.audit ? "疑点 " + Number(r.audit.suspect) + " / 确认错误 " + Number(r.audit.error) : "审稿待补"}
-     · 保留 ${r.retention == null ? "—" : fmt(r.retention * 100) + "%"} ${r.discard_reason ? "弃稿 · " + e(r.discard_reason) : ""}</p>
- <p>交稿 ${r.delivery || "待补"} · 实发 ${r.time || (r.pending ? "待发" : "待补")} · ${s ? s.age_hours + " 小时" : "无满期样本"}</p>
- <p>展现 ${fmt(s?.impressions)} · 阅读 ${fmt(s?.reads)} · 赞 ${fmt(s?.likes)} · 评论 ${fmt(s?.comments)} · ${show(r.verdict)} ${e(r.basis)}</p>
- ${r.risks?.map((i) => `<p>${e(i.type)} ·「${e(i.quote)}」 ${e(i.source)} · ${beijing2(i.at)}</p>`).join("") || (r.risks ? "已查无提示" : "风险未核查")}</article>`;
+  const s = r.sample;
+  const risk = r.risks?.map((i) => `<p>${e(i.type)} ·「${e(i.quote)}」 ${e(i.source)} · ${beijing2(i.at)}</p>`).join("");
+  return `<article><strong>${show(r.final || r.original)}</strong> ${link(r.url, "原文")}
+    <p>原题 · ${show(r.original)} ｜ 终题 · ${show(r.final)}（${r.titleChange}）</p>
+    <p>${e(r.account)} · 交稿编号 ${show(r.pgc_id)} · 实发编号 ${show(r.published && (r.final_pgc_id || r.pgc_id))}</p>
+    <p>${e(r.writer)} / ${show(r.writer_model)} · 计划 ${show(r.planned_writer)} · ${show(r.takeoverText)} · ${show(r.kind)}</p>
+    <p>题材 ${show(r.topic)} · 来源 ${show(r.source)} ${link(r.sample_url, "对标")} · 套路 ${show(r.pattern)}</p>
+    <p>交稿版本 ${show(r.draft_version)} · 实发版本 ${show(r.final_version)}${r.history ? " · " + e(r.history) : ""}</p>
+    <p>配图 ${show(r.image_editor)} · 审稿 ${show(r.reviewer)} · ${r.audit ? "疑点 " + Number(r.audit.suspect) + " / 确认错误 " + Number(r.audit.error) : "审稿待补"}
+    · 保留 ${r.retention == null ? "—" : fmt(r.retention * 100) + "%"} ${r.discard_reason ? "弃稿 · " + e(r.discard_reason) : ""}</p>
+    <p>交稿 ${r.delivery || "待补"} · 实发（北京）${r.time || (r.pending ? "待发" : "待补")} ${e(r.weekday)} ${e(r.weekPart)} ${e(r.slot)}</p>
+    <p>采样 ${s ? s.age_hours + " 小时" : "无满期样本"} ${s?.sampled_at ? beijing2(s.sampled_at) : ""} · 展现 ${fmt(s?.impressions)} · 阅读 ${fmt(s?.reads)}
+    · 赞 ${fmt(s?.likes)} · 评论 ${fmt(s?.comments)} · ${show(r.verdict)} ${e(r.basis)}</p>
+    ${risk || (r.risks ? "已查无提示" : "风险未核查")}</article>`;
 }
-async function mountWriters(node4, read3, account2, state2 = {}) {
+function select(key, label, pairs, f) {
+  const options3 = pairs.map(([v, l]) => `<option value="${e(v)}" ${f[key] === v ? "selected" : ""}>${e(l)}</option>`).join("");
+  return `<label>${e(label)}<select class="input" name="${key}">${options3}</select></label>`;
+}
+function controls2(rows2, f, open) {
+  const filter = (k) => select(k, dimensions[k], [["", "全部"], ...labels5(rows2, k).sort().map((v) => [v, v])], f);
+  const top = ["writer", "kind", "slot"];
+  const more2 = Object.keys(dimensions).filter((k) => !top.includes(k));
+  const dates = ["start", "end"].map((k) => `<label>${k === "start" ? "从" : "到"}<input class="input" name="${k}" type="date" value="${e(f[k])}"></label>`);
+  return `<section class="review-panel"><div class="review-panel-head"><h2>写手排行榜</h2>
+    <span class="review-note">V字 + Z极客 · 北京时间</span></div>
+    <div class="writer-controls">${select("range", "时间范围", [["7", "近7天"], ["30", "近30天"], ["90", "近90天"], ["custom", "自定义"]], f)}
+    ${f.range === "custom" ? dates.join("") : ""}${top.map(filter).join("")}</div>
+    <details ${open ? "open" : ""} class="writer-more"><summary>更多筛选 · ${more2.filter((k) => f[k]).length} 项已选</summary>
+    <div class="writer-controls">${more2.map(filter).join("")}</div></details>
+    <p class="review-note">${e(f.start)} 至 ${e(f.end)} · 点列名排序，点数字或主笔查看稿件。</p>
+    <details><summary>统计口径与缺失说明</summary>交稿按交稿日（缺时用存稿日），已发、待发追踪该批至今。采用率为已发 / 交稿。
+    实发、改题和阅读按实发日。只取满24小时后首次有阅读的快照。缺样本含尚未满期。采样中位小时按实际记录，原判时长可能不同。
+    逐篇合并后计算，爆扑率只含各号已判稿。估算阅读率为有展现数据的阅读合计 / 对应展现合计，互动只用各项有记录的阅读作分母。
+    万读含十万读。正文按去标题、样本、备选、套路、图片和排版后的连续三字片段重复计数交集 / 初稿片段，90% 起轻改，60% 起中改。
+    审稿按交稿、正文按实发看覆盖，疑点和错误率分母为已审稿。风险按选中交稿或实发并集，一稿每类一次。— 表示待补或分母为零。</details></section>`;
+}
+function table2(groups, cols, cell, f, axis = "") {
+  const heads = cols.map((k) => `<th><button data-sort="${e(k)}">${e(k)}${f.sort === k ? f.direction === 1 ? " ↑" : " ↓" : " ↕"}</button></th>`);
+  const body4 = groups.map((g2) => {
+    const n = g2.m.有效.value;
+    const label = `${e(g2.writer)}${axis ? "<small>" + e(g2.category) + "</small>" : ""}`;
+    const count3 = n === 0 ? "无有效样本" : n < 10 ? "样本少 · " + n + " 篇" : n + " 篇";
+    return `<tr><th>${cell("全部稿件", g2.m.全部稿件, label)}<small>${g2.rank ? "第 " + g2.rank + " 名 · " : ""}${count3}</small></th>
+      ${cols.map((k) => `<td>${cell(k, g2.m[k])}</td>`).join("")}</tr>`;
+  });
+  return `<div class="writer-scroll"><table><thead><tr><th>实际主笔${axis ? " × " + axes[axis] : ""}</th>${heads.join("")}</tr></thead>
+    <tbody>${body4.join("")}</tbody></table></div>`;
+}
+function heatmap(groups, parts2, cell, { axis, heat }) {
+  const cols = [...new Set(parts2.map((g2) => g2.category))].sort();
+  const matrix = new Map(groups.map((g2) => [g2.writer, /* @__PURE__ */ new Map()]));
+  let max = 1;
+  for (const g2 of parts2) {
+    matrix.get(g2.writer).set(g2.category, g2.m);
+    max = Math.max(max, g2.m[heat].value || 0);
+  }
+  function color(m) {
+    if (!m) return "<td>—</td>";
+    const c = m[heat], n = m.有效.value;
+    const info = `<small>${n} 篇${n && n < 10 ? " · 少" : ""}</small><small>${fmt(m.采样中位小时.value)} 小时</small>`;
+    const shade = Math.ceil((c.value || 0) / max * 6);
+    const missing4 = m.缺样本.value ? cell("缺样本", m.缺样本, "缺 " + m.缺样本.value + " 篇") : "";
+    return `<td data-shade="${shade}">${cell(heat, c, fmt(c.value) + info)}${missing4}</td>`;
+  }
+  const body4 = groups.map((g2) => `<tr><th>${e(g2.writer)}</th>${cols.map((v) => color(matrix.get(g2.writer).get(v))).join("")}</tr>`);
+  return `<div class="writer-scroll"><table><thead><tr><th>主笔 × ${axes[axis]}</th>${cols.map((k) => `<th>${e(k)}</th>`).join("")}</tr></thead>
+    <tbody>${body4.join("")}</tbody></table></div>`;
+}
+function board(rows2, f, links) {
+  const cell = (k, c, content3 = fmt(c.value)) => {
+    const id2 = links.push([k, c]) - 1;
+    return `<button data-cell="${id2}" title="${e(c.note)}" ${c.list.length ? "" : "disabled"}>${content3}</button>`;
+  };
+  const groups = compareWriters(rows2, { sort: f.sort, direction: f.direction });
+  const keys = Object.keys(groups[0].m);
+  const edit = keys.indexOf("明确弃稿"), risk = keys.indexOf("核查覆盖%");
+  const main = [...highlight, ...keys.slice(1, edit).filter((k) => !highlight.includes(k))];
+  const live4 = rows2.filter((r) => r.live);
+  const parts2 = compareWriters(live4, f);
+  return `<section class="review-panel"><h2>两号合榜 · ${rows2.length} 稿</h2>
+    <p class="review-note">默认按阅读中位数降序，不足 10 篇或主笔待核实不列名次。展现量与采样时长也会影响阅读。</p>
+    ${table2(groups, main, cell, f)}</section>
+    <section class="review-panel"><h2>交叉比较 · ${live4.length} 篇实发</h2><div class="writer-controls">
+    ${select("axis", "写手 ×", Object.entries(axes), f)}${select("heat", "热力图", heatKeys.map((k) => [k, k]), f)}</div>
+    ${parts2.length ? heatmap(groups, parts2, cell, f) + "<h3>分组明细</h3>" + table2(parts2, highlight, cell, f, f.axis) : "没有匹配的实发稿件"}</section>
+    <section class="review-panel"><h2>改稿与审稿</h2>${table2(groups, keys.slice(edit, risk), cell, f)}
+    <h3>风险记录 · 图片提示不归责主笔</h3>${table2(groups, keys.slice(risk), cell, f)}</section>`;
+}
+function supplement() {
+  return `<details class="review-panel writer-proof"><summary>补充主笔、换号关联或风险证据</summary>
+    <form><div class="writer-controls">
+    <label>账号<select name="account" class="input"><option>V字</option><option>Z极客</option></select></label>
+    <label>交稿编号<input name="pgc_id" class="input" required></label><label>换号后实发编号<input name="final_pgc_id" class="input"></label>
+    <label>核实的主笔<input name="writer" class="input"></label><label>型号<input name="writer_model" class="input"></label>
+    ${select("type", "风险类别", [["", "暂不补"], ["clear", "已查无提示"], ...riskTypes.map((t) => [t, t])], {})}
+    <label>平台原话<input name="quote" class="input"></label><label>证据来源<input name="source" class="input"></label>
+    <label>发现时间（北京）<input type="datetime-local" name="at" class="input"></label></div>
+    <button class="btn" type="submit">先核对</button> <output aria-live="polite"></output></form></details>`;
+}
+function bindSupplement(node4, request2, refresh2) {
+  const form = node4.querySelector("form"), status = form.querySelector("output"), save = form.querySelector("button");
+  let preview2 = "";
+  form.oninput = () => {
+    preview2 = "";
+    save.textContent = "先核对";
+    status.textContent = "";
+  };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const { type, quote, source, at: at2, ...record } = Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
+    if (type === "clear") record.risks = [];
+    else if (type) {
+      if (!quote || !source || !at2) {
+        status.textContent = "请填写平台原话、证据来源和发现时间";
+        return;
+      }
+      record.risks = [{ type, quote, source, at: at2 + ":00+08:00" }];
+    }
+    if (!record.pgc_id || Object.keys(record).length < 3) {
+      status.textContent = "请填写交稿编号和补充资料";
+      return;
+    }
+    const fingerprint = JSON.stringify(record), apply = preview2 === fingerprint;
+    save.disabled = true;
+    try {
+      const result = await request2("/review/writers", { method: "POST", body: { record, apply } });
+      if (result.conflicts.length) status.textContent = "有冲突，保留原记录 · " + result.conflicts.join("、");
+      else if (result.applied) await refresh2();
+      else if (!result.changed) status.textContent = "已有相同资料";
+      else {
+        preview2 = fingerprint;
+        status.textContent = result.missing.includes("review_article") ? "网站还没有对应稿件，请核实编号。" : "核对通过，确认后将补充缺失资料。";
+        save.textContent = "确认补充";
+      }
+    } catch {
+      status.textContent = "提交失败，请检查权限与资料后重试";
+    } finally {
+      save.disabled = false;
+    }
+  };
+}
+function bindReport(node4, links, f, paint4) {
+  node4.onchange = ({ target: t }) => {
+    if (t.closest("form") || !t.name) return;
+    f[t.name] = t.value;
+    if (t.name === "range" && t.value !== "custom") {
+      f.end = beijing2((/* @__PURE__ */ new Date()).toISOString()).slice(0, 10);
+      f.start = shiftDay5(f.end, 1 - Number(t.value));
+    }
+    paint4();
+  };
+  node4.onclick = (event) => {
+    const b = event.target.closest("button");
+    if (!b || b.closest("form")) return;
+    if (b.dataset.sort) {
+      const wrap = b.closest(".writer-scroll"), index = [...node4.querySelectorAll(".writer-scroll")].indexOf(wrap), left = wrap.scrollLeft;
+      f.direction = f.sort === b.dataset.sort ? -f.direction : -1;
+      f.sort = b.dataset.sort;
+      paint4();
+      node4.querySelectorAll(".writer-scroll")[index].scrollLeft = left;
+      return;
+    }
+    const dialog = node4.querySelector("dialog");
+    if (b.dataset.cell == null) {
+      dialog.close();
+      return;
+    }
+    const [k, c] = links[b.dataset.cell];
+    dialog.innerHTML = `<button class="btn">关闭</button> <b>${e(k)} · ${c.list.length}篇 ${e(c.note)}</b>${c.list.map(article).join("")}`;
+    dialog.showModal();
+    dialog.scrollTop = 0;
+  };
+}
+async function mountWriters(node4, request2, state2 = {}) {
   const today2 = beijing2((/* @__PURE__ */ new Date()).toISOString()).slice(0, 10);
-  const f = state2.filters ??= { account: account2, range: "30", start: shiftDay5(today2, -29), end: today2, heat: "阅读中位数" };
+  const f = state2.filters ??= { range: "30", start: shiftDay5(today2, -29), end: today2, axis: "kind", heat: "阅读中位数", sort: "阅读中位数", direction: -1 };
   let rows2;
   try {
-    ({ rows: rows2 } = await (state2.request ??= read3("/review/writers")));
+    ({ rows: rows2 } = await (state2.request ??= request2("/review/writers")));
   } catch {
     state2.request = null;
     node4.innerHTML = '<button class="btn">读取失败，重试</button>';
-    node4.firstChild.onclick = () => mountWriters(node4, read3, account2, state2);
+    node4.firstChild.onclick = () => mountWriters(node4, request2, state2);
     return;
   }
-  const select = (k, label, items) => `<label>${label}<select class="input" name="${k}">
-    ${items.map(([v, l]) => `<option value="${e(v)}" ${f[k] === v ? "selected" : ""}>${e(l)}</option>`).join("")}</select></label>`;
-  const filter = ([k, l]) => select(k, l, [["", "全部"], ...(k === "account" ? ["V字", "Z极客"] : values(rows2, k)).map((v) => [v, v])]);
   function paint4() {
     const matched = selectRows(rows2, f), links = [];
-    const button3 = (k, c, heat = "") => `<button data-cell="${links.push([k, c]) - 1}" title="${e(c.note)}" ${c.list.length ? "" : "disabled"}>${fmt(c.value)}${heat}</button>`;
-    const block2 = (account3) => {
-      const subset = matched.filter((r) => r.account === account3);
-      const groups = values(subset, "writer").map((w) => {
-        const items = subset.filter((r) => r.writer === w);
-        return { w, items, m: metrics2(items) };
+    const invalid4 = !f.start || !f.end || f.start > f.end;
+    const result = invalid4 ? "请检查日期" : matched.length ? board(matched, f, links) : "这段时间没有匹配的稿件";
+    const form = node4.querySelector(".writer-proof");
+    node4.innerHTML = controls2(rows2, f, node4.querySelector(".writer-more")?.open) + result + '<dialog aria-label="文章明细"></dialog>';
+    if (form) node4.append(form);
+    else {
+      node4.insertAdjacentHTML("beforeend", supplement());
+      bindSupplement(node4, request2, async () => {
+        state2.request = null;
+        node4.innerHTML = "<p>资料已补充，正在更新…</p>";
+        await mountWriters(node4, request2, state2);
       });
-      if (!groups.length) return "";
-      const keys = Object.keys(groups[0].m);
-      if (f.sort) groups.sort((a3, b) => {
-        const x = a3.m[f.sort].value, y = b.m[f.sort].value;
-        return x == null || y == null ? Number(x == null) - Number(y == null) : (x - y) * f.direction;
-      });
-      const table2 = (title, cols, render2, heat2 = false) => `<h3>${title}</h3><div class="writer-scroll"><table><thead><tr><th>实际主笔</th>
-    ${cols.map((k) => `<th>${heat2 ? e(k) : `<button data-sort="${e(k)}">${e(k)}${f.sort === k ? f.direction === 1 ? " ↑" : " ↓" : " ↕"}</button>`}</th>`).join("")}
-    </tr></thead><tbody>
-    ${groups.map((g2) => `<tr><th>${e(g2.w)}${g2.m.有效.value < 5 ? "<small>样本不足 · " + g2.m.有效.value + "篇</small>" : ""}</th>
-    ${cols.map((k) => render2(g2, k)).join("")}</tr>`).join("")}</tbody></table></div>`;
-      const topics = values(subset.filter((r) => r.live), "topic");
-      const heat = groups.map((g2) => topics.map((t) => metrics2(g2.items.filter((r) => (r.topic || "待补") === t))[f.heat]));
-      const max = Math.max(1, ...heat.flat().map((c) => c.value || 0));
-      const regular = (g2, k) => `<td>${button3(k, g2.m[k])}</td>`;
-      return `<section class="review-panel"><h2>${e(account3)} · ${subset.length} 稿</h2>${table2("写手对比", keys.slice(0, keys.indexOf("明确弃稿")), regular)}
- ${topics.length ? table2("题材热力图 · " + f.heat, topics, (g2, k) => {
-        const c = heat[groups.indexOf(g2)][topics.indexOf(k)];
-        return `<td style="--intensity:${Math.round((c.value || 0) / max * 32)}%">
-    ${button3(k + " · " + f.heat, c, "<small>" + c.list.length + "篇" + (c.list.length < 5 ? " · 不足" : "") + "</small>")}</td>`;
-      }, true) : ""}
- ${table2("改稿与审稿", keys.slice(keys.indexOf("明确弃稿"), keys.indexOf("核查覆盖%")), regular)}
- ${table2("风险记录 · 图片提示不归责主笔", keys.slice(keys.indexOf("核查覆盖%")), regular)}</section>`;
-    };
-    node4.innerHTML = `<section class="review-panel"><h2>写手表现</h2><div class="writer-controls">
- ${select("range", "北京时间", [["7", "近7天"], ["30", "近30天"], ["90", "近90天"], ["custom", "自定义"]])}
- ${f.range === "custom" ? ["start", "end"].map((k) => `<label>${k === "start" ? "从" : "到"}
-    <input class="input" name="${k}" type="date" value="${e(f[k])}"></label>`).join("") : ""}
- ${Object.entries(dimensions).slice(0, 2).map(filter).join("")}
- ${select("heat", "热力图", [["阅读中位数", "阅读中位数"], ["爆文率%", "爆文率%"]])}</div>
- <details ${node4.querySelector(".writer-more")?.open ? "open" : ""} class="writer-more"><summary>更多筛选 ·
- ${Object.keys(dimensions).slice(2).filter((k) => f[k]).length} 项已选</summary>
- <div class="writer-controls">${Object.entries(dimensions).slice(2).map(filter).join("")}</div></details>
- <p>${e(f.start)} 至 ${e(f.end)} · 横滑查看，点列名排序，点数字看文章。少于 5 篇仅供参考。</p>
- <details><summary>统计口径与缺失说明</summary>交稿按交稿日（缺时用存稿日），已发、待发追踪该批至今。采用率为已发 / 交稿。
-    实发、改题和阅读按实发日。只取满24小时后首次有阅读的快照。爆扑率分母仅含同号已判稿，原判时长见详情。估算阅读率为有展现数据的阅读合计 / 对应展现合计，互动只用各项有记录的阅读作分母。
-    万读含十万读。正文按去标题、样本、备选、套路、图片和排版后的连续三字片段重复计数交集 / 初稿片段，90% 起轻改，60% 起中改。
-    审稿按交稿、正文按实发看覆盖，疑点和错误率分母为已审稿。风险按选中交稿或实发并集，一稿每类一次。— 表示待补或分母为零。</details></section>
- ${!f.start || !f.end || f.start > f.end ? "请检查日期" : matched.length ? ["V字", "Z极客"].map(block2).join("") : "这段时间没有匹配的稿件"}
- <dialog aria-label="文章明细"></dialog>`;
-    node4.onchange = ({ target: t }) => {
-      f[t.name] = t.value;
-      if (t.name === "range" && t.value !== "custom") {
-        f.end = today2;
-        f.start = shiftDay5(today2, 1 - Number(t.value));
-      }
-      paint4();
-    };
-    node4.onclick = (event) => {
-      const b = event.target.closest("button");
-      if (!b) return;
-      if (b.dataset.sort) {
-        const wrap = b.closest(".writer-scroll"), index = [...node4.querySelectorAll(".writer-scroll")].indexOf(wrap), left = wrap.scrollLeft;
-        f.direction = f.sort === b.dataset.sort ? -f.direction : -1;
-        f.sort = b.dataset.sort;
-        paint4();
-        node4.querySelectorAll(".writer-scroll")[index].scrollLeft = left;
-        return;
-      }
-      const dialog = node4.querySelector("dialog");
-      if (b.dataset.cell == null) {
-        dialog.close();
-        return;
-      }
-      const [k, c] = links[b.dataset.cell];
-      dialog.innerHTML = `<button class="btn">关闭</button> <b>${e(k)} · ${c.list.length}篇 ${e(c.note)}</b>${c.list.map(article).join("")}`;
-      dialog.showModal();
-      dialog.scrollTop = 0;
-    };
+    }
+    bindReport(node4, links, f, paint4);
   }
   paint4();
 }
-var fmt, values, show;
+var fmt, show, labels5, link, highlight, heatKeys;
 var init_review_writers = __esm({
   "web/pages/review-writers.mjs"() {
     init_dom();
@@ -30077,8 +30242,14 @@ var init_review_writers = __esm({
     init_review_data();
     init_writer_performance();
     fmt = (v) => v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
-    values = (rows2, k) => [...new Set(rows2.map((r) => r[k] || "待补"))];
-    show = (v) => e(v ?? "待补");
+    show = (v) => e(v || unknown);
+    labels5 = (rows2, k) => [...new Set(rows2.flatMap((r) => dimensionValues(r, k)))];
+    link = (value, text) => {
+      const url = safeReviewUrl(value);
+      return url ? `<a href="${e(url)}" target="_blank" rel="noopener noreferrer">${text} ↗</a>` : "";
+    };
+    highlight = ["阅读中位数", "有效", "缺样本", "采样中位小时", "总展现", "估算阅读率%", "千读赞", "千读评", "爆文率%", "扑文率%"];
+    heatKeys = ["阅读中位数", "爆文率%", "扑文率%", "总展现", "估算阅读率%", "千读赞", "千读评", "采样中位小时"];
   }
 });
 
@@ -30290,9 +30461,9 @@ function reviewRoute(href, defaultAccount = vm.account) {
     version: p.get("review_version") || ""
   };
 }
-function writeRoute(values2) {
+function writeRoute(values) {
   const url = new URL(location.href);
-  for (const [key, value] of Object.entries(values2)) {
+  for (const [key, value] of Object.entries(values)) {
     const name = key === "view" ? "tab" : `review_${key}`;
     if (value) url.searchParams.set(name, value);
     else url.searchParams.delete(name);
@@ -30348,7 +30519,7 @@ function paintContentReviewPage() {
   else {
     if (writerState?.account !== vm.account || writerState.identity !== identity5 || writerState.data !== data)
       writerState = { account: vm.account, identity: identity5, data, filters: writerState?.account === vm.account && writerState.identity === identity5 ? writerState.filters : null };
-    void mountWriters(writers, reviewWrite, vm.account, writerState);
+    void mountWriters(writers, reviewWrite, writerState);
   }
   if (!reviewJustPainted && typeof requestAnimationFrame === "function") {
     reviewJustPainted = true;
@@ -30565,8 +30736,8 @@ async function reloadContentReview() {
 }
 function syncReviewAccountLinks(account2) {
   if (typeof location === "undefined" || !location.href || typeof document === "undefined") return;
-  for (const link of document.querySelectorAll("[data-nav=review]")) {
-    const href = link.getAttribute("href");
+  for (const link2 of document.querySelectorAll("[data-nav=review]")) {
+    const href = link2.getAttribute("href");
     if (!href || /^https?:/i.test(href)) continue;
     let url;
     try {
@@ -30576,7 +30747,7 @@ function syncReviewAccountLinks(account2) {
     }
     if (url.searchParams.get("account") === account2) continue;
     url.searchParams.set("account", account2);
-    link.setAttribute("href", `?${url.searchParams.toString()}${url.hash}`);
+    link2.setAttribute("href", `?${url.searchParams.toString()}${url.hash}`);
   }
 }
 async function loadArticleTags(read3, account2, current4, me2, still) {
@@ -31087,11 +31258,11 @@ function reuseShell() {
   const shell = $(".shell"), main = $("#main");
   if (!main || shell?.dataset.session !== String(runtime.sessionEpoch) || shell.dataset.user !== state.me?.id) return false;
   setMenu(false);
-  for (const link of $$(".nav-item,.mobile-nav-item", shell)) {
-    const current4 = link.dataset.nav === activeNavigation();
-    link.classList.toggle("active", current4);
-    if (current4) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+  for (const link2 of $$(".nav-item,.mobile-nav-item", shell)) {
+    const current4 = link2.dataset.nav === activeNavigation();
+    link2.classList.toggle("active", current4);
+    if (current4) link2.setAttribute("aria-current", "page");
+    else link2.removeAttribute("aria-current");
   }
   syncWorkbenchNavigation();
   syncReviewAccountLinks(state.account || "V字");
@@ -31136,16 +31307,16 @@ function handleResponsiveLayout() {
   if (redirected && state.me) renderShell();
   return redirected;
 }
-function navigateLink(page, link = false) {
+function navigateLink(page, link2 = false) {
   const target = mobilePage(page);
   const same3 = target === state.page && (page !== "settings" || state.settingsTab === "todo") && (page !== "todos" || !state.todoDate && !state.todoPanel);
   if (same3 && !$("#overlay")?.firstChild && !runtime.activePopover) {
     setMenu(false);
     return;
   }
-  navigate(page, void 0, link);
+  navigate(page, void 0, link2);
 }
-function navigate(page, tab, link = false) {
+function navigate(page, tab, link2 = false) {
   page = mobilePage(page);
   const legacy2 = Object.hasOwn(legacyPages, page) ? legacyPages[page] : null;
   if (legacy2) page = "settings";
@@ -31159,7 +31330,7 @@ function navigate(page, tab, link = false) {
     const resolved = tab === "keys" || tab === "openai" ? "ai" : tab === "workspace" ? "todo" : tab;
     state.settingsTab = legacy2 || (Object.hasOwn(settingsTabs, resolved) ? resolved : "todo");
   }
-  updateRoute(true, { exitReviewArchive: true, mode: link || page === "settings" ? "link" : "bar" });
+  updateRoute(true, { exitReviewArchive: true, mode: link2 || page === "settings" ? "link" : "bar" });
   closeModal();
   return transitionRoute(() => {
     renderShell();
@@ -31714,13 +31885,13 @@ var init_controller = __esm({
 function scoreSummary(rated, titles, titleFor, title) {
   if (!rated.length) return "";
   const [date2, score] = rated.at(-1), name = titleFor(date2) ?? titles.get(date2);
-  const values2 = rated.map((pair) => pair[1]), high = Math.max(...values2);
-  const average2 = (values2.reduce((sum, n) => sum + n, 0) / values2.length).toFixed(2);
+  const values = rated.map((pair) => pair[1]), high = Math.max(...values);
+  const average2 = (values.reduce((sum, n) => sum + n, 0) / values.length).toFixed(2);
   return `<div class="dj-stats"><div>
     <span>最近评分 · ${Number(date2.slice(5, 7))}月${Number(date2.slice(8))}日 ${weekday3(date2)}</span>
     <div><b>${score}</b> 分</div><small>${name ? "「" + e(name) + "」" : ""}</small>
     </div><div><span>${title}平均</span><div><b>${average2}</b></div>
-    <small>${rated.length} 天有分 · 最高 ${high} 分<span>（${values2.filter((n) => n === high).length}天）</span></small></div></div>`;
+    <small>${rated.length} 天有分 · 最高 ${high} 分<span>（${values.filter((n) => n === high).length}天）</span></small></div></div>`;
 }
 function calendarGrid(rows2, month, yearView, today2, selected, { heartDates: heartDates2 = [], canOpenEmpty = false, scoreFor = () => void 0, titleFor = () => void 0 } = {}) {
   const year = Number(month.slice(0, 4)), m = Number(month.slice(5));
@@ -36291,7 +36462,7 @@ function conflictEvidence(document2, conflict) {
 function queueRows(document2, queue, runtime2, refresh2, requests) {
   const root2 = document2.createDocumentFragment();
   if (!queue.operations.length && !queue.conflicts.length) root2.append(textNode(document2, "p", "暂无待处理内容。"));
-  const labels5 = {
+  const labels6 = {
     queued: "等待同步",
     sending: "待同步",
     unknown: "结果待核对",
@@ -36303,7 +36474,7 @@ function queueRows(document2, queue, runtime2, refresh2, requests) {
     const item = textNode(
       document2,
       "p",
-      `${operation2.needs_upgrade ? "需新版" : labels5[operation2.status] || "等待同步"} · ${readable(operation2.local)}`,
+      `${operation2.needs_upgrade ? "需新版" : labels6[operation2.status] || "等待同步"} · ${readable(operation2.local)}`,
       "offline-queue-row"
     );
     if (operation2.error) item.append(textNode(document2, "span", " · " + operation2.error));
@@ -36328,13 +36499,13 @@ function queueRows(document2, queue, runtime2, refresh2, requests) {
       continue;
     }
     if (conflict.resolution) {
-      const labels6 = {
+      const labels7 = {
         queued: "选择已存本机，正在核对线上结果。",
         conflict: "新保存有冲突，请核对下方的新比较内容。",
         blocked: "新保存暂未完成，原文与选择仍保留。",
         paused: "需联网核实后继续，原文与选择仍保留。"
       };
-      item.append(textNode(document2, "p", labels6[conflict.resolution.state] || "正在核对线上结果。"));
+      item.append(textNode(document2, "p", labels7[conflict.resolution.state] || "正在核对线上结果。"));
       root2.append(item);
       continue;
     }
@@ -36558,7 +36729,7 @@ function makeView(pip) {
   const doc = pip.document;
   applyFloatingSkin(doc);
   doc.title = "好多鱼桌面便签";
-  for (const link of document.querySelectorAll('link[rel="stylesheet"]')) doc.head.append(link.cloneNode());
+  for (const link2 of document.querySelectorAll('link[rel="stylesheet"]')) doc.head.append(link2.cloneNode());
   doc.body.className = "floating-workbench";
   const main = node3(doc, "main", "", "floating-main");
   const head = node3(doc, "header", "", "floating-head");
@@ -36596,10 +36767,10 @@ function makeView(pip) {
   notesInput.placeholder = "写下一点想说的话…";
   notesInput.setAttribute("aria-label", "碎碎念内容");
   notesInput.rows = 5;
-  const labels5 = node3(doc, "fieldset", "", "floating-labels");
-  labels5.append(node3(doc, "legend", "标签（可多选）"));
+  const labels6 = node3(doc, "fieldset", "", "floating-labels");
+  labels6.append(node3(doc, "legend", "标签（可多选）"));
   const options3 = node3(doc, "div");
-  labels5.append(options3);
+  labels6.append(options3);
   const noteMessage = node3(doc, "p", "", "floating-message");
   noteMessage.setAttribute("role", "status");
   const noteActions = node3(doc, "div", "", "floating-actions");
@@ -36612,7 +36783,7 @@ function makeView(pip) {
   retry.type = "button";
   retry.hidden = true;
   noteActions.append(send2, check2, retry);
-  notes2.append(noteList, newNote, notesInput, labels5, noteMessage, noteActions);
+  notes2.append(noteList, newNote, notesInput, labels6, noteMessage, noteActions);
   main.append(head, tabs, offline, todo, notes2);
   doc.body.replaceChildren(main);
   return {
@@ -36627,7 +36798,7 @@ function makeView(pip) {
     noteList,
     newNote,
     notesInput,
-    labels: labels5,
+    labels: labels6,
     options: options3,
     noteMessage,
     send: send2,
@@ -37595,10 +37766,10 @@ async function siteLoginSetupSubmit({ data: data2 }) {
   history.replaceState(null, "", "/");
   await init({ freshLogin: true });
 }
-async function submitAccountForm({ form, data: data2, values: values2 }) {
+async function submitAccountForm({ form, data: data2, values }) {
   const id2 = form.dataset.id, epoch = runtime.sessionEpoch, ticket3 = runtime.modalRequestVersion;
   const profile = String(data2.profile_url || "").trim();
-  const body4 = id2 ? { name: data2.name.trim(), active: values2.has("active") } : {};
+  const body4 = id2 ? { name: data2.name.trim(), active: values.has("active") } : {};
   if (profile || id2 && (state.accountProfiles || []).some((row) => row.account_id === id2)) body4.profile_url = profile;
   const signature2 = JSON.stringify(body4);
   if (form.accountSaveSignature !== signature2) {
@@ -37626,8 +37797,8 @@ async function submitAccountForm({ form, data: data2, values: values2 }) {
   renderShell();
   return;
 }
-async function submitKeyForm({ form, data: data2, values: values2 }) {
-  const ids = values2.getAll("account_ids"), permissions = values2.getAll("permissions");
+async function submitKeyForm({ form, data: data2, values }) {
+  const ids = values.getAll("account_ids"), permissions = values.getAll("permissions");
   if (!ids.length) throw new Error("请至少选择一个允许访问的账号。");
   if (!permissions.length) throw new Error("请至少选择一种操作权限。");
   const result = await api("/api-keys", { method: "POST", body: { name: data2.name.trim(), account_ids: ids, permissions } });
@@ -37705,15 +37876,15 @@ async function handleFormSubmit(event) {
   }
   if (!form.matches("#login-form,#key-form,#password-form,#revoke-form,#setup-form,#site-login-password-form,#site-login-everywhere-form,#site-login-revoke-form")) return;
   event.preventDefault();
-  const button3 = $("button[type=submit]", form), message = $(".form-message", form), values2 = new FormData(form), data2 = Object.fromEntries(
-    values2
+  const button3 = $("button[type=submit]", form), message = $(".form-message", form), values = new FormData(form), data2 = Object.fromEntries(
+    values
   );
   if (button3?.disabled) return;
   if (message) message.textContent = "";
   if (button3) button3.disabled = true;
   try {
     const handler = forms[form.id];
-    if (handler) await handler({ form, data: data2, values: values2 });
+    if (handler) await handler({ form, data: data2, values });
   } catch (err) {
     if (err.staleSession || isRequestAbort(err)) return;
     if (message && message.isConnected) message.textContent = err.message;
@@ -39623,8 +39794,8 @@ async function voiceHoldAudio(s, endedAt, recorderStopped) {
 async function voiceKeepWithoutText(s, held2, failed) {
   if (!held2?.id) return false;
   const keep = true;
-  const labels5 = failed ? s.panel?.labels?.() || [] : [];
-  await recordingLibraryHooks().releaseVoice(held2.id, keep ? { noSpeech: !failed, ...labels5.length ? { labels: labels5 } : {} } : null);
+  const labels6 = failed ? s.panel?.labels?.() || [] : [];
+  await recordingLibraryHooks().releaseVoice(held2.id, keep ? { noSpeech: !failed, ...labels6.length ? { labels: labels6 } : {} } : null);
   return keep;
 }
 async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) {
@@ -40799,8 +40970,8 @@ function workbenchBack() {
 }
 function notesBack() {
   if (state.page !== "notes" || librarySelected()) return false;
-  const labels5 = $("#notes-labels"), history2 = $("#notes-history");
-  const up = labels5 && !labels5.hidden ? "history" : history2 && !history2.hidden ? "today" : "";
+  const labels6 = $("#notes-labels"), history2 = $("#notes-history");
+  const up = labels6 && !labels6.hidden ? "history" : history2 && !history2.hidden ? "today" : "";
   const tab = up ? $(`#daily-notes [data-notes-view="${up}"]`) : null;
   tab?.click();
   return Boolean(tab);
@@ -40840,7 +41011,7 @@ async function handleClick(event) {
   if (target.dataset.nav) {
     if (target.matches(".mobile-nav-item") && target.dataset.nav !== state.page) haptic();
     event.preventDefault();
-    const link = !target.closest(".nav-item,.mobile-nav-item,.brand");
+    const link2 = !target.closest(".nav-item,.mobile-nav-item,.brand");
     if (target.dataset.nav === "notes" && !target.dataset.notesView && librarySelected()) {
       if (state.page === "notes" && !target.dataset.notesDate) {
         $('#daily-notes [data-notes-view="today"]')?.click();
@@ -40853,8 +41024,8 @@ async function handleClick(event) {
     if (target.dataset.notesCategory || target.dataset.notesDate) {
       if (target.dataset.notesCategory) setDailyNotesRouteCategory(target.dataset.notesCategory);
       if (target.dataset.notesDate) setDailyNotesRouteDate(target.dataset.notesDate);
-      navigate("notes", void 0, link);
-    } else navigateLink(target.dataset.nav, link);
+      navigate("notes", void 0, link2);
+    } else navigateLink(target.dataset.nav, link2);
     return;
   }
   const action = target.dataset.action, id2 = target.dataset.id;
@@ -41430,11 +41601,11 @@ function installDesktopBridge(page) {
     },
     readNotes: ({ date: date2, category }) => notes(category).noteRead("/note-entries?category=" + category + "&date=" + day10(date2)),
     labels: () => apiNetwork("/note-entries/labels", { headers: { "X-Note-Labels-Version": "3", "X-Note-Labels-Archive": "1" } }),
-    createNote({ id: id2, date: date2, category, text, labels: labels5 }) {
+    createNote({ id: id2, date: date2, category, text, labels: labels6 }) {
       if (day10(date2) !== dailyNotesToday()) throw new Error("往日碎碎念保留在本机");
       return notes(category).noteWrite(
         "/note-entries/" + checkedId(id2),
-        { method: "PUT", body: { date: date2, category, text, labels: labels5, version: 0, save_id: id2 } }
+        { method: "PUT", body: { date: date2, category, text, labels: labels6, version: 0, save_id: id2 } }
       );
     }
   }) });

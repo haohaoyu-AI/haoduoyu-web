@@ -1396,3 +1396,22 @@ test('owner weekly summaries and recording dates preserve revisions and recordin
   assert.equal((await app.call(path+'?week=2025-01-20',{cookie})).data.version,0);
   assert.equal((await get()).started_at,started);
 });
+
+test('写手排行榜限登录查看，二哈可预检和补录，小小鱼不能跨账号读写榜单',async t=>{
+  const app=await setup(t),path='/api/v1/review/writers';
+  const erha=await app.key(['service:erha']),xiao=await app.key(['service:xiaoxiaoyu']);
+  const record={account:'Z极客',pgc_id:'0098',writer:'Gemini网页版',kind:'仿写',delivered_at:'2026-12-20T12:00+08:00'};
+  const post=(key,apply)=>app.call(path,{method:'POST',token:key.token,headers:page,body:{record,apply}});
+  assert.equal((await app.call(path)).status,401);
+  assert.equal((await app.call(path,{token:xiao.token})).status,403);
+  assert.equal((await post(xiao,true)).status,403);
+  assert.equal((await app.call(path,{token:erha.token})).status,403);
+  const preview=await post(erha,false);
+  assert.equal(preview.status,200,preview.text);
+  assert.equal(preview.data.applied,false);
+  assert.equal((await post(erha,true)).data.applied,true);
+  const cookie=await app.signIn();
+  const response=await app.call(path,{cookie});
+  assert.equal(response.status,200,response.text);
+  assert.equal(response.data.rows[0].writer,'Gemini网页版');
+});

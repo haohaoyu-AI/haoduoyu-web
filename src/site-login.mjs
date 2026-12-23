@@ -42,7 +42,7 @@ const SERVICES={
   // 小小鱼（Grok）：内容复盘的 V字 数据（读、录对标样本、存草稿、录发布、认回、阅读快照、文章备注、套路标签、改文章、
   // 每周日的周报），AI 日报，「待拍板」里自己那个方框。
   xiaoxiaoyu:allowed([...REPORTS,
-    one('/review(?:/.*)?','GET'),
+    one('/review(?:/(?!writers$).*)?','GET'),
     one('/review/benchmark-articles/:id','PUT','PATCH'),
     one('/review/reports/:id','PUT','PATCH'),
     one('/review/drafts','POST'),one('/review/publications','POST'),one('/review/publications/reconcile','POST'),

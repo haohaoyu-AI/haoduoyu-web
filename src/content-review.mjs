@@ -604,15 +604,17 @@ async function handle(db,request,route,env,origin,initialRevision) {
   const owner=dailyNotesOwner(env),url=new URL(request.url),method=request.method;
   if(route==='/review/writers'&&!url.search) {
     if(method==='GET')return consistentRead(db,async store=>{
-      await actorFor(store,request,owner,env,origin);
-      const [articles,snapshots,reports]=await Promise.all([
+      const actor=await actorFor(store,request,owner,env,origin);
+      const archiveAccess=(actor.kind==='session'||env.verifiedLoginUserId===owner)&&await reviewArchiveItemsExist(store);
+      const [articles,snapshots,reports,archives]=await Promise.all([
         store.all(visibleArticles+" AND a.account IN ('V字','Z极客')"+articleOrder,owner),
         store.all('SELECT id,article_id,snapshot_date,age_hours,reads,impressions,likes,comments FROM matrix_review_snapshots WHERE user_id=?',owner),
         store.all('SELECT account,period_start,created_at,verdicts_json FROM matrix_review_reports WHERE user_id=?',owner),
+        archiveAccess?store.all("SELECT legacy_id,association_status,payload_json,verified_json FROM matrix_review_archive_items WHERE user_id=? AND legacy_id IS NOT NULL AND kind='article' AND merged_into IS NULL",owner):[],
       ]);
       return json(await writerData(store,owner,{
         articles:articles.map(r=>({...articleView(r),draftId:reviewReceipt(r).draft_platform_article_id})),
-        snapshots,reports:reports.map(r=>({...r,verdicts:JSON.parse(r.verdicts_json)})),
+        snapshots,archives,reports:reports.map(r=>({...r,verdicts:JSON.parse(r.verdicts_json)})),
       }));
     },initialRevision);
     if(method==='POST'){

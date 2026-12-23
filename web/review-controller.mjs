@@ -297,7 +297,7 @@ export function paintContentReviewPage() {
   else {
     if(writerState?.account!==vm.account||writerState.identity!==identity||writerState.data!==data)
       writerState={account:vm.account,identity,data,filters:writerState?.account===vm.account&&writerState.identity===identity?writerState.filters:null};
-    void mountWriters(writers,reviewWrite,vm.account,writerState);
+    void mountWriters(writers,reviewWrite,writerState);
   }
   if (!reviewJustPainted && typeof requestAnimationFrame === 'function') {
     reviewJustPainted = true; requestAnimationFrame(() => { reviewJustPainted = false; });
