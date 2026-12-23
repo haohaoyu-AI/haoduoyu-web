@@ -47,12 +47,12 @@ export function serviceOf(entry) {
 }
 const PREFIX='ai-usage:';
 export const usageKey=id=>String(id).slice(0,16);
-/** 记一次用量。永远不抛错。c 次数、i/o 输入输出 token、s 秒、u 估算金额、n 没法计价的次数。 */
+/** 记一次用量。永远不抛错。calls 是这回算几次（同一次分几回报时长的，后面几回是 0）。c 次数、i/o 输入输出 token、s 秒、u 估算金额、n 没法计价的次数。 */
 export async function recordUsage(db,entry,usage,now=Date.now()) {
   try {
     const today=beijingDay(now),account=accountOf(entry),model=String(usage.model||'').slice(0,128),key=usageKey(entry.id);
     const id=PREFIX+[today.slice(0,7),account,key,model].join(':'),cost=estimatedMicros(entry.type,usage);
-    const add={c:1,i:Math.round(amount(usage.input_tokens)),o:Math.round(amount(usage.output_tokens)),s:Math.round(amount(usage.seconds)),u:cost||0,
+    const add={c:usage.calls??1,i:Math.round(amount(usage.input_tokens)),o:Math.round(amount(usage.output_tokens)),s:Math.round(amount(usage.seconds)),u:cost||0,
       n:cost===null?1:0};
     const fields=Object.entries(add).filter(([,value])=>value),day=today.slice(8);
     const path=name=>`$.days."${day}".${name}`;

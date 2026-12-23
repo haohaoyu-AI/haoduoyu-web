@@ -83,13 +83,36 @@ function featureEditor(feature,draft,ui) {
       ui.dirty(id)?'':' disabled'}>${busy===key?'正在保存…':'保存'}</button>${
       aiButton('取消','cancel-feature',{id,kind:'btn'})}${reset}</div>${aiMessage(ui.messages[id])}</form>`;
 }
+const spoken=minutes=>{const hours=Math.floor(minutes/60),left=minutes%60;return hours?hours+' 小时'+(left?' '+left+' 分':''):left+' 分钟';};
+/** 长录音用云端字幕：开关、每月最多几小时、已经用了多少。 */
+function captionSwitch(feature,ui) {
+  const {on:saved,hours,used_minutes:used,price_per_minute:price}=feature.cloud_captions,on=ui.busy==='switch::cloud_captions'?!saved:saved;
+  const left=Math.max(0,Math.round(hours*60-used)),cost=minutes=>'约 $'+(price*minutes).toFixed(2),busy=ui.busy?' disabled':'';
+  return `<label class="ai-off ai-switch"><input type="checkbox" data-ai-switch="cloud_captions" data-feature="${feature.id}"
+    data-f="switch:cloud_captions"${on?' checked':''}${busy}>长录音用云端字幕</label>
+    <p class="ai-tip">${on?'手机上录长录音、录音页开着时，用 OpenAI 边录边出字。锁屏、切走、断网就换回手机自带的。':
+    '现在用手机自带的字幕，不花钱。要新版手机 App。'}打开后按 API 价从 OpenAI 账号扣，${cost(60)} 一小时。先确认每月送的额度能用在 API 上。</p>
+    ${on||used?`<label class="ai-hours">每月最多<input class="input" type="number" inputmode="decimal" min="1" max="300" step="0.5" value="${hours}"
+      data-ai-hours="cloud_captions_hours" data-feature="${feature.id}" data-f="hours:cloud_captions"${busy}>小时</label>
+    <p class="ai-tip${left?'':' is-warn'}">本月已用 ${spoken(used)}，${left?`还能用 ${spoken(left)}（${cost(left)}）`:'已用满，先用手机字幕'}</p>`:''}`;
+}
+/** 直接拨的开关：不用点「修改」，拨了就存。 */
+function featureSwitch(feature,ui) {
+  if(feature.cloud_captions)return captionSwitch(feature,ui);
+  if(typeof feature.auto_organize!=='boolean')return '';
+  const on=ui.busy==='switch::auto_organize'?!feature.auto_organize:feature.auto_organize; // 正在存：先画成刚拨的样子
+  return `<label class="ai-off ai-switch"><input type="checkbox" data-ai-switch="auto_organize" data-feature="${feature.id}"
+    data-f="switch:auto_organize"${on?' checked':''}${ui.busy?' disabled':''}>长录音录完自动整理</label>
+    <p class="ai-tip">${on?'以后录完的长录音，打开网站时会自动整理。很短的不整理。':'现在不会自动整理，要整理就在那条录音里点「AI 整理」。'}${
+    '打开后按 API 价扣钱：一小时的课请求 AI 1 到 3 次，也算进每天次数。先确认每月送的额度能用在 API 上。'}</p>`;
+}
 function featureRow(feature,ui) {
   const draft=ui.drafts[feature.id];
   return `<li class="ai-feature" data-ai-feature-row="${feature.id}">
     <header><h3>${e(feature.name)}</h3>${feature.fixed||draft||!ui.keyed?'':
     aiButton('修改','edit-feature',{id:feature.id,more:` aria-label="修改${e(feature.name)}"`})}
     ${ABOUT[feature.id]?`<p class="ai-tip">${ABOUT[feature.id]}</p>`:''}</header>
-    ${draft?featureEditor(feature,draft,ui):`${featureText(feature)}${ui.keyed?nowLine(feature,ui.cards):''}${
+    ${draft?featureEditor(feature,draft,ui):`${featureText(feature)}${ui.keyed?nowLine(feature,ui.cards):''}${featureSwitch(feature,ui)}${
       ui.messages[feature.id]?aiMessage(ui.messages[feature.id]):''}`}</li>`;
 }
 export function renderFeatureRows(box,ui) {

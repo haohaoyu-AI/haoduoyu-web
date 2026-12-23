@@ -6,6 +6,7 @@ import {withinTime} from "./core/local-first.mjs";
 import {siteLoginPassed} from "./core/site-login-local.mjs";
 import {siteLoginLost} from "./core/api.mjs";
 import {markPageBehind, onPageReads, pageReadState} from "./core/page-reads.mjs";
+import {getOfflineRuntime} from "./offline/runtime.mjs";
 import {syncBusy, syncVisiblePage} from "./controller.mjs";
 
 let ticker = 0;
@@ -28,6 +29,7 @@ async function readMarker() {
   // 答了 200 却不是网站自己的格式：代理塞回来的页面，算网站这边的问题，不算没网。
   const revision = (await response.json().catch(() => null))?.data?.revision;
   if (!Number.isSafeInteger(revision)) throw Object.assign(new Error("sync marker"), {notFromSite: true});
+  getOfflineRuntime()?.siteAnswered(); // 设置页还挡着「需联网」的，现在就去核实身份（offline/reconnect.mjs）
   return revision;
 }
 export function startAutoSync() {

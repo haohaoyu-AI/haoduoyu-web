@@ -861,17 +861,17 @@ function pickVoiceMimeType(recorderClass = typeof MediaRecorder === "function" ?
 }
 function insertVoiceText(existingText, spokenText, { isTodo: isTodo2 = false, selectionStart = null, selectionEnd = null, maxLength = null } = {}) {
   const base = String(existingText ?? "");
-  let spoken = String(spokenText ?? "").trim();
-  if (isTodo2) spoken = spoken.replace(/。+$/, "");
-  if (!spoken) return { value: base, cursor: base.length, empty: true };
+  let spoken2 = String(spokenText ?? "").trim();
+  if (isTodo2) spoken2 = spoken2.replace(/。+$/, "");
+  if (!spoken2) return { value: base, cursor: base.length, empty: true };
   const validSelection = Number.isInteger(selectionStart) && Number.isInteger(selectionEnd) && selectionStart >= 0 && selectionEnd >= selectionStart && selectionEnd <= base.length;
   const start = validSelection ? selectionStart : base.length;
   const end = validSelection ? selectionEnd : base.length;
   const before = base.slice(0, start);
   const after = base.slice(end);
-  const needsSpace = Boolean(before && /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(spoken));
+  const needsSpace = Boolean(before && /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(spoken2));
   const sep = needsSpace ? " " : "";
-  let inserted = sep + spoken;
+  let inserted = sep + spoken2;
   if (Number.isInteger(maxLength) && maxLength > 0) {
     const budget2 = Math.max(0, maxLength - before.length - after.length);
     if (inserted.length > budget2) inserted = inserted.slice(0, budget2);
@@ -1008,8 +1008,8 @@ async function transcribeAndApply(session, blob) {
     toast(payload?.error?.message || fallback, true);
     return;
   }
-  const spoken = payload?.data?.text || "";
-  if (!spoken.trim()) {
+  const spoken2 = payload?.data?.text || "";
+  if (!spoken2.trim()) {
     toast("没有听清说话内容，请重试。", true);
     return;
   }
@@ -1019,7 +1019,7 @@ async function transcribeAndApply(session, blob) {
     return;
   }
   const maxLength = target.maxLength > 0 ? target.maxLength : session.targetType === "todo" ? 500 : null;
-  const result = insertVoiceText(target.value, spoken, {
+  const result = insertVoiceText(target.value, spoken2, {
     isTodo: session.targetType === "todo",
     selectionStart: session.selectionStart,
     selectionEnd: session.selectionEnd,
@@ -5607,6 +5607,62 @@ var init_drafts = __esm({
   }
 });
 
+// web/offline/reconnect.mjs
+function createReconnect(context, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  const { state: state2 } = context;
+  let blocked2 = false, asking3 = false, tries = 0, timer = null;
+  const useful = () => blocked2 && !context.stopped && !state2.online && Boolean(state2.scope) && context.online() && context.visible();
+  function rest() {
+    clearTimer(timer);
+    timer = null;
+  }
+  async function ask2() {
+    rest();
+    if (asking3 || !useful()) return;
+    asking3 = true;
+    try {
+      await context.verify();
+    } catch {
+    }
+    try {
+      await context.refresh();
+    } finally {
+      asking3 = false;
+    }
+    if (!useful() || tries >= RECONNECT_WAITS_MS.length) return;
+    timer = setTimer(() => {
+      void ask2();
+    }, RECONNECT_WAITS_MS[tries++]);
+    timer?.unref?.();
+  }
+  const quietly = () => {
+    void ask2().catch(() => {
+    });
+  };
+  const wake = () => {
+    tries = 0;
+    quietly();
+  };
+  return {
+    wake,
+    answered: quietly,
+    rest,
+    // 页面说现在有没有东西正挡着等联网；没有就什么也不做。
+    block(value) {
+      if (value === blocked2) return;
+      blocked2 = value;
+      if (blocked2) wake();
+      else rest();
+    }
+  };
+}
+var RECONNECT_WAITS_MS;
+var init_reconnect = __esm({
+  "web/offline/reconnect.mjs"() {
+    RECONNECT_WAITS_MS = [3e3, 1e4];
+  }
+});
+
 // web/offline/conflict-draft-guards.mjs
 function pendingIntent(value) {
   if (!value) return null;
@@ -6154,6 +6210,7 @@ function runtimeContext(options3) {
     cache: cache2,
     emit: emit2,
     listeners: listeners3,
+    visible: () => true,
     generation: 0,
     authFlight: null,
     scopeFlight: null,
@@ -6816,8 +6873,12 @@ function lifecycleActions(context) {
   function start({ window: window2 = globalThis.window, document: document2 = globalThis.document, BroadcastChannel: BroadcastChannel2 = globalThis.BroadcastChannel } = {}) {
     stop();
     context.stopped = false;
+    context.visible = () => document2?.visibilityState !== "hidden";
     const sync = () => {
-      if (document2?.visibilityState !== "hidden") void context.sync();
+      if (context.visible()) {
+        void context.sync();
+        context.reconnect.wake();
+      }
     };
     const offline = () => {
       context.state.verifiedScope = null;
@@ -6826,7 +6887,8 @@ function lifecycleActions(context) {
     const online = () => {
       if (context.state.pending) {
         context.readPauseUntil = 0;
-        if (document2?.visibilityState !== "hidden") void context.sync({ rerun: true });
+        if (context.visible()) void context.sync({ rerun: true });
+        context.reconnect.wake();
       } else sync();
     };
     window2?.addEventListener("online", online);
@@ -6846,6 +6908,7 @@ function lifecycleActions(context) {
       context.stopped = true;
       clearTimeout(context.timer);
       clearTimeout(context.historyTimer);
+      context.reconnect.rest();
       clearInterval(timer);
       context.channel?.close();
       context.channel = null;
@@ -6861,6 +6924,7 @@ function lifecycleActions(context) {
   return { start, stop: () => {
     context.stopped = true;
     clearTimeout(context.historyTimer);
+    context.reconnect.rest();
     stop();
   }, broadcast };
 }
@@ -6993,6 +7057,7 @@ function createOfflineRuntime(options3) {
   Object.assign(context, identityActions(context), stateActions(context), syncActions(context), lifecycleActions(context));
   Object.assign(context, mutationActions(context));
   context.noteMutations = createNoteMutations(context);
+  context.reconnect = createReconnect(context);
   const drafts = createDraftJournal({ db: context.db, getScope: () => context.state.scope, getGeneration: () => context.generation, now: context.now });
   function captureRateLimitContext() {
     const scope = context.state.scope;
@@ -7036,6 +7101,8 @@ function createOfflineRuntime(options3) {
     },
     captureRateLimitContext,
     recordRateLimit,
+    blockedOffline: context.reconnect.block,
+    siteAnswered: context.reconnect.answered,
     readMemo: (path2) => context.memos.project(path2),
     readTodoMonthSnapshot: (month) => readTodoMonthSnapshot(context, month),
     async findTodo(id2) {
@@ -7146,6 +7213,7 @@ var init_runtime = __esm({
     init_window_sync();
     init_note_mutations();
     init_drafts();
+    init_reconnect();
     init_conflict_draft_guards();
     init_forget();
     init_search_rows();
@@ -7413,14 +7481,14 @@ function apiNetwork(path2, { beforeSession = false, ...options3 } = {}) {
   return runtime.booting ? afterBooting(() => sendToSite(path2, options3)) : sendToSite(path2, options3);
 }
 function sendToSite(path2, options3 = {}) {
-  const finish = options3.context?.silent ? () => {
+  const finish = options3.silent || options3.context?.silent ? () => {
   } : beginTouchProgress();
   return readNetwork(path2, options3).finally(finish);
 }
 async function readNetwork(path2, options3 = {}) {
   const epoch = runtime.sessionEpoch, identity6 = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
-  const { envelope: envelope2 = false, context, suppressAuthRedirect = false, stocked, patient, ...requestOptions } = options3;
+  const { envelope: envelope2 = false, context, suppressAuthRedirect = false, stocked, patient, silent, ...requestOptions } = options3;
   const opts = apiOptions(requestOptions), method2 = (opts.method || "GET").toUpperCase();
   if (state.me?.login && diaryRequest(path2) && path2 !== "/recordings/enabled")
     opts.headers["X-Diary-Owner"] = state.me.recordingScope || "unverified";
@@ -14363,6 +14431,17 @@ function displacedCaption(previous, next) {
   }
   return "";
 }
+function paintCaptionSource() {
+  const note = document.querySelector("#phone-pause .live-cap-source");
+  if (!note) return;
+  note.textContent = captionSource;
+  note.hidden = !captionSource;
+}
+function setCaptionSource(text) {
+  if (captionSource === text) return;
+  captionSource = text;
+  paintCaptionSource();
+}
 function attachPhone(words) {
   const stack = words.parentElement;
   const view4 = document.createElement("div");
@@ -14375,7 +14454,11 @@ function attachPhone(words) {
   latest2.className = "live-cap-latest";
   latest2.textContent = "↓ 回到最新";
   stack.classList.add("live-cap-stack");
-  stack.append(view4, latest2);
+  const note = document.createElement("small");
+  note.className = "live-cap-source";
+  note.setAttribute("role", "status");
+  stack.append(note, view4, latest2);
+  paintCaptionSource();
   view4.append(prior, words);
   const position = captionWindow(view4, latest2);
   let previous = "";
@@ -14410,8 +14493,10 @@ function observePhoneCaptions() {
   new MutationObserver(update).observe(document.body, { childList: true });
   update();
 }
+var captionSource;
 var init_caption_scroll = __esm({
   "web/caption-scroll.mjs"() {
+    captionSource = "";
   }
 });
 
@@ -14942,6 +15027,127 @@ var init_audio_seek = __esm({
   "web/audio-seek.mjs"() {
     previews = /* @__PURE__ */ new WeakMap();
     previewMs = (bar) => previews.get(bar);
+  }
+});
+
+// web/recording-organizer.mjs
+function currentOrganizeBox() {
+  const owner3 = organizeOwner();
+  if (organizeBox.owner !== owner3) organizeBox = emptyOrganizeBox(owner3);
+  return organizeBox;
+}
+function watchOrganizing(changed4, finished2) {
+  organizeChanged = changed4;
+  organizeFinished = finished2;
+}
+function forgetOrganizing(id2) {
+  if (!organizeRunning(id2)) currentOrganizeBox().rows.delete(id2);
+}
+async function askOrganizing(id2, alive) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await apiNetwork(organizePath(id2), { silent: true });
+    } catch (error2) {
+      if (!alive() || !unanswered(error2) || tries >= ASK_TRIES) throw error2;
+      await organizePause(POLL_MS);
+      if (!alive()) throw error2;
+    }
+  }
+}
+async function driveOrganizing(id2, version2, { auto, alive, show }) {
+  let retry = !auto, stuck = 0, done3 = 0;
+  for (; ; ) {
+    let seen, asked = false, moved2 = false;
+    try {
+      seen = await apiNetwork(organizePath(id2), { method: "POST", silent: true, body: { version: version2, ...retry ? { retry } : {}, ...auto ? { auto } : {} } });
+      if (seen.notice) toast(seen.notice, false, true);
+    } catch (error2) {
+      if (!alive()) return null;
+      moved2 = error2.code === "VERSION_CONFLICT";
+      if (!moved2 && !unanswered(error2)) throw error2;
+      seen = await askOrganizing(id2, alive);
+      asked = true;
+    }
+    while (alive() && seen.state === "busy") {
+      show(seen);
+      await organizePause(POLL_MS);
+      if (alive()) seen = await askOrganizing(id2, alive);
+    }
+    if (!alive()) return null;
+    if (seen.state === "done" && (!asked || seen.version !== version2)) return seen;
+    if (seen.state === "stopped" && !(moved2 && retry)) return seen;
+    if (!moved2) retry = false;
+    stuck = seen.done > done3 ? 0 : stuck + 1;
+    if (stuck > STUCK_TRIES) return { ...seen, state: "stopped", error: "一直没有进展，请稍后再点一次" };
+    ({ version: version2, done: done3 } = seen);
+    show(seen);
+  }
+}
+async function organizeRecording(id2, { version: version2, total = 1, done: done3 = 0, auto = false }) {
+  const { rows: rows2, owner: owner3 } = currentOrganizeBox(), alive = () => owner3 === organizeOwner();
+  if (rows2.get(id2)?.running) return null;
+  const put = (value) => {
+    rows2.set(id2, value);
+    organizeChanged(id2);
+  };
+  const show = (seen) => put({ ...seen, running: true });
+  show({ id: id2, version: version2, total, done: done3, state: "busy" });
+  try {
+    const seen = await driveOrganizing(id2, version2, { auto, alive, show });
+    if (!seen) return null;
+    if (seen.state === "done") {
+      rows2.delete(id2);
+      organizeChanged(id2);
+      organizeFinished(id2, { auto });
+    } else put({ ...seen, running: false });
+    return seen;
+  } catch (error2) {
+    if (!alive()) return null;
+    if (auto && error2?.status === 409) {
+      rows2.delete(id2);
+      organizeChanged(id2);
+      return null;
+    }
+    const message = unanswered(error2) ? "没连上网站，做好的部分都在" : error2.message;
+    put({ ...rows2.get(id2), running: false, state: "stopped", error: message });
+    return rows2.get(id2);
+  }
+}
+async function autoOrganize() {
+  const box = currentOrganizeBox();
+  if (!state.me?.login || box.autoBusy || Date.now() - box.autoAt < AUTO_GAP_MS) return;
+  Object.assign(box, { autoBusy: true, autoAt: Date.now() });
+  try {
+    const { items } = await apiNetwork("/recordings/auto-organize", { silent: true });
+    for (const item of items) {
+      if (box !== currentOrganizeBox()) return;
+      if ((await organizeRecording(item.id, { ...item, auto: true }))?.state !== "done") return;
+    }
+  } catch {
+  } finally {
+    box.autoBusy = false;
+  }
+}
+var POLL_MS, ASK_TRIES, STUCK_TRIES, AUTO_GAP_MS, organizeOwner, emptyOrganizeBox, organizeBox, organizeChanged, organizeFinished, organizing, organizeRunning, organizeWords, organizePause, organizePath, unanswered;
+var init_recording_organizer = __esm({
+  "web/recording-organizer.mjs"() {
+    init_api();
+    init_state();
+    init_recording_hooks();
+    init_toast();
+    POLL_MS = 4e3, ASK_TRIES = 5, STUCK_TRIES = 5, AUTO_GAP_MS = 6e4;
+    organizeOwner = () => JSON.stringify([runtime.sessionEpoch, voiceOwner()]);
+    emptyOrganizeBox = (owner3) => ({ owner: owner3, rows: /* @__PURE__ */ new Map(), autoAt: -Infinity, autoBusy: false });
+    organizeBox = emptyOrganizeBox("");
+    organizeChanged = () => {
+    }, organizeFinished = () => {
+    };
+    organizing = (id2) => currentOrganizeBox().rows.get(id2) || null;
+    organizeRunning = (id2) => Boolean(organizing(id2)?.running);
+    organizeWords = ({ done: done3, total }) => total > 1 ? `整理中 ${Math.min(done3 + 1, total)}/${total}` : "整理中";
+    organizePause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    organizePath = (id2) => "/recordings/" + encodeURIComponent(id2) + "/organize";
+    unanswered = (error2) => !error2?.status || error2.status >= 500;
   }
 });
 
@@ -15558,13 +15764,15 @@ function tagsFor(item, detail = false) {
   const label = state.diaryPage && item.mode === "diary" && !item.category && item.drive_state === "done" && item.status === "done" && !item.deleted_at ? "已存 Drive" : recordingMessage(item.status_label);
   const bad = item.status === "failed" || label.includes("没转") || label.includes("还没传");
   const wait = !bad && (item.pendingKind || ["recording", "transcribing", "organizing"].includes(item.status) || label.startsWith("已存好，之后"));
-  const tags = [], fish = fishIcon(item, wait && label.startsWith("正在"));
+  const organizingNow = !detail && organizeRunning(item.id);
+  const tags = [], busyLabel = wait && label.startsWith("正在"), fish = fishIcon(item, organizingNow || busyLabel);
   if (label) {
     let text = label;
     if (detail && item.mode === "long" && !item.readOnly && item.status === "done" && (item.organized || item.markdown))
       text = "AI 整理好了（要点 · 提纲 · 金句）";
-    tags.push([bad ? "bad" : wait ? "wait" : "ok", bad ? "alert" : fish || (wait ? "clock" : "check"), text]);
+    tags.push([bad ? "bad" : wait ? "wait" : "ok", bad ? "alert" : busyLabel ? fish : wait ? "clock" : "check", text]);
   }
+  if (organizingNow) tags.push(["wait", fish, organizeWords(organizing(item.id))]);
   if (item.mode === "long" && item.status === "done" && item.drive_state === "pending") tags.push(["wait", "cloud", "等待存入 Drive"]);
   if (item.drive_state === "done" && item.mode === "long" && !item.category) {
     const path2 = detail && item.drive_path ? "已存 Drive：" + item.drive_path : "已存 Drive";
@@ -15963,7 +16171,7 @@ function paintPane() {
   const pane = libraryRoot()?.querySelector(".rl-pane");
   if (!pane) return;
   const detail = ui.detail && ui.detail.id === ui.selected ? ui.detail : null;
-  const key = [detail?.id || "", ui.tab, detail?.version || "", detail?.status || "", wide() ? "w" : "m"].join(":");
+  const key = paneKeyOf(detail);
   if (!detail) {
     paneKey = key;
     const closed = ui.deleted && allItems().every(protectedDelete);
@@ -15978,6 +16186,7 @@ function paintPane() {
     return;
   }
   paneKey = key;
+  if (ui.tab === "ai") ui.organizeFresh = "";
   releaseLocalPlayer();
   const when = detail.category ? recordingMeta(detail) : `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock2(detail.started_at)}`;
   const audio = canPlay(detail);
@@ -15998,7 +16207,7 @@ function paintPane() {
       ${detail.confirmation === "partial" ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ""}
       </div>` : failed ? failHtml(detail) : ""}
     ${draft3 ? `<div class="rl-transcript rl-early-text"><strong>手机初稿</strong>
-      <p class="rl-note">实时字幕可能有遗漏，完整转写以原声为准。</p><p>${esc(draft3)}</p></div>` : !failed && tabbed(detail) ? tabsHtml(detail) : ""}
+      <p class="rl-note">实时字幕可能有遗漏，完整转写以原声为准。</p><p>${esc(draft3)}</p></div>` : !failed && tabbed(detail) ? `<div class="rl-organize">${organizeHtml(detail)}</div>` + tabsHtml(detail) : ""}
     ${!failed && !tabbed(detail) && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ""}
     <div class="rl-actions">
       ${(detail.readOnly ? detail[ui.tab === "text" ? "transcript" : "markdown"] : detail.transcript) ? `<button class="btn" type="button" data-rl-action="copy">${icon2("copy", 16)}${ui.tab === "text" || !tabbed(detail) ? "复制全文" : "复制整理"}</button>` : ""}
@@ -16015,6 +16224,63 @@ function paintPane() {
   wirePlayer(pane.querySelector("#rl-audio"));
   applyDetailChrome();
   paintTodoFinder();
+}
+function organizeHtml(detail) {
+  const seen = organizing(detail.id) || detail.organize, id2 = esc(detail.id);
+  if (!seen || detail.status !== "done" || detail.deleted_at) return "";
+  const button3 = (action, label, kind = "") => `<button class="btn${kind}" type="button" data-rl-action="${action}" data-id="${id2}">${label}</button>`;
+  if (seen.running) return `<p class="rl-note hdy-wait" role="status">${organizeWords(seen)}</p>
+    <p class="rl-note">可以先看别的。关掉网页会停下，回来再接着整理。</p>`;
+  if (ui.organizeFresh === detail.id) return `<p class="rl-note" role="status">整理好了。</p>
+    <button class="btn" type="button" data-rl-action="tab" data-tab="ai">看整理</button>`;
+  if (["paused", "busy", "stopped"].includes(seen.state)) return `${seen.error ? `<p class="rl-note is-bad" role="alert">${esc(seen.error)}。</p>` : ""}
+    ${seen.done ? `<p class="rl-note">已经做好 ${seen.done}/${seen.total}，还要请求 AI 约 ${seen.total - seen.done} 次。</p>` : ""}
+    ${button3("organize-go", seen.done ? "继续整理" : "再试一次")}`;
+  if (ui.organizeAsk === detail.id) return `<p>${seen.total > 1 ? `文字比较长，大约要请求 AI ${seen.total} 次。` : ""}${detail.organized ? "整理好以后，会换掉现在这份。" : ""}</p>${button3("organize-go", "开始整理", " primary")}${button3("organize-no", "先不", " text")}`;
+  return detail.organized ? button3("organize", "重新整理", " text") : button3("organize", "AI 整理");
+}
+function paintOrganizing(id2) {
+  if (libraryRoot()?.hidden !== false) return;
+  if (id2) paintList(false);
+  const slot = libraryRoot().querySelector(".rl-organize");
+  if (!slot || !ui.detail || id2 && ui.detail.id !== id2) return;
+  const words = organizeRunning(ui.detail.id) && slot.querySelector(".hdy-wait");
+  if (words) words.textContent = organizeWords(organizing(ui.detail.id));
+  else slot.innerHTML = organizeHtml(ui.detail);
+}
+function organizeAction(action, id2) {
+  if (!action.startsWith("organize")) return false;
+  const detail = ui.detail, seen = detail?.id === id2 && (organizing(id2) || detail.organize);
+  if (!seen) return true;
+  const ask2 = action === "organize" && (seen.total > 1 || Boolean(detail.organized));
+  ui.organizeAsk = ask2 ? id2 : "";
+  if (ask2 || action === "organize-no") paintOrganizing();
+  else void organizeRecording(id2, { version: detail.version, total: seen.total, done: seen.state === "done" ? 0 : seen.done });
+  return true;
+}
+async function organizedDone(id2, { auto }) {
+  const detail = ui.detail, owner3 = recordingOwner();
+  if (detail?.id !== id2) {
+    if (!auto) toast2("录音整理好了");
+  } else try {
+    const fresh = await api("/recordings/" + id2, { headers: authHeaders(), cache: "no-store" });
+    if (ui.detail !== detail || owner3 !== recordingOwner() || fresh?.id !== id2) return;
+    for (const name of ["organized", "markdown", "version", "title", "status_label", "organize"]) detail[name] = fresh[name];
+    const audio = audioNode();
+    const reading = ui.tab !== "ai" && !(libraryRoot()?.querySelector(".rl-organize")?.getBoundingClientRect().bottom > 0);
+    if (auto || reading || audio && !audio.paused || libraryRoot()?.hidden) {
+      ui.organizeFresh = id2;
+      paneKey = paneKeyOf(detail);
+      paintOrganizing();
+    } else {
+      ui.tab = "ai";
+      paneKey = "";
+      paintPane();
+    }
+  } catch {
+    toast2("整理好了，重新打开这条就能看");
+  }
+  if (owner3 === recordingOwner() && libraryRoot()?.hidden === false) void refresh(false);
 }
 function paintTodoFinder() {
   const pane = libraryRoot()?.querySelector(".rl-pane"), box = pane?.querySelector(".rl-todos");
@@ -16245,6 +16511,7 @@ async function refresh(append, active6) {
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
+    if (data2.auto_organize) void autoOrganize();
     if (state.me?.login) try {
       checkSwitches(apiNetwork);
     } catch {
@@ -16323,6 +16590,7 @@ async function openItem(id2, indexed) {
   stopPlayer();
   ui.selected = id2;
   ui.detail = null;
+  ui.organizeAsk = ui.organizeFresh = "";
   ui.tab = "ai";
   paneKey = "";
   const { current: current4, options: options3 } = beginDetailRequest(id2);
@@ -16336,6 +16604,7 @@ async function openItem(id2, indexed) {
     const detail = state.diaryPage && local && !local.deleted_at ? await resolveRecording(local, options3) : await api("/recordings/" + id2, options3);
     if (!current4() || detail.id !== id2 || protectedDelete(detail)) return;
     if (detail.readOnly && !detail.markdown) ui.tab = "text";
+    forgetOrganizing(id2);
     displayDetail(detail);
   } catch (error2) {
     if (current4() && !isRequestAbort(error2)) {
@@ -18880,6 +19149,7 @@ function onClick(event) {
     });
     return;
   }
+  if (organizeAction(action, id2)) return;
   if (action === "retry" || action === "reorganize") {
     void retryItem(id2);
     return;
@@ -19112,8 +19382,10 @@ function install() {
     render,
     clearHeader,
     keepForLogin: loginKeepTake,
-    search: searchLibrary
+    search: searchLibrary,
+    autoOrganize
   });
+  watchOrganizing(paintOrganizing, organizedDone);
   if (installed || typeof document === "undefined") return;
   installed = true;
   if (hasLectureBridge()) {
@@ -19241,7 +19513,7 @@ async function openRecording({ id: id2 } = {}) {
   await openItem(id2, row);
   return { opened: ui.detail?.id === id2 && scope === catalogScope() };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, localPlayer, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, localPlayer, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_caption_scroll();
@@ -19259,6 +19531,7 @@ var init_recording_library = __esm({
     init_daily_notes_state();
     init_toast();
     init_ai_switch_notices();
+    init_recording_organizer();
     init_workbench();
     init_note_suggest();
     init_recording_hooks();
@@ -19315,7 +19588,9 @@ var init_recording_library = __esm({
       detail: null,
       tab: "ai",
       speed: 1,
-      playing: false
+      playing: false,
+      organizeAsk: "",
+      organizeFresh: ""
     };
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
     draft2 = null, rec = null, pendingDelete = null;
@@ -19329,6 +19604,7 @@ var init_recording_library = __esm({
     organizes = () => !state.me?.login;
     endLabel = () => organizes() ? "结束并整理" : "结束";
     fishSince = /* @__PURE__ */ new Map();
+    paneKeyOf = (detail) => [detail?.id || "", ui.tab, detail?.version || "", detail?.status || "", wide() ? "w" : "m"].join(":");
     findable = (detail) => Boolean(detail && (detail.readOnly || detail.status === "done") && !detail.deleted_at && !detail.pendingKind && [...String(detail.transcript || "").trim()].length >= 4 && noteReadingEnabled());
     todoKey = (detail) => "recording:" + detail.id;
     selection = null;
@@ -19477,6 +19753,8 @@ var init_recording_hooks = __esm({
       keepForLogin() {
       },
       search() {
+      },
+      autoOrganize() {
       }
     };
     loginKeepVoice = () => {
@@ -24627,12 +24905,30 @@ function featureEditor(feature, draft3, ui2) {
   return `<form class="ai-form ai-feature-form" data-ai-form="feature" data-feature="${id2}">${off}${draft3.off ? "" : `${rows2}${effortSelect(feature, draft3)}<p class="ai-tip">${tips}</p>`}
     <div class="form-actions"><button class="btn primary" type="submit" data-f="${key}"${busy3 ? ' aria-disabled="true"' : ""}${ui2.dirty(id2) ? "" : " disabled"}>${busy3 === key ? "正在保存…" : "保存"}</button>${aiButton("取消", "cancel-feature", { id: id2, kind: "btn" })}${reset}</div>${aiMessage(ui2.messages[id2])}</form>`;
 }
+function captionSwitch(feature, ui2) {
+  const { on: saved, hours, used_minutes: used, price_per_minute: price } = feature.cloud_captions, on2 = ui2.busy === "switch::cloud_captions" ? !saved : saved;
+  const left = Math.max(0, Math.round(hours * 60 - used)), cost = (minutes) => "约 $" + (price * minutes).toFixed(2), busy3 = ui2.busy ? " disabled" : "";
+  return `<label class="ai-off ai-switch"><input type="checkbox" data-ai-switch="cloud_captions" data-feature="${feature.id}"
+    data-f="switch:cloud_captions"${on2 ? " checked" : ""}${busy3}>长录音用云端字幕</label>
+    <p class="ai-tip">${on2 ? "手机上录长录音、录音页开着时，用 OpenAI 边录边出字。锁屏、切走、断网就换回手机自带的。" : "现在用手机自带的字幕，不花钱。要新版手机 App。"}打开后按 API 价从 OpenAI 账号扣，${cost(60)} 一小时。先确认每月送的额度能用在 API 上。</p>
+    ${on2 || used ? `<label class="ai-hours">每月最多<input class="input" type="number" inputmode="decimal" min="1" max="300" step="0.5" value="${hours}"
+      data-ai-hours="cloud_captions_hours" data-feature="${feature.id}" data-f="hours:cloud_captions"${busy3}>小时</label>
+    <p class="ai-tip${left ? "" : " is-warn"}">本月已用 ${spoken(used)}，${left ? `还能用 ${spoken(left)}（${cost(left)}）` : "已用满，先用手机字幕"}</p>` : ""}`;
+}
+function featureSwitch(feature, ui2) {
+  if (feature.cloud_captions) return captionSwitch(feature, ui2);
+  if (typeof feature.auto_organize !== "boolean") return "";
+  const on2 = ui2.busy === "switch::auto_organize" ? !feature.auto_organize : feature.auto_organize;
+  return `<label class="ai-off ai-switch"><input type="checkbox" data-ai-switch="auto_organize" data-feature="${feature.id}"
+    data-f="switch:auto_organize"${on2 ? " checked" : ""}${ui2.busy ? " disabled" : ""}>长录音录完自动整理</label>
+    <p class="ai-tip">${on2 ? "以后录完的长录音，打开网站时会自动整理。很短的不整理。" : "现在不会自动整理，要整理就在那条录音里点「AI 整理」。"}${"打开后按 API 价扣钱：一小时的课请求 AI 1 到 3 次，也算进每天次数。先确认每月送的额度能用在 API 上。"}</p>`;
+}
 function featureRow(feature, ui2) {
   const draft3 = ui2.drafts[feature.id];
   return `<li class="ai-feature" data-ai-feature-row="${feature.id}">
     <header><h3>${e(feature.name)}</h3>${feature.fixed || draft3 || !ui2.keyed ? "" : aiButton("修改", "edit-feature", { id: feature.id, more: ` aria-label="修改${e(feature.name)}"` })}
     ${ABOUT[feature.id] ? `<p class="ai-tip">${ABOUT[feature.id]}</p>` : ""}</header>
-    ${draft3 ? featureEditor(feature, draft3, ui2) : `${featureText(feature)}${ui2.keyed ? nowLine(feature, ui2.cards) : ""}${ui2.messages[feature.id] ? aiMessage(ui2.messages[feature.id]) : ""}`}</li>`;
+    ${draft3 ? featureEditor(feature, draft3, ui2) : `${featureText(feature)}${ui2.keyed ? nowLine(feature, ui2.cards) : ""}${featureSwitch(feature, ui2)}${ui2.messages[feature.id] ? aiMessage(ui2.messages[feature.id]) : ""}`}</li>`;
 }
 function renderFeatureRows(box, ui2) {
   const top = "<h2>每个功能用哪家</h2>", { view: view4 } = box;
@@ -24643,7 +24939,7 @@ function renderFeatureRows(box, ui2) {
     ${view4.info.map((item) => `<li class="ai-feature is-info">
       <header><h3>${e(item.name)}</h3></header><p class="ai-tip">${e(item.text)}。</p></li>`).join("")}</ul>`;
 }
-var ABOUT, EFFORTS, effortName, DEFAULT_MODELS, pickedAttr, saidProvider;
+var ABOUT, EFFORTS, effortName, DEFAULT_MODELS, pickedAttr, saidProvider, spoken;
 var init_ai_feature_rows = __esm({
   "web/pages/ai-feature-rows.mjs"() {
     init_dom();
@@ -24661,6 +24957,10 @@ var init_ai_feature_rows = __esm({
     DEFAULT_MODELS = { claude: "claude-opus-5-6" };
     pickedAttr = (on2) => on2 ? " selected" : "";
     saidProvider = (item, plain2) => `${e(item.name)}${item.provider === "compatible" ? "" : ` · ${e(item.model || item.effective_model || plain2 || "默认模型")}`}`;
+    spoken = (minutes) => {
+      const hours = Math.floor(minutes / 60), left = minutes % 60;
+      return hours ? hours + " 小时" + (left ? " " + left + " 分" : "") : left + " 分钟";
+    };
   }
 });
 
@@ -24741,6 +25041,32 @@ function saveFeature(id2) {
   if (moved2 && !draft3.providers.length) return sayFeature(id2, "请先选一家", true);
   return sendFeature(id2, "save-feature::" + id2, { ...moved2 ? { routes: { [id2]: routeOf(draft3) } } : {}, ...draft3.off === was.off ? {} : { todo_off: draft3.off } }, "已保存");
 }
+async function saveHours(target) {
+  const { feature: id2, aiHours: name } = target.dataset, hours = Number(target.value), node4 = featurePanel();
+  sayFeature(id2, "");
+  try {
+    if (!(hours >= 1 && hours <= 300)) throw new Error("请填 1 到 300 小时");
+    await sendProviders("hours::" + name, "/settings", { expected_version: providerBox().view.version, [name]: hours }, "PUT");
+    sayFeature(id2, "已保存");
+    captionsChanged(name);
+  } catch (error2) {
+    if (node4) node4.__painted = "";
+    sayFeature(id2, error2.message || "没有保存，请重试", true);
+  }
+}
+async function flipSwitch(target) {
+  const { feature: id2, aiSwitch: name } = target.dataset, on2 = target.checked;
+  sayFeature(id2, "");
+  try {
+    await sendProviders("switch::" + name, "/settings", { expected_version: providerBox().view.version, [name]: on2 }, "PUT");
+    sayFeature(id2, on2 ? "已打开" : "已关掉");
+    captionsChanged(name);
+  } catch (error2) {
+    const node4 = featurePanel();
+    if (node4) node4.__painted = "";
+    sayFeature(id2, error2.message || "没有保存，请重试", true);
+  }
+}
 function registerFeatureSettings() {
   document.addEventListener("click", (event) => {
     const target = event.target.closest?.("#ai-feature-settings [data-ai-do]");
@@ -24755,6 +25081,8 @@ function registerFeatureSettings() {
   });
   document.addEventListener("change", (event) => {
     if (event.target.closest?.("#ai-feature-settings [data-ai-pick]")) pickFeature(event.target);
+    else if (event.target.closest?.("#ai-feature-settings [data-ai-switch]")) void flipSwitch(event.target);
+    else if (event.target.closest?.("#ai-feature-settings [data-ai-hours]")) void saveHours(event.target);
   });
   document.addEventListener("submit", (event) => {
     if (!event.target.closest?.("#ai-feature-settings")) return;
@@ -24762,7 +25090,7 @@ function registerFeatureSettings() {
     void saveFeature(event.target.dataset.feature);
   });
 }
-var freshFeatureUi, featureUi, featureEpoch, featurePanel, featureOf, featureDraft, sameJson, routeOf, featureDirty, featureContents, savedChoice, rebaseFeature, readModels;
+var freshFeatureUi, featureUi, featureEpoch, featurePanel, featureOf, featureDraft, sameJson, routeOf, featureDirty, featureContents, savedChoice, rebaseFeature, readModels, captionsChanged;
 var init_ai_feature_settings = __esm({
   "web/ai-feature-settings.mjs"() {
     init_ai_providers_store();
@@ -24785,6 +25113,9 @@ var init_ai_feature_settings = __esm({
     };
     readModels = (draft3) => {
       for (const item of draft3?.providers || []) if (item.provider !== "compatible") void loadProviderModels(item.provider);
+    };
+    captionsChanged = (name) => {
+      if (name.startsWith("cloud_captions")) window.dispatchEvent(new Event("haoduoyu:cloud-captions"));
     };
   }
 });
@@ -27380,10 +27711,10 @@ function controls({ range: range2, from, to, today: today2 }) {
 function change2(tile) {
   if (!known2(tile.previous)) return "";
   if (!known2(tile.delta)) return '<small class="review-trend-delta">较上期 —</small>';
-  const size = Math.abs(tile.delta), flat = size < 0.05;
+  const size = Math.abs(tile.delta), flat2 = size < 0.05;
   const amount = tile.unit === "relative" ? `${size.toFixed(1)}%` : tile.unit === "points" ? `${size.toFixed(1)} 个百分点` : `${count2(size)} 篇`;
-  const tone = flat || tile.unit === "count" ? "" : tile.delta > 0 ? " up" : " down";
-  return `<small class="review-trend-delta${tone}">较上期 ${flat ? "持平" : `${tile.delta > 0 ? "↑" : "↓"} ${amount}`}</small>`;
+  const tone = flat2 || tile.unit === "count" ? "" : tile.delta > 0 ? " up" : " down";
+  return `<small class="review-trend-delta${tone}">较上期 ${flat2 ? "持平" : `${tile.delta > 0 ? "↑" : "↓"} ${amount}`}</small>`;
 }
 function tiles(result) {
   return `<div class="review-trend-stats">${result.kpis.map((tile) => {
@@ -30083,6 +30414,7 @@ async function renderPage({ foreground = false, signal } = {}) {
         break;
       case "settings":
         paintSettingsBadge();
+        if (!foreground && getOfflineRuntime()?.state.online === false) markPageBehind(true);
         html = await renderSettingsTab(context);
         break;
     }
@@ -30237,6 +30569,7 @@ function loadRecordingFlag(initEpoch) {
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
       else if ((hadDiary || saved?.diaryPage) && !state.diaryPage) closeDiary();
       else if (Boolean(hadLibrary) !== state.recordingLibrary) paintModuleLinks();
+      if (flag.auto_organize === true) void recordingLibraryHooks().autoOrganize();
       if (bindLecture(flag) === false) throw new Error("暂未收到手机录音开关");
       if (state.page === "notes") paintDailyNotesPage();
       else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
@@ -30490,6 +30823,7 @@ var init_controller = __esm({
     init_diary_meta();
     init_diary_book();
     init_local_first();
+    init_page_reads();
     init_site_login_local();
     init_saved_session();
     init_components();
@@ -34850,6 +35184,7 @@ init_local_first();
 init_site_login_local();
 init_api();
 init_page_reads();
+init_runtime();
 init_controller();
 var ticker = 0;
 async function readMarker() {
@@ -34873,6 +35208,7 @@ async function readMarker() {
   siteLoginPassed();
   const revision2 = (await response.json().catch(() => null))?.data?.revision;
   if (!Number.isSafeInteger(revision2)) throw Object.assign(new Error("sync marker"), { notFromSite: true });
+  getOfflineRuntime()?.siteAnswered();
   return revision2;
 }
 function startAutoSync() {
@@ -35158,13 +35494,13 @@ function pageAnnotation(document2, state2) {
     }
     if (banner.textContent !== label) banner.textContent = label;
   } else banner?.remove();
-  const content3 = document2.querySelector("#page-content");
+  const content3 = document2.querySelector("#page-content"), unavailable2 = page === "settings" && !state2.online;
   if (content3) {
-    const unavailable2 = page === "settings" && !state2.online;
     content3.inert = unavailable2;
     if (unavailable2 || content3.dataset.offlineHidden === "true") content3.hidden = unavailable2;
     content3.dataset.offlineHidden = String(unavailable2);
   }
+  return unavailable2;
 }
 function paintConflictChips(document2, state2, open) {
   const label = state2.identity && state2.conflicts ? `${state2.conflicts} 处冲突` : "";
@@ -35284,7 +35620,7 @@ function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
     if (button3.textContent !== label) button3.textContent = label;
     root2.dataset.phase = state2.conflicts ? "conflict" : state2.phase;
     paintConflictChips(document2, state2, openConflicts);
-    pageAnnotation(document2, state2);
+    runtime2.blockedOffline(pageAnnotation(document2, state2));
   }
   function expand(value) {
     expanded = value;
@@ -35727,10 +36063,10 @@ var matchesAll = (text, terms) => {
 };
 var matchesAny = (text, terms) => terms.some((term) => lower(text).includes(lower(term)));
 function searchExcerpt(text, terms, { size = 110, lead = 24, cut = false } = {}) {
-  const flat = String(text ?? "").replace(/\s+/g, " ").trim(), chars = [...flat];
-  if (chars.length <= size) return (cut ? "…" : "") + flat;
-  const small = lower(flat), places = terms.map((term) => small.indexOf(lower(term))).filter((at3) => at3 >= 0);
-  const at2 = places.length ? [...flat.slice(0, Math.min(...places))].length : 0;
+  const flat2 = String(text ?? "").replace(/\s+/g, " ").trim(), chars = [...flat2];
+  if (chars.length <= size) return (cut ? "…" : "") + flat2;
+  const small = lower(flat2), places = terms.map((term) => small.indexOf(lower(term))).filter((at3) => at3 >= 0);
+  const at2 = places.length ? [...flat2.slice(0, Math.min(...places))].length : 0;
   const from = Math.max(0, Math.min(at2 - lead, chars.length - size));
   return (from || cut ? "…" : "") + chars.slice(from, from + size).join("").trim() + (from + size < chars.length ? "…" : "");
 }
@@ -36628,6 +36964,16 @@ function matchesFinishedAudio({ totalSamples, chunks, durationMs }, samples, rec
   const toleranceMs = 300 + durationMs * 350 / 1e6 + 1;
   return Number.isFinite(durationMs) && durationMs > 0 && Math.abs(samples / RATE * 1e3 - durationMs) <= toleranceMs;
 }
+function decodePcm16(pcm16) {
+  const raw = atob(pcm16);
+  if (!raw.length || raw.length % 2) throw new Error("Invalid PCM chunk");
+  const block = new Float32Array(raw.length / 2);
+  for (let i = 0; i < block.length; i++) {
+    const n = raw.charCodeAt(2 * i) | raw.charCodeAt(2 * i + 1) << 8;
+    block[i] = (n >= 32768 ? n - 65536 : n) / 32768;
+  }
+  return block;
+}
 function nativePcmStream(onStateChange) {
   const context = new AudioContext({ sampleRate: RATE });
   context.onstatechange = onStateChange;
@@ -36687,14 +37033,14 @@ function nativePcmStream(onStateChange) {
     push({ seq, sampleRate, pcm16 }) {
       if (closed || seq !== nextSeq || sampleRate !== RATE || typeof pcm16 !== "string" || pcm16.length > 2 * RATE)
         throw new Error("Invalid PCM chunk");
-      const raw = atob(pcm16);
-      if (!raw.length || raw.length % 2 || samples - rendered + raw.length / 2 > RATE * 10) throw new Error("PCM stream interrupted");
-      const block = new Float32Array(raw.length / 2);
-      for (let i = 0; i < block.length; i++) {
-        const n = raw.charCodeAt(2 * i) | raw.charCodeAt(2 * i + 1) << 8;
-        block[i] = (n >= 32768 ? n - 65536 : n) / 32768;
-      }
+      const block = decodePcm16(pcm16);
+      if (samples - rendered + block.length > RATE * 10) throw new Error("PCM stream interrupted");
       nextSeq++;
+      this.add(block);
+    },
+    /** 已经换算好的一小段。积压多少由调用的人看着。 */
+    add(block) {
+      if (closed) return;
       samples += block.length;
       pending.push(block);
       flush();
@@ -38827,6 +39173,711 @@ function registerAppVoiceButton() {
   window.addEventListener("haoduoyu-app-ready", mountAppVoiceButton);
 }
 
+// web/cloud-caption-text.mjs
+var BLOCK = 1600, BLOCK_MS = 100, FLOOR_BLOCKS = 30;
+var TURN_MIN_MS = 4e3, TURN_LONG_MS = 12e3, TURN_MAX_MS = 25e3, PAUSE_MS = 600, SHORT_PAUSE_MS = 300, SPOKE_MS = 300, TALKED_MS = 1500;
+var FINAL_WAIT_MS = 15e3;
+var loudness = (block) => {
+  let sum = 0;
+  for (const value of block) sum += value * value;
+  return Math.sqrt(sum / block.length) * 32768;
+};
+function captionTurns() {
+  let since = 0, spoke = 0, quiet = 0, loudest = 0, heard = false, talkedLast = false;
+  const levels = [];
+  const reset = () => {
+    since = spoke = loudest = 0;
+    heard = false;
+  };
+  return {
+    /** 已经停了多久没人说话。 */
+    get quietMs() {
+      return quiet;
+    },
+    /** 刚提交的那一句里，确实有人说了一阵话（不是一声响动）。 */
+    get talked() {
+      return talkedLast;
+    },
+    /** 这一句已经出过字：不管声音多小，都算有人说话。 */
+    words() {
+      heard = true;
+    },
+    /** block 是 100 毫秒左右的一小段（最后一段可以短）。 */
+    hear(block) {
+      const ms = block.length / BLOCK * BLOCK_MS, level = loudness(block);
+      levels.push(level);
+      if (levels.length > FLOOR_BLOCKS) levels.shift();
+      const speech = level >= 40 && level >= Math.min(...levels) * 2.5;
+      since += ms;
+      loudest = Math.max(loudest, level);
+      if (speech) {
+        spoke += ms;
+        quiet = 0;
+      } else quiet += ms;
+      const talked = spoke >= SPOKE_MS || heard;
+      const act2 = talked && (quiet >= PAUSE_MS && since >= TURN_MIN_MS || quiet >= SHORT_PAUSE_MS && since >= TURN_LONG_MS) ? "commit" : since >= TURN_MAX_MS ? talked || loudest >= 100 ? "commit" : "clear" : null;
+      if (act2) {
+        talkedLast = spoke >= TALKED_MS;
+        reset();
+      }
+      return act2;
+    }
+  };
+}
+function captionBlocks(samples) {
+  const blocks = [];
+  for (let at2 = 0; at2 < samples.length; at2 += BLOCK) blocks.push(samples.slice(at2, at2 + BLOCK));
+  return blocks;
+}
+var flat = (text) => String(text || "").replace(/\s*\n\s*/g, " ").trim();
+function captionText() {
+  const legs = [];
+  return {
+    leg() {
+      const leg = { order: [], items: /* @__PURE__ */ new Map(), over: false };
+      legs.push(leg);
+      return leg;
+    },
+    /** 收到一条转写事件。出了新字返回 true。 */
+    apply(leg, event, now = Date.now()) {
+      const { item_id: id2, type = "" } = event;
+      if (!id2 || leg.over) return false;
+      const name = /^conversation\.item\.input_audio_transcription\.(delta|completed|failed)$/.exec(type)?.[1] || (type === "input_audio_buffer.committed" ? "committed" : "");
+      if (!name) return false;
+      let item = leg.items.get(id2);
+      if (!item) {
+        const open = name === "committed" ? leg.order.filter((key) => leg.items.get(key).text && !leg.items.get(key).committedAt) : [];
+        if (open.length === 1) {
+          item = leg.items.get(open[0]);
+          leg.items.delete(open[0]);
+          leg.order[leg.order.indexOf(open[0])] = id2;
+        } else {
+          item = { text: "", final: false, committedAt: 0 };
+          leg.order.push(id2);
+        }
+        leg.items.set(id2, item);
+      }
+      if (item.final) return false;
+      if (name === "committed") {
+        item.committedAt ||= now;
+        return false;
+      }
+      if (name === "delta") {
+        item.text += event.delta || "";
+        return Boolean(event.delta);
+      }
+      item.committedAt ||= now;
+      item.final = true;
+      if (name === "completed") item.text = flat(event.transcript) || item.text;
+      return true;
+    },
+    /** 提交很久还没等到定稿的，就用已经出的字。 */
+    sweep(now = Date.now()) {
+      let changed4 = false;
+      for (const leg of legs) for (const item of leg.items.values())
+        if (!item.final && item.committedAt && now - item.committedAt > FINAL_WAIT_MS) changed4 = item.final = true;
+      return changed4;
+    },
+    settled: (leg) => [...leg.items.values()].every((item) => item.final),
+    /** 这条连接不会再来字了。 */
+    end(leg) {
+      leg.over = true;
+      for (const item of leg.items.values()) item.final = true;
+    },
+    /** 新定下来的几句，加上还在变的那一截。 */
+    take() {
+      const final = [];
+      let partial = "", open = false;
+      for (const leg of legs) {
+        while (!open && leg.order.length) {
+          const item = leg.items.get(leg.order[0]);
+          if (!item.final) break;
+          leg.order.shift();
+          if (flat(item.text)) final.push(flat(item.text));
+          item.text = "";
+        }
+        partial += leg.order.map((id2) => leg.items.get(id2).text).join("");
+        if (leg.order.length || !leg.over) open = true;
+      }
+      return { final, partial: flat(partial) };
+    }
+  };
+}
+
+// web/cloud-captions.mjs
+init_state();
+init_caption_scroll();
+var VERSION = 1, RATE2 = 16e3;
+var CONNECT_MS = 2e4;
+var RETRY_MS2 = [2e3, 5e3, 15e3, 3e4, 6e4, 12e4], REFUSED_MS = 5 * 6e4, HEALTHY_MS = 6e4;
+var ROLL_MS = 50 * 6e4, LAST_MS = 58 * 6e4, ROLL_RETRY_MS = 6e4, DRAIN_MS = 1e4;
+var ANSWER_MS = 15e3, REPORT_MS = 6e4, KEEP_MS = 1e4, UNREPORTED_MS = 5 * 6e4;
+var NO_AUDIO_MS = 5e3, NO_ANSWER_MS = 15e3, HIDE_GRACE_MS = 1e4;
+var CATCH_UP_MS = 800, BEHIND_MS = 6e3, SEND_LAG_MS = 120, WORDS_MS = 150, BLANKS = 2;
+var NO_MONEY = /quota|billing|credit|rate_limit/;
+var SECONDS_KEY = "haoduoyu:caption-seconds";
+var WORDS2 = {
+  live: "云端字幕",
+  minutes: "本月云端字幕用满了，先用手机字幕",
+  cap: "OpenAI 到了每月上限，先用手机字幕",
+  lost: "云端字幕没连上，先用手机字幕"
+};
+var capTake = null, capPolicy = null, capStream = null, capOpening = null;
+var capRetryAt = 0, capFails = 0, capTimer = 0, capHideAt = 0, capInstalled = false;
+var capNow = () => performance.now();
+var capAble = () => window.HaoduoyuApp?.cloudCaptions === VERSION && typeof window.HaoduoyuVoicePort?.postMessage === "function" && typeof window.RTCPeerConnection === "function" && typeof window.AudioContext === "function";
+var capOwner = () => window.__recordingOwner?.() || "";
+var tellApp = (action, fields4 = {}) => window.HaoduoyuVoicePort.postMessage(
+  JSON.stringify({ type: "cloud-captions", v: VERSION, action, pageOwner: capOwner(), ...fields4 })
+);
+function readSeconds() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SECONDS_KEY));
+    return saved && typeof saved === "object" ? saved : {};
+  } catch {
+    return {};
+  }
+}
+function keepSeconds(session, seconds) {
+  const saved = readSeconds();
+  if (seconds === null) delete saved[session];
+  else saved[session] = seconds;
+  try {
+    localStorage.setItem(SECONDS_KEY, JSON.stringify(saved));
+  } catch {
+  }
+}
+async function capSite(path2 = "", body4) {
+  let timer;
+  const late = new Promise((_2, reject) => {
+    timer = setTimeout(() => reject(new Error("字幕请求没等到回答")), ANSWER_MS);
+  });
+  const send2 = body4 && { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", ...voiceAuthHeaders() }, body: JSON.stringify(body4) };
+  try {
+    const response = await Promise.race([late, fetch("/api/v1/speech/captions" + path2, { credentials: "same-origin", cache: "no-store", ...send2 })]);
+    const data2 = (await response.json().catch(() => null))?.data;
+    if (!response.ok || !data2) throw Object.assign(new Error("字幕请求没成"), { status: response.status });
+    return data2;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+var legSeconds = (leg) => Math.floor(((leg.closedAt || capNow()) - leg.fromAt) / 1e3);
+async function reportLeg(leg) {
+  if (!leg.session || !leg.fromAt) return;
+  const seconds = legSeconds(leg);
+  keepSeconds(leg.session, seconds);
+  leg.sentAt = capNow();
+  try {
+    const data2 = await capSite("/usage", { session: leg.session, seconds });
+    if (!capPolicy?.asking) learnPolicy(data2);
+    leg.heardAt = capNow();
+    if (leg.closedAt) keepSeconds(leg.session, null);
+    if (Object.keys(readSeconds()).length > 1) void reportLeftovers();
+  } catch (error2) {
+    if (leg.closedAt && [400, 404].includes(error2.status)) keepSeconds(leg.session, null);
+  }
+}
+async function reportLeftovers() {
+  const mine2 = new Set([...capStream?.legs || [], capStream?.next].map((leg) => leg?.session));
+  for (const [session, seconds] of Object.entries(readSeconds())) {
+    if (mine2.has(session)) continue;
+    try {
+      await capSite("/usage", { session, seconds });
+      keepSeconds(session, null);
+    } catch (error2) {
+      if ([400, 404].includes(error2.status)) keepSeconds(session, null);
+      else return;
+    }
+  }
+}
+function learnPolicy(data2) {
+  capPolicy = { stop: data2.on ? data2.stop : "off", until: capNow() + data2.remaining_seconds * 1e3 };
+}
+var capStopped = () => capPolicy?.stop || (capPolicy && capNow() >= capPolicy.until ? "minutes" : "");
+function closeLeg(leg) {
+  if (!leg || leg.closedAt) return;
+  leg.closedAt = capNow();
+  leg.abort.abort();
+  for (const timer of leg.timers) clearTimeout(timer);
+  try {
+    leg.channel?.close();
+  } catch {
+  }
+  try {
+    leg.peer?.close();
+  } catch {
+  }
+  leg.pcm?.close();
+  void reportLeg(leg);
+}
+function legSend(leg, type, more2 = {}) {
+  try {
+    leg.channel.send(JSON.stringify({ type, event_id: "haoduoyu_caption_" + ++leg.sent, ...more2 }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function openLeg(born, lost, event) {
+  const leg = {
+    abort: new AbortController(),
+    timers: /* @__PURE__ */ new Set(),
+    turns: captionTurns(),
+    sent: 0,
+    fromAt: 0,
+    openAt: 0,
+    closedAt: 0,
+    lastAt: Infinity,
+    waitingAt: 0,
+    blanks: 0,
+    asked: [],
+    said: /* @__PURE__ */ new Map(),
+    turnAt: 0,
+    asking: false,
+    session: "",
+    sentAt: 0,
+    heardAt: 0
+  };
+  born(leg);
+  const deadline = setTimeout(() => leg.abort.abort(), CONNECT_MS);
+  leg.lost = (reason) => {
+    if (leg.openAt && !leg.closedAt) lost(leg, reason);
+  };
+  try {
+    leg.pcm = nativePcmStream(() => {
+      if (!leg.pcm?.running) leg.lost("A5");
+    });
+    leg.pcm.resume();
+    const peer = leg.peer = new RTCPeerConnection();
+    peer.addTrack(leg.pcm.stream.getAudioTracks()[0], leg.pcm.stream);
+    const channel = leg.channel = peer.createDataChannel("oai-events");
+    channel.addEventListener("message", (message) => {
+      let data2;
+      try {
+        data2 = JSON.parse(message.data);
+      } catch {
+        return;
+      }
+      if (!leg.closedAt) event(leg, data2);
+    });
+    channel.addEventListener("close", () => leg.lost("D2"));
+    channel.addEventListener("error", () => leg.lost("D2"));
+    peer.addEventListener("connectionstatechange", () => {
+      if (peer.connectionState === "connected") leg.fromAt ||= capNow();
+      if (["failed", "disconnected", "closed"].includes(peer.connectionState)) leg.lost("P1");
+    });
+    const attached = leg.pcm.attach().catch(() => {
+      throw liveFailure("A3");
+    });
+    attached.catch(() => {
+    });
+    const offer = await peer.createOffer();
+    await peer.setLocalDescription(offer);
+    const response = await fetch("/api/v1/speech/captions", {
+      method: "POST",
+      credentials: "same-origin",
+      signal: leg.abort.signal,
+      headers: { "Content-Type": "application/sdp", ...voiceAuthHeaders() },
+      body: offer.sdp
+    });
+    if (!response.ok) {
+      const code = (await response.json().catch(() => null))?.error?.code || "";
+      throw Object.assign(liveFailure("H" + response.status), {
+        stop: /^CAPTIONS_(OFF|MINUTES|CAP)$/.exec(code)?.[1].toLowerCase(),
+        refused: [401, 402, 403, 404, 429, 502, 503].includes(response.status)
+      });
+    }
+    leg.session = response.headers.get("X-Haoduoyu-Caption-Session") || "";
+    const remaining2 = Number(response.headers.get("X-Haoduoyu-Caption-Remaining"));
+    if (!leg.session || !(remaining2 > 0)) throw liveFailure("R1");
+    capPolicy = { stop: null, until: capNow() + remaining2 * 1e3 };
+    await peer.setRemoteDescription({ type: "answer", sdp: await response.text() });
+    if (channel.readyState !== "open") await voiceWaitChannel(channel, leg.abort.signal, CONNECT_MS);
+    await attached;
+    if (leg.abort.signal.aborted) throw liveFailure("T1");
+    leg.openAt = leg.sentAt = leg.heardAt = capNow();
+    leg.fromAt ||= leg.openAt;
+    leg.lastAt = Math.min(leg.lastAt, leg.openAt + LAST_MS);
+    keepSeconds(leg.session, 0);
+    if (response.headers.get("X-Haoduoyu-Speech-Session") === "basic")
+      leg.asking = legSend(leg, "session.update", { session: LIVE_MODEL_SESSION });
+    if (!leg.pcm.running) {
+      leg.pcm.resume();
+      await new Promise((resolve) => setTimeout(resolve, 1e3));
+      if (!leg.pcm.running) throw liveFailure("A2");
+    }
+    if (leg.closedAt) throw liveFailure("P1");
+    leg.pcm.play();
+    return leg;
+  } catch (error2) {
+    const late = leg.abort.signal.aborted;
+    closeLeg(leg);
+    throw error2?.reason ? error2 : liveFailure(late ? "T1" : "N1");
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+function legAct(stream, leg, act2) {
+  const { talked } = leg.turns;
+  const timer = setTimeout(() => {
+    leg.timers.delete(timer);
+    if (leg.closedAt) return;
+    if (!legSend(leg, act2 === "commit" ? "input_audio_buffer.commit" : "input_audio_buffer.clear")) {
+      leg.lost("D2");
+      return;
+    }
+    if (act2 === "commit") {
+      leg.waitingAt ||= capNow();
+      leg.asked.push(talked);
+    }
+  }, leg.pcm.backlogMs + SEND_LAG_MS);
+  leg.timers.add(timer);
+  leg.turnAt = stream.at;
+  if (!stream.next?.openAt || leg !== stream.now) return;
+  leg.retiredAt = capNow();
+  stream.now = stream.next;
+  stream.next = null;
+  stream.now.text = stream.text.leg();
+  stream.legs.push(stream.now);
+}
+function hearChunk(stream, data2) {
+  if (data2.pcm16.length > 4 * RATE2) throw new Error("chunk too long");
+  const samples = decodePcm16(data2.pcm16);
+  stream.heardAt = capNow();
+  stream.at = data2.at + samples.length;
+  for (const block of captionBlocks(samples)) {
+    const leg = stream.now, act2 = leg.turns.hear(block);
+    if (leg.pcm.backlogMs < CATCH_UP_MS || leg.turns.quietMs < 400) leg.pcm.add(block);
+    if (act2) legAct(stream, leg, act2);
+  }
+  if (stream.now.pcm.backlogMs > BEHIND_MS) capFailed("behind");
+}
+function legEvent(stream, leg, event) {
+  if (event.type === "session.created" || event.type === "session.updated") {
+    if (event.type === "session.updated") leg.asking = false;
+    const left = event.session?.expires_at * 1e3 - Date.now();
+    if (left > 20 * 6e4) leg.lastAt = Math.min(leg.lastAt, capNow() + left - 12e4);
+    return;
+  }
+  if (event.type === "error") {
+    const { code, event_id: id2 } = event.error || {};
+    if (code === "input_audio_buffer_commit_empty") {
+      leg.waitingAt = 0;
+      leg.asked.pop();
+    } else if (leg.asking) leg.asking = false;
+    else if (!String(id2 || "").startsWith("haoduoyu_caption_")) leg.lost(NO_MONEY.test(code) ? "quota" : "E1");
+    return;
+  }
+  if (event.type?.endsWith(".failed") && NO_MONEY.test(event.error?.code)) {
+    leg.lost("quota");
+    return;
+  }
+  const result = /transcription\.(delta|completed|failed)$/.exec(event.type)?.[1];
+  if (String((result === "delta" ? event.delta : result === "completed" && event.transcript) || "").trim()) leg.waitingAt = leg.blanks = 0;
+  else if (result && result !== "delta") {
+    leg.waitingAt = 0;
+    leg.blanks += Number(result === "failed" || leg.said.get(event.item_id) === true);
+    leg.said.delete(event.item_id);
+    if (leg.blanks >= BLANKS) {
+      leg.lost("silent");
+      return;
+    }
+  } else if (event.type === "input_audio_buffer.committed") leg.said.set(event.item_id, leg.asked.shift());
+  if (!stream || !leg.text) return;
+  if (!stream.text.apply(leg.text, event)) return;
+  if (leg === stream.now) leg.turns.words();
+  stream.covered = Math.max(stream.covered, !event.type.endsWith(".delta") ? leg.turnAt : leg !== stream.now ? 0 : stream.at - Math.round((leg.pcm.backlogMs / 1e3 + 1) * RATE2));
+  stream.wordsTimer ||= setTimeout(() => sendWords(stream), WORDS_MS);
+}
+function sendWords(stream) {
+  clearTimeout(stream.wordsTimer);
+  stream.wordsTimer = 0;
+  if (capStream !== stream) return;
+  const { final, partial } = stream.text.take();
+  if (!final.length && partial === stream.partial) return;
+  tellApp("text", { id: stream.id, stream: stream.key, from: stream.sent, final, partial, covered: stream.covered });
+  stream.sent += final.length;
+  stream.partial = partial;
+  setCaptionSource(WORDS2.live);
+}
+function dropStream(reason, tell = true) {
+  const stream = capStream;
+  capOpening?.abort();
+  capOpening = null;
+  if (!stream) return;
+  if (tell) {
+    sendWords(stream);
+    tellApp("stop", { id: stream.id, stream: stream.key, covered: stream.covered, reason });
+  }
+  clearTimeout(stream.wordsTimer);
+  capStream = null;
+  for (const leg of [...stream.legs, stream.next]) closeLeg(leg);
+  stream.nextAbort?.();
+  if (capNow() - stream.startedAt > HEALTHY_MS) capFails = 0;
+  setCaptionSource("");
+}
+function capFailed(reason, { stop, refused } = {}) {
+  dropStream(reason);
+  if (stop) capPolicy = { stop, until: 0 };
+  else {
+    capRetryAt = capNow() + (refused ? REFUSED_MS : RETRY_MS2[Math.min(capFails, RETRY_MS2.length - 1)]);
+    capFails++;
+  }
+  setCaptionSource(WORDS2[stop || "lost"] || "");
+}
+async function startStream() {
+  const id2 = capTake.id, ticket3 = { live: true, leg: null, abort() {
+    this.live = false;
+    closeLeg(this.leg);
+  } };
+  capOpening = ticket3;
+  let stream = null;
+  try {
+    const leg = await openLeg(
+      (one) => {
+        ticket3.leg = one;
+      },
+      (one, reason) => legLost(stream, one, reason),
+      (one, event) => legEvent(stream, one, event)
+    );
+    if (!ticket3.live || !capWanted() || capTake.id !== id2) {
+      closeLeg(leg);
+      return;
+    }
+    stream = {
+      id: id2,
+      key: crypto.randomUUID(),
+      text: captionText(),
+      legs: [leg],
+      now: leg,
+      next: null,
+      seq: -1,
+      at: 0,
+      covered: 0,
+      sent: 0,
+      partial: "",
+      startedAt: capNow(),
+      heardAt: capNow(),
+      rollAt: 0
+    };
+    leg.text = stream.text.leg();
+    capStream = stream;
+    capOpening = null;
+    tellApp("start", { id: id2, stream: stream.key, sampleRate: RATE2 });
+  } catch (error2) {
+    if (ticket3.live) {
+      capOpening = null;
+      capFailed(error2?.reason || "N1", error2);
+    }
+  } finally {
+    capTick();
+  }
+}
+function legLost(stream, leg, reason) {
+  if (!stream || capStream !== stream) {
+    closeLeg(leg);
+    return;
+  }
+  if (leg === stream.now) capFailed(reason, { refused: reason === "quota" });
+  else if (leg === stream.next) {
+    stream.next = null;
+    closeLeg(leg);
+  } else retireLeg(stream, leg);
+}
+function retireLeg(stream, leg) {
+  stream.text.end(leg.text);
+  stream.legs = stream.legs.filter((one) => one !== leg);
+  closeLeg(leg);
+  sendWords(stream);
+}
+async function openNext(stream) {
+  let gone = false, coming = null;
+  stream.rollAt = capNow() + ROLL_RETRY_MS;
+  stream.rolling = true;
+  stream.nextAbort = () => {
+    gone = true;
+    closeLeg(coming);
+  };
+  try {
+    const leg = await openLeg(
+      (one) => {
+        coming = one;
+      },
+      (one, reason) => legLost(stream, one, reason),
+      (one, event) => legEvent(stream, one, event)
+    );
+    if (gone || capStream !== stream) closeLeg(leg);
+    else {
+      stream.next = leg;
+      stream.nextAbort = null;
+    }
+  } catch (error2) {
+    if (!gone && error2?.stop) capFailed("cap", error2);
+  } finally {
+    stream.rolling = false;
+  }
+}
+function capWanted() {
+  if (!capTake || capTake.state !== "recording" || document.hidden || navigator.onLine === false || !state.me?.id) return false;
+  if (!capTake.owner || capTake.owner !== capOwner()) return false;
+  return capTake.showing || capNow() < capHideAt;
+}
+async function askPolicy() {
+  const asked = capPolicy = { asking: true };
+  try {
+    const data2 = await capSite();
+    if (capPolicy !== asked) return;
+    learnPolicy(data2);
+    if (WORDS2[capPolicy.stop]) setCaptionSource(WORDS2[capPolicy.stop]);
+  } catch (error2) {
+    if (capPolicy !== asked) return;
+    if ([401, 403, 404].includes(error2.status)) {
+      capPolicy = { stop: "off" };
+      return;
+    }
+    capPolicy = null;
+    capRetryAt = capNow() + RETRY_MS2[Math.min(capFails++, RETRY_MS2.length - 1)];
+  } finally {
+    capTick();
+  }
+}
+function streamTick(stream) {
+  const now = capNow(), stop = capStopped();
+  if (stop) {
+    capFailed(stop, { stop });
+    return;
+  }
+  if (now - stream.heardAt > NO_AUDIO_MS) {
+    capFailed("no-audio");
+    return;
+  }
+  for (const leg of [...stream.legs, stream.next]) {
+    if (!leg || capStream !== stream) continue;
+    if (now - leg.heardAt > UNREPORTED_MS) {
+      capFailed("unreported");
+      return;
+    }
+    if (leg.waitingAt && now - leg.waitingAt > NO_ANSWER_MS && leg === stream.now) {
+      capFailed("silent");
+      return;
+    }
+    if (leg.retiredAt && (now - leg.retiredAt > DRAIN_MS || now - leg.retiredAt > 2e3 && !leg.waitingAt && stream.text.settled(leg.text))) {
+      retireLeg(stream, leg);
+      continue;
+    }
+    if (now - leg.sentAt >= REPORT_MS) void reportLeg(leg);
+    else if (now - (leg.keptAt || 0) >= KEEP_MS) {
+      leg.keptAt = now;
+      keepSeconds(leg.session, legSeconds(leg));
+    }
+  }
+  const { now: current4 } = stream;
+  if (now >= current4.lastAt) {
+    capFailed("expired");
+    return;
+  }
+  if (!stream.next && !stream.rolling && now >= stream.rollAt && now >= Math.min(current4.openAt + ROLL_MS, current4.lastAt - 5 * 6e4))
+    void openNext(stream);
+  if (stream.text.sweep()) sendWords(stream);
+}
+function capTick() {
+  clearTimeout(capTimer);
+  capTimer = 0;
+  if (!capWanted()) {
+    if (capStream || capOpening) dropStream(document.hidden ? "background" : "idle");
+    return;
+  }
+  if (capStream) streamTick(capStream);
+  const due = capNow() >= capRetryAt;
+  if (!capPolicy && due) void askPolicy();
+  else if (capPolicy && !capPolicy.asking && !capStopped() && !capStream && !capOpening && due) void startStream();
+  if (capStream || capOpening || !capPolicy || !capPolicy.asking && !capStopped()) capTimer = setTimeout(capTick, 1e3);
+}
+function receiveCaptions(event) {
+  if (event?.v !== VERSION) return false;
+  const stream = capStream;
+  if (event.event === "chunk") {
+    if (!stream || event.stream !== stream.key || event.id !== stream.id) return false;
+    if (event.sampleRate !== RATE2 || !Number.isInteger(event.at) || event.at < stream.at || event.seq <= stream.seq) return true;
+    stream.seq = event.seq;
+    try {
+      hearChunk(stream, event);
+    } catch {
+      capFailed("chunk");
+    }
+    return capStream === stream;
+  }
+  if (event.event === "stopped") {
+    if (!stream || event.stream !== stream.key) return true;
+    dropStream(event.reason, false);
+    if (!["paused", "finished", "background", "owner"].includes(event.reason)) capFailed(event.reason);
+    else if (capTake) capTake = { ...capTake, state: "held" };
+    capTick();
+    return true;
+  }
+  if (event.event !== "take") return false;
+  const before = capTake;
+  capTake = event.id ? { id: event.id, owner: event.owner, state: event.state, showing: event.showing !== false } : null;
+  if (capTake?.id !== before?.id) {
+    dropStream("finished", false);
+    capPolicy = null;
+    capRetryAt = capFails = 0;
+    setCaptionSource("");
+  }
+  if (capTake?.showing) capHideAt = 0;
+  else if (before?.showing) {
+    capHideAt = capNow() + HIDE_GRACE_MS;
+  }
+  capTick();
+  return true;
+}
+function leaveCaptions() {
+  if (capStream || capOpening) dropStream("background");
+  clearTimeout(capTimer);
+  capTimer = 0;
+}
+function installCloudCaptions() {
+  if (capInstalled || !capAble()) return;
+  capInstalled = true;
+  window.__phoneCloudCaptions = receiveCaptions;
+  const watch = () => {
+    tellApp("watch");
+    if (state.me?.id) void reportLeftovers();
+  };
+  window.addEventListener("haoduoyu:session-ready", watch);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) leaveCaptions();
+    else {
+      capRetryAt = 0;
+      capTick();
+    }
+  });
+  window.addEventListener("haoduoyu:audio-background", leaveCaptions);
+  window.addEventListener("pagehide", leaveCaptions);
+  window.addEventListener("online", () => {
+    capRetryAt = capFails = 0;
+    capTick();
+  });
+  window.addEventListener("offline", capTick);
+  window.addEventListener("haoduoyu:lecture-reset", () => {
+    dropStream("owner");
+    capTake = capPolicy = null;
+    clearTimeout(capTimer);
+  });
+  window.addEventListener("haoduoyu:cloud-captions", () => {
+    capPolicy = null;
+    capRetryAt = capFails = 0;
+    capTick();
+  });
+  watch();
+}
+function registerCloudCaptions() {
+  if (typeof window === "undefined") return;
+  installCloudCaptions();
+  window.addEventListener("haoduoyu-app-ready", installCloudCaptions);
+}
+
 // web/events.mjs
 init_diary_controller();
 init_skin();
@@ -39095,6 +40146,7 @@ function registerEvents2() {
   });
   installRecordingLibrary();
   registerAppVoiceButton();
+  registerCloudCaptions();
   registerTodosClock();
   registerTouchPress();
   startAutoSync();
@@ -39111,7 +40163,7 @@ function registerEvents2() {
 }
 
 // web/offline/sw-client.mjs
-var VERSION = /^[a-f0-9]{64}$/;
+var VERSION2 = /^[a-f0-9]{64}$/;
 async function beforeRefresh(page) {
   const pending = [], failures = [];
   let collecting = true, dispatchError;
@@ -39178,7 +40230,7 @@ async function startServiceWorker({
     cleanups.push(() => target.removeEventListener(type, callback));
   }
   function announce() {
-    if (VERSION.test(version2)) serviceWorker.controller?.postMessage({ type: "HAODUOYU_SHELL_CLIENT_VERSION", version: version2 });
+    if (VERSION2.test(version2)) serviceWorker.controller?.postMessage({ type: "HAODUOYU_SHELL_CLIENT_VERSION", version: version2 });
   }
   function reload() {
     if (!optedIn || reloaded) return;

@@ -81,6 +81,35 @@ function saveFeature(id) {
   if(moved&&!draft.providers.length)return sayFeature(id,'请先选一家',true);
   return sendFeature(id,'save-feature::'+id,{...(moved?{routes:{[id]:routeOf(draft)}}:{}),...(draft.off===was.off?{}:{todo_off:draft.off})},'已保存');
 }
+/** 正在录的那一段马上照新的来（cloud-captions.mjs）。 */
+const captionsChanged=name=>{if(name.startsWith('cloud_captions'))window.dispatchEvent(new Event('haoduoyu:cloud-captions'));};
+/** 每月最多几小时：填完离开就存。 */
+async function saveHours(target) {
+  const {feature:id,aiHours:name}=target.dataset,hours=Number(target.value),node=featurePanel();
+  sayFeature(id,'');
+  try {
+    if(!(hours>=1&&hours<=300))throw new Error('请填 1 到 300 小时');
+    await sendProviders('hours::'+name,'/settings',{expected_version:providerBox().view.version,[name]:hours},'PUT');
+    sayFeature(id,'已保存');captionsChanged(name);
+  }catch(error){
+    if(node)node.__painted='';
+    sayFeature(id,error.message||'没有保存，请重试',true);
+  }
+}
+/** 拨一下就存。没存成就画回原来的样子。 */
+async function flipSwitch(target) {
+  const {feature:id,aiSwitch:name}=target.dataset,on=target.checked;
+  sayFeature(id,'');
+  try {
+    await sendProviders('switch::'+name,'/settings',{expected_version:providerBox().view.version,[name]:on},'PUT');
+    sayFeature(id,on?'已打开':'已关掉');
+    captionsChanged(name);
+  }catch(error){
+    const node=featurePanel();
+    if(node)node.__painted='';
+    sayFeature(id,error.message||'没有保存，请重试',true);
+  }
+}
 export function registerFeatureSettings() {
   document.addEventListener('click',event=>{
     const target=event.target.closest?.('#ai-feature-settings [data-ai-do]');
@@ -90,7 +119,11 @@ export function registerFeatureSettings() {
     else if(action==='cancel-feature'){featureUi.drafts={...featureUi.drafts};delete featureUi.drafts[id];sayFeature(id,'');}
     else if(action==='reset-feature')void sendFeature(id,'reset-feature::'+id,{routes:{[id]:null}},'已恢复原来的顺序');
   });
-  document.addEventListener('change',event=>{if(event.target.closest?.('#ai-feature-settings [data-ai-pick]'))pickFeature(event.target);});
+  document.addEventListener('change',event=>{
+    if(event.target.closest?.('#ai-feature-settings [data-ai-pick]'))pickFeature(event.target);
+    else if(event.target.closest?.('#ai-feature-settings [data-ai-switch]'))void flipSwitch(event.target);
+    else if(event.target.closest?.('#ai-feature-settings [data-ai-hours]'))void saveHours(event.target);
+  });
   document.addEventListener('submit',event=>{
     if(!event.target.closest?.('#ai-feature-settings'))return;
     event.preventDefault();void saveFeature(event.target.dataset.feature);

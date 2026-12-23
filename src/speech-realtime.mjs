@@ -88,23 +88,24 @@ async function send(fetchFn, url, init) {
   catch { return null; }
 }
 
-async function createClientSecret(fetchFn, key, env, signal, words) {
+/** sessions: [{kind, session}], tried in order; only a rejected session description moves on to the next one. */
+async function createClientSecret(fetchFn, key, signal, sessions) {
   let failure;
-  for (const minimal of [false, true]) {
+  for (const { kind, session } of sessions) {
     const response = await send(fetchFn, SECRETS_URL, {
       method: 'POST', signal,
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session: realtimeTranscriptionSession(env, { minimal, words }) }),
+      body: JSON.stringify({ session }),
     });
     if (!response) return { failure: { reason: 'S0', stage: 'secret', upstream: { status: 0 } } };
     if (response.ok) {
       const data = await response.json().catch(() => null);
       const value = typeof data?.value === 'string' ? data.value : data?.client_secret?.value;
-      if (typeof value === 'string' && /^[\x21-\x7e]{8,2048}$/.test(value)) return { value, minimal };
+      if (typeof value === 'string' && /^[\x21-\x7e]{8,2048}$/.test(value)) return { value, kind };
       return { failure: { reason: 'S1', stage: 'secret', upstream: { status: response.status } } };
     }
     failure = { reason: 'S' + response.status, stage: 'secret', upstream: await upstreamDetail(response, key) };
-    // Only a rejected session description is worth one retry with the documented minimum.
+    // Only a rejected session description is worth another try with a simpler one.
     if (response.status !== 400) break;
   }
   return { failure };
@@ -135,18 +136,19 @@ function speechTiming(parts) {
   return Object.entries(parts).map(([name, ms]) => name + ';dur=' + Math.max(0, Math.round(ms) || 0)).join(', ');
 }
 
-/** POST /speech/realtime (body: SDP offer) → SDP answer from OpenAI. */
-export async function handleSpeechRealtime(db, request, env, origin) {
-  if (request.method !== 'POST') throw fail(404, 'NOT_FOUND', '接口不存在');
-  if (new URL(request.url).search) throw fail(400, 'VALIDATION_ERROR', '不接受查询参数');
+/** The checked SDP offer of a signed-in request. */
+export async function speechOffer(db, request, env, origin) {
   // Same access rule as 碎碎念 writes and /speech/transcribe.
-  const arrivedAt = Date.now();
   const actor = await noteEditor(storeFor(db), request, dailyNotesOwner(env), env, 'speech', origin, { write: true });
   if (!actor) throw fail(401, 'UNAUTHORIZED', '请先登录');
   const contentType = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (contentType !== 'application/sdp') throw fail(415, 'UNSUPPORTED_MEDIA_TYPE', '请发送语音连接请求');
-  const sdp = await readSdp(request);
+  return readSdp(request);
+}
 
+/** Connect one offer to OpenAI. sessionsFor(words) lists the session descriptions to try; opened(entry, kind) runs once the
+ *  call is answered and returns { headers, aiUsage } for the reply. */
+export async function connectSpeech(db, env, sdp, arrivedAt, sessionsFor, opened) {
   const fetchFn = typeof env?.SPEECH_FETCH === 'function' ? env.SPEECH_FETCH : fetch;
   const startedAt = Date.now();
   const controller = new AbortController();
@@ -154,9 +156,9 @@ export async function handleSpeechRealtime(db, request, env, origin) {
   let lastFailure;
   const reading=speechWords(db,env);
   try {
-    const {response}=await withKeys(db,env,'realtime',async ({key})=>{
+    const {response}=await withKeys(db,env,'realtime',async entry=>{
       const secretAt=Date.now();
-      const secret=await createClientSecret(fetchFn,key,env,controller.signal,await reading);
+      const secret=await createClientSecret(fetchFn,entry.key,controller.signal,sessionsFor(await reading));
       const callAt=Date.now();
       const call=secret.failure?secret:await connectCall(fetchFn,secret.value,sdp,controller.signal);
       if(call.failure){
@@ -169,9 +171,10 @@ export async function handleSpeechRealtime(db, request, env, origin) {
         if(status===0&&!controller.signal.aborted)throw unreachable(new Error('实时字幕暂不可用'));
         return {response:upstreamFailure(call.failure,startedAt)};
       }
-      return {aiUsage:{model:realtimeTranscriptionSession(env).audio.input.transcription.model},response:new Response(call.answer,
+      const {headers,...more}=await opened(entry,secret.kind);
+      return {...more,response:new Response(call.answer,
         {status:201,headers:{'Content-Type':'application/sdp','Cache-Control':'no-store',
-        'X-Haoduoyu-Speech-Session':secret.minimal?'minimal':'full',
+        'X-Haoduoyu-Speech-Session':secret.kind,...headers,
         'X-Haoduoyu-Speech-Timing':speechTiming({auth:startedAt-arrivedAt,keys:secretAt-startedAt,secret:callAt-secretAt,call:Date.now()-callAt})}})};
     },'openai',2,{feature:'realtime'});
     return response;
@@ -181,4 +184,14 @@ export async function handleSpeechRealtime(db, request, env, origin) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** POST /speech/realtime (body: SDP offer) → SDP answer from OpenAI. */
+export async function handleSpeechRealtime(db, request, env, origin) {
+  if (request.method !== 'POST') throw fail(404, 'NOT_FOUND', '接口不存在');
+  if (new URL(request.url).search) throw fail(400, 'VALIDATION_ERROR', '不接受查询参数');
+  const arrivedAt = Date.now(), sdp = await speechOffer(db, request, env, origin);
+  return connectSpeech(db, env, sdp, arrivedAt, words => [{ kind: 'full', session: realtimeTranscriptionSession(env, { words }) },
+    { kind: 'minimal', session: realtimeTranscriptionSession(env, { minimal: true }) }],
+  () => ({ aiUsage: { model: realtimeTranscriptionSession(env).audio.input.transcription.model } }));
 }

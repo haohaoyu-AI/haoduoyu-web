@@ -12,6 +12,18 @@ function matchesFinishedAudio({totalSamples, chunks, durationMs}, samples, recei
   return Number.isFinite(durationMs) && durationMs > 0 && Math.abs(samples / RATE * 1000 - durationMs) <= toleranceMs;
 }
 
+/** 手机交来的 16 位单声道小端 PCM（base64）换成 -1..1 的小数。 */
+export function decodePcm16(pcm16) {
+  const raw = atob(pcm16);
+  if (!raw.length || raw.length % 2) throw new Error('Invalid PCM chunk');
+  const block = new Float32Array(raw.length / 2);
+  for (let i = 0; i < block.length; i++) {
+    const n = raw.charCodeAt(2 * i) | raw.charCodeAt(2 * i + 1) << 8;
+    block[i] = (n >= 32768 ? n - 65536 : n) / 32768;
+  }
+  return block;
+}
+
 export function nativePcmStream(onStateChange) {
   const context = new AudioContext({ sampleRate: RATE });
   context.onstatechange = onStateChange;
@@ -58,14 +70,14 @@ export function nativePcmStream(onStateChange) {
     push({seq, sampleRate, pcm16}) {
       if (closed || seq !== nextSeq || sampleRate !== RATE || typeof pcm16 !== 'string' || pcm16.length > 2 * RATE)
         throw new Error('Invalid PCM chunk');
-      const raw = atob(pcm16);
-      if (!raw.length || raw.length % 2 || samples - rendered + raw.length / 2 > RATE * 10) throw new Error('PCM stream interrupted');
-      const block = new Float32Array(raw.length / 2);
-      for (let i = 0; i < block.length; i++) {
-        const n = raw.charCodeAt(2 * i) | raw.charCodeAt(2 * i + 1) << 8;
-        block[i] = (n >= 32768 ? n - 65536 : n) / 32768;
-      }
+      const block = decodePcm16(pcm16);
+      if (samples - rendered + block.length > RATE * 10) throw new Error('PCM stream interrupted');
       nextSeq++;
+      this.add(block);
+    },
+    /** 已经换算好的一小段。积压多少由调用的人看着。 */
+    add(block) {
+      if (closed) return;
       samples += block.length;
       pending.push(block);
       flush();

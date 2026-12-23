@@ -46,6 +46,20 @@ export function displacedCaption(previous, next) {
   return '';
 }
 
+// 字幕旁边的一行小字：现在是云端字幕，或为什么没用上。没打开云端字幕时一直是空的，也不占地方。
+let captionSource = '';
+function paintCaptionSource() {
+  const note = document.querySelector('#phone-pause .live-cap-source');
+  if (!note) return;
+  note.textContent = captionSource;
+  note.hidden = !captionSource;
+}
+export function setCaptionSource(text) {
+  if (captionSource === text) return;
+  captionSource = text;
+  paintCaptionSource();
+}
+
 function attachPhone(words) {
   const stack = words.parentElement;
   const view = document.createElement('div');
@@ -58,7 +72,11 @@ function attachPhone(words) {
   latest.className = 'live-cap-latest';
   latest.textContent = '↓ 回到最新';
   stack.classList.add('live-cap-stack');
-  stack.append(view, latest);
+  const note = document.createElement('small');
+  note.className = 'live-cap-source';
+  note.setAttribute('role', 'status');
+  stack.append(note, view, latest);
+  paintCaptionSource();
   // The native renderer owns #phone-words and may reset its scrollTop at any
   // time. Only its outer viewport scrolls, so it cannot move a reader's place.
   view.append(prior, words);

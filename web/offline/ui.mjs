@@ -115,13 +115,13 @@ function pageAnnotation(document, state) {
     if (!banner) { banner = textNode(document, 'p', '', 'offline-page-note'); banner.id = 'offline-page-note'; header.append(banner); }
     if (banner.textContent !== label) banner.textContent = label;
   } else banner?.remove();
-  const content = document.querySelector('#page-content');
+  const content = document.querySelector('#page-content'), unavailable = page === 'settings' && !state.online;
   if (content) {
-    const unavailable = page === 'settings' && !state.online;
     content.inert = unavailable;
     if (unavailable || content.dataset.offlineHidden === 'true') content.hidden = unavailable;
     content.dataset.offlineHidden = String(unavailable);
   }
+  return unavailable;
 }
 // 主屏上的「1 处冲突」：跟在同步那行小字后面，点开就是设置里的「待处理项」。没有冲突就不出现。
 function paintConflictChips(document, state, open) {
@@ -196,7 +196,7 @@ function mountRuntimeUI(runtime, {document, window}) {
     if (button.textContent !== label) button.textContent = label;
     root.dataset.phase = state.conflicts ? 'conflict' : state.phase;
     paintConflictChips(document, state, openConflicts);
-    pageAnnotation(document, state);
+    runtime.blockedOffline(pageAnnotation(document, state));
   }
   function expand(value) {
     expanded = value; panel.hidden = !expanded; button.setAttribute('aria-expanded', String(expanded));

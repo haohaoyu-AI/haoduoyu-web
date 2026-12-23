@@ -47,6 +47,9 @@ if(process.argv.includes('--calendar')) {
       .bind(owner,date,score,time,time).run();
   }
 }
+// 云端字幕：合成钥匙，假的 OpenAI 只回固定的话。真正的应答由页面里的另一头给（browser-cloud-captions.mjs）。
+if(process.argv.includes('--captions'))Object.assign(env,{OPENAI_API_KEY:'sk-synthetic-'+'x'.repeat(30),AI_KEYS_ENCRYPTION_SECRET:randomBytes(32).toString('hex'),
+  SPEECH_FETCH:async url=>url.endsWith('/client_secrets')?Response.json({value:'ek_synthetic_'+'y'.repeat(20)}):new Response('v=0 synthetic',{status:201})});
 console.log(JSON.stringify({origin,today,historical}));
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,async()=>{
   server.closeAllConnections();

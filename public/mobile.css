@@ -1132,6 +1132,8 @@ body:has(.rl-full) { overflow:hidden; }
   min-height:0; min-width:0; gap:6px;
 }
 .live-cap-stack.live-cap-hidden { visibility:hidden; }
+.live-cap-source { flex:none; font-size:13px; line-height:1.4; text-align:center; opacity:.75; }
+.live-cap-source[hidden] { display:none; }
 .live-cap-window {
   flex:0 1 9.6em; min-height:0; margin:0; overflow:auto; overflow-x:hidden;
   font-size:24px; line-height:1.6; overflow-wrap:anywhere; text-align:left;

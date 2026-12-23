@@ -95,7 +95,7 @@ async function usage(db,owner,settings,now=Date.now()) {
   const date=beijingDay(now),rows=await events(db,owner,entity.runs(date),400);
   return {date,used:rows.filter(row=>row.phase==='started').length,limit:settings.daily_limit};
 }
-/** 今天（北京时间）一共用了几次、上限几次。后台自动整理日记录音用它给主人留余量。 */
+/** 今天（北京时间）一共用了几次、上限几次。长录音自动整理用它给主人留余量。 */
 export async function reviewAiUsage(db,owner,now=Date.now()) {
   return usage(db,owner,await reviewAiSettings(db,owner),now);
 }
@@ -147,10 +147,11 @@ export async function askOpenAi({env,type,key,model,effort,system,user,maxTokens
   let headers;
   try{headers=new Headers({Authorization:'Bearer '+key,'Content-Type':'application/json'});}
   catch{throw fail(503,'OPENAI_REVIEW_INVALID_KEY_FORMAT','服务器密钥配置格式无效，未调用 API');}
+  const until=Date.now()+timeoutMs; // 不带强度重发的那次也算在同一个时限里
   const send=async withEffort=>{
     const body=JSON.stringify({model,store:false,max_output_tokens:maxTokens,...(withEffort?{reasoning:{effort}}:{}),
       input:[{role:'system',content:system},{role:'user',content:user}]});
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.max(1,until-Date.now()));
     try{return await checkedFetch(provider,'https://api.openai.com/v1/responses',{method:'POST',headers,body,redirect:'manual',signal:controller.signal});}
     finally{clearTimeout(timer);}
   };
@@ -192,7 +193,8 @@ export function routedModel(route,feature,entry,env) {
 /** Claude 不写强度时会想得很久：认一句话的用低，整理的用中。别家照原样。 */
 export const effortFor=(feature,entry,effort)=>entry?.type==='claude'?effort||AI_FEATURES[feature]?.claudeEffort||'low':effort;
 export {run as runReviewAi};
-async function run(db,owner,env,feature,override,call) {
+/** once：同一件事只发一次。当场被拒绝、没花钱的照样换下一把，结果不明或已经花了钱的不再发第二份。 */
+async function run(db,owner,env,feature,override,call,{once=false}={}) {
   const choice=await reviewAiChoice(db,owner,env,feature,override);
   if(choice.provider==='gemini'&&!choice.key)throw fail(503,'GEMINI_NOT_CONFIGURED','服务器还没有配置 Gemini 密钥，未调用 API；可先换回 OpenAI 模型');
   if(!choice.key&&choice.route)throw fail(503,'OPENAI_REVIEW_NOT_CONFIGURED','选中的服务还没有钥匙，请到设置的「API 管理」里添加');
@@ -208,7 +210,8 @@ async function run(db,owner,env,feature,override,call) {
       const model=common.model=choice.modelOf(entry),effort=common.effort=effortFor(feature,entry,choice.effort);
       common.provider=entry.type;
       return {...await call({...choice,...entry,model,effort}),model};
-    },choice.preferred,2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route});
+    },choice.preferred,once&&choice.route?1:2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route,
+      failover:!once||Boolean(choice.route)});
     await record(db,owner,'run',log,{...common,phase:'finished',status:'succeeded',elapsed_ms:Date.now()-started,
       input_tokens:result.input_tokens,output_tokens:result.output_tokens,effort_ignored:result.effortIgnored,notice:result.notice});
     return {...result,model:result.model,effort:result.effortIgnored?'':common.effort};

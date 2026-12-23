@@ -19,6 +19,7 @@ import { diaryShell, diarySessionReady, mountDiary, refreshDiary } from "./diary
 import { restoreMeta } from "./diary-meta.mjs";
 import { allowBook, forgetBook } from "./diary-book.mjs";
 import { localCopies, withinTime } from "./core/local-first.mjs";
+import { markPageBehind } from "./core/page-reads.mjs";
 import { siteLoginKeptNotice, siteLoginListenTabs, siteLoginMarkSeen, siteLoginOnAnswer, siteLoginSeen, siteLoginTellTabs, siteLoginVeil }
   from "./core/site-login-local.mjs";
 import { forgetSession, rememberSession, sameIdentity, savedSession } from "./core/saved-session.mjs";
@@ -251,6 +252,8 @@ async function renderPage({foreground = false, signal} = {}) {
         break;
       case "settings":
         paintSettingsBadge();
+        // 断着网打开的设置什么也没读到：记成还没核对，网站重新答应了自动同步会重读一遍。
+        if (!foreground && getOfflineRuntime()?.state.online === false) markPageBehind(true);
         html = await renderSettingsTab(context);
         break;
     }
@@ -417,6 +420,7 @@ function loadRecordingFlag(initEpoch) {
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
       else if ((hadDiary || saved?.diaryPage) && !state.diaryPage) closeDiary();
       else if (Boolean(hadLibrary) !== state.recordingLibrary) paintModuleLinks();
+      if (flag.auto_organize === true) void recordingLibraryHooks().autoOrganize();
       if (bindLecture(flag) === false) throw new Error('暂未收到手机录音开关');
       if (state.page === 'notes') paintDailyNotesPage();
       else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
