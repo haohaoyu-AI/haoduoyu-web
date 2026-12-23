@@ -21,7 +21,7 @@ import {diaryHeading,readingBody} from './diary-text.mjs';
 import {diaryPreview} from './diary-segments.mjs';
 import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
   waiting, watchShown} from './diary-meta.mjs';
-import {dayLineBlock, dayRest, diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton,
+import {dayLineBlock, dayLineRow, dayRest, diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton,
   pickerSheet} from './pages/diary.mjs';
 import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween} from './diary-weekly.mjs';
 import {readHeart,readHeartDates} from './diary-heart.mjs';
@@ -1029,6 +1029,8 @@ function dayMenu(view) {
     rows.push({label:entries.length > 1 ? '原文 · ' + (diaryHeading(entry.title) || '无标题') : '原文', icon:'cloud', href:driveHref(entry.id)});
   if (view.data.hasDraft) rows.push({label:'查看本机草稿', icon:'edit', run:() => viewDraft(view)});
   if (date) rows.push({label:(date === view.today ? '今天' : '这天') + '的碎碎念', icon:'list', attrs:`data-nav="notes" data-notes-date="${e(date)}"`, keep:false});
+  const again = dayLineRow(view.data.line);
+  if (again) rows.push(again.note ? again : {...again, run:() => writeLine(view)});
   menu(view, date || '没日期', rows);
 }
 async function editVoice(view, voice) {
