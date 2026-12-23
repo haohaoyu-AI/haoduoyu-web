@@ -21,7 +21,8 @@ import {diaryHeading,readingBody} from './diary-text.mjs';
 import {diaryPreview} from './diary-segments.mjs';
 import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
   waiting, watchShown} from './diary-meta.mjs';
-import {dayLineBlock, diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
+import {dayLineBlock, dayRest, diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton,
+  pickerSheet} from './pages/diary.mjs';
 import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween} from './diary-weekly.mjs';
 import {readHeart,readHeartDates} from './diary-heart.mjs';
 import {dayLineSource,readDayLine,writeDayLine} from './diary-line.mjs';
@@ -82,7 +83,8 @@ function lineData(view, {entries, parts, pending, warnings}) {
     !entries.some(item => item.waiting || item.missing) && Boolean(dayLineSource(parts))};
 }
 async function writeLine(view) {
-  const {date, epoch, lines} = view, line = lines.get(date), source = dayLineSource(view.data?.parts);
+  // 放着录音时页面上可能还是旧的那份，交给 AI 的照现在读到的来。
+  const {date, epoch, lines} = view, line = lines.get(date), source = view.mode === 'day' ? dayLineSource(composeView(view).parts) : '';
   if (!canReadDayHeart(view) || !line || line.busy || !source) return;
   const busy = {...line, busy:true, error:''};
   const mine = () => canReadHeart(view) && epoch === runtime.sessionEpoch && lines.get(date) === busy;
@@ -300,7 +302,10 @@ function drawView(view) {
   view.late = false;
   const data = composeView(view);
   const html = {day:diaryDay, list:diaryList, search:diarySearch}[view.mode](view,data);
+  // 有录音放到一半停着：变的只是标题、分数、一句话的话，只换那几处，录音不回到开头。
+  const partly = html !== view.html && view.html && $('audio',view.root)?.currentTime > 0 && onlyParts(view,data);
   view.data = data;
+  if (partly) { paintMeta(view); paintLine(view,data.line); view.html = html; }
   if (html !== view.html) {
     view.player?.dispose();
     view.results.innerHTML = view.html = html;
@@ -338,25 +343,35 @@ function drawView(view) {
 function foldBlocks(view) {
   for (const node of view.results.querySelectorAll('details[data-block]')) if (view.folded.has(node.dataset.block)) node.open = false;
 }
-// 放着录音时也要换「一句话总结」这一块：不然点了没反应，再点就再花一次钱。
-function paintLine(view) {
-  if (view.mode !== 'day' || !view.data?.parts) return;
-  view.data.line = lineData(view,view.data);
+function paintLine(view,line) {
   const holder = document.createElement('div');
-  holder.innerHTML = dayLineBlock(view.data.line);
+  holder.innerHTML = dayLineBlock(line);
   const next = holder.firstElementChild, box = $('[data-block="line"]',view.results);
   if (box) { if (next) box.replaceWith(next); else box.remove(); }
   else if (next) $('.dj-read',view.results)?.prepend(next);
   foldBlocks(view);
 }
+// 除了标题、分数和「一句话总结」，这一天别处都没变。
+const onlyParts = (view,data) => view.mode === 'day' && Boolean(view.data?.parts) && dayRest(view,data).join('\n') === dayRest(view,view.data).join('\n');
+// 放着录音时只换这几处（不然点了「让 AI 写一句」没反应，再点就再花一次钱）。别处都没变的话，页面这时已经是新的，停下来不用再整页重画。
+function paintParts(view) {
+  if (view.mode !== 'day' || !view.data?.parts) { paintMeta(view); return; }
+  const data = composeView(view), settled = !view.slide?.range && onlyParts(view,data);
+  paintMeta(view,data.entries); // 归档的标题、分数可能就是这一趟刚到的
+  paintLine(view,data.line);
+  if (!settled) return;
+  view.data = data;
+  view.html = diaryDay(view,data);
+  view.late = false;
+}
 // 放着录音时整页不重画（会断声），只换标题和分数那一块。
 // 正在起标题（输入框有焦点）时只换分数那部分，不动输入框：换掉它会失焦、触发保存、再换一次。
-function paintMeta(view) {
+function paintMeta(view, shown = view.data?.entries) {
   if (view.slide?.range) return; // 手指还按着打分滑块：松手存的时候再换
   for (const box of view.results.querySelectorAll('.dj-metabox')) {
     if (!box.isConnected) continue;
     const date = box.dataset.meta;
-    const entries = view.mode === 'day' ? view.data?.entries : rowsOfDay(date).map(withText);
+    const entries = view.mode === 'day' ? shown : rowsOfDay(date).map(withText);
     const holder = document.createElement('div');
     holder.innerHTML = metaLine(date, dayMeta(date, entries), view);
     const next = holder.firstElementChild, input = $('.dj-title-in', box);
@@ -371,7 +386,7 @@ function paintMeta(view) {
       if (note) box.append(note);
       continue;
     }
-    if (!input || input !== document.activeElement) { box.replaceWith(next); continue; }
+    if (!input || input !== document.activeElement || view.titling !== date) { box.replaceWith(next); continue; } // 起完了就换成标题
     const line = $('.dj-meta', box), pts = $('.dj-meta > .dj-pts', box), fresh = $('.dj-meta > .dj-pts', next);
     if (pts && fresh) pts.replaceWith(fresh); else if (fresh) line.append(fresh); else pts?.remove();
     for (const node of [...box.children]) if (node !== line) node.remove();
@@ -381,7 +396,7 @@ function paintMeta(view) {
 }
 function redraw(view) {
   if (drawView(view) || !active(view) || view.hold || !playing(view)) return;
-  try { paintMeta(view); paintLine(view); } catch (error) { view.late = true; console.warn('[diary]', error); }
+  try { paintParts(view); } catch (error) { view.late = true; console.warn('[diary]', error); }
 }
 // 过了北京时间零点，「今天」换成新的一天；正在起标题、正在打分的先让人弄完，仍算原来那天。
 function rolled(view) {
@@ -761,7 +776,7 @@ export function mountDiary(signal) {
   watchSlide(view);
   const stopMeta = onMetaChange(date => {
     if (!active(view)) return;
-    if (view.scoring === date && !view.hold && !view.pressed && view.results.querySelector('.dj-range')) paintMeta(view);
+    if (view.scoring === date && !view.hold && !view.pressed && view.results.querySelector('.dj-range')) paintParts(view);
     else redraw(view);
   });
   const stopWeekly = onWeeklyChange(() => { if (active(view)) redraw(view); });

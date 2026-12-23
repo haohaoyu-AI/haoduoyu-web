@@ -16282,6 +16282,7 @@ function render(root2) {
       void refresh(false);
     }
   }
+  if (ui.detail?.sending) sentNow(ui.detail, findItem(ui.detail.id));
   paintLectureEntry(section);
   applyDetailChrome();
 }
@@ -16595,7 +16596,7 @@ function labelAction(action, target, id2) {
     const typed = open && libraryRoot()?.querySelector(".rl-label-new input")?.value.trim();
     ui.labelEdit = open ? "" : id2;
     if (typed && !own3.includes(typed)) void setLabels(id2, [...own3, typed]);
-    else paintLabels();
+    paintLabels();
   } else if (action === "label-toggle") {
     const own3 = labelsOf2(id2), name = target.dataset.label;
     void setLabels(id2, own3.includes(name) ? own3.filter((item) => item !== name) : [...own3, name]);
@@ -16610,8 +16611,8 @@ function onSubmit(event) {
   if (name && !own3.includes(name)) void setLabels(form.dataset.id, [...own3, name]);
 }
 async function importFiles(files) {
-  const owner3 = voiceOwner();
-  lockTake("import");
+  const owner3 = voiceOwner(), first = !importBusy();
+  if (first) lockTake("import");
   try {
     await importRecordings(files, { say: toast2, keep: async (parts2, title) => {
       if (!voiceCanSend(owner3)) throw new Error("账号已切换，没有导入");
@@ -16631,7 +16632,7 @@ async function importFiles(files) {
       void flushOutbox().then(() => refresh(false));
     } });
   } finally {
-    unlockTake("import");
+    if (first) unlockTake("import");
   }
 }
 function recordingMeta(item) {
@@ -16832,6 +16833,7 @@ function failHtml(detail) {
     <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}${onDevice(detail) ? "不想要了可以从本机移除，移除后找不回。" : "不想要了可以直接删除，30 天内还能在「最近删除」里找回。"}</p>`;
 }
 function tabsHtml(detail) {
+  if (detail.sending) return '<p class="rl-note rl-sending">原声还没传完，传完会转成文字。中途关掉也不会丢，下次打开网站接着传。</p>';
   if (detail.status === "transcribing" && !detail.transcript && !detail.readOnly)
     return '<p class="rl-note">原声已保存，后台正在转文字。可以先离开，稍后再打开查看。</p>';
   const organized = detail.organized;
@@ -16964,6 +16966,19 @@ function paintPlayerTime() {
   if (knob) knob.style.setProperty("--w", width);
   bar.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
 }
+function sentNow(detail, item) {
+  const root2 = libraryRoot(), note = root2?.querySelector(".rl-pane .rl-sending"), dest = root2?.querySelector(".rl-pane .rl-dest");
+  if (!item || item.localPending || !root2 || root2.hidden) return;
+  const audio = document.getElementById("rl-audio"), box = root2.querySelector(".rl-label-new input");
+  if (!(audio && (!audio.paused || audio.currentTime > 0)) && !(box && (box.value || document.activeElement === box))) {
+    void openItem(detail.id);
+    return;
+  }
+  Object.assign(detail, { sending: false, status: detail.mode === "long" ? "transcribing" : item.status, status_label: item.status_label });
+  paneKey = paneKeyOf(detail);
+  if (dest) dest.innerHTML = tagHtml(tagsFor(detail, true));
+  if (note) note.outerHTML = tabsHtml(detail);
+}
 async function refresh(append, active6) {
   const owner3 = checkLibraryOwner(), mine2 = ++ticket, diaryPage = state.diaryPage, deleted2 = ui.deleted;
   const stale = () => mine2 !== ticket || owner3 !== recordingOwner() || diaryPage !== state.diaryPage || deleted2 !== ui.deleted || active6 && !active6();
@@ -17018,6 +17033,7 @@ async function refresh(append, active6) {
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
+    if (ui.detail?.sending && ui.selected === ui.detail.id) sentNow(ui.detail, findItem(ui.detail.id));
     if (state.me?.login) void readLabels(owner3);
     if (state.me?.login) void organizeImported(voiceOwner(), allItems(), {
       organize: organizeRecording,
@@ -17122,11 +17138,13 @@ async function openItem(id2, indexed) {
     return;
   }
   try {
-    const detail = state.diaryPage && local && !local.deleted_at ? await resolveRecording(local, options3) : await api("/recordings/" + id2, options3);
+    const saved = state.diaryPage && local && !local.deleted_at ? await resolveRecording(local, options3) : await api("/recordings/" + id2, options3);
+    const detail = local?.localPending && ["recording", "transcribing"].includes(saved.status) ? { ...saved, sending: true, status_label: uploadProgress.has(id2) ? "正在上传" : local.status_label } : saved;
     if (!current4() || detail.id !== id2 || protectedDelete(detail)) return;
     if (detail.readOnly && !detail.markdown) ui.tab = "text";
     forgetOrganizing(id2);
     displayDetail(detail);
+    if (detail.sending) sentNow(detail, findItem(id2));
   } catch (error2) {
     if (current4() && !isRequestAbort(error2)) {
       if (phone?.has_caption_draft && !phone.deleting && navigator.onLine === false) lectureCommand("read-draft", { id: id2 });
@@ -19325,6 +19343,7 @@ async function localCards() {
       segment_count: 0,
       version: 0,
       localOnly: Boolean(row.localOnly),
+      sending: sending && !row.pick,
       localPending: !row.localOnly
     });
   }
@@ -33965,16 +33984,18 @@ function dayLineBlock(line) {
   return block("line", "一句话总结", `<div class="dj-line">${line.text ? `<p>${e(line.text)}</p>` : ""}${button3}
     ${line.error ? `<p class="dj-warn" role="alert">${e(line.error)}</p>` : ""}</div>`);
 }
-function diaryDay(view4, data2) {
+function dayRest(view4, data2) {
   const now = view4.date === view4.today;
-  const parts2 = data2.parts || daySegments(data2, now);
-  const meta = data2.meta;
-  const line = dayLineBlock(data2.line), content3 = orderedDayBody(view4, data2, parts2) + heartDialogue(data2.heart);
+  const content3 = orderedDayBody(view4, data2, data2.parts || daySegments(data2, now)) + heartDialogue(data2.heart);
   const emptyMessage = data2.pending ? `<p class="muted hdy-wait">${now ? "正在看今天写过的内容…" : "正在看这天有没有内容…"}</p>` : `<p class="dj-empty">${now ? "今天还没录" : "这天还没有日记"}</p>`;
-  const empty3 = !content3.trim() && (data2.pending || !line) && !data2.heartUnavailable && !data2.warnings?.length ? emptyMessage : "";
+  const empty3 = !content3.trim() && (data2.pending || !dayLineBlock(data2.line)) && !data2.heartUnavailable && !data2.warnings?.length ? emptyMessage : "";
   const player = (data2.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : "";
   const readIssue = data2.heartUnavailable ? '<p class="muted">心灵交流暂未读到。<button class="btn small" data-dj="heart-retry">重试</button></p>' : "";
-  return dayHead(view4, data2) + (view4.date && meta ? metaLine(view4.date, meta, view4) : "") + `<div class="dj-read">${line}${content3}${empty3}${readIssue}</div>${player}` + retryLine(data2);
+  return [dayHead(view4, data2), content3 + empty3 + readIssue, player + retryLine(data2)];
+}
+function diaryDay(view4, data2) {
+  const [head, read3, tail] = dayRest(view4, data2);
+  return head + (view4.date && data2.meta ? metaLine(view4.date, data2.meta, view4) : "") + `<div class="dj-read">${dayLineBlock(data2.line)}${read3}</div>${tail}`;
 }
 function markMatch(text, query) {
   if (!text || !query) return e(text);
@@ -34318,7 +34339,7 @@ function lineData(view4, { entries, parts: parts2, pending, warnings }) {
   return line && { ...line, canWrite: Boolean(line.busy) || view4.fresh && !pending && !warnings.length && !entries.some((item) => item.waiting || item.missing) && Boolean(dayLineSource(parts2)) };
 }
 async function writeLine(view4) {
-  const { date: date2, epoch, lines } = view4, line = lines.get(date2), source = dayLineSource(view4.data?.parts);
+  const { date: date2, epoch, lines } = view4, line = lines.get(date2), source = view4.mode === "day" ? dayLineSource(composeView(view4).parts) : "";
   if (!canReadDayHeart(view4) || !line || line.busy || !source) return;
   const busy3 = { ...line, busy: true, error: "" };
   const mine2 = () => canReadHeart(view4) && epoch === runtime.sessionEpoch && lines.get(date2) === busy3;
@@ -34527,7 +34548,13 @@ function drawView(view4) {
   view4.late = false;
   const data2 = composeView(view4);
   const html = { day: diaryDay, list: diaryList2, search: diarySearch }[view4.mode](view4, data2);
+  const partly = html !== view4.html && view4.html && $("audio", view4.root)?.currentTime > 0 && onlyParts(view4, data2);
   view4.data = data2;
+  if (partly) {
+    paintMeta(view4);
+    paintLine(view4, data2.line);
+    view4.html = html;
+  }
   if (html !== view4.html) {
     view4.player?.dispose();
     view4.results.innerHTML = view4.html = html;
@@ -34562,11 +34589,9 @@ function drawView(view4) {
 function foldBlocks(view4) {
   for (const node4 of view4.results.querySelectorAll("details[data-block]")) if (view4.folded.has(node4.dataset.block)) node4.open = false;
 }
-function paintLine(view4) {
-  if (view4.mode !== "day" || !view4.data?.parts) return;
-  view4.data.line = lineData(view4, view4.data);
+function paintLine(view4, line) {
   const holder = document.createElement("div");
-  holder.innerHTML = dayLineBlock(view4.data.line);
+  holder.innerHTML = dayLineBlock(line);
   const next = holder.firstElementChild, box = $('[data-block="line"]', view4.results);
   if (box) {
     if (next) box.replaceWith(next);
@@ -34574,12 +34599,25 @@ function paintLine(view4) {
   } else if (next) $(".dj-read", view4.results)?.prepend(next);
   foldBlocks(view4);
 }
-function paintMeta(view4) {
+function paintParts(view4) {
+  if (view4.mode !== "day" || !view4.data?.parts) {
+    paintMeta(view4);
+    return;
+  }
+  const data2 = composeView(view4), settled2 = !view4.slide?.range && onlyParts(view4, data2);
+  paintMeta(view4, data2.entries);
+  paintLine(view4, data2.line);
+  if (!settled2) return;
+  view4.data = data2;
+  view4.html = diaryDay(view4, data2);
+  view4.late = false;
+}
+function paintMeta(view4, shown2 = view4.data?.entries) {
   if (view4.slide?.range) return;
   for (const box of view4.results.querySelectorAll(".dj-metabox")) {
     if (!box.isConnected) continue;
     const date2 = box.dataset.meta;
-    const entries = view4.mode === "day" ? view4.data?.entries : rowsOfDay(date2).map(withText);
+    const entries = view4.mode === "day" ? shown2 : rowsOfDay(date2).map(withText);
     const holder = document.createElement("div");
     holder.innerHTML = metaLine(date2, dayMeta(date2, entries), view4);
     const next = holder.firstElementChild, input = $(".dj-title-in", box);
@@ -34594,7 +34632,7 @@ function paintMeta(view4) {
       if (note) box.append(note);
       continue;
     }
-    if (!input || input !== document.activeElement) {
+    if (!input || input !== document.activeElement || view4.titling !== date2) {
       box.replaceWith(next);
       continue;
     }
@@ -34610,8 +34648,7 @@ function paintMeta(view4) {
 function redraw(view4) {
   if (drawView(view4) || !active5(view4) || view4.hold || !playing(view4)) return;
   try {
-    paintMeta(view4);
-    paintLine(view4);
+    paintParts(view4);
   } catch (error2) {
     view4.late = true;
     console.warn("[diary]", error2);
@@ -35040,7 +35077,7 @@ function mountDiary(signal) {
   watchSlide(view4);
   const stopMeta = onMetaChange((date3) => {
     if (!active5(view4)) return;
-    if (view4.scoring === date3 && !view4.hold && !view4.pressed && view4.results.querySelector(".dj-range")) paintMeta(view4);
+    if (view4.scoring === date3 && !view4.hold && !view4.pressed && view4.results.querySelector(".dj-range")) paintParts(view4);
     else redraw(view4);
   });
   const stopWeekly = onWeeklyChange(() => {
@@ -35607,7 +35644,7 @@ function playDiary(view4, button3, event) {
   const start = audioPosition(item, from);
   play(start.index, start.offset);
 }
-var current3, pendingDay, pendingSearch, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, canReadHeart, canReadDayHeart, heartDates, allDated, previews2, byDate, djWeekEnd, diaryStep, driveHref, readOnlyActions;
+var current3, pendingDay, pendingSearch, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, canReadHeart, canReadDayHeart, heartDates, allDated, previews2, byDate, djWeekEnd, onlyParts, diaryStep, driveHref, readOnlyActions;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
     init_diary_calendar();
@@ -35650,6 +35687,7 @@ var init_diary_controller = __esm({
       const end = shiftDate(week2, 6);
       return end > today2 ? today2 : end;
     };
+    onlyParts = (view4, data2) => view4.mode === "day" && Boolean(view4.data?.parts) && dayRest(view4, data2).join("\n") === dayRest(view4, view4.data).join("\n");
     diaryStep = Date.now();
     driveHref = (id2) => "https://drive.google.com/file/d/" + encodeURIComponent(id2) + "/view";
     readOnlyActions = [

@@ -363,20 +363,23 @@ export function dayLineBlock(line) {
   return block('line','一句话总结',`<div class="dj-line">${line.text ? `<p>${e(line.text)}</p>` : ''}${button}
     ${line.error ? `<p class="dj-warn" role="alert">${e(line.error)}</p>` : ''}</div>`);
 }
-export function diaryDay(view, data) {
+// 除了标题分数那一行和「一句话总结」，这一天的其余部分。这些都没变，才可以只换那两处（diary-controller 的 onlyParts）。
+// 一天有好几篇时，和当天标题同名的那篇不重复写小标题，所以改标题也可能动到这里。
+export function dayRest(view, data) {
   const now = view.date === view.today;
-  const parts = data.parts || daySegments(data, now);
-  const meta = data.meta;
-  const line = dayLineBlock(data.line), content = orderedDayBody(view, data, parts) + heartDialogue(data.heart);
+  const content = orderedDayBody(view, data, data.parts || daySegments(data, now)) + heartDialogue(data.heart);
   const emptyMessage = data.pending ? `<p class="muted hdy-wait">${now ? '正在看今天写过的内容…' : '正在看这天有没有内容…'}</p>` :
     `<p class="dj-empty">${now ? '今天还没录' : '这天还没有日记'}</p>`;
   // 一句话先到、录音还在路上：照样说「正在看」，免得像是这天只有这一句。
-  const empty = !content.trim() && (data.pending || !line) && !data.heartUnavailable && !data.warnings?.length ? emptyMessage : '';
+  const empty = !content.trim() && (data.pending || !dayLineBlock(data.line)) && !data.heartUnavailable && !data.warnings?.length ? emptyMessage : '';
   // 离线功能转发时，没有 crossorigin 的音频请求会丢掉 Range，分块播放就打不开。
   const player = (data.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : '';
   const readIssue = data.heartUnavailable ? '<p class="muted">心灵交流暂未读到。<button class="btn small" data-dj="heart-retry">重试</button></p>' : '';
-  return dayHead(view, data) + (view.date && meta ? metaLine(view.date, meta, view) : '') +
-    `<div class="dj-read">${line}${content}${empty}${readIssue}</div>${player}` + retryLine(data);
+  return [dayHead(view, data), content + empty + readIssue, player + retryLine(data)];
+}
+export function diaryDay(view, data) {
+  const [head, read, tail] = dayRest(view, data);
+  return head + (view.date && data.meta ? metaLine(view.date, data.meta, view) : '') + `<div class="dj-read">${dayLineBlock(data.line)}${read}</div>${tail}`;
 }
 
 // ---- 搜索 ----

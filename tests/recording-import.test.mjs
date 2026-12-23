@@ -72,6 +72,8 @@ test('正在导入时页面不让走；存不下就一段都不留；从搜索�
   app.shared.files=[slow];app.run('shared.job=importFiles(shared.files)');await app.settle();
   assert.equal(app.run('mustStay()'),true,'还没存进这台设备，离开前要问');
   assert.deepEqual(plain(app.shared.locks.filter(name=>name.startsWith('haoduoyu-recording:'))),['haoduoyu-recording:import'],'Windows 客户端看到录音锁就不换页');
+  app.run('shared.second=importFiles([{name:"又选了一次.mp3"}])');await app.shared.second;
+  assert.ok(app.shared.toasts.some(text=>/上一批还在处理/.test(text)));assert.equal(app.run("takeLocks.has('import')"),true,'第二次没接，也不替上一批松开锁');
   release();await app.shared.job;await app.run('flushing');
   assert.equal(app.run('mustStay()'),false);assert.equal(app.run("takeLocks.has('import')"),false);
   const before=app.kept().length;app.store.full=true;
@@ -89,6 +91,14 @@ test('几条都在等转写时：头一次收尾算有进展，之后只是问�
   assert.equal(asked(),before+4,'还是每条都问一声');
   answer='done';assert.equal(await app.run('flushOutbox()'),2);
   assert.equal(app.kept().length,0);
+});
+test('还在上传的那条：详情照实说在上传，不说「正在录」，也不说已经在转文字',async()=>{
+  const app=await setup(async()=>{throw gone();});
+  for(const status of ['recording','transcribing']) {
+    const html=app.run(`tabsHtml({mode:'long',status:'${status}',sending:true})`);
+    assert.match(html,/原声还没传完/);assert.doesNotMatch(html,/录完|后台正在转文字/);
+  }
+  assert.match(app.run("tabsHtml({mode:'long',status:'transcribing'})"),/后台正在转文字/);
 });
 test('读标签的时候刚好贴了一个：早一步出发的那份旧的不盖掉它',async()=>{
   let give;
