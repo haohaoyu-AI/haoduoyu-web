@@ -242,8 +242,11 @@ test('次数、上限、关开关、删录音、改名：停得住，做好的�
   assert.ok((await job(quota)).rest>Date.now()+5*3600000);assert.deepEqual((await queue()).data.items,[]);
   site.reply=null;
   await app.db.prepare("UPDATE matrix_audit SET detail_json=json_set(detail_json,'$.rest',?) WHERE id=?").bind(Date.now()-1,'recording-organize:'+quota).run();
-  assert.deepEqual((await queue()).data.items,[{id:quota,version:1}]);
+  // 这条歇够了，可唯一的一把钥匙还在歇：先不排队、不做，等钥匙也歇够。
+  assert.deepEqual((await queue()).data.items,[]);
+  assert.equal((await step(quota)).error.code,'AUTO_ORGANIZE_REST');
   await app.db.prepare("DELETE FROM matrix_audit WHERE id>='ai-cooldown:' AND id<'ai-cooldown;'").run(); // 钥匙也歇够了
+  assert.deepEqual((await queue()).data.items,[{id:quota,version:1}]);
   const again=(await step(quota)).data;assert.equal(again.state,'done',JSON.stringify(again));
   // 主人改了名字：版本变了，下一轮照队列里的新版本接着做。
   const named=await add(words(30000),{started_at:Date.now()+3000});
@@ -287,19 +290,19 @@ test('点名补一条旧的：只给还没有整理稿的，照样只发一次�
   const old=await add(text,{started_at:Date.now()-86400000}),pick=(id,version=1,more={})=>step(id,version,{named:true,...more});
   const state=async id=>(await sync(`/recording-sync/${id}/organize`)).data;
   assert.deepEqual((await queue()).data,{on:false,items:[]},'开关关着，不会自己去补旧的');
-  assert.deepEqual(await state(old),{id:old,version:1,state:'none',done:0,total:3,organized:false},'先回读：还没整理过，只有进度没有内容');
+  assert.deepEqual(await state(old),{id:old,version:1,state:'none',done:0,total:3,organized:false,room:20},'先回读：还没整理过，只有进度没有内容');
   assert.equal((await step(old)).error.code,'AUTO_ORGANIZE_OFF');
   assert.deepEqual([(await pick(old)).data.done,(await pick(old)).data.done],[1,2]);
   site.reply=()=>{throw new Error('断了');};
   assert.equal((await pick(old)).data.state,'stopped');assert.equal(calls.length,3);
-  assert.deepEqual(await state(old),{id:old,version:1,state:'stopped',done:2,total:3,organized:false});
+  assert.deepEqual(await state(old),{id:old,version:1,state:'stopped',done:2,total:3,organized:false,room:17});
   site.reply=null;
   assert.equal((await pick(old)).data.state,'stopped');assert.equal(calls.length,3,'出过错的要明说「再来」才发');
   const done=(await pick(old,1,{retry:true})).data;
   assert.equal(done.state,'done');assert.equal(calls.length,4);
   const row=await saved(old);
   assert.equal(row.transcript,text);assert.equal(JSON.parse(row.organized).one_line,'供给和需求');
-  assert.deepEqual(await state(old),{id:old,version:2,state:'done',done:3,total:3,organized:true});
+  assert.deepEqual(await state(old),{id:old,version:2,state:'done',done:3,total:3,organized:true,room:16});
   // 别的路整理过的（没有进度行）也认得出已经有了。
   const made=await add(text,{organized:'{"one_line":"以前整理的"}'});
   assert.deepEqual([(await state(made)).state,(await state(made)).organized],['none',true]);
@@ -309,10 +312,81 @@ test('点名补一条旧的：只给还没有整理稿的，照样只发一次�
   assert.equal((await pick(old,done.version)).error.code,'ALREADY_ORGANIZED');
   assert.equal((await pick(old,done.version,{retry:true})).error.code,'ALREADY_ORGANIZED');
   assert.equal((await pick(await add(text,{mode:'diary'}))).error.code,'NOT_READY');
-  // 每天的总次数照样拦得住。
-  const next=await add(words(500),{started_at:Date.now()-86400000});
-  await use(30);
-  const full=(await pick(next)).data;
-  assert.equal(full.state,'stopped');assert.match(full.error,/已到上限/);assert.equal(calls.length,4);
+  // 留给主人的三分之一照样不动：到了就不做、不记次数，做好的留着，第二天同一条命令接着来。主人自己在网页上点不受这个限制。
+  const next=await add(words(30000),{started_at:Date.now()-86400000});
+  await use(15);
+  assert.equal((await state(next)).room,1);
+  assert.equal((await pick(next)).data.done,1);assert.equal(calls.length,5);
+  assert.equal((await state(next)).room,0);
+  assert.equal((await pick(next)).error.code,'AUTO_ORGANIZE_REST');assert.equal(calls.length,5);
+  assert.deepEqual([(await state(next)).state,(await state(next)).done,(await state(next)).room],['paused',1,0]);
+  assert.equal((await call(`/recordings/${next}/organize`,'POST',{version:1})).data.done,2);assert.equal(calls.length,6);
   assert.equal((await call('/recordings/'+next)).data.organize.server,undefined);
+});
+
+test('额度全用完、还在歇：自动的先停下，不白记次数；还有一把能用、主人自己点、点名补，都照常',async t=>{
+  const {app,call,sync,queue,step,add,auto,calls,site}=await setup(t);
+  const room=async id=>(await sync(`/recording-sync/${id}/organize`)).data.room;
+  const cooling=()=>app.db.prepare("SELECT id,json_extract(detail_json,'$.reason') AS reason FROM matrix_audit WHERE id>='ai-cooldown:' AND id<'ai-cooldown;' ORDER BY created_at").all();
+  const keys=['甲','乙'].map((note,i)=>({type:'openai',note,key:'synthetic-'+String(i).repeat(24)}));
+  assert.equal((await call('/ai-keys/import','POST',{keys})).status,200);
+  await auto(true);
+  const first=await add(words(1000),{started_at:Date.now()+1000}),second=await add(words(1000),{started_at:Date.now()+2000});
+  const quota=()=>Response.json({error:{code:'insufficient_quota'}},{status:429});
+  // 一把钥匙额度用完，另一把还能用：换一把做完，队列照常。
+  site.reply=(_,n)=>n===1?quota():null;
+  assert.equal((await step(first)).data.state,'done');assert.equal(calls.length,2);
+  assert.deepEqual((await cooling()).results.map(row=>row.reason),['quota']);
+  assert.deepEqual((await queue()).data.items,[{id:second,version:1}],'只有一把在歇，不退避');
+  // 另一把也用完了：这一步真去问了才知道，照原来的记下、歇六个小时。
+  site.reply=quota;
+  assert.equal((await step(second)).data.state,'stopped');assert.equal(calls.length,3);
+  assert.deepEqual((await cooling()).results.map(row=>row.reason),['quota','quota']);
+  // 两把都还在歇：后面的不排队、不做、不记次数，也不给它们记上六个小时。
+  const third=await add(words(1000),{started_at:Date.now()+3000}),left=await room(third);
+  assert.deepEqual((await queue()).data,{on:true,items:[]});
+  const refused=await step(third);
+  assert.deepEqual([refused.status,refused.error.code],[409,'AUTO_ORGANIZE_REST']);assert.match(refused.error.message,/额度/);
+  assert.deepEqual([calls.length,await room(third),(await sync(`/recording-sync/${third}/organize`)).data.state],[3,left,'none']);
+  // 开着的旧网页也一样先歇着（一刻钟没人动才轮到它）。
+  await app.db.prepare('UPDATE matrix_recordings SET updated_at=? WHERE id=?').bind(Date.now()-LONG_AGO,third).run();
+  assert.deepEqual((await call('/recordings/auto-organize')).data,{on:true,items:[]});
+  assert.equal((await call(`/recordings/${third}/organize`,'POST',{version:1,auto:true})).error.code,'AUTO_ORGANIZE_REST');
+  assert.equal(await room(third),left);
+  // 主人自己点、点名补都不拦：照常去试（这时一把都试不了，如实告诉主人），算一次。
+  const manual=(await call(`/recordings/${third}/organize`,'POST',{version:1})).data;
+  assert.equal(manual.state,'stopped');assert.match(manual.error,/额度/);
+  const old=await add(words(1000),{started_at:Date.now()-86400000});
+  assert.equal((await step(old,1,{named:true})).data.state,'stopped');
+  assert.deepEqual([calls.length,await room(third)],[3,left-2]);
+  // 有一把歇够了（别的功能用它办成了也一样会清掉）：马上回到队列里，接着做完。
+  site.reply=null;
+  await app.db.prepare('DELETE FROM matrix_audit WHERE id=?').bind((await cooling()).results[0].id).run();
+  const fourth=await add(words(1000),{started_at:Date.now()+4000});
+  assert.deepEqual((await queue()).data.items,[{id:fourth,version:1}]);
+  assert.equal((await step(fourth)).data.state,'done');assert.equal(calls.length,4);
+  // 到了主人自己设的每月上限也算「用完」，和真去调用时认的是同一份账：到下一期以前不排队、不做、不记次数；把上限放开就接着做。
+  const fifth=await add(words(1000),{started_at:Date.now()+5000}),cap=async cap_usd=>call('/ai-providers/settings','PUT',
+    {expected_version:(await call('/ai-providers')).data.version,accounts:{openai:{quota_usd:null,reset_day:1,cap_usd}}});
+  assert.equal((await cap(0.01)).status,200);
+  await app.db.prepare("UPDATE matrix_audit SET detail_json=json_set(detail_json,'$.days.'||strftime('%d','now','+8 hours')||'.u',20000) WHERE id>='ai-usage:' AND id<'ai-usage;'").run();
+  const before=await room(fifth);
+  assert.deepEqual((await queue()).data.items,[]);
+  assert.equal((await step(fifth)).error.code,'AUTO_ORGANIZE_REST');
+  assert.deepEqual([calls.length,await room(fifth)],[4,before]);
+  assert.equal((await cap(null)).status,200);
+  assert.deepEqual((await queue()).data.items,[{id:fifth,version:1}]);
+  assert.equal((await step(fifth)).data.state,'done');assert.equal(calls.length,5);
+});
+
+test('签名接口认不得的编号（大写）不排给服务器，别的照常；留给开着的网页',async t=>{
+  const {app,call,queue,step,add,auto}=await setup(t);
+  await auto(true);
+  const odd=await add(words(1000),{id:'ABCDEF12-1234-4234-8234-123456789ABC',started_at:Date.now()+1000,updated_at:Date.now()-LONG_AGO});
+  const fine=await add(words(1000),{started_at:Date.now()+2000});
+  assert.deepEqual((await queue()).data.items,[{id:fine,version:1}]);
+  assert.equal((await step(fine)).data.state,'done');
+  assert.deepEqual((await queue()).data.items,[]);
+  await app.db.prepare('UPDATE matrix_recordings SET updated_at=? WHERE id=?').bind(Date.now()-LONG_AGO,odd).run();
+  assert.deepEqual((await call('/recordings/auto-organize')).data.items,[{id:odd,version:1}]);
 });

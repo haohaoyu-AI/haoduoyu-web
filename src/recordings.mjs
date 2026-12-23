@@ -1149,7 +1149,7 @@ async function handleSync(db,request,route,env,origin) {
     await verifySync(db,request,env,origin,route,{post,raw});
     await diaryOwner(db,env);
     await ensureRecordingSchema(db);
-    if(organizeQueue)return json(await serverOrganizeQueue(db,owner));
+    if(organizeQueue)return json(await serverOrganizeQueue(db,env,owner));
     if(!post)return json(await serverOrganizeState(db,owner,organizeOne[1]));
     return json(await serverOrganizeStep(db,env,owner,organizeOne[1],raw,
       apply=>mutate(db,async store=>{await apply(store);return {actor:null,response:null};})));
