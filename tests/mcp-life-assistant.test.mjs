@@ -562,7 +562,7 @@ test('心灵交流允许两代未撤销的旧 MCP 连接，跨日重放不覆盖
   for(const key of [previous,first]) {
     const listing=await app.rpc(key.token,'tools/list',{});
     assert.deepEqual(listing.json.result.tools.filter(tool=>tool.name.endsWith('_heart_dialogue')).map(tool=>tool.name).sort(),
-      ['add_heart_dialogue','list_heart_dialogue','update_heart_dialogue']);
+      ['add_heart_dialogue','list_heart_dialogue']);
     const item={date,text:'本次独立摘要',save_id:randomUUID()};
     const saved=await app.tool(key.token,'add_heart_dialogue',item);
     assert.equal(saved.id,item.save_id,saved.error);
@@ -577,78 +577,6 @@ test('心灵交流允许两代未撤销的旧 MCP 连接，跨日重放不覆盖
   assert.equal((await app.tool(fresh.token,'list_heart_dialogue',{date})).items.length,2);
   assert.deepEqual(await originals(),before);
   assert.doesNotMatch((await app.call('/api/v1/audit',{cookie:app.cookie})).text,/本次独立摘要/);
-});
-
-test('心灵交流原地更新：校验摘要、同号重试、署名去重、保留同日其他条目',async t=>{
-  const app=await setup(t),date=shift(beijingDay(Date.now()),-5),path='/assistant/heart-dialogue';
-  const key=await app.connect('合成修改'),old=await oldKey(app,['mcp']),second=await oldKey(app);
-  const item={date,save_id:randomUUID(),title:'合成测试',text:'测试正文\n第二行'};
-  const create=await app.tool(key.token,'add_heart_dialogue',item);
-  const sibling=await app.tool(key.token,'add_heart_dialogue',{...item,save_id:randomUUID()});
-  const list=async()=>(await app.tool(old.token,'list_heart_dialogue',{date})).items;
-  const info=await api(app,key,'GET','/assistant/me');
-  assert.equal(info.heart_dialogue_update.name,'update_heart_dialogue');
-  assert.equal(info.heart_dialogue_update.method,'PATCH');
-  assert.equal(info.heart_dialogue_update.path,path);
-  const initial=(await list()).find(x=>x.id===item.save_id);
-  assert.deepEqual(initial,create);
-  assert.match(initial.content_hash,/^[a-f0-9]{64}$/);
-  const sign='（via **合成助理** ）';
-  const patch={date,id:initial.id,expected_hash:initial.content_hash,text:initial.text+'\n\n'+sign};
-  const update=(args,settings)=>app.tool(old.token,'update_heart_dialogue',args,settings);
-  const rev=async()=>(await app.db.prepare('SELECT revision FROM matrix_control').first()).revision;
-  const before=await rev();
-  const [edited,repeated]=await Promise.all([update(patch),api(app,second,'PATCH',path,patch)]);
-  assert.equal(edited.text,patch.text,JSON.stringify(edited));
-  assert.deepEqual(edited,repeated);
-  assert.notEqual(edited.content_hash,initial.content_hash);
-  assert.deepEqual(edited,{...initial,text:patch.text,content_hash:edited.content_hash});
-  assert.deepEqual(await update({...patch,expected_hash:edited.content_hash,text:patch.text+'\n(via **合成助理**)'}),edited);
-  assert.deepEqual(await update(patch),edited);
-  assert.match((await update({...patch,text:'覆盖尝试'})).error,/HEART_CHANGED/);
-  assert.match((await update({...patch,date:shift(date,-1)})).error,/HEART_NOT_FOUND/);
-  assert.match((await update({...patch,id:randomUUID()})).error,/HEART_NOT_FOUND/);
-  for(const changes of [{expected_hash:undefined},{expected_hash:'x'},{author:'合成署名'},{save_id:initial.id},
-    {title:'换标题'},{created_at:initial.created_at},{text:''},{text:'x'.repeat(8001)},{id:'invalid'}])
-    assert.ok((await update({...patch,...changes})).error);
-  assert.match((await api(app,key,'POST',path,item)).error,/编号/);
-  assert.deepEqual(await api(app,key,'POST',path,{...item,text:patch.text}),edited);
-  assert.equal(await rev(),before+1);
-  const rows=await list();
-  assert.equal(rows.length,2);
-  assert.deepEqual(rows.find(x=>x.id===sibling.id),sibling);
-  assert.deepEqual(rows.find(x=>x.id===edited.id),edited);
-  const race=await Promise.all(['修改甲','修改乙'].map(text=>update({...patch,text,expected_hash:edited.content_hash})));
-  assert.equal(race.filter(x=>x.error?.includes('HEART_CHANGED')).length,1);
-  assert.deepEqual((await list()).find(x=>x.id===edited.id),race.find(x=>!x.error));
-  assert.match((await update(patch)).error,/HEART_CHANGED/);
-  assert.doesNotMatch((await app.call('/api/v1/audit',{cookie:app.cookie})).text,/测试正文|合成助理|修改甲|修改乙/);
-});
-
-test('心灵交流修改只允许站主的有效 MCP 连接，回执异常时不写入',async t=>{
-  const app=await setup(t),date=beijingDay(Date.now()),path='/assistant/heart-dialogue';
-  const key=await app.connect(),wrong=await oldKey(app,['mcp','owner:'+randomUUID()]);
-  const entry=await app.tool(key.token,'add_heart_dialogue',{date,save_id:randomUUID(),text:'合成原文'});
-  const body={date,id:entry.id,expected_hash:entry.content_hash,text:'合成新正文'};
-  const update=(key,settings)=>app.tool(key.token,'update_heart_dialogue',body,settings);
-  const direct=options=>app.call('/api/v1'+path,{method:'PATCH',body,...options});
-  assert.equal((await direct({})).status,401);
-  assert.equal((await direct({cookie:app.cookie,headers:{Origin:app.origin,'X-Public-Business':'1'}})).status,403);
-  assert.ok([401,403].includes((await direct({token:key.token})).status));
-  const service='hdys_'+randomBytes(32).toString('hex');
-  await app.db.prepare("INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)")
-    .bind(randomUUID(),'合成服务',digest(service),'[]',JSON.stringify(['service:assistant:'+app.owner+':0:-']),new Date().toISOString()).run();
-  assert.equal((await direct({token:service})).status,403);
-  assert.ok((await update(wrong)).error);
-  for(const flags of [{DIARY_PAGE:'0'},{LOGIN_REQUIRED:'0'},{DAILY_NOTES_OWNER_ID:randomUUID()}])
-    assert.ok((await update(key,{...app.env,...flags})).error);
-  assert.ok((await api(app,key,'PATCH',path+'?date='+date,body)).error);
-  assert.ok((await api(app,key,'DELETE',path,body)).error);
-  await app.db.prepare("UPDATE matrix_idempotency SET request_hash=? WHERE key=?").bind('a'.repeat(64),'heart-save:'+entry.id).run();
-  assert.match((await update(key)).error,/HEART_INCONSISTENT/);
-  assert.deepEqual((await app.tool(key.token,'list_heart_dialogue',{date})).items,[entry]);
-  await app.db.prepare('UPDATE matrix_api_keys SET revoked_at=? WHERE id=?').bind(new Date().toISOString(),key.id).run();
-  assert.equal((await app.rpc(key.token,'tools/call',{name:'update_heart_dialogue',arguments:body})).status,401);
 });
 
 for(const version of [22,23])test('心灵交流使用 v'+version+' 私人备份，恢复后按日查看和同号重试，不写新表',async t=>{
@@ -666,12 +594,7 @@ for(const version of [22,23])test('心灵交流使用 v'+version+' 私人备份�
   const pair=await Promise.all([source.call(path,write),source.call(path,write)]);
   assert.deepEqual(pair.map(r=>r.status).sort(),[200,201]);
   assert.deepEqual(pair[0].data,pair[1].data);
-  const link=await source.connect();
-  const first=(await source.tool(link.token,'list_heart_dialogue',{date})).items[0];
-  const patch={date,id:first.id,expected_hash:first.content_hash,text:body.text+'\n（via **合成助理** ）'};
-  const updated=await source.tool(link.token,'update_heart_dialogue',patch);
-  assert.equal(updated.text,patch.text,JSON.stringify(updated));
-  const made={data:{...pair[0].data,text:patch.text}};
+  const made=pair[0];
   assert.equal((await source.call('/api/v1/backup')).status,401);
   const http=await source.call('/api/v1/backup',{cookie:source.cookie});
   assert.equal(http.status,200,http.text);
@@ -698,13 +621,9 @@ for(const version of [22,23])test('心灵交流使用 v'+version+' 私人备份�
   const cookie=login.headers.get('set-cookie').split(';')[0];
   const restored=await source.call(path+'?date='+date,{cookie,settings});
   assert.deepEqual(restored.data,{date,items:[made.data]});
-  assert.equal((await source.call(path,{...write,cookie,settings})).status,409);
-  const replay=await source.call(path,{...write,body:{...body,text:patch.text},cookie,settings});
+  const replay=await source.call(path,{...write,cookie,settings});
   assert.equal(replay.status,200);
   assert.deepEqual(replay.data,made.data);
-  const restoredKey=await oldKey({db:target.db,owner:source.owner});
-  assert.deepEqual(await source.tool(restoredKey.token,'update_heart_dialogue',patch,settings),updated);
-  assert.deepEqual((await source.tool(restoredKey.token,'list_heart_dialogue',{date},settings)).items,[updated]);
 });
 
 test('日记原声：旧连接逐段备份，新连接核对私人目录，站内回听、撤销和冲突保护',async t=>{

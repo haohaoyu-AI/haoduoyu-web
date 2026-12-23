@@ -396,8 +396,6 @@ async function handle(request,env,trace) {
       if(mcp)info.permissions={business:'read_write_delete',all_authors:true,article_delete:true,
         recording_trash:env.RECORDING_LIBRARY==='1',recording_restore_days:env.RECORDING_LIBRARY==='1'?30:0,
         edit_originals:false,manage_credentials:false};
-      if(mcp&&env.DIARY_PAGE==='1')info.heart_dialogue_update={name:'update_heart_dialogue',
-        method:'PATCH',path:'/assistant/heart-dialogue',required:['date','id','expected_hash','text']};
       if(mcp&&bodyEnabled(env))info.diary_body={...bodyTool,mode:'create_only'};
       if(mcp)info.transfer_tools=transferEnabled(env)?transfers:[];
       return json(info);
@@ -411,7 +409,7 @@ async function handle(request,env,trace) {
     const weeklyRoute=route==='/assistant/weekly'&&['GET','POST'].includes(method);
     const moveRoute=route==='/assistant/recording-date'&&method==='POST';
     const daysRoute=route==='/assistant/days'&&method==='GET';
-    const heartRoute=route==='/assistant/heart-dialogue'&&['GET','POST','PATCH'].includes(method);
+    const heartRoute=route==='/assistant/heart-dialogue'&&['GET','POST'].includes(method);
     const bodyRoute=method==='POST'&&['/assistant/diary-body','/assistant/withdraw-body'].includes(route);
     if(bodyRoute||heartRoute||weeklyRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
       route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
@@ -435,7 +433,6 @@ async function handle(request,env,trace) {
       }
       if(heartRoute) {
         // 与周总结共用主人会话和已核实的 MCP 身份。独立服务钥匙不可用。
-        if(method==='PATCH'&&!grant.mcp)throw fail(403,'FORBIDDEN','仅限主人已授权的 MCP 连接');
         if((!grant.session&&!grant.mcp)||(request.headers.has('X-Diary-Owner')&&
           request.headers.get('X-Diary-Owner')!==recordingScope(grant.userId)))
           throw fail(403,'FORBIDDEN','日记归属未确认');
