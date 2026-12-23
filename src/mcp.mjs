@@ -90,7 +90,7 @@ function consent(params,origin,signIn=false) {
 <li>领取一段录音后可写总结，提交后不能修改。周总结每改一次存成新的一版，旧版都留着。</li>
 <li>只能给还没有小标题的那天补一个，已经有的不改。可把日记录音改记到开录那天或前一天。</li>
 <li>可把碎碎念挪到另一天或更改分类。给过去某天补记一段、更正归档日记的日期和篇名时另存一份，原来的日记文件不动。</li>
-<li>可在主人明确要求时按日期查看、新增独立的「心灵交流」。不加入自动总结、不修改日记原件。</li>
+<li>可在主人明确要求时按日期查看、新增独立的「心灵交流」，或核对版本后修改该条正文。不加入自动总结、不修改日记原件。</li>
 <li>不能改写日记正文、今天的打字稿和录音转写，不能删除归档日记、录音总结和周总结。可按要求分段备份普通日记录音、核验后关联私人归档。</li></ul></details>`
     :'<p>可以读写碎碎念、待办、AI 汇报、复盘数据等。不能删除内容复盘和运营数据，AI 日报只能删这个连接自己写的。</p>';
   return page(origin,`<h1>让 ${who} 连接好多鱼工作台？</h1>${life}
@@ -175,7 +175,7 @@ const TOOLS=[
     '/daily-scores/{date} · /ai-reports · /work-reminders?date= · /focus/current · /focus/summary?period=day|week|month&date=&label= · /review/articles · /review/playbooks · /review/notes · /review/ai ·',
     '/articles · /accounts · /observations · /daily-metrics。开启登录的网站还支持：GET /recordings/{id}（一条站内录音的转写和版本，caption_draft 是可能缺字的手机初稿，完成后以 transcript 为准）· GET /drive-archive/diaries/{id}（一篇归档日记）· GET /drive-archive/recordings?date=&text=1 · ',
     'GET /diary-inputs/{今天} · GET /assistant/week?from=&to= · /assistant/weekly · /assistant/heart-dialogue · /assistant/voice-summaries · POST /assistant/recording-date（优先用上面有名字的工具）。',
-    'GET /assistant/me 可核对当前连接的权限、diary_body 和 transfer_tools。POST /assistant/diary-audio、/assistant/diary-audio-link 使用对应工具参数。PATCH /recordings/{id} 带 {title,version} 改录音标题。',
+    'GET /assistant/me 可核对权限、diary_body、heart_dialogue_update 和 transfer_tools。PATCH /assistant/heart-dialogue 带 date、id、expected_hash 和完整 text。POST /assistant/diary-audio、/assistant/diary-audio-link 使用对应工具参数。PATCH /recordings/{id} 带 {title,version} 改录音标题。',
     '在开启登录的网站，按主人明确要求可删除任何作者的业务记录。先读再删，遇到冲突停止核对。DELETE /recordings/{id} 带 {version}，30 天内 POST /recordings/{id}/restore 找回。云盘原件不动。',
     '永久删除 AI 日报 /ai-reports/{id}、复盘文章 /review/articles/{id} 等用 DELETE，带 {expected_hash:content_hash,save_id:新UUID}。有快照时须确认后才加 cascade_snapshots:true。',
     '运营文章 DELETE /articles/{id} 带 {version}，会同时删除关联观察和每日数据。删除 /accounts、/observations、/daily-metrics 单条分别带 {id}、{created_at}、{updated_at}。',
@@ -221,10 +221,16 @@ const TOOLS=[
       save_id:{type:'string',description:'小写 UUID；重试同一次更正时沿用'}},required:['source_id','expected_hash','date','title']}},
   {name:'add_diary_addition',description:'给过去某一天（今天之前）补记一段日记：另存一份「补记」，不改原来的日记，归档同步后才出现在日记里。返回 status 为 pending 表示已收下、等服务器存进云盘，stored 表示已存好。没保存会明确说。重试时带同一个 save_id（返回里有）和原文，不要换编号重发。',
     inputSchema:{type:'object',properties:{date:{type:'string'},text:{type:'string'},save_id:{type:'string',description:'小写 UUID；重试时沿用'}},required:['date','text']}},
-  {name:'list_heart_dialogue',description:'按北京时间日期读取私有日记中独立的「心灵交流」条目。仅在主人要求查看或回读确认时使用；不要纳入自动日报或周总结。'+NOTICE,
+  {name:'list_heart_dialogue',description:'按北京时间日期读取私有日记中独立的「心灵交流」条目。更新前先按 id 核对条目，用 content_hash 作 expected_hash。仅在主人要求查看、修改或回读确认时使用。不要纳入自动日报或周总结。'+NOTICE,
     inputSchema:{type:'object',properties:{date:{type:'string',description:'YYYY-MM-DD'}},required:['date']}},
   {name:'add_heart_dialogue',description:'仅在主人明确要求时，把整理后的交流摘要按北京时间日期新增到「心灵交流」，不存逐字原话。可以补记过去；永不覆盖日记、原声、转写、录音总结或碎碎念。不要定时调用。调用前生成一个小写 UUID 作为 save_id；如果保存结果不明，先用 list_heart_dialogue 按日期回读；再试时必须复用同一 save_id。日期不可晚于今天，标题可空、最多 80 字，正文最多 8000 字。',
     inputSchema:{type:'object',properties:{date:{type:'string'},title:{type:'string'},text:{type:'string'},save_id:{type:'string'}},required:['date','text','save_id']}},
+  {name:'update_heart_dialogue',description:'仅按主人要求原地修改一条心灵交流正文。先用 list_heart_dialogue 核对日期、id、原文和 content_hash。传完整正文，署名写在正文最后，已有相同署名就跳过。冲突停下核对，超时先回读，禁止用新增代替修改。',
+    inputSchema:{type:'object',additionalProperties:false,properties:{
+      date:{type:'string',description:'记录原日期 YYYY-MM-DD（北京）'},id:{type:'string',description:'原条目的 id，不生成新编号'},
+      expected_hash:{type:'string',pattern:'^[a-f0-9]{64}$',description:'刚读到的 content_hash'},
+      text:{type:'string',minLength:1,maxLength:8000,description:'修改后的完整正文，含可选末尾署名'}},
+      required:['date','id','expected_hash','text']}},
   {name:'write_ai_report',description:'写一条 AI 日报（署名固定是这个连接的名称）。返回 id；同一个 id 同样内容重试不会重复。只有用这个工具写的日报，之后才能用 delete_my_ai_report 撤回。',
     inputSchema:{type:'object',properties:{content:{type:'string'},id:{type:'string',description:'小写 UUID；重试时沿用，不给就新建'}},required:['content']}},
   {name:'delete_my_ai_report',description:'撤回（永久删除）这个连接自己用 write_ai_report 写的一条 AI 日报。只处理本连接写的日报。按主人要求删除其他日报用 api_request。',
@@ -273,7 +279,7 @@ async function rpc(item,origin,dispatch) {
   if(item.method==='tools/list')return ok({tools:dispatch.life&&!dispatch.ownerMismatch?[...TOOLS,...[...(dispatch.bodyEnabled?[bodyTool]:[]),...dispatch.transfers].map(({path,...tool})=>tool)]:TOOLS.filter(tool=>!tool.name.endsWith('_heart_dialogue'))});
   if(item.method==='tools/call') {
     try {return ok(text(await callTool(item.params?.name,item.params?.arguments||{},dispatch)));}
-    catch(error) {return ok(text((error.code==='DIARY_AUDIO_RESTRICTED'?error.code+' ':'')+(error?.message||'操作失败'),true));}
+    catch(error) {return ok(text((['DIARY_AUDIO_RESTRICTED','HEART_CHANGED','HEART_NOT_FOUND','HEART_INCONSISTENT'].includes(error.code)?error.code+' ':'')+(error?.message||'操作失败'),true));}
   }
   return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
 }
@@ -384,6 +390,7 @@ async function callTool(name,args,dispatch) {
     date:need(args.date,'date'),title:str(args.title),save_id:saveId(args.save_id)});
   if(name==='add_diary_addition')return addition(life(dispatch),{date:need(args.date,'date'),text:str(args.text),save_id:saveId(args.save_id)});
   if(name==='list_heart_dialogue')return life(dispatch)('/assistant/heart-dialogue?date='+need(args.date,'date'),'GET');
+  if(name==='update_heart_dialogue')return life(dispatch)('/assistant/heart-dialogue','PATCH',args);
   if(name==='add_heart_dialogue') {
     if(args.save_id===undefined)throw new Error('需要 save_id，小写 UUID；同一次提交要沿用');
     return life(dispatch)('/assistant/heart-dialogue','POST',{date:need(args.date,'date'),title:args.title,text:args.text,save_id:saveId(args.save_id)});
