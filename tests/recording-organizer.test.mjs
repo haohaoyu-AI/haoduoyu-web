@@ -12,7 +12,6 @@ const line=i=>`[${formatStamp(i*10000)}] 第 ${i} 句，讲供给和需求。`;
 const words=length=>{let out='';for(let i=0;out.length<length;i++)out+=(i?'\n':'')+line(i);return out.slice(0,length).trim();};
 const answer=text=>Response.json({status:'completed',usage:{input_tokens:1000,output_tokens:100},
   output:[{type:'message',content:[{type:'output_text',text}]}]});
-const LONG_AGO=16*60000;
 const inputOf=call=>call.body.input.at(-1).content,systemOf=call=>call.body.input[0].content;
 
 async function setup(t) {
@@ -39,7 +38,7 @@ async function setup(t) {
     const row={id:randomUUID(),mode:'long',source:'app',title:null,started_at:Date.now(),duration_ms:60000,status:'done',organized:null,deleted_at:null,...more};
     await app.db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,title,started_at,duration_ms,business_day,day_basis,status,transcript,organized,
       audio_store,drive_state,version,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,'2026-12-22','recording',?,?,?,'none','pending',1,?,?,?)`)
-      .bind(row.id,owner,row.mode,row.source,row.title,row.started_at,row.duration_ms,row.status,transcript,row.organized,row.started_at,row.updated_at??row.started_at,row.deleted_at).run();
+      .bind(row.id,owner,row.mode,row.source,row.title,row.started_at,row.duration_ms,row.status,transcript,row.organized,row.started_at,row.started_at,row.deleted_at).run();
     return row.id;
   };
   const go=(id,version=1,more={})=>call(`/recordings/${id}/organize`,'POST',{version,...more});
@@ -47,13 +46,8 @@ async function setup(t) {
   const job=id=>app.db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind('recording-organize:'+id).first().then(row=>row&&JSON.parse(row.detail_json));
   const setJob=(id,change)=>job(id).then(value=>app.db.prepare('UPDATE matrix_audit SET detail_json=? WHERE id=?')
     .bind(JSON.stringify(change(value)),'recording-organize:'+id).run());
-  // 开着的网页只接手一刻钟没人动过的（服务器先做）：把这一条和它的进度都拨到一刻钟以前。
-  const quiet=async id=>{
-    await app.db.prepare('UPDATE matrix_recordings SET updated_at=? WHERE id=?').bind(Date.now()-LONG_AGO,id).run();
-    await app.db.prepare('UPDATE matrix_audit SET created_at=? WHERE id=?').bind(new Date(Date.now()-LONG_AGO).toISOString(),'recording-organize:'+id).run();
-  };
   const auto=async on=>call('/ai-providers/settings','PUT',{expected_version:(await call('/ai-providers')).data.version,auto_organize:on});
-  return {app,env,owner,session,calls,waits,site,call,add,go,saved,job,setJob,auto,quiet};
+  return {app,env,owner,session,calls,waits,site,call,add,go,saved,job,setJob,auto};
 }
 
 test('切块一字不少、大小匀称、只在行尾或句末断；要请求几次先算得出来',()=>{
@@ -221,7 +215,7 @@ test('只有登录的主人在网页上点才行；没转好的、日记、随�
 });
 
 test('自动整理默认关，打开前录完的不碰，关掉马上停；出过错的不自己再花钱',async t=>{
-  const {app,add,go,call,auto,calls,site,setJob,saved,quiet}=await setup(t),text=words(1000),now=Date.now();
+  const {add,go,call,auto,calls,site,setJob,saved}=await setup(t),text=words(1000),now=Date.now();
   const old=await add(text,{started_at:now-3600000});
   assert.equal((await call('/recordings/enabled')).data.auto_organize,undefined);
   assert.equal((await call('/recordings')).data.auto_organize,undefined);
@@ -231,10 +225,7 @@ test('自动整理默认关，打开前录完的不碰，关掉马上停；出�
   assert.equal(view.features.find(item=>item.id==='recording').auto_organize,true);
   assert.ok(view.features.filter(item=>item.id!=='recording').every(item=>!('auto_organize' in item)));
   await auto(true); // 再存一次别的设置，时刻不变
-  const later=await add(text,{started_at:Date.now()-30000,updated_at:Date.now()-LONG_AGO}),short=await add('喂喂',{started_at:now+1000});
-  const fresh=await add(text,{started_at:Date.now()-30000,organized:null});
-  assert.ok(!(await call('/recordings/auto-organize')).data.items.some(item=>item.id===fresh),'刚转好的先让服务器做，开着的网页不抢');
-  await app.db.prepare('UPDATE matrix_recordings SET deleted_at=? WHERE id=?').bind(Date.now(),fresh).run();
+  const later=await add(text,{started_at:Date.now()-30000}),short=await add('喂喂',{started_at:now+1000});
   const has=await add(text,{started_at:now+1000,organized:'{}'}),half=await add(text,{started_at:now+1000,status:'transcribing'});
   assert.equal((await call('/recordings/enabled')).data.auto_organize,true);assert.equal((await call('/recordings')).data.auto_organize,true);
   assert.deepEqual((await call('/recordings/auto-organize')).data.items,[{id:later,version:1}]);
@@ -253,8 +244,6 @@ test('自动整理默认关，打开前录完的不碰，关掉马上停；出�
   await setJob(later,job=>({...job,busy:null,error:'额度用完',rest:Date.now()+60000}));
   assert.equal((await go(later,1,{auto:true})).data.state,'stopped');assert.equal(calls.length,1);
   await setJob(later,job=>({...job,rest:Date.now()-1}));
-  assert.deepEqual((await call('/recordings/auto-organize')).data.items,[],'刚动过的再等等');
-  await quiet(later);
   assert.equal((await call('/recordings/auto-organize')).data.items.length,1);
   site.reply=null;
   assert.equal((await go(later,1,{auto:true})).data.state,'done');assert.equal(calls.length,2);
@@ -294,7 +283,7 @@ test('一步还在做就不当成丢了；没等到回答的也估一笔钱记�
 test('自动整理给主人留三分之一的次数；主人自己点的照样能用；第二天接着做',async t=>{
   const {add,go,call,auto,app,owner,calls}=await setup(t);
   await auto(true);
-  const id=await add(words(52000),{started_at:Date.now()+1000,updated_at:Date.now()-LONG_AGO});
+  const id=await add(words(52000),{started_at:Date.now()+1000});
   const use=count=>Promise.all(Array.from({length:count},(_,i)=>app.db.prepare('INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)')
     .bind(randomUUID(),'review-ai:'+owner,'review-ai.run','review-ai:runs:'+beijingDay(Date.now()),JSON.stringify({id:'x'+i,feature:'todo',phase:'started'}),new Date().toISOString()).run()));
   await use(18);

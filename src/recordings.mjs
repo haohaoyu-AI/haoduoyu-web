@@ -22,7 +22,7 @@ import {ensureRecordingSchema} from './recording-schema.mjs';
 import {confirmRecording,markRecording,mayBeArchived,preventRecordingReplay,visibleRecordingFolders} from './recording-links.mjs';
 import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mjs';
 import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from './recording-organize.mjs';
-import {autoOrganizeOn,handleOrganize,organizeJobId,organizeView,serverOrganizeQueue,serverOrganizeState,serverOrganizeStep} from './recording-organizer.mjs';
+import {autoOrganizeOn,handleOrganize,organizeJobId,organizeView} from './recording-organizer.mjs';
 import {recordingVoiceSummary} from './diary-voice.mjs';
 import {handleRecordingLabels,recordingLabelsId} from './recording-labels.mjs';
 
@@ -1139,20 +1139,6 @@ async function handleSync(db,request,route,env,origin) {
     await diaryOwner(db,env);
     await ensureRecordingSchema(db);
     return json(queue?await queuedLong(db,owner):await completeLong(db,owner,result[1],raw));
-  }
-  // 自动整理由归档服务来推：转完文字顺带问一声、一步步做完。和上面一样只认签名，不走用户会话。
-  const organizeQueue=route==='/recording-sync/organize-queue'&&request.method==='GET';
-  const organizeOne=['GET','POST'].includes(request.method)&&/^\/recording-sync\/([0-9a-f-]{36})\/organize$/.exec(route);
-  if(organizeQueue||organizeOne) {
-    if(!loginRequired(env))throw fail(404,'NOT_FOUND','未开放');
-    const post=request.method==='POST',raw=post?await readBytes(request,1024):null;
-    await verifySync(db,request,env,origin,route,{post,raw});
-    await diaryOwner(db,env);
-    await ensureRecordingSchema(db);
-    if(organizeQueue)return json(await serverOrganizeQueue(db,env,owner));
-    if(!post)return json(await serverOrganizeState(db,owner,organizeOne[1]));
-    return json(await serverOrganizeStep(db,env,owner,organizeOne[1],raw,
-      apply=>mutate(db,async store=>{await apply(store);return {actor:null,response:null};})));
   }
   const pending=route==='/recording-sync/pending'&&request.method==='GET';
   const diary=/^\/recording-sync\/diary\/(\d{4}-\d{2}-\d{2})$/.exec(route);
