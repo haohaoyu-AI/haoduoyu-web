@@ -1362,6 +1362,73 @@ test('日记收过尾以后才转完的段：网站自己合稿收尾，不缺�
     await sync('pending');
     assert.deepEqual(Object.values(await rowOf(id)).slice(0,3),['transcribing',null,null]);
   }
+
+  // 十一、和长录音的服务器自动整理放在同一个库里：各管各的。归档服务来问「该整理哪些」、来看进度的那几条路不替日记收尾；
+  // 取待搬清单时日记收尾，长录音的文字、整理稿、版本、改动时间和整理进度都不动；之后长录音照原版本号整理完，日记也不再变；
+  // 收好的日记不会排进整理的队。
+  {
+    const login={LOGIN_REQUIRED:'1',PUBLIC_BUSINESS_MODE:'1',PUBLIC_BUSINESS_USER_ID:owner,PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',MEMOS_OWNER_ID:owner,
+      DIARY_PAGE:'1',AI_KEYS_ENCRYPTION_SECRET:randomBytes(32).toString('hex')};
+    let organizing=0;
+    const organizer=async(url,init)=>{
+      if(String(url).includes('/audio/transcriptions'))return ai(url,init);
+      organizing++;
+      const at=/\[([\d:]+)\]/.exec(JSON.parse(init.body).input.at(-1).content)?.[1];
+      return Response.json({status:'completed',usage:{input_tokens:1000,output_tokens:100},output:[{type:'message',content:[{type:'output_text',
+        text:JSON.stringify({title:'合成的一课',one_line:'小结',points:['要点'],outline:[{at,text:'开头'}],quotes:['原话 '+at]})}]}]});
+    };
+    const server={...login,REVIEW_AI_FETCH:organizer};
+    async function signed(route,body) {
+      const full='/api/v1/recording-sync/'+route,method=body?'POST':'GET',raw=body?Buffer.from(JSON.stringify(body)):undefined;
+      const headers=signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:full,method,raw});
+      const response=await worker.fetch(new Request(app.origin+full,{method,headers,body:raw}),{...env,...server});
+      const parsed=await response.json().catch(()=>null);
+      return {status:response.status,data:parsed?.data,error:parsed?.error};
+    }
+    const diary=await record();
+    await app.db.prepare("UPDATE matrix_recordings SET status='transcribing',transcript=? WHERE id=?").bind(lacking,diary).run();
+    const settings=await call('/ai-providers',{},server);
+    assert.equal((await call('/ai-providers/settings',{method:'PUT',json:{expected_version:settings.data.version,auto_organize:true}},server)).status,200);
+    let lesson='';
+    for(let i=0;lesson.length<1000;i++)lesson+=(i?'\n':'')+`[${formatStamp(i*10000)}] 第 ${i} 句，讲合成的供给和需求。`;
+    const long=randomUUID(),at=Date.now()+1000;
+    await app.db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,title,started_at,duration_ms,business_day,day_basis,status,transcript,organized,
+      audio_store,drive_state,version,created_at,updated_at,deleted_at) VALUES(?,?,'long','app',NULL,?,60000,'2026-12-22','recording','done',?,NULL,'none','done',1,?,?,NULL)`)
+      .bind(long,owner,at,lesson,at,at).run();
+    const longOf=()=>app.db.prepare('SELECT status,transcript,organized,title,version,updated_at FROM matrix_recordings WHERE id=?').bind(long).first();
+    const jobOf=()=>app.db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind('recording-organize:'+long).first();
+    const diaryOf=()=>app.db.prepare('SELECT status,error,transcript,version,updated_at FROM matrix_recordings WHERE id=?').bind(diary).first();
+    const texts=await Promise.all([1,2,3].map(seq=>segOf(diary,seq)));
+    // 整理那几条路：只排长录音，日记不认、也不替它收尾。
+    assert.deepEqual((await signed('organize-queue')).data,{on:true,items:[{id:long,version:1}]});
+    assert.equal((await signed(long+'/organize')).status,200);
+    assert.equal((await signed(diary+'/organize')).error.code,'NOT_READY');
+    assert.equal((await signed(diary+'/organize',{version:1,auto:true})).error.code,'NOT_READY');
+    assert.deepEqual(Object.values(await diaryOf()).slice(0,3),['transcribing',null,lacking]);
+    // 取待搬清单：日记收尾，长录音原样。
+    const untouched=await longOf(),job=await jobOf(),before=transcribed;
+    const listed=await signed('pending');
+    assert.equal(listed.status,200);
+    assert.equal(listed.data.items.find(one=>one.id===diary)?.transcript,whole);
+    const closed=await diaryOf();
+    assert.deepEqual([closed.status,closed.error,closed.transcript],['done',null,whole]);
+    assert.deepEqual(await longOf(),untouched);
+    assert.deepEqual(await jobOf(),job);
+    assert.deepEqual([transcribed,organizing],[before,0],'收尾不转写、不整理');
+    // 长录音照原来的版本号整理完；日记从收尾以后一个字、一个时间都没再变，也没排进整理的队。
+    const made=await signed(long+'/organize',{version:1,auto:true});
+    assert.equal(made.status,200,JSON.stringify(made.error));
+    assert.equal(made.data.state,'done');
+    const organized=await longOf();
+    assert.deepEqual([organized.status,organized.transcript,Boolean(organized.organized)],['done',lesson,true]);
+    assert.equal(organizing,1);
+    assert.deepEqual((await signed('organize-queue')).data.items,[]);
+    await signed('pending');
+    assert.deepEqual(await diaryOf(),closed);
+    assert.deepEqual(await Promise.all([1,2,3].map(seq=>segOf(diary,seq))),texts);
+    assert.equal((await signed(diary+'/organize',{version:closed.version,auto:true})).error.code,'NOT_READY');
+    assert.equal((await app.db.prepare('SELECT organized FROM matrix_recordings WHERE id=?').bind(diary).first()).organized,null);
+  }
   function path(id){return '/recordings/'+id;}
 });
 

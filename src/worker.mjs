@@ -66,6 +66,7 @@ import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {AYAH_APPROVER,approveDevice} from './ayah-devices.mjs';
 import {voiceSummaries} from './external-voice.mjs';
+import {buddyRoute,handleBuddy} from './fish-buddy.mjs';
 import {loginRequired,diaryOwner,admit,admitService,signIn,setUp,accountRoute,handleAccount,checkCurrentPassword} from './site-login.mjs';
 // 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
 // 没登录、编的 cookie、认不出的钥匙 401；老 API 凭证、别的登录身份 403。公开模式开着时不走这里。
@@ -349,6 +350,7 @@ async function handle(request,env,trace) {
       if(admitted.cookie)trace.setCookie=admitted.cookie;
       if(route===AYAH_APPROVER)return approveDevice(db,request,env,origin,diaryOwner);
       if(accountRoute(route))return handleAccount(db,request,route,env,origin,admitted);
+      if(buddyRoute(route))return handleBuddy(db,request,route,env,origin,admitted);
     }else if(route==='/auth/setup'&&method==='POST') {
       throw fail(409,'LOGIN_NOT_ON','网站还没打开登录，等打开以后再用这个链接');
     }else if(/^Bearer hdys_/.test(request.headers.get('authorization')||'')) {
@@ -356,6 +358,8 @@ async function handle(request,env,trace) {
       admitted=await admitService(db,request,route,env);
       if(admitted){request=admitted.request;env=admitted.env;}
     }
+    // 鱼搭子只在网站要登录时开：没开登录就认不出主人，不给看交办记录，也不收状态信号。
+    if(buddyRoute(route))throw fail(404,'BUDDY_CLOSED','鱼搭子要在网站打开登录后才能用');
     // 新网页带上开录时的归属。核实后到交付前若换了 cookie、换主人或退回公开态，拒绝接收。
     if(request.headers.has('X-Recording-Owner')&&(route.startsWith('/recordings')||route==='/speech/transcribe')) {
       const userId=admitted?.session?.userId;
@@ -560,6 +564,8 @@ async function handle(request,env,trace) {
   if(path==='/native-record-pcm.js' && /^[a-f0-9]{64}$/.test(url.searchParams.get('__shell') || ''))
     headers['Cache-Control']='private, max-age=300';
   if(path==='/sw.js')headers['Service-Worker-Allowed']='/';
+  // 鱼搭子的头像：名字里带版本号，内容不会变，浏览器存着不用再问。
+  if(/^\/buddy-[a-z]+-\d+\.webp$/.test(path))headers['Cache-Control']='public, max-age=31536000, immutable';
   if(revalidatedStatic.has(path)) {
     headers['Cache-Control']='no-cache';headers.ETag=asset.etag;
     if(matchesIfNoneMatch(request.headers.get('If-None-Match'),asset.etag))
