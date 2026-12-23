@@ -16,6 +16,7 @@ import { siteLoginEverywhere, siteLoginRevokeAsk, siteLoginSignOut } from "./pag
 import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel, retryTodoCreate } from "./pages/todos.mjs";
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
 import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
+import { buddyChooseWho, buddyToggleRow, buddyUsePreset, reloadBuddy } from "./pages/fish-buddy.mjs";
 import { changeTodoCount, changeTodoTemplate, deleteTodo, openTodoCount,
   openTodoMenu, openTodoNote, openTodoText, restoreTodo } from "./pages/todo-actions.mjs";
 import { formEnd } from "./ui/components.mjs";
@@ -107,6 +108,10 @@ const actions = {
   "idea-todo": ({ target }) => openIdeaTodo(target.dataset.id),
   "idea-mark": ({ target }) => markIdea(target.dataset.id, target.dataset.to),
   "ideas-reload": () => reloadIdeas(),
+  "buddy-who": ({ target }) => buddyChooseWho(target.dataset.who),
+  "buddy-preset": ({ target }) => buddyUsePreset(target.dataset.index),
+  "buddy-row": ({ target }) => buddyToggleRow(target.dataset.id),
+  "buddy-reload": () => reloadBuddy(),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),
   "todo-restore": ({ target }) => restoreTodo(target.dataset),
   "todo-make-template": ({ target }) => changeTodoTemplate(target.dataset),
