@@ -261,7 +261,9 @@ async function renderPage({foreground = false, signal} = {}) {
     if (!signal?.aborted && version === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
       painted = true;
       setPageBody(html, page, !foreground);
-      if (page === 'todos' || page === 'notes') mountFollowups({open:openFollowupTodo,updated:()=>void loadTodos()});
+      if (page === 'todos' || page === 'notes') mountFollowups({
+        open:openFollowupTodo,updated:()=>void loadTodos(),reconcile:reconcileFollowupTodos
+      });
       if (counter?.isConnected) {
         counter.hidden = true;
         counter.textContent = "";
@@ -292,6 +294,10 @@ function editingCurrentPage() {
     field.offsetParent !== null && field.value !== field.defaultValue);
 }
 let foregroundRead;
+// 另一端勾选了待办，卡片和当前列表一起核对。仍在输入、保存或处理冲突时交回原有的同步重试。
+async function reconcileFollowupTodos() {
+  if(state.page==='todos'&&!todosSyncBusy())await syncTodosPage();
+}
 // Auto sync (web/core/auto-sync.mjs) calls this after another device saved. Pages update in place where they can;
 // the rest re-read quietly, keeping scroll. Resolves false when the person is busy here, so sync waits and retries.
 // behind：页面上有拿手机里存的顶上的，连没变化的也要重读一遍。

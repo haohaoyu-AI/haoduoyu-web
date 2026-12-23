@@ -8695,6 +8695,13 @@ async function refreshFollowups(force = false) {
   try {
     const next = await followRequest();
     if (ticket3 !== followSequence || followIdentity !== followOwner()) return;
+    if (state.page === "todos" && followEnabled() && next.enabled && followLinks(next) !== followLinks(followData)) {
+      try {
+        await followHandlers?.reconcile();
+      } catch {
+      }
+      if (ticket3 !== followSequence || followIdentity !== followOwner()) return;
+    }
     followData = next;
     followError = "";
     if (followChoosing && !followData.items.some((i) => i.id === followChoosing.id && i.state === "pending")) followChoosing = null;
@@ -8836,7 +8843,7 @@ function mountFollowups(events) {
   followPaint();
   void refreshFollowups();
 }
-var followOwner, followVisible, followIdentity, followData, followSequence, followLocked, followError, followRegistered, followReview, followExpanded, followTimer, followHandlers, followChoosing, followRequest, followLabel, followButton, followHeader, followEnabled, followStatus;
+var followOwner, followVisible, followIdentity, followData, followSequence, followLocked, followError, followRegistered, followReview, followExpanded, followTimer, followHandlers, followChoosing, followRequest, followLabel, followButton, followHeader, followEnabled, followStatus, followLinks;
 var init_followups = __esm({
   "web/followups.mjs"() {
     init_api();
@@ -8864,6 +8871,7 @@ var init_followups = __esm({
       pending: "等你确认",
       linked: item.overdue ? "已过期" : item.link?.kind === "future" ? "已关联未来待办" : "已加入" + followLabel(item.link?.date)
     })[item.state];
+    followLinks = (data2) => JSON.stringify(data2.items.filter((i) => i.todo).map((i) => [i.id, i.todo, i.state, i.link?.version, i.link?.date]));
   }
 });
 
@@ -31210,7 +31218,11 @@ async function renderPage({ foreground = false, signal } = {}) {
     if (!signal?.aborted && version2 === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
       painted = true;
       setPageBody(html, page, !foreground);
-      if (page === "todos" || page === "notes") mountFollowups({ open: openFollowupTodo, updated: () => void loadTodos() });
+      if (page === "todos" || page === "notes") mountFollowups({
+        open: openFollowupTodo,
+        updated: () => void loadTodos(),
+        reconcile: reconcileFollowupTodos
+      });
       if (counter?.isConnected) {
         counter.hidden = true;
         counter.textContent = "";
@@ -31232,6 +31244,9 @@ function editingCurrentPage() {
     textarea,select,[contenteditable=true]`)) return true;
   if (state.page === "notes") return notesSyncBusy();
   return Array.from(document.querySelectorAll("#main textarea,#main input:is([type=text],[type=search],:not([type]))")).some((field2) => field2.offsetParent !== null && field2.value !== field2.defaultValue);
+}
+async function reconcileFollowupTodos() {
+  if (state.page === "todos" && !todosSyncBusy()) await syncTodosPage();
 }
 async function openFollowupTodo(link) {
   if (!link) return;

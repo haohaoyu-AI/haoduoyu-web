@@ -93,6 +93,7 @@ function followSchedule() {
   if(followEnabled()&&followData.reading.some(job=>!job.retry)&&followVisible())
     followTimer=setTimeout(()=>void refreshFollowups(),3500);
 }
+const followLinks=data=>JSON.stringify(data.items.filter(i=>i.todo).map(i=>[i.id,i.todo,i.state,i.link?.version,i.link?.date]));
 export async function refreshFollowups(force=false) {
   if(followOwner()!==followIdentity)followReset();
   if(!followIdentity||followLocked||!force&&!followVisible()){followPaint();return;}
@@ -100,6 +101,10 @@ export async function refreshFollowups(force=false) {
   try {
     const next=await followRequest();
     if(ticket!==followSequence||followIdentity!==followOwner())return;
+    if(state.page==='todos'&&followEnabled()&&next.enabled&&followLinks(next)!==followLinks(followData)) {
+      try {await followHandlers?.reconcile();} catch { /* 列表请求失败时仍可显示已核实的跟进结果。 */ }
+      if(ticket!==followSequence||followIdentity!==followOwner())return;
+    }
     followData=next;followError='';
     if(followChoosing&&!followData.items.some(i=>i.id===followChoosing.id&&i.state==='pending'))followChoosing=null;
   } catch(err) {
