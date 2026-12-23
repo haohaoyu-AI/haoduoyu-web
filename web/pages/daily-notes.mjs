@@ -4,6 +4,7 @@ import {dailyNotesToday, dailyNotesRouteCategory} from '../core/daily-notes-stat
 import {noteDraftNeedsAttention} from '../core/notes-editor-view.mjs';
 import {noteSendWaiting} from '../core/note-entries-state.mjs';
 import {paintNoteSuggestion} from './note-suggest.mjs';
+import {mountWriting} from '../writing-assistant.mjs';
 import {renderNotesMonthMarkup} from '../notes-month-controller.mjs';
 import {dockVoiceButton} from '../voice-dock.mjs';
 
@@ -390,6 +391,7 @@ export function paintNoteEntries(root, store, current, legacy, {drafts = [], con
   find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending && !noteSendWaiting(activeItem) || activeItem?.composing);
   const ordered = [...list.children].sort((a, b) => String(a.dataset.sortTime || '').localeCompare(String(b.dataset.sortTime || '')));
   list.append(...ordered);
+  mountWriting(root,saved);
   find('#notes-entry-empty').hidden = !(current.allLoaded ?? current.loaded) || Boolean(activeItem) || saved.length > 0 || legacy.version > 0 ||
     noteDraftNeedsAttention(legacy) || Boolean(otherLegacy && (otherLegacy.version > 0 || noteDraftNeedsAttention(otherLegacy)));
   const unresolved = items.some(noteDraftNeedsAttention) || noteDraftNeedsAttention(legacy);

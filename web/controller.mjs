@@ -41,6 +41,7 @@ import {loadIdeas, renderIdeas} from "./pages/ideas.mjs";
 import {renderContentReview} from "./pages/content-review.mjs";
 const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {loadContentReview, paintContentReviewPage, prefetchContentReview, syncReviewAccountLinks} from "./review-controller.mjs";
+import {refreshWriting} from './writing-assistant.mjs';
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
 import {loginKeepRecordings, recordingLibraryHooks, voiceOwner} from "./recording-hooks.mjs";
 
@@ -294,6 +295,7 @@ let foregroundRead;
 // the rest re-read quietly, keeping scroll. Resolves false when the person is busy here, so sync waits and retries.
 // behind：页面上有拿手机里存的顶上的，连没变化的也要重读一遍。
 export async function syncVisiblePage(wanted) {
+  if(state.page==='notes')void refreshWriting();
   runtime.checkingPage = true;
   try { return await readVisiblePage(wanted); } finally { runtime.checkingPage = false; }
 }

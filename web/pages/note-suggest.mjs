@@ -2,6 +2,7 @@ import { api } from "../core/api.mjs";
 import { bjtDate } from "../core/format.mjs";
 import { addFutureTodo } from "./unscheduled-todos.mjs";
 import { smartDayLabel } from "./todo-smart.mjs";
+import {writingRequest} from '../../shared/writing-request.mjs';
 
 const IDEA_LABEL = "想法池";
 
@@ -78,7 +79,7 @@ function leaveLater(id, reading) {
 export async function suggestForNote(item, labels) {
   const text = String(item?.serverText ?? item?.draft ?? "").trim(), key = `${item?.id}:${item?.version}`;
   // Very short notes are skipped; labels do not determine whether a note is eligible for reading.
-  if (!item?.id || [...text].length < 4 || readings.get(item.id)?.key === key) return;
+  if (!item?.id || [...text].length < 4 || readings.get(item.id)?.key === key || writingRequest(text)) return;
   await readNote(item, key, { text, labels, current: item.labels || [] }, 0);
 }
 async function readNote(item, key, body, tries) {

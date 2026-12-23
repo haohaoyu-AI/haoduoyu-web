@@ -13396,6 +13396,34 @@ var init_note_entries_state = __esm({
   }
 });
 
+// shared/writing-request.mjs
+function writingSentence(line) {
+  const command = line.trim();
+  if (!command || writingOther.test(command.slice(0, 12))) return false;
+  const bare = /^(?:给|为)?(?:V字|Z极客)?[ ，,]*(?:准备|起草|写|拟|生成|整理|做)(?:一[份篇个])?(?:写作)?(?:底稿|初稿|文章大纲|文章提纲)/iu;
+  if (!writingLead.test(command) && !bare.test(command)) return false;
+  return writingArticle.test(command) || writingNoun.test(command) && draftingVerb.test(command);
+}
+function writingRequest(value) {
+  if (typeof value !== "string" || value.length > 4e3) return null;
+  const text = value.normalize("NFKC").trim();
+  const direct = text.replace(/[「“『"‘][^」”』"’]*[」”』"’]/gu, "");
+  if (!direct || writingStop.test(direct) || !direct.split(/[。!！?？\n；;]/u).some(writingSentence)) return null;
+  const v = /v\s*字/i.test(text), z = /z\s*极客/i.test(text);
+  return { account: v === z ? "" : v ? "V字" : "Z极客" };
+}
+var writingLead, writingNoun, draftingVerb, writingArticle, writingStop, writingOther;
+var init_writing_request = __esm({
+  "shared/writing-request.mjs"() {
+    writingLead = /^(?:嗯|好的?|那个|能不能|可不可以|小鱼|ai|[，,\s：:])*(?:帮(?:助)?我|替我|给我|请(?:你)?|麻烦(?:你)?|我想请你|我想让你|你帮我|帮忙)/iu;
+    writingNoun = /底稿|初稿|写作提纲|文章提纲|文章大纲|文稿|投稿稿件|文章草稿|写作大纲|发文草稿|选题稿|稿子/u;
+    draftingVerb = /写|起草|拟|整(?:理)?|准备|做|出|列|生成|打|来|弄|构思|策划|创作/u;
+    writingArticle = /(?:写|起草|拟|创作|构思|生成|做|整理成|准备|撰写|出).{0,30}(?:篇|文章|稿件|公众号文|图文稿|推文|头条文|长文)/u;
+    writingStop = /(?:不用|不要|不必|不需要|先不|暂时不|别)(?:再|急着|你)?(?:帮|替|给我|写|起草|准备|生成|做|执行|弄|打稿)|不想写|取消|作废|暂缓|不写了|只[做要]?记录|仅记录|算了|以后再写/;
+    writingOther = /翻译|提取|删掉|删除|发布|转发|查找|搜一下|找出|提醒我|记下|记住|存下|收藏|总结一下|检查|评价|分析一下|打分|审阅|润色|保存|转述|复述/;
+  }
+});
+
 // web/pages/note-suggest.mjs
 function setNoteSuggestRepaint(callback) {
   paintNotes = callback;
@@ -13458,7 +13486,7 @@ function leaveLater(id2, reading) {
 }
 async function suggestForNote(item, labels5) {
   const text = String(item?.serverText ?? item?.draft ?? "").trim(), key = `${item?.id}:${item?.version}`;
-  if (!item?.id || [...text].length < 4 || readings.get(item.id)?.key === key) return;
+  if (!item?.id || [...text].length < 4 || readings.get(item.id)?.key === key || writingRequest(text)) return;
   await readNote2(item, key, { text, labels: labels5, current: item.labels || [] }, 0);
 }
 async function readNote2(item, key, body4, tries) {
@@ -13745,6 +13773,7 @@ var init_note_suggest = __esm({
     init_format();
     init_unscheduled_todos();
     init_todo_smart();
+    init_writing_request();
     IDEA_LABEL = "想法池";
     readings = /* @__PURE__ */ new Map();
     painters = /* @__PURE__ */ new Set();
@@ -13773,6 +13802,224 @@ var init_note_suggest = __esm({
     };
     TODO_READ_MAX = 4e3;
     enabled = null, enabledAt = 0, asking = null;
+  }
+});
+
+// web/writing-card.mjs
+function offerWriting(job) {
+  const message = job.account ? "我会先查这个账号写过的文章，再准备开头和提纲。" : "这篇发在哪个账号？我会先查它的旧稿，再准备开头和提纲。";
+  const actions2 = job.account ? [writeButton("start", "准备底稿", true, job.account)] : [writeButton("start", "用 V字", true, "V字"), writeButton("start", "用 Z极客", true, "Z极客")];
+  return writeHead("写作委托", job.account) + writeText(message) + writeRow(...actions2, writeButton("dismiss", "仅记录")) + '<div class="wa-meta">确认后使用站内 AI，计入用量。不会自动发布。</div>';
+}
+function writingEvidence(job) {
+  if (!job.sources?.length) return '<div class="wa-meta">未找到可参考的旧稿或手册，仅按你的委托起草。</div>';
+  return `<details class="wa-refs"><summary>参考资料 · ${job.sources.length}</summary>${job.sources.map((s) => `<div>${e(s.label)}${s.detail ? `<small>${e(s.detail)}</small>` : ""}</div>`).join("")}</details>`;
+}
+function writingResult(job) {
+  const d = job.draft, adopted = job.state === "adopted";
+  const body4 = `<div class="wa-title">${e(d.title)}</div>${writeText(d.opening)}
+    <ol>${d.outline.map((s) => `<li>${e(s)}</li>`).join("")}</ol>${writingEvidence(job)}`;
+  const copy = writeButton("copy", "复制底稿", adopted);
+  return writeHead(adopted ? "已采用 · 未发布" : "底稿已备好", job.account) + (adopted ? `<details class="wa-view"><summary>${e(d.title)}</summary>${body4 + writeRow(copy)}</details>` : body4 + writeRow(writeButton("adopt", "采用这版", true), copy, job.options?.length ? writeButton("reselect", "换个方向") : ""));
+}
+function writingMarkup(job) {
+  if (job.state === "offer") return offerWriting(job);
+  if (job.state === "question") return writeHead("选个写作方向", job.account) + writeText(job.question) + writeRow(...job.options.map((value, index) => writeButton("choose", value, index === 0, index)), stopWriting()) + writingEvidence(job);
+  if (job.state === "running") return writeHead("正在准备底稿…", job.account) + writeText("可以先离开，稍后在这条碎碎念下查看。") + writeRow(stopWriting());
+  if (job.state === "failed") return writeHead("底稿还没完成", job.account) + writeText(job.message) + writeRow(writeButton("retry", "重新准备", true), stopWriting()) + '<div class="wa-meta">重试可能再次计入 AI 用量。</div>';
+  if (job.state === "ready" || job.state === "adopted") return writingResult(job);
+  return "";
+}
+function writingPlain(draft3) {
+  return [draft3.title, draft3.opening, draft3.outline.map((s, i) => i + 1 + ". " + s).join("\n")].join("\n\n");
+}
+var writingIcon, writeButton, writeRow, writeHead, writeText, stopWriting;
+var init_writing_card = __esm({
+  "web/writing-card.mjs"() {
+    init_dom();
+    writingIcon = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1Z"/>
+  <path d="m14 6 4 4M13 21h8"/></svg>`;
+    writeButton = (action, label, main = false, value = "") => `<button class="btn small ${main ? "primary" : "text"}" type="button"
+  data-writing="${action}" data-value="${e(String(value))}">${e(label)}</button>`;
+    writeRow = (...buttons) => `<div class="wa-actions">${buttons.join("")}</div>`;
+    writeHead = (label, account2) => `<div class="wa-head">${writingIcon}<strong>${e(label)}</strong>${account2 ? `<span>${e(account2)}</span>` : ""}</div>`;
+    writeText = (text) => `<div class="wa-text">${e(text)}</div>`;
+    stopWriting = () => writeButton("dismiss", "停止");
+  }
+});
+
+// web/writing-assistant.mjs
+function clearWriting() {
+  if (!writingView) return;
+  clearTimeout(writingView.timer);
+  for (const row of writingView.rows) row.node.querySelector(":scope > .wa-card")?.remove();
+  writingView = null;
+}
+function writingStatus(row, view4) {
+  const job = view4.jobs?.get(row.source);
+  if (job && job.version !== row.version) return null;
+  return job || { source: row.source, version: row.version, state: "offer", revision: 0, account: row.account };
+}
+function drawWriting(view4) {
+  if (!writingVisible(view4)) return;
+  for (const row of view4.rows) {
+    const status = writingStatus(row, view4);
+    const warning = view4.error || (!status ? "原文已更新，请刷新碎碎念。" : "");
+    const html = warning ? '<button type="button" class="btn small text" data-writing="refresh">重新核对</button>' : view4.jobs ? writingMarkup(status) : "正在核对写作委托…";
+    let box = row.node.querySelector(":scope > .wa-card");
+    if (!html) {
+      box?.remove();
+      continue;
+    }
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "wa-card";
+      box.setAttribute("aria-live", "polite");
+      row.node.append(box);
+    }
+    if (box.writingHTML !== html) {
+      box.writingHTML = html;
+      box.innerHTML = html + '<div class="wa-feedback" role="status"></div>';
+    }
+    box.querySelector(".wa-feedback").textContent = warning || view4.feedback.get(row.source) || "";
+    for (const button3 of box.querySelectorAll("button")) button3.disabled = view4.busy;
+  }
+}
+function writingReceived(view4, result) {
+  if (!writingVisible(view4) || view4.date !== result?.date) return;
+  view4.jobs = new Map(result.items.map((job) => [job.source, job]));
+  view4.error = "";
+  clearTimeout(view4.timer);
+  if (result.items.some((item) => item.state === "running") && !document.hidden)
+    view4.timer = setTimeout(() => void refreshWriting(), 3200);
+}
+async function refreshWriting() {
+  const view4 = writingView;
+  if (!writingVisible(view4) || view4.busy) return;
+  const seq = ++view4.seq;
+  try {
+    const data2 = await writingCall(view4.date);
+    if (seq === view4.seq) writingReceived(view4, data2);
+  } catch (err) {
+    if (seq === view4.seq && err.name !== "AbortError") view4.error = "请联网核对写作委托。";
+  }
+  drawWriting(view4);
+}
+async function submitWriting(button3) {
+  const view4 = writingView;
+  if (!writingVisible(view4) || view4.busy) return;
+  const row = view4.rows.find((x) => x.node.contains(button3));
+  if (!row) return;
+  const action = button3.dataset.writing, job = writingStatus(row, view4);
+  if (action === "refresh") return refreshWriting();
+  if (!job || !view4.jobs) return;
+  const source = row.source;
+  if (action === "copy" && job.draft) {
+    try {
+      await navigator.clipboard.writeText(writingPlain(job.draft));
+      view4.feedback.set(source, "底稿已复制。");
+    } catch {
+      view4.feedback.set(source, "无法访问剪贴板，请长按或选中底稿复制。");
+    }
+    drawWriting(view4);
+    return;
+  }
+  const seq = ++view4.seq;
+  view4.feedback.delete(source);
+  view4.busy = true;
+  drawWriting(view4);
+  const body4 = { action, source, version: row.version, revision: job.revision, value: button3.dataset.value || "" };
+  try {
+    const result = await writingCall(view4.date, body4);
+    if (seq === view4.seq) writingReceived(view4, result);
+  } catch (err) {
+    if (!writingVisible(view4)) return;
+    try {
+      const data2 = await writingCall(view4.date);
+      if (seq !== view4.seq) return;
+      writingReceived(view4, data2);
+      if ((view4.jobs.get(source)?.revision || 0) === body4.revision)
+        view4.feedback.set(source, err.status === 409 ? "原文或委托已变，请先刷新页面。" : "未确认这次操作，请核对后再试。");
+    } catch {
+      view4.error = "暂时无法确认结果，请联网后再核对。";
+    }
+  } finally {
+    if (seq === view4.seq) {
+      view4.busy = false;
+      drawWriting(view4);
+    }
+  }
+}
+function listenWriting() {
+  if (writingListening) return;
+  writingListening = true;
+  document.addEventListener("click", (event) => {
+    const button3 = event.target.closest?.(".wa-card button[data-writing]");
+    if (button3) {
+      event.preventDefault();
+      void submitWriting(button3);
+    }
+  });
+  window.addEventListener("haoduoyu-todos-reset", clearWriting);
+  window.addEventListener("haoduoyu:session-ready", () => {
+    if (!writingVisible(writingView)) clearWriting();
+  });
+  window.addEventListener("online", () => void refreshWriting());
+  window.addEventListener("focus", () => {
+    if (!document.hidden) void refreshWriting();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void refreshWriting();
+  });
+}
+function mountWriting(root2, items) {
+  if (typeof document === "undefined" || !root2.isConnected || root2.id !== "daily-notes") return;
+  const key = writingIdentity();
+  if (!key) {
+    clearWriting();
+    return;
+  }
+  const entries = new Map(items.map((item) => [item.id, item])), rows2 = [];
+  for (const node4 of root2.querySelectorAll("#notes-entry-list .note-entry-saved[data-note-entry]")) {
+    const item = entries.get(node4.dataset.noteEntry);
+    const intent = item?.canEdit && !item.deleted && !item.dirty && !item.pending && item.version > 0 && writingRequest(item.serverText ?? item.draft);
+    if (!intent) {
+      node4.querySelector(":scope > .wa-card")?.remove();
+      continue;
+    }
+    rows2.push({ source: item.id, version: item.version, node: node4, account: intent.account });
+  }
+  if (!rows2.length) {
+    clearWriting();
+    return;
+  }
+  listenWriting();
+  const fingerprint = rows2.map((r) => r.source + ":" + r.version).join("|");
+  if (key !== writingView?.key || writingView.fingerprint !== fingerprint || writingView.root !== root2) {
+    clearWriting();
+    writingView = { key, root: root2, date: root2.dataset.date, rows: rows2, fingerprint, seq: 0, busy: false, jobs: null, feedback: /* @__PURE__ */ new Map() };
+    void refreshWriting();
+  } else writingView.rows = rows2;
+  drawWriting(writingView);
+}
+var writingOwner, writingDate, writingIdentity, writingView, writingListening, writingVisible, writingCall;
+var init_writing_assistant = __esm({
+  "web/writing-assistant.mjs"() {
+    init_state();
+    init_api();
+    init_writing_request();
+    init_writing_card();
+    writingOwner = () => state.me?.login && !state.me.offlineIdentity && state.me.recordingScope ? runtime.sessionEpoch + "-" + state.me.recordingScope : "";
+    writingDate = () => state.page === "notes" ? document.querySelector("#daily-notes")?.dataset.date : "";
+    writingIdentity = () => writingOwner() && writingDate() ? writingOwner() + "-" + writingDate() : "";
+    writingView = null, writingListening = false;
+    writingVisible = (view4) => view4 && view4 === writingView && view4.key === writingIdentity();
+    writingCall = (date2, body4) => apiNetwork("/writing-assistant" + (body4 ? "" : "?date=" + encodeURIComponent(date2)), {
+      silent: true,
+      headers: { "X-Writing-Owner": state.me?.recordingScope || "" },
+      ...body4 ? { method: "POST", body: body4 } : {}
+    });
   }
 });
 
@@ -14296,6 +14543,7 @@ function paintNoteEntries(root2, store, current4, legacy2, {
   find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending && !noteSendWaiting(activeItem) || activeItem?.composing);
   const ordered3 = [...list2.children].sort((a3, b) => String(a3.dataset.sortTime || "").localeCompare(String(b.dataset.sortTime || "")));
   list2.append(...ordered3);
+  mountWriting(root2, saved);
   find("#notes-entry-empty").hidden = !(current4.allLoaded ?? current4.loaded) || Boolean(activeItem) || saved.length > 0 || legacy2.version > 0 || noteDraftNeedsAttention(legacy2) || Boolean(otherLegacy && (otherLegacy.version > 0 || noteDraftNeedsAttention(otherLegacy)));
   const unresolved2 = items.some(noteDraftNeedsAttention) || noteDraftNeedsAttention(legacy2);
   const status = find("#notes-status");
@@ -14312,6 +14560,7 @@ var init_daily_notes = __esm({
     init_notes_editor_view();
     init_note_entries_state();
     init_note_suggest();
+    init_writing_assistant();
     init_notes_month_controller();
     init_voice_dock();
     statuses = {
@@ -30955,6 +31204,7 @@ function editingCurrentPage() {
   return Array.from(document.querySelectorAll("#main textarea,#main input:is([type=text],[type=search],:not([type]))")).some((field2) => field2.offsetParent !== null && field2.value !== field2.defaultValue);
 }
 async function syncVisiblePage(wanted) {
+  if (state.page === "notes") void refreshWriting();
   runtime.checkingPage = true;
   try {
     return await readVisiblePage(wanted);
@@ -31352,6 +31602,7 @@ var init_controller = __esm({
     init_ideas();
     init_content_review();
     init_review_controller();
+    init_writing_assistant();
     init_focus_controller();
     init_recording_hooks();
     init_touch_feedback();
