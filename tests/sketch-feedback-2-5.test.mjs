@@ -102,7 +102,7 @@ test('第 4 条：AI 日报移除底部「历史周报」折叠入口，保留�
   assert.match(keptArchive, /保留的历史周报数据/);
 });
 
-test('第 5 条：日记页清楚区分录音总结、带细竖线的录音原文折叠行与当天碎碎念', async () => {
+test('第 5 条：日记页清楚区分录音总结、带细竖线的录音原文折叠行与当天碎碎念分隔线', async () => {
   const workbenchCss = await readFile(new URL('../public/workbench.css', import.meta.url), 'utf8');
   const longText = Array.from({length: 16}, (_, i) => `合成录音正文第${i + 1}句，记录今天傍晚散步与复盘细节。`).join('');
   const key = voiceKey(longText);
@@ -130,15 +130,15 @@ ${longText}
     warnings: [],
   });
 
-  // 1. 「录音总结」单独一块、默认打开，每段仍写着时间
-  assert.match(html, /<details class="dj-block" data-block="sum" open><summary><h2>录音总结<\/h2><\/summary>[\s\S]*?<time>20:12<\/time>/);
+  // 1. 录音时间旁有小图标 + 「录音总结」，总结默认展开
+  assert.match(html, /<time>20:12<\/time><span class="dj-voice-tag"><svg[\s\S]*?<\/svg>录音总结<\/span>/);
   assert.match(html, /<div class="dj-sum"><h4>阶段收尾<\/h4><ul><li>合成要点一<\/li><li>合成要点二<\/li><\/ul><\/div>/);
   // 2. 下方改为「录音原文」折叠行，正文包在 .dj-orig-body 内供左侧细竖线样式承载
-  assert.match(html, /<details class="dj-orig" data-orig="[^"]+"><summary>看原文<\/summary><div class="dj-orig-body"><p>合成录音正文第1句/);
+  assert.match(html, /<details class="dj-orig" data-orig="[^"]+"><summary>录音原文<\/summary><div class="dj-orig-body"><p>合成录音正文第1句/);
   assert.match(workbenchCss, /\.dj-orig-body\s*\{[^}]*border-left:1\.5px solid var\(--color-divider-strong\)/);
-  // 3. 碎碎念只有一块，排在录音原文后面，各条保留各自时间
-  assert.equal((html.match(/data-block="notes"/g) || []).length, 1);
-  assert.ok(html.indexOf('dj-orig-body') < html.indexOf('data-block="notes"'));
-  assert.ok(html.indexOf('data-block="notes"') < html.indexOf('<time>01:06</time>'));
+  // 3. 进入当天碎碎念仅出现一次「碎碎念」浅灰横线分隔，且各条保留各自时间
+  assert.equal((html.match(/class="dj-notes-div"/g) || []).length, 1);
+  assert.ok(html.indexOf('dj-orig-body') < html.indexOf('dj-notes-div'));
+  assert.ok(html.indexOf('dj-notes-div') < html.indexOf('<time>01:06</time>'));
   assert.ok(html.indexOf('<time>01:06</time>') < html.indexOf('<time>12:38</time>'));
 });

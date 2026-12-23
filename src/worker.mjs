@@ -42,7 +42,6 @@ import {handleDailyScores} from './daily-scores.mjs';
 import {internalRequests,privateDiaryPath} from './lib/internal-requests.mjs';
 import {handleDiaryTitles} from './diary-titles.mjs';
 import {heartDialogue} from './heart-dialogue.mjs';
-import {dayLine} from './day-line.mjs';
 import {handleMemos} from './memos.mjs';
 import {validateArticleStatusQuery,validateArticleInputComplexity,rethrowArticlePipelineConflict} from './article-pipeline-io.mjs';
 import {upsertArticle,authorizeArticleUpsert} from './article-upsert.mjs';
@@ -413,16 +412,15 @@ async function handle(request,env,trace) {
     const moveRoute=route==='/assistant/recording-date'&&method==='POST';
     const daysRoute=route==='/assistant/days'&&method==='GET';
     const heartRoute=route==='/assistant/heart-dialogue'&&['GET','POST','PATCH'].includes(method);
-    const lineRoute=route==='/assistant/day-line'&&['GET','POST','PUT'].includes(method);
     const bodyRoute=method==='POST'&&['/assistant/diary-body','/assistant/withdraw-body'].includes(route);
-    if(bodyRoute||heartRoute||lineRoute||weeklyRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
+    if(bodyRoute||heartRoute||weeklyRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
       route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
       let grant=museGrant(request);
       if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
       if(!grant) {
         const userId=admitted?.session?.userId;
         if(!userId||userId!==await diaryOwner(db,env))throw fail(403,'FORBIDDEN','请由主人登录');
-        if(method!=='GET') {
+        if(method==='POST') {
           requireOrigin(request,origin);
           if(request.headers.get('x-public-business')!=='1')throw fail(403,'CSRF','请从网站页面操作');
         }
@@ -435,13 +433,13 @@ async function handle(request,env,trace) {
           throw fail(403,'FORBIDDEN','仅限本人登录网站');
         return withdrawBody(db,request,grant);
       }
-      if(heartRoute||lineRoute) {
+      if(heartRoute) {
         // 与周总结共用主人会话和已核实的 MCP 身份。独立服务钥匙不可用。
         if(method==='PATCH'&&!grant.mcp)throw fail(403,'FORBIDDEN','仅限主人已授权的 MCP 连接');
         if((!grant.session&&!grant.mcp)||(request.headers.has('X-Diary-Owner')&&
           request.headers.get('X-Diary-Owner')!==recordingScope(grant.userId)))
           throw fail(403,'FORBIDDEN','日记归属未确认');
-        return lineRoute?dayLine(db,request,env,grant):heartDialogue(db,request,grant);
+        return heartDialogue(db,request,grant);
       }
       // 按天读日记只给连接器里带「生活助理」范围的授权（网页自己有日记页）。
       if(daysRoute) {

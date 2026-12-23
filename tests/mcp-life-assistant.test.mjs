@@ -1021,39 +1021,3 @@ test('手机长录音初稿只在本人录音详情可见，既有助理可先�
   await app.db.prepare("UPDATE matrix_recordings SET deleted_at=? WHERE id=?").bind(Date.now(),lesson).run();
   assert.ok((await api(app,key,'GET',path)).error);
 });
-
-test('一句话总结今天：主人点了才请 AI 写，助理能读能改；带版本，不覆盖，别的内容不动',async t=>{
-  const app=await setup(t),date=beijingDay(Date.now()),day=shift(date,-1),path='/api/v1/assistant/day-line',web={Origin:app.origin,'X-Public-Business':'1'};
-  const asked=[],source='合成录音总结：上午写稿，下午开会，晚上吃火锅，心情不错。';let reply='「今天写完了稿子，\n晚上吃火锅，很踏实。」';
-  const settings={...app.env,PUBLIC_BUSINESS_MODE:'1',OPENAI_API_KEY:'synthetic-'+'k'.repeat(24),AI_KEYS_ENCRYPTION_SECRET:randomBytes(32).toString('hex'),
-    REVIEW_AI_FETCH:async(url,init)=>{asked.push(init.body);return Response.json({status:'completed',usage:{input_tokens:10,output_tokens:10},
-      output:[{type:'message',content:[{type:'output_text',text:reply}]}]});}};
-  const send=(method,body,more={})=>app.call(path,{method,body,cookie:app.cookie,headers:web,settings,...more});
-  const read=async()=>(await app.call(path+'?date='+day,{cookie:app.cookie,settings})).data;
-  assert.equal((await app.call(path+'?date='+day,{settings})).status,401);
-  assert.deepEqual(await read(),{date:day,text:'',version:0,updated_at:null});
-  assert.equal((await send('POST',{date:day,version:0,source},{headers:{Origin:app.origin}})).status,403,'写要从网站页面来');
-  for(const body of [{date:day,version:0,source:'太短'},{date:shift(date,1),version:0,source},{date:day,version:0,source,text:'x'},{date:day,source},
-    {date:day,version:0,source:'长'.repeat(16001)}])assert.equal((await send('POST',body)).status,400,JSON.stringify(body).slice(0,60));
-  assert.equal(asked.length,0,'不合格的不花钱');
-  const made=await send('POST',{date:day,version:0,source});
-  assert.deepEqual([made.status,made.data.text,made.data.version],[200,'今天写完了稿子， 晚上吃火锅，很踏实。',1]);
-  assert.equal(asked.length,1);assert.match(asked[0],/吃火锅/);
-  assert.equal((await send('POST',{date:day,version:0,source})).status,409);assert.equal(asked.length,1,'版本不对先停下，不花钱');
-  reply='啰嗦'.repeat(80);
-  assert.equal((await send('POST',{date:day,version:1,source})).status,502);assert.equal((await read()).version,1,'写得不像一句话就不存');
-  const key=await app.connect('Cue');
-  assert.deepEqual((await app.tool(key.token,'get_day_line',{date:day})).version,1);
-  assert.match((await app.tool(key.token,'set_day_line',{date:day,text:'旧版本写的',version:0})).error,/别处改过/);
-  assert.match((await app.tool(key.token,'set_day_line',{date:day,text:'两行\n字',version:1})).error,/一句话/);
-  const changed=await app.tool(key.token,'set_day_line',{date:day,text:' 稿子写完了，心里踏实。 ',version:1});
-  assert.deepEqual([changed.text,changed.version],['稿子写完了，心里踏实。',2]);
-  assert.equal((await app.tool(key.token,'set_day_line',{date:day,text:'稿子写完了，心里踏实。',version:1})).version,2,'同一句重发不算改动');
-  assert.equal((await app.call(path,{method:'POST',token:key.token,body:{date:day,version:2,source},settings})).status,403,'助理不能替主人花钱');
-  assert.equal((await read()).text,'稿子写完了，心里踏实。');
-  assert.deepEqual((await app.tool(key.token,'list_heart_dialogue',{date:day})).items,[]);
-  const target=await fixture(t,{bootstrap:false});
-  await restoreIntoEmptyDatabase(target.db,await exportBackup(app.db,{todoUserId:app.owner}),{allowEmptyRestore:true});
-  const kept=await target.db.prepare("SELECT response_json FROM matrix_idempotency WHERE key=?").bind('day-line:'+day).first();
-  assert.equal(JSON.parse(kept.response_json).text,'稿子写完了，心里踏实。','备份里带着');
-});

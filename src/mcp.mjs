@@ -231,10 +231,6 @@ const TOOLS=[
       expected_hash:{type:'string',pattern:'^[a-f0-9]{64}$',description:'刚读到的 content_hash'},
       text:{type:'string',minLength:1,maxLength:8000,description:'修改后的完整正文，含可选末尾署名'}},
       required:['date','id','expected_hash','text']}},
-  {name:'get_day_line',description:'按北京时间日期读日记里的「一句话总结今天」。没写过时 text 为空、version 为 0。'+NOTICE,
-    inputSchema:{type:'object',properties:{date:{type:'string'}},required:['date']}},
-  {name:'set_day_line',description:'写或改某一天的「一句话总结今天」：一句中文，用「我」的口吻，最多 120 字，不换行，只根据当天日记写，不评价、不虚构。先用 get_day_line 读，带回读到的 version；遇到冲突先回读核对。不会改动日记原文、录音总结、碎碎念和心灵交流。日期不可晚于今天。',
-    inputSchema:{type:'object',properties:{date:{type:'string'},text:{type:'string'},version:{type:'integer',minimum:0}},required:['date','text','version']}},
   {name:'write_ai_report',description:'写一条 AI 日报（署名固定是这个连接的名称）。返回 id；同一个 id 同样内容重试不会重复。只有用这个工具写的日报，之后才能用 delete_my_ai_report 撤回。',
     inputSchema:{type:'object',properties:{content:{type:'string'},id:{type:'string',description:'小写 UUID；重试时沿用，不给就新建'}},required:['content']}},
   {name:'delete_my_ai_report',description:'撤回（永久删除）这个连接自己用 write_ai_report 写的一条 AI 日报。只处理本连接写的日报。按主人要求删除其他日报用 api_request。',
@@ -280,7 +276,7 @@ async function rpc(item,origin,dispatch) {
   if(item.method==='initialize')return ok({protocolVersion:item.params?.protocolVersion||'2025-06-18',capabilities:{tools:{}},
     serverInfo:{name:'haoduoyu',version:'1.2.0'},instructions:INSTRUCTIONS});
   if(item.method==='ping')return ok({});
-  if(item.method==='tools/list')return ok({tools:dispatch.life&&!dispatch.ownerMismatch?[...TOOLS,...[...(dispatch.bodyEnabled?[bodyTool]:[]),...dispatch.transfers].map(({path,...tool})=>tool)]:TOOLS.filter(tool=>!/_(?:heart_dialogue|day_line)$/.test(tool.name))});
+  if(item.method==='tools/list')return ok({tools:dispatch.life&&!dispatch.ownerMismatch?[...TOOLS,...[...(dispatch.bodyEnabled?[bodyTool]:[]),...dispatch.transfers].map(({path,...tool})=>tool)]:TOOLS.filter(tool=>!tool.name.endsWith('_heart_dialogue'))});
   if(item.method==='tools/call') {
     try {return ok(text(await callTool(item.params?.name,item.params?.arguments||{},dispatch)));}
     catch(error) {return ok(text((['DIARY_AUDIO_RESTRICTED','HEART_CHANGED','HEART_NOT_FOUND','HEART_INCONSISTENT'].includes(error.code)?error.code+' ':'')+(error?.message||'操作失败'),true));}
@@ -399,8 +395,6 @@ async function callTool(name,args,dispatch) {
     if(args.save_id===undefined)throw new Error('需要 save_id，小写 UUID；同一次提交要沿用');
     return life(dispatch)('/assistant/heart-dialogue','POST',{date:need(args.date,'date'),title:args.title,text:args.text,save_id:saveId(args.save_id)});
   }
-  if(name==='get_day_line')return life(dispatch)('/assistant/day-line?date='+need(args.date,'date'),'GET');
-  if(name==='set_day_line')return life(dispatch)('/assistant/day-line','PUT',{date:need(args.date,'date'),text:args.text,version:args.version});
   if(name==='write_ai_report') {
     const id=saveId(args.id);
     // 署名由服务器换成这个连接的名称；同时记下是哪个连接写的，之后只有它能撤回。
