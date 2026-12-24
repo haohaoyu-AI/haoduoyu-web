@@ -1,5 +1,4 @@
 import {saveWriter,writerData} from './review-writers.mjs';
-import {writerAccounts} from '../shared/writer-performance.mjs';
 import {handleReviewAi,isReviewAiRoute} from './review-ai.mjs';
 import {handleArticleDiagnosis,isArticleDiagnosisRoute} from './article-diagnosis.mjs';
 import {handleReviewPrompts,isReviewPromptRoute,reviewCurrentPromptList} from './review-prompts.mjs';
@@ -603,31 +602,20 @@ async function reconcilePublication(db,request,owner,input,env,origin) {
 }
 async function handle(db,request,route,env,origin,initialRevision) {
   const owner=dailyNotesOwner(env),url=new URL(request.url),method=request.method;
-  // 写手排行榜按账号看：GET /review/writers?account=V字 只取这一个号的稿件、快照和报告（新增，只多这一个参数）。
-  // 不带参数的老调用原样返回两个号的全部行；别的参数照旧不认。
-  const writerAccount=route==='/review/writers'&&method==='GET'&&[...url.searchParams.keys()].join()==='account'?url.searchParams.get('account'):null;
-  if(route==='/review/writers'&&(!url.search||writerAccount!==null)) {
+  if(route==='/review/writers'&&!url.search) {
     if(method==='GET')return consistentRead(db,async store=>{
       const actor=await actorFor(store,request,owner,env,origin);
       const archiveAccess=(actor.kind==='session'||env.verifiedLoginUserId===owner)&&await reviewArchiveItemsExist(store);
-      // 排行榜只统计这两个号。点名别的号：给空榜，不回退到另一个号。
-      if(writerAccount!==null&&!writerAccounts.includes(writerAccount))return json({account:writerAccount,rows:[]});
-      const one=writerAccount!==null;
       const [articles,snapshots,reports,archives]=await Promise.all([
-        one?store.all(visibleArticles+' AND a.account=?'+articleOrder,owner,writerAccount):
-          store.all(visibleArticles+" AND a.account IN ('V字','Z极客')"+articleOrder,owner),
-        one?store.all(`SELECT id,article_id,snapshot_date,age_hours,reads,impressions,likes,comments FROM matrix_review_snapshots WHERE user_id=?
-          AND article_id IN (SELECT id FROM matrix_review_articles WHERE user_id=? AND account=?)`,owner,owner,writerAccount):
-          store.all('SELECT id,article_id,snapshot_date,age_hours,reads,impressions,likes,comments FROM matrix_review_snapshots WHERE user_id=?',owner),
-        one?store.all('SELECT account,period_start,created_at,verdicts_json FROM matrix_review_reports WHERE user_id=? AND account=?',owner,writerAccount):
-          store.all('SELECT account,period_start,created_at,verdicts_json FROM matrix_review_reports WHERE user_id=?',owner),
+        store.all(visibleArticles+" AND a.account IN ('V字','Z极客')"+articleOrder,owner),
+        store.all('SELECT id,article_id,snapshot_date,age_hours,reads,impressions,likes,comments FROM matrix_review_snapshots WHERE user_id=?',owner),
+        store.all('SELECT account,period_start,created_at,verdicts_json FROM matrix_review_reports WHERE user_id=?',owner),
         archiveAccess?store.all("SELECT legacy_id,association_status,payload_json,verified_json FROM matrix_review_archive_items WHERE user_id=? AND legacy_id IS NOT NULL AND kind='article' AND merged_into IS NULL",owner):[],
       ]);
-      const result=await writerData(store,owner,{
+      return json(await writerData(store,owner,{
         articles:articles.map(r=>({...articleView(r),draftId:reviewReceipt(r).draft_platform_article_id})),
         snapshots,archives,reports:reports.map(r=>({...r,verdicts:JSON.parse(r.verdicts_json)})),
-      },one?writerAccount:null);
-      return json(one?{account:writerAccount,...result}:result);
+      }));
     },initialRevision);
     if(method==='POST'){
       const input=await bodyFor(request);

@@ -31,7 +31,7 @@ const sameHunt = search => hunt === search && search.epoch === runtime.sessionEp
 // ---- 开和关 ----
 function huntCovered() {
   return Boolean($('#overlay')?.firstChild) ||
-    $$('#rl-sheet-layer,#rl-rec-layer,#rl-dialog-layer,.review-drawer-overlay,dialog.writer-detail[open]').some(node => node.getClientRects().length);
+    $$('#rl-sheet-layer,#rl-rec-layer,#rl-dialog-layer,.review-drawer-overlay').some(node => node.getClientRects().length);
 }
 function showPanel() {
   openModal('搜索', searchPanel);

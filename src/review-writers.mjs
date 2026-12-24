@@ -172,14 +172,13 @@ function history(a, d, archive) {
   }
   if (hints.length) d.history = hints.join(' · ');
 }
-// account：只算这一个号（稿件、补充资料都先限定到这个号再配对）。不传就是老样子，两个号都算。
-// 配对用的键本来就带账号，所以「先限定再算」和「算完再挑」逐行相同（tests/writer-board-accounts.test.mjs 有核对）。
-export async function writerData(store, owner, data, account = null) {
+export async function writerData(store, owner, data) {
   const archives = new Map((data.archives || []).map((r) => [r.legacy_id, r]));
   const records = new Map(
-    (await store.all('SELECT key,response_json FROM idempotency WHERE actor=?', namespace(owner)))
-      .map((r) => [r.key, JSON.parse(r.response_json)])
-      .filter(([, d]) => account === null || d.account === account),
+    (await store.all('SELECT key,response_json FROM idempotency WHERE actor=?', namespace(owner))).map((r) => [
+      r.key,
+      JSON.parse(r.response_json),
+    ]),
   );
   const saved = new Map();
   for (const report of data.reports || [])
@@ -201,9 +200,7 @@ export async function writerData(store, owner, data, account = null) {
   }
   const rows = [],
     claimed = new Set();
-  const articles = enrichArticles(data).filter(
-    (a) => ['V字', 'Z极客'].includes(a.account) && a.platform === 'toutiao' && (account === null || a.account === account),
-  );
+  const articles = enrichArticles(data).filter((a) => ['V字', 'Z极客'].includes(a.account) && a.platform === 'toutiao');
   const primary = new Set(articles.map((a) => key(a.account, a.platform_article_id)));
   // Explicit draft→publication mappings can arrive before the publication itself.
   const links = new Map(),
