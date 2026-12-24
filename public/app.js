@@ -15943,7 +15943,7 @@ async function transferPoll() {
   const hooks3 = transferView.hooks;
   if (transferView.open && hooks3 && !hooks3.shown()) transferClose();
   if (!transferView.open || !hooks3 || document.hidden || navigator.onLine === false) return;
-  const waiting2 = transferRows().filter((row) => row.state === "sent" && !["done", "failed"].includes(row.site?.status)).slice(0, 3);
+  const waiting2 = transferRows().filter((row) => row.state === "sent" && !["done", "failed"].includes(row.site?.status) && Date.now() - (row.sentAt || row.at) < TRANSFER_ASK_MS).slice(0, 3);
   for (const row of waiting2) {
     try {
       const item = await hooks3.read(row.id);
@@ -16030,10 +16030,11 @@ function transferBrief() {
   const { by, percent: percent3, total } = transferSummary();
   return { sending: by.sending.length, sent: by.sent.length, attention: by.attention.length, percent: total ? percent3 : 0 };
 }
-var TRANSFER_KEY, TRANSFER_KEEP_MS, TRANSFER_MAX, TRANSFER_POLL_MS, TRANSFER_TABS, TRANSFER_ICONS, transferView, transferEsc, transferIcon, transferFileKey, transferOwner, transferNameOf, transferIsOpen;
+var TRANSFER_KEY, TRANSFER_KEEP_MS, TRANSFER_MAX, TRANSFER_POLL_MS, TRANSFER_ASK_MS, TRANSFER_TABS, TRANSFER_ICONS, transferView, transferEsc, transferIcon, transferFileKey, transferOwner, transferNameOf, transferIsOpen;
 var init_recording_transfers = __esm({
   "web/recording-transfers.mjs"() {
-    TRANSFER_KEY = "hdy-import-transfers", TRANSFER_KEEP_MS = 7 * 864e5, TRANSFER_MAX = 60, TRANSFER_POLL_MS = 2e4;
+    TRANSFER_KEY = "hdy-import-transfers", TRANSFER_KEEP_MS = 7 * 864e5, TRANSFER_MAX = 60, TRANSFER_POLL_MS = 3e4;
+    TRANSFER_ASK_MS = 2 * 36e5;
     TRANSFER_TABS = [["sending", "正在上传"], ["sent", "已上传"], ["attention", "需处理"]];
     TRANSFER_ICONS = {
       wave: '<path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/>',

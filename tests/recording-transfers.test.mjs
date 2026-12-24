@@ -47,6 +47,15 @@ test('百分比只算网站确认收下的：分块收下算一半，整段确�
   app.run(`transferSite(${JSON.stringify(row.id)},{status:'done',status_label:''})`);
   assert.match(app.cards(),/文字稿已完成/);
   assert.deepEqual(plain(app.run('transferBrief()')),{sending:0,sent:1,attention:0,percent:0});
+  // 窗口开着时自己去问转好没有：一次最多 3 条；转好的、传完两小时还没好的不再问
+  app.run(`transferView.hooks={...transferView.hooks,shown:()=>true,read:async id=>{shared.polled.push(id);return {status:'transcribing',status_label:''};}};
+    shared.polled=[];document.hidden=false;navigator.onLine=true;transferView.open=true;`);
+  const rows=['甲','乙','丙','丁'].map((name,at)=>({...row,id:'p'+at,name,site:{status:'transcribing',label:'',organized:false},sentAt:app.shared.t}));
+  app.shared.kept.set('hdy-import-transfers',JSON.stringify([row,...rows,{...rows[0],id:'old',sentAt:app.shared.t-3*3600000,at:app.shared.t-3*3600000}]));
+  app.run(`transferSite(${JSON.stringify(row.id)},{status:'done',status_label:''})`);
+  await app.run('transferPoll()');
+  assert.equal(app.shared.polled.length,3);assert.ok(app.shared.polled.every(id=>/^p\d$/.test(id)),String(app.shared.polled));
+  app.run('transferView.open=false');await app.run('transferPoll()');assert.equal(app.shared.polled.length,3,'窗口收起就不问');
 });
 
 test('传到一半断线：已经确认的那段留着，回来只传剩下的，不重新登记；网站明确不收的进「需处理」等人点重试',async()=>{

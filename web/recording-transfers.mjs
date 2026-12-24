@@ -1,6 +1,8 @@
 // 「导入进度」窗口：一个文件一格，分清正在上传、已上传（后面是网站在转文字、整理）、需处理。
 // 这里只管看得见的进度和这台设备上的一份名单；原声、登记、补传还是录音库原来那条路，网站上哪条是导入的由网站记着。
-const TRANSFER_KEY = 'hdy-import-transfers', TRANSFER_KEEP_MS = 7 * 86400000, TRANSFER_MAX = 60, TRANSFER_POLL_MS = 20000;
+const TRANSFER_KEY = 'hdy-import-transfers', TRANSFER_KEEP_MS = 7 * 86400000, TRANSFER_MAX = 60, TRANSFER_POLL_MS = 30000;
+// 传完超过两小时还没转好的，窗口不再自己去问（少读网站），回到录音库读列表时照样会更新。
+const TRANSFER_ASK_MS = 2 * 3600000;
 const TRANSFER_TABS = [['sending', '正在上传'], ['sent', '已上传'], ['attention', '需处理']];
 const TRANSFER_ICONS = {
   wave: '<path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/>', plus: '<path d="M12 5v14M5 12h14"/>',
@@ -315,12 +317,13 @@ function transferPaintButton() {
   const fresh = document.querySelector('#notes-recordings .rl-tf-open');
   if (fresh) fresh.dataset.html = next;
 }
-/** 窗口开着、页面看得见时，隔一会儿问一声那几条传完的转好没有。转好了、失败了就不再问。 */
+/** 窗口开着、页面看得见时，隔半分钟问一声那几条传完的转好没有（一次最多 3 条）。转好了、失败了、传完太久的就不再问。 */
 async function transferPoll() {
   const hooks = transferView.hooks;
   if (transferView.open && hooks && !hooks.shown()) transferClose();
   if (!transferView.open || !hooks || document.hidden || navigator.onLine === false) return;
-  const waiting = transferRows().filter(row => row.state === 'sent' && !['done', 'failed'].includes(row.site?.status)).slice(0, 3);
+  const waiting = transferRows().filter(row => row.state === 'sent' && !['done', 'failed'].includes(row.site?.status)
+    && Date.now() - (row.sentAt || row.at) < TRANSFER_ASK_MS).slice(0, 3);
   for (const row of waiting) {
     try {
       const item = await hooks.read(row.id);
