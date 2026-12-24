@@ -19,7 +19,7 @@
 .mobile-bar .module-menu { display:none; position:relative; }
 .shell:has(.nav-record) .mobile-brand { display:none; }
 .shell:has(.nav-record) .module-menu { display:block; }
-/* 鱼搭子放在「更多」里：没有录音键的手机上「更多」也出来，里面只有它（复盘、日报那时还在底栏）。 */
+/* 保留「更多」里的鱼搭子：没有录音键的手机上「更多」也出来，里面只有它（复盘、日报那时还在底栏）。 */
 .shell:has(.buddy-link) .module-menu { display:block; }
 .shell:has(.buddy-link):not(:has(.nav-record)) .mobile-brand { display:none; }
 .shell:has(.buddy-link):not(:has(.nav-record)) .module-menu :is([data-nav=review],[data-nav=ai-reports]) { display:none; }
@@ -40,6 +40,7 @@
 /* 手机横过来超过断点后仍在同一处结束录音。只处理带录音键的手机。 */
 @media (min-width:768px) and (pointer:coarse) {
   .shell:has(.nav-record) { display:block; }
+  .shell:has(.nav-record) #page-header .buddy-entry { display:none; }
   .shell:has(.nav-record) :is(.sidebar,.sidebar-resizer) { display:none; }
   .shell:has(.nav-record) .mobile-bar { display:flex; align-items:center; justify-content:space-between; padding:8px 16px; }
   .shell:has(.nav-record) .content { padding-bottom:calc(92px + env(safe-area-inset-bottom)); }
@@ -1326,4 +1327,47 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
 }
 @media (max-width:339px) {
   .mobile-bar .mobile-build-info { display:none; }
+}
+
+/* 手机的直达入口与「更多」并排。版本信息按剩余宽度缩短，保留计时、搜索和设置。 */
+.mobile-bar:has(.buddy-entry) .site-back { margin-inline-end:0; }
+.mobile-bar:has(.buddy-entry) :is(.module-menu,.focus-chip) { flex:none; }
+@media (max-width:767px) {
+  .mobile-bar .buddy-entry { gap:4px; padding:3px 9px 3px 3px; font-size:14px; }
+  .mobile-bar .buddy-entry img { width:28px; height:28px; }
+  .mobile-bar:has(.buddy-entry) .mobile-bar-meta { container-type:inline-size; }
+  @container (max-width:79px) {
+    .mobile-bar .mobile-build-info[data-short] { font-size:0; white-space:nowrap; }
+    .mobile-bar .mobile-build-info[data-short]::before { content:attr(data-short); font-size:12px; }
+  }
+  @container (max-width:47px) {
+    .mobile-bar .mobile-build-info[data-short] { display:none; }
+  }
+}
+@media (max-width:540px) {
+  .mobile-bar:has(.buddy-entry):has(.is-offline,.sync-conflicts) { flex-wrap:wrap; }
+  .mobile-bar:has(.buddy-entry) .mobile-bar-meta:has(.is-offline,.sync-conflicts) { flex:0 0 100%; order:1; }
+  .mobile-bar:has(.buddy-entry) .mobile-bar-meta:has(.is-offline,.sync-conflicts) .mobile-build-info { display:none; }
+}
+@media (max-width:500px) {
+  .shell .mobile-bar:has(.buddy-entry) {
+    gap:4px; padding-inline:max(10px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right));
+  }
+  .mobile-bar:has(.buddy-entry) .module-menu > summary { padding-inline:4px; gap:4px; }
+}
+@media (max-width:430px) {
+  .mobile-bar:has(.buddy-entry) .focus-chip:not(.is-idle) { padding-inline:6px; }
+  .mobile-bar:has(.buddy-entry) .focus-chip:not(.is-idle) svg { display:none; }
+}
+@media (max-width:379px) {
+  .mobile-bar:has(.buddy-entry) .module-menu > summary svg { display:none; }
+  .mobile-bar:has(.buddy-entry) .module-menu > summary { min-width:40px; padding-inline:2px; }
+}
+@media (max-width:359px) {
+  .shell .mobile-bar:has(.buddy-entry) {
+    gap:2px; padding-inline:max(6px,env(safe-area-inset-left)) max(6px,env(safe-area-inset-right));
+  }
+  .mobile-bar .buddy-entry { gap:3px; padding-inline:2px 6px; font-size:13px; }
+  .mobile-bar .buddy-entry img { width:24px; height:24px; }
+  .mobile-bar:has(.buddy-entry) .focus-chip:not(.is-idle) { padding-inline:4px; font-size:12px; }
 }

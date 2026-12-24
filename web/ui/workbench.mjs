@@ -99,7 +99,7 @@ export function sidebarNavigation() {
     .map(item => item.id === 'notes' ? notesNavigation() : navigationLink(item) + (item.id === 'ideas' ? libraryLink(false) : '')).join('') + recorder;
 }
 export function settingsNavigation() { return navigationLink(nav.find(item => item.id === 'settings')); }
-// 手机上鱼搭子放在顶栏「更多」里，底栏不动。只给登录着的主人；小头像 1KB，点开「更多」才下载。
+// 保留手机「更多」里的原入口，和顶栏共用同一张小头像。
 function buddyLink() {
   if (state.me?.login !== true) return '';
   const selected = state.page === 'buddy';
@@ -153,7 +153,7 @@ export function syncWorkbenchNavigation() {
   }
   const mobile = document.querySelector('.mobile-media-nav');
   if (mobile) {
-    mobile.open = false; mobile.classList.toggle('active', active || ['ai-reports','buddy'].includes(state.page)); syncMediaExpanded(mobile);
+    mobile.open = false; mobile.classList.toggle('active', active || state.page === 'ai-reports'); syncMediaExpanded(mobile);
     const buddy = mobile.querySelector('.buddy-link');
     if (buddy) {
       buddy.classList.toggle('active', state.page === 'buddy');

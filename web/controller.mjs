@@ -65,16 +65,18 @@ export function syncLibraryHeading(open) {
   if (h1 && h1.textContent !== title) h1.textContent = title;
   if (sub && sub.textContent !== subtitle) sub.textContent = subtitle;
 }
+// 两端都直接显示头像和名称。这里只导航，进入鱼搭子页面后才读状态。
+function buddyEntry() {
+  return buddyAvailable() ? `<a class="buddy-entry${state.page === "buddy" ? " active" : ""}" href="?page=buddy" data-nav="buddy" ` +
+    `aria-label="鱼搭子" title="鱼搭子：阿雅和二哈"${state.page === "buddy" ? ' aria-current="page"' : ""}><img src="${BUDDY_THUMB}" alt="" ` +
+    `width="32" height="32" decoding="async"><span>鱼搭子</span></a>` : "";
+}
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
   const title = defaultTitle, subtitle = defaultSub;
   // 2026-12-16：V字 / Z极客 改成内容复盘页里的顶部标签；AI 日报不再切账号。
   // No login button anywhere: the owner signs in only by opening ?page=login directly.
-  // 电脑右上角的小头像：点进鱼搭子。只是个入口，不带状态，别的页面不会为它多读一次网站。手机上从「更多」进（workbench.mjs）。
-  const buddy = buddyAvailable() ? `<a class="buddy-entry${state.page === "buddy" ? " active" : ""}" href="?page=buddy" data-nav="buddy" ` +
-    `aria-label="鱼搭子" title="鱼搭子：阿雅和二哈"${state.page === "buddy" ? ' aria-current="page"' : ""}><img src="${BUDDY_THUMB}" alt="" ` +
-    `width="32" height="32" decoding="async"></a>` : "";
-  const actions = `<div class="head-actions">${focusChip()}${buddy}</div>`;
+  const actions = `<div class="head-actions">${focusChip()}${buddyEntry()}</div>`;
   return `<div class="heading-left">${backButton()}<div class="page-head-titles"><h1>${e(title)}</h1>\
 <p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
 }
@@ -103,7 +105,7 @@ function reuseShell() {
   const shell = $(".shell"), main = $("#main");
   if (!main || shell?.dataset.session !== String(runtime.sessionEpoch) || shell.dataset.user !== state.me?.id) return false;
   setMenu(false);
-  for (const link of $$(".nav-item,.mobile-nav-item", shell)) {
+  for (const link of $$(".nav-item,.mobile-nav-item,.mobile-bar .buddy-entry", shell)) {
     const current = link.dataset.nav === activeNavigation();
     link.classList.toggle("active", current);
     if (current) link.setAttribute("aria-current", "page");
@@ -138,7 +140,8 @@ aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span 
 <nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div \
 class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div>\
 </aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">\
-${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
+${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}\
+<span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
 <small class="sync-status"></small></span>${focusChip()}\
 <button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button>\
 <a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" \
