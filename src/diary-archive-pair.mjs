@@ -60,18 +60,20 @@ async function pairSnapshot(store,env,owner,id,version){
 }
 
 /** 核对 Drive 上的普通归档目录，全过才写归档行、双向回执和播放许可。folder 是助理用来确认的目录编号，只比对，不拿去查找。 */
-export async function pairArchivedDiary(db,env,owner,{id,version,folder,actor=null,onVerify,probe}){
+export async function pairArchivedDiary(db,env,owner,{id,version,folder,actor=null,onVerify,probe,once}){
   const snapshot=store=>pairSnapshot(store,env,owner,id,version);
   probe?.at('select');
   const before=await consistentRead(db,snapshot);
+  once?.check(before);
   if(before.folder){transferCheck(folder===undefined||before.folder===folder);return {folder:before.folder,replayed:true};}
   onVerify?.();
-  const found=await verifyArchivedDiary(env,before.dir,before.parts,undefined,probe);
+  const found=await verifyArchivedDiary(env,before.dir,before.parts,undefined,probe,once?.evidence);
   probe?.at('check');
   transferCheck(driveId.test(found.folder)&&(folder===undefined||found.folder===folder));
   probe?.at('write');
   const result=await mutate(db,async store=>{
     const now=await snapshot(store);
+    once?.check(now);
     if(now.folder){transferCheck(now.folder===found.folder);return {replayed:true};}
     transferCheck(now.row.version===before.row.version&&now.dir===before.dir&&JSON.stringify(now.parts)===JSON.stringify(before.parts));
     // 这个目录、这条路径、这些文件，只要有一样已经登记在别的归档行上（包括撤下、隐藏的），就不是首次绑定。
@@ -89,6 +91,7 @@ export async function pairArchivedDiary(db,env,owner,{id,version,folder,actor=nu
       VALUES(?,'recording','haoduoyu',?,?,?,'01-语音速记',?,?,?,?)`,
       found.folder,row.business_day,weekday(row.business_day),row.title||'日记',row.duration_ms,now.dir,JSON.stringify(audio),fingerprint);
     await insertDiaryPair(store,row,found.folder,true);
+    if(once)await once.finish(store);
     return {actor};
   });
   return {folder:found.folder,replayed:Boolean(result.replayed)};

@@ -183,7 +183,11 @@ const uploadReaders=new Set([
   '87affca56eb2273237481146713e8368f0067f20bcb7d6970e56388a6689b96c',
 ]);
 
+const permissionTag=id=>digest('diary-upload-reader:'+id);
 export function uploadOwner(page,readers=uploadReaders){
+  return permissionOwner(page,readers,permissionTag);
+}
+function permissionOwner(page,readers,tag){
   const permissions=page?.permissions;
   if(page?.nextPageToken||!Array.isArray(permissions)||permissions.length>3)throw missing();
   let owner;
@@ -192,7 +196,7 @@ export function uploadOwner(page,readers=uploadReaders){
     if(p?.type!=='user'||typeof p.id!=='string'||!p.id||seen.has(p.id)||
        p.deleted||p.pendingOwner||p.expirationTime)throw missing();
     seen.add(p.id);
-    const trusted=readers.has(digest('diary-upload-reader:'+p.id));
+    const trusted=readers.has(tag(p.id));
     if(p.role==='owner'&&!owner&&!trusted)owner=p.id;
     else if(p.role!=='reader'||!trusted)throw missing();
   }
@@ -200,25 +204,77 @@ export function uploadOwner(page,readers=uploadReaders){
   return owner;
 }
 
+// 只有一次性核验需要这组字段。每项都锁定对象、位置、版本，文件另锁定长度和两种摘要。
+// 直接从 Drive 读到的主人和权限编号只用来交叉比对，完整权限仍逐项核对。
+const proofFields=',version,owners(permissionId),permissionIds';
+const permissionFields='nextPageToken,permissions(id,type,role,deleted,pendingOwner,expirationTime)';
+const hash64=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+function objectHash(node,root){
+  if(!validRoot(node.id)||typeof node.version!=='string'||!/^\d+$/.test(node.version)||
+     node.trashed!==false||node.mimeType!==folderType&&(!hash64(node.sha256Checksum)||
+       typeof node.size!=='string'||!/^\d+$/.test(node.size)||!/^[a-f0-9]{32}$/.test(node.md5Checksum)))throw missing();
+  return digest(JSON.stringify([node.id,node.name,root?null:node.parents,node.mimeType,node.version,
+    node.size,node.sha256Checksum,node.md5Checksum]));
+}
+function checkedPermissions(page){
+  uploadOwner(page);
+  return page.permissions.map(p=>({id:permissionTag(p.id),type:p.type,role:p.role,
+    deleted:p.deleted??false,pendingOwner:p.pendingOwner??false,expirationTime:p.expirationTime??null}))
+    .sort((a,b)=>a.id.localeCompare(b.id,'en'));
+}
+function verifyPermissions(node,permissions){
+  const owner=permissionOwner({permissions},uploadReaders,id=>id);
+  if(permissions.some(p=>!hash64(p.id)||p.deleted!==false||p.pendingOwner!==false||p.expirationTime!==null||
+     Object.keys(p).length!==6)||node.owners?.length!==1||typeof node.owners[0]?.permissionId!=='string'||
+     permissionTag(node.owners[0].permissionId)!==owner||!Array.isArray(node.permissionIds)||
+     node.permissionIds.length!==permissions.length||node.permissionIds.some(id=>typeof id!=='string'||!id)||
+     JSON.stringify(node.permissionIds.map(permissionTag).sort())!==JSON.stringify(permissions.map(p=>p.id).sort()))throw missing();
+  return owner;
+}
+
 // 绑定时从配置的根向下走。客户端只能确认最后的目录编号，不能指定查询目标或 URL。
 // 同名、分页、快捷方式和额外文件均留给人工核对。只看元数据，播放时另行逐块复核。
 // probe 是可选的诊断记录本（见 diary-pair-probe.mjs），只告诉它走到哪一步和 Google 回的数字状态，不参与任何判断。
-async function uploadFolder(env,path,send,probe) {
+async function uploadFolder(env,path,send,probe,evidence) {
   const config=audioConfigs(env).get('haoduoyu');
   if(!config)throw unavailable();
   const authorization=await readToken(env,config,send,probe);
-  const ask=async url=>{
+  const ask=async (url,allowDenied=false)=>{
     const response=await googleRequest(send,url,{headers:{authorization},signal:AbortSignal.timeout(patience)},false,probe);
     probe?.seen(response.status);
+    if(allowDenied&&response.status===403){
+      // 配额、域策略、未知原因的 403 都停。只接纳明确缺少文件权限的拒读，不记录 Google 错误原文。
+      const errors=(await response.json().catch(()=>null))?.error?.errors;
+      if(!Array.isArray(errors)||!errors.length||errors.some(e=>e?.reason!=='insufficientFilePermissions'))throw unavailable();
+      return deniedList;
+    }
     if(!response.ok)throw unavailable();
     return response.json();
   };
-  // 对根、各级目录和每个文件使用相同规则。只读身份必须能列出完整权限。
-  const fields='nextPageToken,permissions(id,type,role,deleted,pendingOwner,expirationTime)';
-  const acl=async id=>{probe?.at('acl');return uploadOwner(await ask(fileUrl(id)+'/permissions?pageSize=100&fields='+fields));};
+  return walkFolder(config.haoduoyu,path,ask,probe,evidence);
+}
+const deniedList=Symbol('denied');
+async function walkFolder(rootId,path,ask,probe,evidence,collect) {
+  const extra=(evidence||collect)?proofFields:'';
+  const acl=async (node,root=false)=>{
+    probe?.at('acl');
+    const page=await ask(fileUrl(node.id)+'/permissions?pageSize=100&fields='+permissionFields,Boolean(evidence));
+    if(!extra)return uploadOwner(page);
+    const hash=objectHash(node,root);
+    // 原来的自动接回、助理绑定和上传永远没有 evidence，名单读不出仍拒绝。
+    // 专项核验也逐项请求名单。仅当该项明确拒读时才以独立签名中的完整名单为准。
+    const live=page===deniedList?null:checkedPermissions(page);
+    if(collect)collect.push({hash,permissions:live});
+    const permissions=evidence?evidence.get(hash):live;
+    if(!permissions||live&&JSON.stringify(live)!==JSON.stringify(permissions))throw missing();
+    const owner=verifyPermissions(node,permissions);
+    evidence?.delete(hash);
+    return owner;
+  };
   probe?.at('root');
-  const root=await ask(fileUrl(config.haoduoyu)+'?fields=name,mimeType,trashed');
-  const owner=await acl(config.haoduoyu);
+  const readRoot=()=>ask(fileUrl(rootId)+'?fields=name,mimeType,trashed'+extra);
+  const root=await readRoot();
+  const owner=await acl({...root,id:rootId},true);
   probe?.at('root');
   const parts=path.split('/');
   if(root.name!==roots.haoduoyu||root.trashed!==false||root.mimeType!==folderType||
@@ -227,26 +283,40 @@ async function uploadFolder(env,path,send,probe) {
     probe?.at('list');
     if(!driveId.test(parent))throw missing();
     const q="'"+parent+"' in parents and trashed = false"+(name?" and name = '"+name.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'":'');
-    const fields='nextPageToken,incompleteSearch,files(id,name,parents,mimeType,trashed,size,sha256Checksum,md5Checksum,capabilities(canDownload))';
+    const fields='nextPageToken,incompleteSearch,files(id,name,parents,mimeType,trashed,size,sha256Checksum,md5Checksum,capabilities(canDownload)'+extra+')';
     const result=await ask('https://www.googleapis.com/drive/v3/files?'+new URLSearchParams({q,fields,pageSize:'100',spaces:'drive'}));
     if(result.nextPageToken||result.incompleteSearch||!Array.isArray(result.files)||result.files.some(file=>
       typeof file.id!=='string'||!driveId.test(file.id)||file.trashed!==false||file.parents?.length!==1||file.parents[0]!==parent))throw missing();
     return result.files;
   };
-  const folders=[];
-  let parent=config.haoduoyu;
+  const folders=[],directories=[];
+  let parent=rootId;
   for(const name of parts){
     const matches=await children(parent,name);
     if(matches.length!==1||matches[0].name!==name||matches[0].mimeType!==folderType)throw missing();
     parent=matches[0].id;
     folders.unshift(parent);
+    directories.push(matches[0]);
   }
   // 各层目录和目录里每个文件的主人都得是根目录那一位，名单里只许再有登记过的只读身份。
   const sameOwner=async files=>{
-    const targets=[...folders,...files.map(f=>f.id)];
+    const targets=[...directories.slice().reverse(),...files];
     for(let i=0;i<targets.length;i+=4){
-      const owners=await Promise.all(targets.slice(i,i+4).map(acl));
+      const owners=await Promise.all(targets.slice(i,i+4).map(node=>acl(node)));
       if(owners.some(id=>id!==owner))throw missing();
+    }
+    if(extra){
+      // 按原父目录再查一次。同名、移走、撤权、换版、改完又改回或中途多出文件，都不能签名或提交。
+      const snapshot=(nodes,isRoot=false)=>JSON.stringify(nodes.map(n=>JSON.stringify([
+        objectHash(n,isRoot),n.owners?.map(p=>p.permissionId),n.permissionIds?.slice().sort(),n.capabilities?.canDownload
+      ])).sort());
+      const now=await readRoot();
+      if(snapshot([{...root,id:rootId}],true)!==snapshot([{...now,id:rootId}],true))throw missing();
+      for(const folder of directories){
+        const current=await children(folder.parents[0],folder.name);
+        if(snapshot(current)!==snapshot([folder]))throw missing();
+      }
+      if(snapshot(await children(parent))!==snapshot(files))throw missing();
     }
   };
   return {folder:parent,folders,files:await children(parent),sameOwner};
@@ -273,9 +343,21 @@ export async function verifyDiaryUpload(env,path,folderId,expected,send=fetch) {
 // 目录只按网站自己记的归档路径从根往下找，调用方给不了编号、路径或地址。原声每一段的名字、大小、SHA-256
 // 都要等于网站收声时记下的；多出来的只许是下面三种文字文件，各最多一份。子目录、快捷方式、重名和别的文件都留给人工。
 const archiveTexts=new Set(['语音转文字.md','AI整理.md','本条说明.md']);
-export async function verifyArchivedDiary(env,path,parts,send=fetch,probe) {
+export async function verifyArchivedDiary(env,path,parts,send=fetch,probe,evidence) {
   if(!audioConfigs(env).has('haoduoyu')||!parts.length||parts.length>22)throw unavailable();
-  const {folder,folders,files,sameOwner}=await uploadFolder(env,path,send,probe);
+  const result=await checkArchive(await uploadFolder(env,path,send,probe,evidence),parts,probe);
+  if(evidence?.size)throw missing();
+  return result;
+}
+
+// 供隔离核验端复用。ask 只提供 Google 的只读元数据，不能传入「核对通过」的结论。
+export async function inspectArchivedDiary(rootId,path,parts,ask){
+  if(!validRoot(rootId)||!parts.length||parts.length>22)throw missing();
+  const records=[];
+  await checkArchive(await walkFolder(rootId,path,ask,null,null,records),parts);
+  return records.sort((a,b)=>a.hash.localeCompare(b.hash,'en'));
+}
+async function checkArchive({folder,folders,files,sameOwner},parts,probe){
   probe?.at('check');
   const texts=files.filter(file=>archiveTexts.has(file.name));
   if(files.length!==parts.length+texts.length||new Set(files.map(file=>file.id)).size!==files.length||

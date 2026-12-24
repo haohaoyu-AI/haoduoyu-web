@@ -1,3 +1,4 @@
+import {pairOnce} from './diary-pair-once.mjs';
 import {diaryReader,reconcileBodies} from './diary-body.mjs';
 import {applyDiaryIndex} from './muse-corrections.mjs';
 import {bodyFor,equalSecret,fail,digest} from './security.mjs';
@@ -172,7 +173,9 @@ async function sync(db,request,token,params,includeReflections,env) {
   // 先核协议再读正文。日记、单条撤下/解除和每种批次共用这道检查。
   if(request.headers.get('X-Archive-Audio-Version')!=='2')
     throw fail(409,'AUDIO_SYNC_UPGRADE','请统一升级归档同步工具');
-  const {items,action,id}=await bodyFor(request);
+  const body=await bodyFor(request);
+  const {items,action,id}=body;
+  if(action==='diary-pair-challenge'||action==='diary-pair-confirm')return pairOnce(db,request,env,body);
   const mediaAction=['audio-approve','audio-revoke','audio-reauthorize'].includes(action);
   if(Array.isArray(items)&&items.some(item=>item?.kind==='recording'&&
     Array.isArray(item.audio)&&item.audio.some(f=>!validMd5(f?.md5))))
