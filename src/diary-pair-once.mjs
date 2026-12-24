@@ -8,7 +8,7 @@ import {internalRequests} from './lib/internal-requests.mjs';
 import {diaryOwner} from './site-login.mjs';
 import {storeFor,revision} from './storage.mjs';
 
-const reviewedCommitment='';
+const reviewedCommitment='c8a411349a21d6196ca29c2e829f977a83c8e1277bc5f3a2661458bd56bc0a2e';
 const actor='diary-pair-once';
 const denied=()=>fail(403,'PAIR_PROOF_DENIED','本次录音核验未获准或已失效');
 const requireProof=ok=>{if(!ok)throw denied();};
