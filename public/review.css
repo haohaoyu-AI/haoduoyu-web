@@ -1663,14 +1663,16 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   .writer-table .writer-row { grid-template-columns:minmax(0,1fr) auto; gap:var(--space-4) var(--space-8); padding:var(--space-12); }
   .writer-table .writer-figs { display:grid; grid-column:1 / -1; grid-template-columns:repeat(7,minmax(0,1fr)); gap:var(--space-4) var(--space-8); }
   .writer-who small { display:inline; margin-left:var(--space-8); }
+  .writer-toggle { grid-column:2; grid-row:1; }
   .writer-fig { text-align:left; }
   .writer-fig small { display:block; }
 }
 @container (max-width:639px) {
   .writer-table:not(.has-head) .writer-row { grid-template-columns:minmax(0,1fr); }
   .writer-table:not(.has-head) .writer-figs,.writer-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
-  /* 七个数排两行。四列按各自最长的那个（阅读中位数、估算阅读率%、总展现、爆文率%）分宽窄，360 也不折行。 */
+  /* 七个数排两行，总展现占第二行剩下的两格，避免大数字单独折出末位。 */
   .writer-table[data-writer-cols="7"] .writer-figs { grid-template-columns:60fr 73fr 71fr 48fr; }
+  .writer-table[data-writer-cols="7"] .writer-figs > :last-child { grid-column:span 2; }
 }
 .writer-section { padding-top:var(--space-12); border-top:1px solid var(--color-divider); }
 .writer-section > summary { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--space-4) var(--space-12); min-height:40px; font-size:16px; font-weight:600; cursor:pointer; }
@@ -1710,6 +1712,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .writer-detail-facts dt { color:var(--color-text-secondary); font-size:13px; }
 .writer-detail-facts dd { margin:0; overflow-wrap:anywhere; }
 .content-review .writer-detail-gap { margin:0 0 var(--space-12); padding:var(--space-8) var(--space-12); border-radius:var(--radius-12); background:var(--color-surface-muted); }
+.writer-detail-gap .btn { padding-inline:0; }
 .writer-detail-list { margin:0; padding:0; list-style:none; }
 .writer-detail-item { padding:var(--space-12) 0; border-top:1px solid var(--color-divider); }
 .content-review .writer-detail-title { margin:0; line-height:1.5; overflow-wrap:anywhere; }

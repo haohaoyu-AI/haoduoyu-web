@@ -30,7 +30,9 @@ export function writerView(state,account,now) {
     if(previous){previous.detail=null;previous.form=null;previous.proof=null;}
     state.account=account;
   }
-  if(!state.views.has(account))state.views.set(account,{filters:writerDefaults(now),rows:null,request:null,detail:null,open:new Set(),sections:new Set(),more:false,form:null,proof:null});
+  if(!state.views.has(account))state.views.set(account,{
+    filters:writerDefaults(now),rows:null,request:null,detail:null,open:new Set(),sections:new Set(),more:false,form:null,proof:null,
+  });
   return state.views.get(account);
 }
 /** 读这个账号的榜单。回来得晚、这时已经换了号：只把结果记在它自己的账号下，返回 null，不许画到屏幕上。 */
@@ -106,14 +108,18 @@ function writerRows(groups,cols,cell,{scope,head=false,f,open,extra}) {
   const body=groups.map(g=>{
     const id={scope,writer:g.writer,category:g.category},key=JSON.stringify([scope,g.writer,g.category]),shown=open?.has(key);
     const name=cell({...id,key:'全部稿件'},g.m.全部稿件,e(g.writer)+(scope==='part'?' <span class="writer-part">'+e(g.category)+'</span>':''));
-    const figures='<div class="writer-figs">'+cols.map(k=>`<div class="writer-fig"><small>${e(k)}</small>${cell({...id,key:k},g.m[k])}</div>`).join('')+'</div>';
-    const toggle=extra?`<button class="btn text writer-toggle" type="button" data-writer-toggle="${e(key)}" aria-expanded="${shown?'true':'false'}">${shown?'收起':'全部指标'}</button>`:'';
+    const figures='<div class="writer-figs">'+cols.map(k=>
+      `<div class="writer-fig"><small>${e(k)}</small>${cell({...id,key:k},g.m[k])}</div>`).join('')+'</div>';
+    const toggle=extra?`<button class="btn text writer-toggle" type="button" data-writer-toggle="${e(key)}" aria-expanded="${
+      shown?'true':'false'}">${shown?'收起':'全部指标'}</button>`:'';
     const all=extra&&shown?`<div class="writer-all">${extra.map(([title,keys])=>`<section><h4>${e(title)}</h4><div class="writer-grid">${
       keys.map(k=>`<div class="writer-fig"><small>${e(k)}</small>${cell({...id,key:k},g.m[k])}</div>`).join('')}</div></section>`).join('')}</div>`:'';
-    return `<article class="writer-row${g.rank?' is-ranked':''}"><div class="writer-who">${name}<small>${e(scope==='main'?writerRankText(g):'有效 '+g.m.有效.value+' 篇')}</small></div>
+    return `<article class="writer-row${g.rank?' is-ranked':''}"><div class="writer-who">${name}<small>${
+      e(scope==='main'?writerRankText(g):'有效 '+g.m.有效.value+' 篇')}</small></div>
       ${figures}${toggle}${all}</article>`;
   });
-  const top=head?`<div class="writer-row writer-row-head" aria-hidden="false"><span>实际主笔</span>${cols.map(k=>`<span>${sortable(k)}</span>`).join('')}${extra?'<span></span>':''}</div>`:'';
+  const top=head?`<div class="writer-row writer-row-head" aria-hidden="false"><span>实际主笔</span>${
+    cols.map(k=>`<span>${sortable(k)}</span>`).join('')}${extra?'<span></span>':''}</div>`:'';
   return `<div class="writer-table${head?' has-head':''}" data-writer-cols="${cols.length}">${top}${body.join('')}</div>`;
 }
 function writerHeatmap(model,cell) {
@@ -168,8 +174,10 @@ function writerBoard(model,view,links) {
   const rest=keys.slice(1,edit).filter(k=>!writerLead.includes(k));
   const reading=rest.filter(k=>writerSampleKeys.has(k)),delivery=rest.filter(k=>!writerSampleKeys.has(k));
   const extra=[['阅读与互动',reading],['交稿与采用',delivery],['改稿与审稿',keys.slice(edit,risk)],['平台风险',keys.slice(risk)]];
-  const cross=()=>`<div class="writer-filters">${writerSelect('axis','写手 ×',Object.entries(axes),f)}${writerSelect('heat','热力图看',writerHeat.map(k=>[k,k]),f)}</div>
-    ${model.parts.length?writerHeatmap(model,cell)+'<h3>分组明细</h3>'+writerRows(model.parts,writerLead,cell,{scope:'part',f}):'<p class="review-empty">没有匹配的实发稿件</p>'}`;
+  const cross=()=>`<div class="writer-filters">${writerSelect('axis','写手 ×',Object.entries(axes),f)}${
+    writerSelect('heat','热力图看',writerHeat.map(k=>[k,k]),f)}</div>
+    ${model.parts.length?
+      writerHeatmap(model,cell)+'<h3>分组明细</h3>'+writerRows(model.parts,writerLead,cell,{scope:'part',f}):'<p class="review-empty">没有匹配的实发稿件</p>'}`;
   return head+`<section class="writer-rank" aria-label="${e(model.account)} 写手排行">
     ${writerRows(model.groups,writerLead,cell,{scope:'main',head:true,f,open:view.open,extra})}
     <p class="review-note writer-rank-note">有效不足 10 篇或主笔待核实的不排名次。点数字或名字看对应的稿件。</p></section>`+
@@ -221,9 +229,11 @@ function writerCheckText(key,c) {
   if(c.value==null)return '— 表示分母是 0，或者要用的资料还没补上。下面是本来该算进来的稿件。';
   if(key==='阅读中位数'||key==='采样中位小时')return `下面 ${n} 篇从高到低排，标着「中间」的就是取到的那篇（两篇就取平均）。`;
   if(inNumerator(key,c.list[0]??{})!==null)return `${c.note}：下面 ${n} 篇是分母，标着「计入」的是分子。`;
+  if(key==='平均保留%')return `把下面 ${n} 篇的正文保留百分比相加，再除以 ${n}。`;
+  if(key==='平均阅读')return `${c.note}：把下面每篇的阅读相加，再除以 ${n} 篇。`;
   if(c.note&&/\//.test(c.note))return `${c.note}：下面每篇都写了用到的数，加起来就是这两个数。`;
   if(key==='总展现')return `下面 ${n} 篇的展现加起来就是这个数。`;
-  if(key==='最高阅读')return '下面就是阅读最高的那一篇。';
+  if(key==='最高阅读')return n===1?'下面就是阅读最高的那一篇。':`下面 ${n} 篇并列最高。`;
   if(c.value===n)return `下面列的就是这 ${n} 篇。`;
   return `这个数出自下面 ${n} 篇。`;
 }
@@ -231,6 +241,7 @@ export function writerDetailHtml(model,detail,now=Date.now()) {
   const c=writerCell(model,detail);
   if(!c)return '';
   const key=detail.key,f=model.filters,who=detail.scope==='all'?'全部写手':detail.writer;
+  const note=key==='平均保留%'&&c.list.length?writerFmt(c.list.reduce((sum,r)=>sum+r.retention*100,0))+'% / '+c.list.length:c.note;
   const figure=r=>articleFigure(key,r);
   const list=[...c.list].sort((a,b)=>{
     const x=figure(a),y=figure(b);
@@ -238,14 +249,15 @@ export function writerDetailHtml(model,detail,now=Date.now()) {
   });
   const middle=new Set();
   if((key==='阅读中位数'||key==='采样中位小时')&&list.length){const n=list.length;middle.add(list[Math.floor(n/2)]).add(list[Math.floor((n-1)/2)]);}
-  const group=detail.scope==='all'?null:(detail.scope==='part'?model.parts:model.groups).find(g=>g.writer===detail.writer&&(detail.scope!=='part'||g.category===detail.category));
-  const lacking=writerSampleKeys.has(key)?(detail.scope==='all'?model.total:group?.m)?.缺样本:null;
+  const lacking=writerSampleKeys.has(key)?writerCell(model,{...detail,key:'缺样本'}):null;
   const gap=lacking?.value?`<p class="writer-detail-gap">另有 ${lacking.value} 篇实发稿还没有满期样本，没算进这个数。
     <button class="btn text" type="button" data-writer-jump="缺样本">看这 ${lacking.value} 篇</button></p>`:'';
   const item=r=>{
     const counted=inNumerator(key,r),mark=middle.has(r)?'<span class="writer-mark">中间</span>':counted?'<span class="writer-mark">计入</span>':'';
-    const line=[writerFigureLine(key,r,now),r.time?'实发 '+r.time:r.delivery?'交稿 '+r.delivery:'',detail.scope==='all'?r.writer:''].filter(Boolean).map(e).join(' · ');
-    return `<li class="writer-detail-item"><p class="writer-detail-title"><strong>${writerText(r.final||r.original)}</strong>${mark} ${writerLink(r.url,'原文')}</p>
+    const line=[writerFigureLine(key,r,now),r.time?'实发 '+r.time:r.delivery?'交稿 '+r.delivery:'',detail.scope==='all'?r.writer:'']
+      .filter(Boolean).map(e).join(' · ');
+    return `<li class="writer-detail-item"><p class="writer-detail-title"><strong>${
+      writerText(r.final||r.original)}</strong>${mark} ${writerLink(r.url,'原文')}</p>
       <p class="writer-detail-line">${line}</p><details><summary>这篇的全部资料</summary>${writerFullRecord(r)}</details></li>`;
   };
   const fact=(k,v)=>`<div><dt>${e(k)}</dt><dd>${v}</dd></div>`;
@@ -253,7 +265,7 @@ export function writerDetailHtml(model,detail,now=Date.now()) {
     <span class="review-note">${e(model.account)} · 写手排行榜</span>
     <button class="btn text" type="button" data-writer-close aria-label="关闭明细">关闭 <span aria-hidden="true">×</span></button></div>
     <h2 id="writer-detail-title">${e(who)}${detail.scope==='part'?' · '+e(detail.category):''} · ${e(key)}</h2>
-    <p class="writer-detail-value"><strong>${writerFmt(c.value)}</strong>${c.note?` <span>${e(c.note)}</span>`:''}</p>
+    <p class="writer-detail-value"><strong>${writerFmt(c.value)}</strong>${note?` <span>${e(note)}</span>`:''}</p>
     <dl class="writer-detail-facts">${fact('账号',e(model.account))}${fact('写手',e(who))}${detail.scope==='part'?fact(axes[f.axis]||'分组',e(detail.category)):''}
       ${fact('时间',e(f.start)+' 至 '+e(f.end)+'（北京时间）')}${fact('口径',e(metricNotes[key]||''))}${fact('怎么核对',e(writerCheckText(key,c)))}</dl>
     ${gap}<h3>对应文章 · ${list.length} 篇</h3>
@@ -261,7 +273,9 @@ export function writerDetailHtml(model,detail,now=Date.now()) {
 }
 
 /** 复盘资料重新读过了：各账号的榜单也要重新问一次。手里那份先留着画，新的回来再换。 */
-export function writerRefresh(state) {
+export function writerRefresh(state,account=state?.account) {
+  // 也要处理在驾驶舱或文章详情切换账号后，再回到原账号的情况。
+  if(state&&state.account!==account)writerView(state,account);
   for(const view of state?.views?.values()||[])view.request=null;
 }
 /** 整块的字符串：榜单 + 明细用的空对话框。links 里按顺序记着每个能点的数字指的是哪一格。 */
@@ -318,9 +332,14 @@ function writerBind(node,request,state,account,view,model,links,paint) {
     section.open?view.sections.add(id):view.sections.delete(id);
     paint();
   };
+  bindWriterSupplement(node,request,state,account,view);
+}
+function bindWriterSupplement(node,request,state,account,view) {
   const form=node.querySelector('[data-writer-form]');
+  const current=()=>state.account===account&&state.node===node&&form?.isConnected;
   if(form)form.onsubmit=async event=>{
     event.preventDefault();
+    if(!current())return;
     const status=form.querySelector('output'),save=form.querySelector('button[type=submit]');
     const say=text=>{status.textContent=text;view.proof={...view.proof,status:text};};
     const {type,quote,source,at,...record}=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,v.trim()]).filter(([,v])=>v));
@@ -336,16 +355,20 @@ function writerBind(node,request,state,account,view,model,links,paint) {
     save.disabled=true;
     try {
       const result=await request('/review/writers',{method:'POST',body:{record,apply}});
-      if(state.account!==account)return;
+      if(result.applied)view.request=null;
+      if(!current())return;
       if(result.conflicts.length)say('有冲突，保留原记录 · '+result.conflicts.join('、'));
-      else if(result.applied){view.form=null;view.proof={status:'已补充到 '+account+'，正在更新…'};view.request=null;await mountWriters(state.node,request,state,account);return;}
+      else if(result.applied){
+        view.form=null;view.proof={status:'已补充到 '+account+'，正在更新…'};
+        await mountWriters(state.node,request,state,account);return;
+      }
       else if(!result.changed)say('已有相同资料');
       else {
         view.proof={ready:fingerprint};
         say(result.missing.includes('review_article')?account+' 还没有对应稿件，请核实编号。':'核对通过，确认后将补充到 '+account+'。');
         save.textContent='确认补充';
       }
-    }catch{if(state.account===account)say('提交失败，请检查权限与资料后重试');}
+    }catch{if(current())say('提交失败，请检查权限与资料后重试');}
     finally{save.disabled=false}
   };
 }

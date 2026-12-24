@@ -61,7 +61,7 @@ function seed(app) {
       // V字 的 Claude 头一篇阅读是 0（零也算有效）；每位多篇写手的最后一篇没有样本（缺样本）。
       const zero=account==='V字'&&writer==='Claude'&&k===0,missing=k===count-1&&count>2;
       app.article(account,{pgc,title:account+' 合成稿 '+i,at,reads:missing?null:zero?0:level+k*100});
-      app.record(account,pgc,{...(writer?{writer}:{}),kind:k%2?'原创':'仿写',delivered_at:iso(at-5*3600000),title:account+' 合成稿 '+i});
+      app.record(account,pgc,{...(writer?{writer}:{}),retention:k%2?0.75:0.5,kind:k%2?'原创':'仿写',delivered_at:iso(at-5*3600000),title:account+' 合成稿 '+i});
     }
   }
   // 同一个标题、同一个编号，两个号各有一篇：写手不同、数字不同。
@@ -205,6 +205,11 @@ test('明细：榜上每个能点的数字，点开的文章数、分母、分�
       if(['全部稿件','交稿','已发','待发','实发','有效','缺样本','万读','十万读','爆','中','扑','明确弃稿'].includes(key))assert.equal(cell.value,cell.list.length,key+' 就是列出来的篇数');
       if(key==='阅读中位数')assert.equal(cell.value,median(figures),'中位数照明细里的阅读能算出来');
       if(key==='平均阅读')assert.ok(Math.abs(cell.value-figures.reduce((a,b)=>a+b,0)/figures.length)<1e-9);
+      if(key==='平均保留%') {
+        const total=figures.reduce((sum,v)=>sum+v,0);
+        assert.equal(cell.value,total/figures.length);
+        assert.ok(detail.includes(total.toLocaleString('zh-CN')+'% / '+figures.length));
+      }
       if(key==='最高阅读')assert.equal(cell.value,Math.max(...figures));
       if(key==='总展现')assert.equal(cell.value,figures.filter(v=>v!=null).reduce((a,b)=>a+b,0));
       const counted=cell.list.filter(row=>inNumerator(key,row)).length;
@@ -251,6 +256,9 @@ test('切号和迟到的回话：各号各记各的筛选；切走就收掉明�
   assert.equal(calls.length,2);
   // 复盘资料重读以后：重新问；回话点的账号不对，当作没读到，手里原来那份不动。
   writerRefresh(state);
+  v.form={pgc_id:'2'};v.proof={ready:'previous'};
+  writerRefresh(state,'Z极客');writerRefresh(state,'V字');
+  assert.equal(v.form,null);assert.equal(v.proof,null);assert.equal(v.filters.writer,'Claude');
   const again=loadWriterRows(state,request,'V字');
   assert.equal(calls.length,3);
   hold.get(vPath).resolve({account:'Z极客',rows:[row('Z极客','反重力')]});

@@ -30715,7 +30715,7 @@ var init_writer_performance = __esm({
       总展现: "有效稿里有展现记录的，展现相加。",
       平均阅读: "有效稿的阅读相加 ÷ 有效篇数。",
       阅读中位数: "有效稿的阅读从小到大排，取中间一篇；偶数篇取中间两篇的平均。",
-      最高阅读: "有效稿里阅读最高的一篇。",
+      最高阅读: "有效稿里阅读最高的稿件，含并列。",
       万读: "有效稿里阅读满 1 万的篇数（含十万读）。",
       十万读: "有效稿里阅读满 10 万的篇数。",
       爆: "有效稿里判为「爆」的篇数。爆中扑按本号自己的门槛判。",
@@ -30785,7 +30785,17 @@ function writerView(state2, account2, now) {
     }
     state2.account = account2;
   }
-  if (!state2.views.has(account2)) state2.views.set(account2, { filters: writerDefaults(now), rows: null, request: null, detail: null, open: /* @__PURE__ */ new Set(), sections: /* @__PURE__ */ new Set(), more: false, form: null, proof: null });
+  if (!state2.views.has(account2)) state2.views.set(account2, {
+    filters: writerDefaults(now),
+    rows: null,
+    request: null,
+    detail: null,
+    open: /* @__PURE__ */ new Set(),
+    sections: /* @__PURE__ */ new Set(),
+    more: false,
+    form: null,
+    proof: null
+  });
   return state2.views.get(account2);
 }
 async function loadWriterRows(state2, request2, account2) {
@@ -30949,9 +30959,11 @@ function writerCheckText(key, c) {
   if (c.value == null) return "— 表示分母是 0，或者要用的资料还没补上。下面是本来该算进来的稿件。";
   if (key === "阅读中位数" || key === "采样中位小时") return `下面 ${n} 篇从高到低排，标着「中间」的就是取到的那篇（两篇就取平均）。`;
   if (inNumerator(key, c.list[0] ?? {}) !== null) return `${c.note}：下面 ${n} 篇是分母，标着「计入」的是分子。`;
+  if (key === "平均保留%") return `把下面 ${n} 篇的正文保留百分比相加，再除以 ${n}。`;
+  if (key === "平均阅读") return `${c.note}：把下面每篇的阅读相加，再除以 ${n} 篇。`;
   if (c.note && /\//.test(c.note)) return `${c.note}：下面每篇都写了用到的数，加起来就是这两个数。`;
   if (key === "总展现") return `下面 ${n} 篇的展现加起来就是这个数。`;
-  if (key === "最高阅读") return "下面就是阅读最高的那一篇。";
+  if (key === "最高阅读") return n === 1 ? "下面就是阅读最高的那一篇。" : `下面 ${n} 篇并列最高。`;
   if (c.value === n) return `下面列的就是这 ${n} 篇。`;
   return `这个数出自下面 ${n} 篇。`;
 }
@@ -30959,6 +30971,7 @@ function writerDetailHtml(model, detail, now = Date.now()) {
   const c = writerCell(model, detail);
   if (!c) return "";
   const key = detail.key, f = model.filters, who2 = detail.scope === "all" ? "全部写手" : detail.writer;
+  const note = key === "平均保留%" && c.list.length ? writerFmt(c.list.reduce((sum, r) => sum + r.retention * 100, 0)) + "% / " + c.list.length : c.note;
   const figure2 = (r) => articleFigure(key, r);
   const list2 = [...c.list].sort((a3, b) => {
     const x = figure2(a3), y = figure2(b);
@@ -30969,8 +30982,7 @@ function writerDetailHtml(model, detail, now = Date.now()) {
     const n = list2.length;
     middle2.add(list2[Math.floor(n / 2)]).add(list2[Math.floor((n - 1) / 2)]);
   }
-  const group = detail.scope === "all" ? null : (detail.scope === "part" ? model.parts : model.groups).find((g2) => g2.writer === detail.writer && (detail.scope !== "part" || g2.category === detail.category));
-  const lacking = writerSampleKeys.has(key) ? (detail.scope === "all" ? model.total : group?.m)?.缺样本 : null;
+  const lacking = writerSampleKeys.has(key) ? writerCell(model, { ...detail, key: "缺样本" }) : null;
   const gap = lacking?.value ? `<p class="writer-detail-gap">另有 ${lacking.value} 篇实发稿还没有满期样本，没算进这个数。
     <button class="btn text" type="button" data-writer-jump="缺样本">看这 ${lacking.value} 篇</button></p>` : "";
   const item = (r) => {
@@ -30984,13 +30996,14 @@ function writerDetailHtml(model, detail, now = Date.now()) {
     <span class="review-note">${e(model.account)} · 写手排行榜</span>
     <button class="btn text" type="button" data-writer-close aria-label="关闭明细">关闭 <span aria-hidden="true">×</span></button></div>
     <h2 id="writer-detail-title">${e(who2)}${detail.scope === "part" ? " · " + e(detail.category) : ""} · ${e(key)}</h2>
-    <p class="writer-detail-value"><strong>${writerFmt(c.value)}</strong>${c.note ? ` <span>${e(c.note)}</span>` : ""}</p>
+    <p class="writer-detail-value"><strong>${writerFmt(c.value)}</strong>${note ? ` <span>${e(note)}</span>` : ""}</p>
     <dl class="writer-detail-facts">${fact("账号", e(model.account))}${fact("写手", e(who2))}${detail.scope === "part" ? fact(axes[f.axis] || "分组", e(detail.category)) : ""}
       ${fact("时间", e(f.start) + " 至 " + e(f.end) + "（北京时间）")}${fact("口径", e(metricNotes[key] || ""))}${fact("怎么核对", e(writerCheckText(key, c)))}</dl>
     ${gap}<h3>对应文章 · ${list2.length} 篇</h3>
     ${list2.length ? `<ol class="writer-detail-list">${list2.map(item).join("")}</ol>` : '<p class="review-empty">没有对应的稿件。</p>'}</div>`;
 }
-function writerRefresh(state2) {
+function writerRefresh(state2, account2 = state2?.account) {
+  if (state2 && state2.account !== account2) writerView(state2, account2);
   for (const view4 of state2?.views?.values() || []) view4.request = null;
 }
 function writerBoardHtml(model, view4, links = []) {
@@ -31026,13 +31039,13 @@ function writerBind(node4, request2, state2, account2, view4, model, links, pain
     paint4();
   };
   node4.oninput = ({ target: t }) => {
-    const form2 = t.closest?.("[data-writer-form]");
-    if (!form2) return;
-    view4.form = Object.fromEntries(new FormData(form2));
+    const form = t.closest?.("[data-writer-form]");
+    if (!form) return;
+    view4.form = Object.fromEntries(new FormData(form));
     if (view4.proof) {
       view4.proof = null;
-      form2.querySelector("button[type=submit]").textContent = "先核对";
-      form2.querySelector("output").textContent = "";
+      form.querySelector("button[type=submit]").textContent = "先核对";
+      form.querySelector("output").textContent = "";
     }
   };
   node4.onclick = (event) => {
@@ -31094,9 +31107,14 @@ function writerBind(node4, request2, state2, account2, view4, model, links, pain
     section.open ? view4.sections.add(id2) : view4.sections.delete(id2);
     paint4();
   };
+  bindWriterSupplement(node4, request2, state2, account2, view4);
+}
+function bindWriterSupplement(node4, request2, state2, account2, view4) {
   const form = node4.querySelector("[data-writer-form]");
+  const current4 = () => state2.account === account2 && state2.node === node4 && form?.isConnected;
   if (form) form.onsubmit = async (event) => {
     event.preventDefault();
+    if (!current4()) return;
     const status = form.querySelector("output"), save = form.querySelector("button[type=submit]");
     const say2 = (text) => {
       status.textContent = text;
@@ -31120,12 +31138,12 @@ function writerBind(node4, request2, state2, account2, view4, model, links, pain
     save.disabled = true;
     try {
       const result = await request2("/review/writers", { method: "POST", body: { record, apply } });
-      if (state2.account !== account2) return;
+      if (result.applied) view4.request = null;
+      if (!current4()) return;
       if (result.conflicts.length) say2("有冲突，保留原记录 · " + result.conflicts.join("、"));
       else if (result.applied) {
         view4.form = null;
         view4.proof = { status: "已补充到 " + account2 + "，正在更新…" };
-        view4.request = null;
         await mountWriters(state2.node, request2, state2, account2);
         return;
       } else if (!result.changed) say2("已有相同资料");
@@ -31135,7 +31153,7 @@ function writerBind(node4, request2, state2, account2, view4, model, links, pain
         save.textContent = "确认补充";
       }
     } catch {
-      if (state2.account === account2) say2("提交失败，请检查权限与资料后重试");
+      if (current4()) say2("提交失败，请检查权限与资料后重试");
     } finally {
       save.disabled = false;
     }
@@ -31484,7 +31502,7 @@ function paintContentReviewPage() {
   if (!writers) {
     if (writerState) {
       writerState.node = null;
-      writerRefresh(writerState);
+      writerRefresh(writerState, vm.account);
     }
   } else {
     const login = identity5.slice(0, identity5.lastIndexOf(":") + 1);
