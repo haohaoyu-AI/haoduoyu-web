@@ -1,0 +1,226 @@
+// 只跑前端。每例一份页面状态，所有返回值和先后顺序都由内存夹具控制。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {state,runtime} from '../web/core/state.mjs';
+import {apiNetwork} from '../web/core/api.mjs';
+
+const tick=()=>new Promise(done=>setImmediate(done));
+const ok=data=>Response.json({data});
+const denied=(status=403)=>Response.json({error:{code:'CHAT_DEVICE'}},{status});
+const row=(id,text,state='queued')=>({id,text,state,role:'me',kind:'say',at:new Date().toISOString()});
+let instance=0;
+async function page(t) {
+  const chat=await import('../web/pages/fish-buddy-chat.mjs?memory='+ ++instance);
+  const events={},stored=new Map(),calls=[],timers=[],tracks=[];
+  const field={classList:{contains:()=>true},value:'',style:{},matches:()=>false,setAttribute(){},focus(){}};
+  const mic={classList:{toggle(){}}},send={},form={dataset:{},querySelector:q=>nodes[q]};
+  const part=()=>({querySelector:()=>null,setAttribute(){}});
+  const log=part(),devices=part();
+  const nodes={'#buddy-chat-log':log,'#buddy-chat-devices':devices,'#buddy-chat-form':form,
+    '.buddy-chat-text':field,'.buddy-chat-mic':mic,'.buddy-chat-send':send};
+  const root={dataset:{},contains:()=>true,querySelector:q=>nodes[q]};
+  const install=(key,value)=>{
+    const prev=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{value,configurable:true});
+    t.after(()=>{if(prev)Object.defineProperty(globalThis,key,prev);else delete globalThis[key];});
+  };
+  const original=setTimeout;
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
+    const timer=original(fn,ms,...args);timers.push(timer);return timer;
+  });
+  t.after(()=>{chat.buddyChatVoiceCancel();timers.forEach(clearTimeout);});
+  install('document',{hidden:false,createElement:()=>({setAttribute(){},remove(){}}),getElementById:()=>null,
+    querySelector:q=>q==='#buddy-chat'?root:q==='#toasts'?{append(){},children:[]}:null,addEventListener:(k,f)=>{events[k]=f;}});
+  install('localStorage',{getItem:k=>stored.get(k),setItem:(k,v)=>stored.set(k,v)});
+  install('confirm',()=>true);
+  install('navigator',{mediaDevices:{getUserMedia:async()=>{
+    const track={stop(){this.stopped=true;}};tracks.push(track);return {getTracks:()=>[track]};
+  }}});
+  install('MediaRecorder',class {
+    static isTypeSupported(){return true;}
+    start(){this.state='recording';}
+    stop(){this.state='inactive';}
+  });
+  const {me,page}=state,session=runtime.sessionEpoch;
+  t.after(()=>{Object.assign(state,{me,page});runtime.sessionEpoch=session;});
+  Object.assign(state,{page:'buddy',me:{login:true,id:'demo',publicBusiness:true,recordingScope:'A'}});
+  const data={grant:'one',epoch:1,text:'原会话',other:true};
+  const snapshot=()=>ok({device:'allowed',grant:data.grant,can:{aya:'',erha:''},desk:{on:{aya:'all',erha:'all'}},
+    chats:{aya:{epoch:data.epoch,more:true,messages:[row('q',data.text),row('t','在办','taken')]},erha:{epoch:0,messages:[]}}});
+  const list=()=>ok({state:'allowed',grant:data.grant,devices:[{id:'self',label:'本机',current:true},
+    ...(data.other?[{id:'other',label:'其他设备'}]:[])]});
+  const next=new Map();
+  const once=(path,result)=>{assert.ok(!next.has(path),path);next.set(path,result);};
+  const hold=path=>{const gate=Promise.withResolvers();once(path,gate.promise);return gate;};
+  install('fetch',async(url,opts)=>{
+    const path=url.includes('?who=')?'history':url.split('/').at(-1);
+    calls.push({path,opts});
+    if(next.has(path)){const result=next.get(path);next.delete(path);return result;}
+    if(path==='buddy-chat-devices')return list();
+    if(path==='chat')return snapshot();
+    if(path==='history')return ok({messages:[row('h','旧历史')]});
+    throw new Error('没有设置内存返回 '+path);
+  });
+  await chat.loadBuddyChat();await tick();
+  assert.match(devices.innerHTML,/本机/);
+  const type=text=>{field.value=text;events.input({target:field});};
+  type('本人草稿');
+  const open=()=>events.toggle({target:{classList:{contains:()=>true},open:true}});
+  const locked=(draft='本人草稿')=>{
+    assert.doesNotMatch(log.innerHTML,/原会话|旧历史|在办|未显示|迟到记录/);
+    assert.equal(devices.innerHTML,'');
+    assert.equal(form.hidden,true);assert.equal(field.readOnly,true);
+    assert.equal(mic.disabled,true);assert.equal(send.disabled,true);
+    assert.equal(field.value,draft);
+  };
+  return {chat,form,field,data,snapshot,list,log,devices,calls,once,hold,open,locked,type,tracks};
+}
+
+test('未开通先返回，后发的读取仍在途或断网，都不能保留旧记录和开麦',async t=>{
+  const p=await page(t),device=p.hold('buddy-chat-devices');p.open();
+  const newer=p.hold('chat'),reading=p.chat.loadBuddyChat();await tick();
+  const signal=p.calls.at(-1).opts.signal;
+  await p.chat.buddyChatMic();device.resolve(ok({state:'none',devices:[]}));await tick();
+  p.locked();assert.ok(signal.aborted&&p.tracks[0].stopped);
+  newer.reject(new TypeError('offline'));await reading;p.locked();
+  p.data.grant='two';p.data.text='重新核实';await p.chat.loadBuddyChat();await tick();
+  assert.match(p.log.innerHTML,/重新核实/);assert.equal(p.field.value,'本人草稿');assert.ok(!p.form.hidden);
+});
+
+test('快照拒绝先到，另一份快照虽然已发起也不能补画；设备列表不能单独开通',async t=>{
+  const p=await page(t),a=p.hold('chat'),first=p.chat.loadBuddyChat();
+  const b=p.hold('chat'),second=p.chat.loadBuddyChat();
+  a.resolve(denied());await tick();p.locked();
+  b.resolve(p.snapshot());await Promise.all([first,second]);p.locked();
+});
+
+for(const change of ['登录','账号','批准','对话'])test(change+'已切换，旧设备结果和旧操作拒绝不清新内容',async t=>{
+  const p=await page(t),device=p.hold('buddy-chat-devices'),pending=p.hold('cancel');
+  p.open();const action=p.chat.buddyChatCancel('q');await tick();
+  if(change==='登录')runtime.sessionEpoch++;
+  if(change==='账号')state.me={...state.me,recordingScope:'B'};
+  if(change==='批准')p.data.grant='two';
+  if(change==='对话')p.data.epoch++;
+  p.data.text='新会话';await p.chat.loadBuddyChat();await tick();
+  assert.equal(p.field.value,change==='账号'?'':'本人草稿');p.type('新稿');
+  const count=p.calls.length;
+  device.resolve(ok({state:'none',devices:[]}));pending.resolve(denied(401));await action;await tick();
+  assert.equal(p.calls.length,count);assert.match(p.log.innerHTML,/新会话/);assert.equal(p.field.value,'新稿');
+  assert.ok(!p.form.hidden);assert.match(p.devices.innerHTML,/本机/);
+});
+
+const actions={
+  history:p=>p.chat.buddyChatOlder(),reset:p=>p.chat.buddyChatNew(),cancel:p=>p.chat.buddyChatCancel('q'),
+  stop:p=>p.chat.buddyChatStop('t'),send:p=>p.chat.submitBuddyChat({form:p.form}),revoke:p=>p.chat.buddyChatRevoke('other')
+};
+for(const [name,run] of Object.entries(actions))test(name+' 拒绝后清空当前与历史，已发起的成功回包不能补画，复核断网仍关闭',async t=>{
+  const p=await page(t);await p.chat.buddyChatOlder();assert.match(p.log.innerHTML,/旧历史/);
+  const old=p.hold('chat'),reading=p.chat.loadBuddyChat();await tick();
+  const oldSignal=p.calls.at(-1).opts.signal;
+  const fresh=p.hold('chat'),path=['send','stop'].includes(name)?'aya':name;
+  p.once(path,denied());await run(p);await tick();
+  p.locked();assert.ok(oldSignal.aborted);
+  assert.deepEqual(p.calls.slice(-2).map(c=>c.path),[path,'chat']);
+  assert.equal(p.calls.at(-1).opts.cache,'no-store');
+  const count=p.calls.length;
+  await p.chat.buddyChatMic();await p.chat.submitBuddyChat({form:p.form});await p.chat.buddyChatOlder();
+  await p.chat.buddyChatNew();await p.chat.buddyChatCancel('q');p.chat.buddyChatStop('t');await p.chat.buddyChatRevoke('self');
+  assert.equal(p.calls.length,count);assert.equal(p.tracks.length,0);
+  p.data.text='未显示';old.resolve(p.snapshot());await reading;p.locked();
+  fresh.reject(new TypeError('offline'));await tick();p.locked();
+});
+
+test('本机移除成功先锁再等复核，移除其他设备仍可聊天和录音',async t=>{
+  const p=await page(t);await p.chat.buddyChatOlder();await p.chat.buddyChatMic();
+  p.data.other=false;p.once('revoke',ok({revoked:true}));await p.chat.buddyChatRevoke('other');
+  assert.ok(!p.form.hidden&&!p.tracks[0].stopped);assert.match(p.log.innerHTML,/旧历史/);assert.doesNotMatch(p.devices.innerHTML,/其他设备/);
+  const fresh=p.hold('chat');p.once('revoke',ok({revoked:true}));
+  const revoking=p.chat.buddyChatRevoke('self');await tick();p.locked();assert.ok(p.tracks[0].stopped);
+  fresh.reject(new TypeError('offline'));await revoking;await tick();p.locked();
+});
+
+for(const status of [401,403])for(const mode of ['断流','挂起'])test(status+' 正文'+mode+'，读写都只等响应头',async t=>{
+  const p=await page(t);
+  const make=()=>new Response(new ReadableStream({start(c){if(mode==='断流')c.error(new TypeError('offline'));}}),{status});
+  p.once('chat',make());const read=p.chat.loadBuddyChat();await tick();p.locked();await read;
+  await p.chat.loadBuddyChat();await tick();
+  const next=p.hold('chat');p.once('cancel',make());const cancel=p.chat.buddyChatCancel('q');
+  await tick();p.locked();next.resolve(denied());await cancel;await tick();p.locked();
+});
+
+test('网络失败保留原画面，非聊天接口仍读取原错误正文，重试复核遭拒不重发',async t=>{
+  const p=await page(t),offline=p.hold('chat'),read=p.chat.loadBuddyChat();
+  offline.reject(new TypeError('offline'));await read;assert.match(p.log.innerHTML,/原会话/);assert.ok(!p.form.hidden);
+  p.once('other',Response.json({error:{code:'OTHER',message:'原提示'}},{status:403}));
+  await assert.rejects(apiNetwork('/other',{silent:true}),{status:403,code:'OTHER',message:'原提示'});
+  await p.chat.loadBuddyChat();
+  const failed=p.hold('aya'),send=p.chat.submitBuddyChat({form:p.form});
+  const id=JSON.parse(p.calls.at(-1).opts.body).id;failed.reject(new TypeError('offline'));await send;
+  p.type('另写的稿');p.once('chat',denied());await p.chat.buddyChatRetry(id);await tick();
+  p.locked('另写的稿');assert.equal(p.calls.filter(c=>c.path==='aya').length,1);
+});
+
+test('发送的编号已从待发移除，随后明确拒绝仍须收起，保留下一份草稿',async t=>{
+  const p=await page(t),late=p.hold('aya'),sending=p.chat.submitBuddyChat({form:p.form});
+  const id=JSON.parse(p.calls.at(-1).opts.body).id;
+  p.type('新的草稿');
+  p.once('chat',ok({grant:p.data.grant,device:'allowed',chats:{aya:{epoch:1,messages:[row(id,'原会话')]}}}));
+  await p.chat.loadBuddyChat();
+  const fresh=p.hold('chat');late.resolve(denied());await sending;p.locked('新的草稿');
+  fresh.reject(new TypeError('offline'));await tick();p.locked('新的草稿');
+});
+
+test('旧撤销成功晚于新批准，旧历史也不能写入新会话',async t=>{
+  const p=await page(t),history=p.hold('history'),remove=p.hold('revoke');
+  const older=p.chat.buddyChatOlder(),revoking=p.chat.buddyChatRevoke('self');
+  p.data.grant='two';p.data.text='新消息';await p.chat.loadBuddyChat();await tick();p.type('保留新稿');
+  const count=p.calls.length;
+  remove.resolve(ok({revoked:true}));history.resolve(ok({messages:[row('h','迟到记录')]}));
+  await Promise.all([older,revoking]);await tick();
+  assert.equal(p.calls.length,count);assert.equal(p.field.value,'保留新稿');
+  assert.match(p.log.innerHTML,/新消息/);assert.doesNotMatch(p.log.innerHTML,/迟到记录/);assert.ok(!p.form.hidden);
+});
+
+test('设备列表明确拒绝后，同批旧历史作废，重新核实后按助手取回两稿',async t=>{
+  const p=await page(t);
+  p.chat.buddyChatChoose('erha');p.type('另一份稿');p.chat.buddyChatChoose('aya');
+  const previous=p.hold('history'),older=p.chat.buddyChatOlder();
+  p.once('buddy-chat-devices',denied(401));p.open();await tick();p.locked();
+  p.data.text='新消息';p.data.grant='two';await p.chat.loadBuddyChat();await tick();
+  previous.resolve(ok({messages:[row('h','迟到记录')]}));await older;
+  assert.equal(p.field.value,'本人草稿');assert.doesNotMatch(p.log.innerHTML,/迟到记录/);
+  p.chat.buddyChatChoose('erha');assert.equal(p.field.value,'另一份稿');
+});
+
+test('正常重试先核对再用原编号，重复点击不会新增提交',async t=>{
+  const p=await page(t),late=p.hold('aya'),sending=p.chat.submitBuddyChat({form:p.form});
+  const body=JSON.parse(p.calls.at(-1).opts.body);
+  late.reject(new TypeError('offline'));await sending;
+  p.once('aya',ok({message:row(body.id,body.text)}));
+  await Promise.all([p.chat.buddyChatRetry(body.id),p.chat.buddyChatRetry(body.id)]);await tick();
+  const sends=p.calls.filter(c=>c.path==='aya').map(c=>JSON.parse(c.opts.body));
+  assert.deepEqual(sends,[body,body]);assert.equal(p.field.value,'');assert.equal(p.form.hidden,false);
+});
+
+test('撤权中止在途写入，迟到结果不再重读、重发或替换新账号的草稿',async t=>{
+  const p=await page(t),late=p.hold('aya'),sending=p.chat.submitBuddyChat({form:p.form});
+  const {signal,body}=p.calls.at(-1).opts;
+  p.type('新写的一句');p.once('buddy-chat-devices',ok({state:'none'}));p.open();
+  await tick();p.locked('新写的一句');assert.ok(signal.aborted);
+  state.me={...state.me,recordingScope:'B'};p.data.grant='another';p.data.text='另一账号';
+  await p.chat.loadBuddyChat();await tick();assert.equal(p.field.value,'');p.type('另一账号的稿');
+  const count=p.calls.length;
+  late.resolve(ok({message:row(JSON.parse(body).id,'迟到记录')}));await sending;await tick();
+  assert.equal(p.calls.length,count);assert.equal(p.field.value,'另一账号的稿');
+  assert.doesNotMatch(p.log.innerHTML,/本人草稿|迟到记录|新写的一句/);assert.ok(!p.form.hidden);
+});
+
+test('等待复核时旧设备列表不能补画，新批准就绪后原设备拒绝也不能覆盖',async t=>{
+  const p=await page(t),list=p.hold('buddy-chat-devices');p.open();await tick();
+  const oldSignal=p.calls.at(-1).opts.signal;
+  p.once('history',denied());const fresh=p.hold('chat');await p.chat.buddyChatOlder();await tick();
+  assert.ok(oldSignal.aborted);p.locked();
+  list.resolve(p.list());await tick();p.locked();
+  p.data.grant='next';p.data.text='新记录';fresh.resolve(p.snapshot());await tick();
+  assert.match(p.log.innerHTML,/新记录/);assert.equal(p.field.value,'本人草稿');assert.ok(!p.form.hidden);
+});
