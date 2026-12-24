@@ -65,7 +65,8 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {autoPairArchived} from './diary-archive-pair.mjs';
-import {AYAH_APPROVER,approveDevice} from './ayah-devices.mjs';
+import {chatEnabled} from './fish-buddy-chat.mjs';
+import {AYAH_APPROVER,approveDevice,chatDeviceState} from './ayah-devices.mjs';
 import {voiceSummaries} from './external-voice.mjs';
 import {buddyRoute,handleBuddy} from './fish-buddy.mjs';
 import {dataCenterRoute,handleDataCenter} from './data-center.mjs';
@@ -486,6 +487,12 @@ async function handle(request,env,trace) {
     if(BODY_SUMMARY_ROUTES.includes(route))return handleBodySummary(db,request,route,dailyNotesOwner(env),env,origin);
     if(route==='/note-entries'||route.startsWith('/note-entries/'))
       return handleNoteEntries(db,request,route,env,origin,state.revision,admitted?.session);
+    if(route==='/speech/transcribe'&&request.headers.get('X-Buddy-Chat')==='1') {
+      const session=admitted?.session;
+      if(!chatEnabled(env)||!session||session.userId!==dailyNotesOwner(env)||
+        (await chatDeviceState(storeFor(db),session.userId,session.hash)).state!=='allowed')
+        throw fail(403,'CHAT_DEVICE','这台设备现在不能用聊天语音');
+    }
     if(route==='/speech/transcribe')
       return handleSpeechTranscribe(db,request,env,origin);
     if(route==='/speech/realtime')

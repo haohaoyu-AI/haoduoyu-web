@@ -33,7 +33,7 @@ const STAGES=['accepted','queued','sent','working','hold-quota','hold-approval']
 // 接单台报每一位现在开到哪一步：off 没开；tasks 只办已有的两类交办（二哈选题、阿雅整理碎碎念）；all 另外还能自由聊天、别的交办。
 const MODES=['off','tasks','all'];
 // 接单台说「没办成」只能用这几个代号，页面按代号说人话；不收任何自由文字。
-const WHYS=['stale','revoked','lost','closed','unverified','toolong','offline','unsent','unsure','timeout','ended','crashed','unclear','quota','approval','withdrawn','stopped',
+const WHYS=['stale','revoked','lost','maybe','nostop','over','detached','rejected','closed','unverified','toolong','offline','unsent','unsure','timeout','ended','crashed','unclear','quota','approval','withdrawn','stopped',
   // 原来那两类交办自己的原因（和碎碎念里的回执是同一批）：
   'scope','nodate','baddate','toomany','oversize','diary','open','unread','tired','unfit','malformed','cutoff'];
 const SIGNED=/^t=(\d{13}),sig=([A-Za-z0-9+/]{86}==)$/,KEY=/^[A-Za-z0-9+/]{43}=$/;
@@ -78,7 +78,7 @@ function shown(row,now) {
   if(row.role==='me') {
     const stale=row.state==='queued'&&now-Date.parse(row.created_at)>CHAT_LIMITS.stale,hung=row.state==='taken'&&now-Date.parse(row.updated_at)>CHAT_LIMITS.hung;
     Object.assign(out,{state:stale||hung?'failed':row.state,kind:m.kind==='stop'?'stop':'say'});
-    if(stale)out.why='stale';else if(hung)out.why='lost';else if(row.state==='failed'&&WHYS.includes(m.why))out.why=m.why;
+    if(stale)out.why='stale';else if(hung)out.why=m.stage?'maybe':'lost';else if(row.state==='failed'&&WHYS.includes(m.why))out.why=m.why;
     if(row.state==='taken'&&!hung&&STAGES.includes(m.stage))out.stage=m.stage;
     if(m.kind==='stop'&&typeof m.target==='string')out.target=m.target;
   }
@@ -94,7 +94,7 @@ const sinceOf=id=>`COALESCE((SELECT json_extract(meta_json,'$.since') FROM matri
 /** 接单台最近来没来过、两位的聊天开没开；接单台是不是暂停着（暂停看状态信号那一行）。 */
 function reach(deskRow,signalRow,now) {
   let desk=null,paused=false;
-  if(deskRow) {const m=meta(deskRow),mode=who=>MODES.includes(m.on?.[who])?m.on[who]:'off';desk={at:deskRow.updated_at,on:{aya:mode('aya'),erha:mode('erha')}};}
+  if(deskRow) {const m=meta(deskRow),mode=who=>MODES.includes(m.on?.[who])?m.on[who]:'off';desk={at:deskRow.updated_at,slots:m.slots,on:{aya:mode('aya'),erha:mode('erha')}};}
   try {
     const signal=signalRow&&JSON.parse(signalRow.detail_json);
     paused=signal?.desk==='paused'&&Math.abs(now-Date.parse(signal.at))<5*60000;
@@ -102,9 +102,10 @@ function reach(deskRow,signalRow,now) {
   return {desk,paused};
 }
 /** 现在能不能发给这一位；不能时给出原因代号。 */
-function available({desk,paused},who,now) {
+function available({desk,paused},who,now,epoch) {
   if(paused)return 'paused';
   if(!desk||!(Math.abs(now-Date.parse(desk.at))<CHAT_LIMITS.desk))return 'silent';
+  if(desk.on[who]==='all'&&desk.slots&&!desk.slots[who].includes(epoch))return 'off';
   return desk.on[who]==='off'?'off':'';
 }
 
@@ -120,7 +121,7 @@ async function snapshot(db,owner) {
     messages:rows.results.slice(0,CHAT_LIMITS.page).reverse().map(row=>shown(row,now))});
   const link=reach(desk.results[0],signal.results[0],now);
   return reply({now:new Date(now).toISOString(),device:'allowed',desk:link.desk,paused:link.paused,
-    can:{aya:available(link,'aya',now),erha:available(link,'erha',now)},
+    can:{aya:available(link,'aya',now,stateAya.results[0]?.epoch||0),erha:available(link,'erha',now,stateErha.results[0]?.epoch||0)},
     chats:{aya:chat(aya,stateAya),erha:chat(erha,stateErha)}});
 }
 /** 往前翻：这一位更早的话，含以前的对话（中间有「新对话」的分隔）。 */
@@ -162,10 +163,10 @@ async function say(db,request,owner,who,device) {
     if(!same(had.results[0]))throw fail(409,'CHAT_ID_TAKEN','这个编号已经用在别的话上了');
     return reply({message:shown(had.results[0],now),replayed:true});
   }
-  const why=available(reach(desk.results[0],signal.results[0],now),who,now);
+  const why=available(reach(desk.results[0],signal.results[0],now),who,now,state.results[0]?.epoch||0);
   if(why)throw Object.assign(fail(409,'CHAT_UNAVAILABLE',UNAVAILABLE[why]),{why});
-  if(open.results[0].n>=CHAT_LIMITS.open)throw fail(409,'CHAT_BUSY','前面还有 '+CHAT_LIMITS.open+' 句没办完，等回了再发');
-  if(recent.results[0].n>=CHAT_LIMITS.hourly)throw fail(429,'RATE_LIMITED','发得太密了，过一会儿再发');
+  if(input.kind!=='stop'&&open.results[0].n>=CHAT_LIMITS.open)throw fail(409,'CHAT_BUSY','前面还有 '+CHAT_LIMITS.open+' 句没办完，等回了再发');
+  if(input.kind!=='stop'&&recent.results[0].n>=CHAT_LIMITS.hourly)throw fail(429,'RATE_LIMITED','发得太密了，过一会儿再发');
   if(input.kind==='stop') {
     const aim=target.results[0];
     if(!aim||aim.user_id!==owner||aim.who!==who||aim.role!=='me'||aim.state!=='taken'||meta(aim).kind==='stop')
@@ -197,7 +198,13 @@ async function reset(db,request,owner,who) {
   // 页面手里的编号已经旧了（连点两下、另一台设备刚开过）：不再开第二次。
   if(input.epoch!==epoch)return reply({epoch,started:false});
   if(open.results[0].n)throw fail(409,'CHAT_BUSY','还有话在办。等它回了，或者先撤回、请求停止，再开新对话。');
-  const at=new Date().toISOString(),next=epoch+1,since=JSON.stringify({since:at});
+  const desk=await db.prepare('SELECT meta_json,updated_at FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)).first();
+  const link=reach(desk,null,Date.now()).desk;
+  // 撤销或关闭后位置留空。只向前找到下一个可用的位置，不能回到用过的对话。
+  const next=link?.slots?.[who]?.find(i=>i>epoch);
+  if(link?.on[who]!=='all'||!(Math.abs(Date.now()-Date.parse(link.at))<CHAT_LIMITS.desk)||next===undefined)
+    throw fail(409,'CHAT_NO_SPARE','没有核实到可用的备用对话，已保留当前对话。');
+  const at=new Date().toISOString(),since=JSON.stringify({since:at});
   const [moved]=await db.batch([
     db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at) VALUES(?,?,?,?,'state','-','',?,?,?)
       ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,meta_json=excluded.meta_json,updated_at=excluded.updated_at WHERE matrix_buddy_chat.epoch=?`)
@@ -237,9 +244,15 @@ const failRow=(db,id,why,at,from)=>db.prepare(`UPDATE matrix_buddy_chat SET stat
   .bind(why,at,id,from);
 
 async function deskPull(db,owner,input) {
-  if(!exact(input,'on')||!input.on||typeof input.on!=='object'||!exact({op:1,...input.on},'aya','erha')||!MODES.includes(input.on.aya)||!MODES.includes(input.on.erha))
+  if(exact(input,'on','slots')) {
+    if(!input.slots||Object.keys(input.slots).sort().join()!=='aya,erha'||!WHO.every(who=>{
+      const list=input.slots[who];
+      return Array.isArray(list)&&list.every((n,i)=>Number.isInteger(n)&&n>=0&&n<200&&(!i||n>list[i-1]));
+    }))throw fail(400,'VALIDATION_ERROR','专用对话编号不对');
+  } else if(!exact(input,'on'))throw fail(400,'VALIDATION_ERROR','格式不对');
+  if(!input.on||typeof input.on!=='object'||!exact({op:1,...input.on},'aya','erha')||!MODES.includes(input.on.aya)||!MODES.includes(input.on.erha))
     throw fail(400,'VALIDATION_ERROR','格式不对');
-  const now=Date.now(),at=new Date(now).toISOString(),on=JSON.stringify({on:input.on});
+  const now=Date.now(),at=new Date(now).toISOString(),on=JSON.stringify({on:input.on,slots:input.slots});
   const [desk,open]=await db.batch([db.prepare('SELECT meta_json,updated_at FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)),
     db.prepare(`SELECT ${COLUMNS} FROM matrix_buddy_chat WHERE state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT 40`).bind(owner)]);
   const before=desk.results[0];
@@ -271,7 +284,23 @@ async function deskClaim(db,owner,input) {
   }
   // 同一个轮次编号再来认领（上次没收到回话）：照样给。别的轮次已经认领的、撤回的、作废的：不给。
   if(row.state!=='taken'||meta(row).turn!==input.turn)throw fail(409,'CHAT_GONE','这句已经被取走或者撤回了');
+  await checkTaken(db,owner,row,false);
   return reply(handed(row,await ayahDevicesAllowed(storeFor(db),owner)));
+}
+// 重新认领和真正投递前都要现查。无法确认时不能放行，已尝试过的不能声称没送出。
+async function checkTaken(db,owner,row,sent) {
+  if(row.state!=='taken')throw fail(409,'CHAT_GONE','这句已经结束');
+  const m=meta(row),allowed=await chatDevicesAllowed(storeFor(db),owner);
+  if(!allowed.has(m.device)||Date.now()-Date.parse(row.updated_at)>CHAT_LIMITS.hung) {
+    await failRow(db,row.id,sent||m.stage?'maybe':allowed.has(m.device)?'lost':'revoked',new Date().toISOString(),'taken').run();
+    throw fail(409,'CHAT_GONE','这句已经作废');
+  }
+}
+async function deskPermit(db,owner,input) {
+  if(!exact(input,'id','turn','sent')||!UUID.test(input.id)||!UUID.test(input.turn)||typeof input.sent!=='boolean')
+    throw fail(400,'VALIDATION_ERROR','格式不对');
+  await checkTaken(db,owner,await mine(db,owner,input),input.sent);
+  return reply({allowed:true});
 }
 /** 找到接单台认领过的那句：编号对、轮次对。对不上就是别的轮次或伪造的，不动。 */
 async function mine(db,owner,input) {
@@ -332,7 +361,7 @@ async function deskHistory(db,owner,input) {
     ORDER BY created_at DESC,rowid DESC LIMIT 12`).bind(owner,input.who,input.epoch,at).all()).results;
   return reply({messages:rows.reverse().filter(row=>row.role==='buddy'||row.state==='done').map(row=>({role:row.role,text:row.text.slice(0,1200)}))});
 }
-const DESK_OPS={pull:deskPull,claim:deskClaim,stage:deskStage,reply:deskReply,fail:deskFail,settle:deskSettle,history:deskHistory};
+const DESK_OPS={pull:deskPull,claim:deskClaim,permit:deskPermit,stage:deskStage,reply:deskReply,fail:deskFail,settle:deskSettle,history:deskHistory};
 
 export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   if(!chatEnabled(env))throw fail(404,'BUDDY_CHAT_CLOSED','鱼搭子的聊天还没有打开');

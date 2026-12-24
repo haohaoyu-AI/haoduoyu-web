@@ -29243,7 +29243,7 @@ var init_ai_reports_controller = __esm({
 function buddyChatStatus(message, name, now = Date.now()) {
   const state2 = message?.state, stop = message?.kind === "stop";
   if (state2 === "sending") return { tone: "wait", text: "发送中…", open: true };
-  if (state2 === "unsent") return { tone: "bad", text: message.problem || "没发出去。", open: true, retry: true, drop: true };
+  if (state2 === "unsent") return { tone: "bad", text: message.problem || "不确定这句存没存上。", open: true, check: true };
   if (state2 === "queued") {
     if (now - Date.parse(message.at) > BUDDY_CHAT_STALE_MS) return { tone: "bad", text: buddyChatWhy("stale", name), retry: !stop };
     return { tone: "wait", text: "已存到网站，等接单台来取", open: true, cancel: true };
@@ -29260,8 +29260,8 @@ function buddyChatStatus(message, name, now = Date.now()) {
   }
   if (state2 === "failed") return {
     tone: message.why === "stopped" ? "" : "bad",
-    text: buddyChatWhy(message.why, name),
-    retry: !stop && !["stopped", "closed", "revoked", "scope", "nodate", "baddate", "toomany", "oversize", "diary", "open", "toolong"].includes(message.why)
+    text: buddyChatWhy(stop && message.why !== "over" ? "nostop" : message.why, name),
+    retry: !stop && ["stale", "unverified", "offline", "unsent"].includes(message.why)
   };
   if (state2 === "cancelled") return { tone: "", text: "已撤回，没有送出。" };
   if (state2 === "done") return { tone: "", text: "" };
@@ -29305,7 +29305,7 @@ function buddyChatGate({ device, can, mode, name, unreachable: unreachable2 = fa
 }
 function buddyChatScope(who2, mode) {
   const person2 = BUDDY_CHAT_PEOPLE[who2];
-  if (mode === "all") return "这里连着" + person2.name + "本人的专用对话：可以聊天、直接交办、补充和追问。发布、删除、付款、对外发送、改权限这些，" + person2.name + "会停下来等你到 Orca 里单独确认。";
+  if (mode === "all") return "这里连着" + person2.name + "本人的专用对话：可以聊天、直接交办、补充和追问。发布、删除、付款、对外发送、改权限这些，需要等你到 Orca 里单独确认。";
   if (mode === "tasks") return person2.name + "本人的聊天还没开通。这里现在只是原来交办的入口，只能办：" + person2.tasks + "（" + person2.old + "）。比如「" + person2.example + "」。别的话不会送出去。";
   return person2.name + "本人的聊天还没开通。";
 }
@@ -29323,10 +29323,10 @@ async function buddyChatSend({ who: who2, id: id2, text, stop = null, post }) {
   const body4 = stop ? { id: id2, stop } : { id: id2, text };
   try {
     const data2 = await post(who2, body4);
-    if (!data2?.message || data2.message.id !== id2) return { sent: false, keep: true, problem: "网站回的话对不上，不确定这句存没存上。点重试会先核对，不会发成两句。" };
+    if (!data2?.message || data2.message.id !== id2) return { sent: false, keep: true, problem: "网站回的话对不上，不确定这句存没存上。请先核对，不会发成两句。" };
     return { sent: true, message: data2.message };
   } catch (error2) {
-    if (buddyChatLost(error2)) return { sent: false, keep: true, problem: "没收到网站回话，不确定这句存没存上。点重试会先核对，不会发成两句。" };
+    if (buddyChatLost(error2)) return { sent: false, keep: true, problem: "没收到网站回话，不确定这句存没存上。请先核对，不会发成两句。" };
     if (!(error2?.status >= 400)) throw error2;
     return { sent: false, keep: false, code: error2.code, problem: error2.message || "没发出去，请稍后再试。" };
   }
@@ -29357,7 +29357,12 @@ var init_fish_buddy_chat = __esm({
     buddyChatWhy = (why, name) => ({
       stale: "存下半小时还没被取走，这句作废了，没有送给" + name + "。",
       revoked: "发这句的设备已经撤销，这句没有送出。",
-      lost: "接单台重启时丢了这句，没有送出。",
+      lost: "接单台失去了这句的记录，可能已送到，结果不确定。",
+      maybe: "这句可能已送到，结果不确定。请先核实，避免重复办理。",
+      detached: "原来的专用对话已撤销，事情可能还在办，这里不再收它的回信。",
+      nostop: "没能确认停止请求已转达，事情可能还在办。",
+      over: "事情已经办完了。",
+      rejected: "网站没收下回信，事情可能已经办完，请先核实。",
       closed: "这类事现在还不能在这里办，没有送给" + name + "。",
       unverified: name + "的专用对话没通过权限核对，这句没有送出。",
       toolong: "太长了，没有送出。",
@@ -29405,6 +29410,7 @@ var init_fish_buddy_chat = __esm({
 
 // web/pages/fish-buddy-chat.mjs
 function buddyChatRemember() {
+  if (!buddyChatView.owner || buddyChatView.owner !== buddyChatOwner()) return;
   try {
     localStorage.setItem(buddyChatKey(), JSON.stringify({
       who: buddyChatView.who,
@@ -29417,8 +29423,9 @@ function buddyChatRemember() {
   }
 }
 function buddyChatRecall() {
-  const owner3 = state.me?.id ?? null;
+  const owner3 = buddyChatOwner();
   if (buddyChatView.owner === owner3) return;
+  buddyChatVoiceEnd("");
   Object.assign(buddyChatView, {
     owner: owner3,
     loaded: false,
@@ -29439,6 +29446,7 @@ function buddyChatRecall() {
     code: null,
     devices: []
   });
+  if (!owner3) return;
   let kept = null;
   try {
     kept = JSON.parse(localStorage.getItem(buddyChatKey()) || "null");
@@ -29460,7 +29468,7 @@ function buddyChatRecall() {
       kind: row.kind === "stop" ? "stop" : "say",
       ...typeof row.target === "string" ? { target: row.target } : {},
       state: "unsent",
-      problem: row.problem || "上次没收到网站回话，不确定这句存没存上。点重试会先核对，不会发成两句。"
+      problem: row.problem || "上次没收到网站回话，不确定这句存没存上。请先核对，不会发成两句。"
     }));
   }
 }
@@ -29470,11 +29478,11 @@ function buddyChatRich(text) {
 function buddyChatMine(row, who2, list2, now) {
   const status = buddyChatStatus(row, buddyChatName(who2), now);
   const stopping = list2.some((other) => other.kind === "stop" && other.target === row.id && buddyChatIsOpen(other));
-  const acts = (status.retry ? buddyChatButton("buddy-chat-retry", row.id, row.why === "unsure" ? "仍要再发一次" : "重试") : "") + (status.drop ? buddyChatButton("buddy-chat-drop", row.id, "放回输入框") : "") + (status.cancel ? buddyChatButton("buddy-chat-cancel", row.id, "撤回") : "") + (status.stop && !stopping ? buddyChatButton("buddy-chat-stop", row.id, "请求停止") : "");
+  const acts = (status.check ? buddyChatButton("buddy-chat-retry", row.id, "核对这句") : "") + (status.retry ? buddyChatButton("buddy-chat-retry", row.id, "重试") : "") + (status.drop ? buddyChatButton("buddy-chat-drop", row.id, "放回输入框") : "") + (status.cancel ? buddyChatButton("buddy-chat-cancel", row.id, "撤回") : "") + (status.stop && !stopping ? buddyChatButton("buddy-chat-stop", row.id, "请求停止") : "");
   const line = status.text || acts ? `<p class="buddy-chat-status" data-tone="${e(status.tone)}">${e(status.text)}${stopping && status.open ? "（已请求停止）" : ""}${acts}</p>` : "";
   if (row.kind === "stop") {
     const aim = list2.find((other) => other.id === row.target), about = aim?.text ? "「" + aim.text.slice(0, 24) + (aim.text.length > 24 ? "…" : "") + "」" : "那件事";
-    const said = row.state === "done" ? "已转达。" : status.text;
+    const said = row.state === "done" ? aim?.why === "stopped" ? "已停下。" : "已转达，是否停下要等回信。" : status.text;
     return `<p class="buddy-chat-note" data-id="${e(row.id)}">你请求停下${e(about)}。${e(said)}${acts}</p>`;
   }
   return `<div class="buddy-chat-msg me" data-id="${e(row.id)}" data-state="${e(row.state)}"><div class="buddy-chat-bubble">${e(row.text)}</div>${line}</div>`;
@@ -29518,10 +29526,10 @@ function buddyChatLog() {
   return html;
 }
 function buddyChatTabs() {
-  const view4 = buddyChatView, locked = Boolean(buddyChatVoice);
+  const view4 = buddyChatView;
   return BUDDY_CHAT_WHO.map((who2) => {
     const on2 = who2 === view4.who, unread = !on2 && view4.device === "allowed" && buddyChatUnread(view4.chats[who2].messages, view4.seen[who2]);
-    return `<button type="button" role="tab" id="buddy-chat-tab-${who2}" class="buddy-chat-tab" aria-selected="${on2}" aria-controls="buddy-chat-log" data-action="buddy-chat-who" data-who="${who2}"${!on2 && locked ? ' disabled title="先处理完这段语音"' : ""}>${e(buddyChatName(who2))}${unread ? '<i class="buddy-chat-dot" role="img" aria-label="有新回信"></i>' : ""}</button>`;
+    return `<button type="button" role="tab" id="buddy-chat-tab-${who2}" class="buddy-chat-tab" aria-selected="${on2}" aria-controls="buddy-chat-log" data-action="buddy-chat-who" data-who="${who2}">${e(buddyChatName(who2))}${unread ? '<i class="buddy-chat-dot" role="img" aria-label="有新回信"></i>' : ""}</button>`;
   }).join("");
 }
 function buddyChatFoot() {
@@ -29540,7 +29548,7 @@ function buddyChatVoiceBar() {
   if (voice.phase === "asking") return `<span class="buddy-chat-rec-text">正在打开话筒…</span>${button3("buddy-chat-voice-cancel", "取消")}`;
   if (voice.phase === "recording") return `<i class="buddy-chat-rec-dot" aria-hidden="true"></i><span class="buddy-chat-rec-text">说给${name}听 <b id="buddy-chat-rec-time">00:00</b> / 00:55</span>${button3("buddy-chat-voice-done", "说完了，转成字", "primary")}${button3("buddy-chat-voice-cancel", "取消")}`;
   if (voice.phase === "transcribing") return `<span class="buddy-chat-rec-text hdy-wait">正在转成文字…转好只放进输入框，不会自己发。</span>${button3("buddy-chat-voice-cancel", "取消")}`;
-  return `<span class="buddy-chat-rec-text" role="alert">${e(voice.problem || "没转成文字。")}</span>${voice.blob ? button3("buddy-chat-voice-retry", "再转一次") : ""}${button3("buddy-chat-voice-cancel", voice.blob ? "不要这段了" : "知道了")}`;
+  return `<span class="buddy-chat-rec-text" role="alert">${e(voice.problem || "没转成文字。")}</span>${button3("buddy-chat-voice-cancel", "知道了")}`;
 }
 function buddyChatDevices() {
   const view4 = buddyChatView;
@@ -29632,7 +29640,13 @@ function buddyChatKeepDraft() {
 }
 async function buddyChatDevice() {
   try {
+    const owner3 = buddyChatView.owner, session = runtime.sessionEpoch;
     const data2 = await apiNetwork(BUDDY_CHAT_DEVICES, { silent: true });
+    if (owner3 !== buddyChatOwner() || session !== runtime.sessionEpoch) return "unknown";
+    if (data2?.state !== "allowed" && buddyChatView.device === "allowed") {
+      buddyChatForget();
+      buddyChatView.device = "checking";
+    }
     buddyChatView.devices = Array.isArray(data2?.devices) ? data2.devices : [];
     return ["allowed", "waiting", "none"].includes(data2?.state) ? data2.state : "unknown";
   } catch (error2) {
@@ -29641,13 +29655,15 @@ async function buddyChatDevice() {
   }
 }
 function buddyChatForget() {
+  buddyChatVoiceEnd("");
   Object.assign(buddyChatView, { loaded: false, chats: buddyChatBlank(), older: { aya: [], erha: [] }, olderMore: { aya: null, erha: null }, devices: [] });
 }
 async function buddyChatRead() {
   const view4 = buddyChatView, seq = ++view4.seq, owner3 = view4.owner;
   try {
     const data2 = await apiNetwork("/buddy/chat", { silent: true });
-    if (owner3 !== view4.owner || !buddyChatApply(view4, data2, seq)) return;
+    if (owner3 !== view4.owner || owner3 !== buddyChatOwner() || !buddyChatApply(view4, data2, seq)) return;
+    if (buddyChatVoice) buddyChatCurrent(buddyChatVoice);
     const first = view4.device !== "allowed";
     Object.assign(view4, { loaded: true, device: "allowed", unreachable: false, error: "", code: null });
     if (first || !view4.devices.length) void buddyChatDevice().then(() => buddyChatPaint()).catch(() => {
@@ -29655,9 +29671,13 @@ async function buddyChatRead() {
   } catch (error2) {
     if (isRequestAbort(error2) || error2.staleSession) throw error2;
     if (owner3 !== view4.owner || seq < view4.applied) return;
-    if (error2.status === 403 && error2.code === "CHAT_DEVICE") {
+    view4.applied = seq;
+    if (error2.status === 401 || error2.status === 403) {
       buddyChatForget();
-      view4.device = await buddyChatDevice();
+      view4.device = "checking";
+      const device = error2.code === "CHAT_DEVICE" ? await buddyChatDevice() : "unknown";
+      if (owner3 !== view4.owner || seq < view4.applied) return;
+      view4.device = device;
       Object.assign(view4, { unreachable: false, error: view4.device === "unknown" ? "没读到这台设备开没开通，过一会儿再试。" : "" });
     } else if (error2.status === 404) {
       buddyChatForget();
@@ -29713,9 +29733,12 @@ function buddyChatWatch() {
   }, delay);
 }
 function buddyChatVisible() {
-  if (!buddyChatHere()) return;
+  if (!buddyChatHere()) {
+    buddyChatVoiceEnd("");
+    return;
+  }
   if (document.hidden) {
-    if (buddyChatVoice?.phase === "recording" || buddyChatVoice?.phase === "asking") buddyChatVoiceEnd("切到后台了，这段录音没有保留。");
+    buddyChatVoiceEnd("切到后台了，这段录音没有保留。");
     return;
   }
   buddyChatPaint();
@@ -29746,6 +29769,7 @@ function buddyChatTyped(event) {
 function buddyChatKeydown(event) {
   const field2 = event.target;
   if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229 || !field2?.classList?.contains("buddy-chat-text")) return;
+  if (buddyChatView.heard[buddyChatView.who]) return;
   if (!(event.ctrlKey || event.metaKey) && globalThis.matchMedia?.("(pointer: coarse)").matches) return;
   event.preventDefault();
   field2.form?.requestSubmit?.();
@@ -29753,10 +29777,7 @@ function buddyChatKeydown(event) {
 function buddyChatChoose(who2) {
   const view4 = buddyChatView;
   if (!BUDDY_CHAT_WHO.includes(who2) || who2 === view4.who) return;
-  if (buddyChatVoice) {
-    toast("先处理完这段语音，再换人。", true);
-    return;
-  }
+  buddyChatVoiceEnd("");
   buddyChatKeepDraft();
   view4.who = who2;
   buddyChatRemember();
@@ -29765,6 +29786,7 @@ function buddyChatChoose(who2) {
 }
 async function buddyChatDeliver(who2, row) {
   const view4 = buddyChatView, owner3 = view4.owner;
+  if (!owner3 || owner3 !== buddyChatOwner() || view4.device !== "allowed") return;
   Object.assign(row, { state: "sending", problem: "" });
   buddyChatRemember();
   buddyChatPaint({ bottom: who2 === view4.who });
@@ -29784,7 +29806,7 @@ async function buddyChatDeliver(who2, row) {
   else {
     if (mine2 >= 0) view4.outbox[who2].splice(mine2, 1);
     if (row.kind !== "stop") view4.drafts[who2] = [view4.drafts[who2], row.text].filter(Boolean).join("\n").slice(0, BUDDY_CHAT_TEXT_MAX);
-    view4.problem[who2] = done3.problem;
+    view4.problem[who2] = row.kind === "stop" ? "停止请求可能没转达，事情可能还在办。" : done3.problem;
     if (done3.code === "CHAT_DEVICE") {
       buddyChatForget();
       view4.device = "checking";
@@ -29798,7 +29820,7 @@ async function buddyChatDeliver(who2, row) {
 }
 async function submitBuddyChat({ form }) {
   const view4 = buddyChatView, who2 = view4.who, field2 = form.querySelector(".buddy-chat-text");
-  if (form.dataset.who !== who2 || !field2 || buddyChatVoice) return;
+  if (form.dataset.who !== who2 || !field2 || buddyChatVoice || !view4.owner || view4.owner !== buddyChatOwner() || !view4.loaded) return;
   const text = field2.value.replace(/\r\n?/g, "\n").trim(), gate = buddyChatGateNow(who2);
   if (!text) {
     field2.focus();
@@ -29837,9 +29859,18 @@ function buddyChatRetry(id2) {
   if (!found || found.row.role !== "me") return;
   const { who: who2, row } = found;
   if (view4.outbox[who2].includes(row)) {
-    if (row.state === "unsent") void buddyChatDeliver(who2, row);
-    return;
+    if (row.state !== "unsent") return;
+    return buddyChatActing(id2, async () => {
+      await loadBuddyChat();
+      if (view4.device !== "allowed" || view4.error || view4.who !== who2 || !view4.outbox[who2].includes(row)) return;
+      if (view4.chats[who2].epoch !== row.epoch) {
+        toast("对话已经换了，不能把旧话送到这里。", true);
+        return;
+      }
+      if (globalThis.confirm?.("暂时没查到这句。要用原编号再提交一次吗？网站只会存一句。")) await buddyChatDeliver(who2, row);
+    });
   }
+  if (!buddyChatStatus(row, buddyChatName(who2), buddyChatNow()).retry) return;
   const gate = buddyChatGateNow(who2);
   if (gate.blocked) {
     toast(gate.text, true);
@@ -29868,6 +29899,11 @@ function buddyChatStop(id2) {
   void buddyChatDeliver(who2, row);
 }
 function buddyChatVoiceRelease(voice) {
+  clearInterval(voice.guard);
+  clearTimeout(voice.wait);
+  voice.observer?.disconnect();
+  voice.observer = null;
+  if (voice.recorder) voice.recorder.ondataavailable = voice.recorder.onstop = voice.recorder.onerror = null;
   clearInterval(voice.tick);
   voice.tick = 0;
   clearTimeout(voice.limit);
@@ -29887,6 +29923,7 @@ function buddyChatVoiceRelease(voice) {
     });
   } catch {
   }
+  voice.abort = null;
   voice.stream = null;
   voice.recorder = null;
   voice.chunks = [];
@@ -29901,9 +29938,16 @@ function buddyChatVoiceEnd(words) {
   else buddyChatVoice = null;
   buddyChatPaint();
 }
+function buddyChatCurrent(voice) {
+  if (buddyChatVoice !== voice || voice.cancelled) return false;
+  if (buddyChatHere() && !document.hidden && voice.owner === buddyChatOwner() && voice.session === runtime.sessionEpoch && buddyChatView.device === "allowed" && voice.who === buddyChatView.who && voice.epoch === buddyChatView.chats[voice.who].epoch) return true;
+  buddyChatVoiceEnd("");
+  return false;
+}
 async function buddyChatMic() {
   const view4 = buddyChatView, who2 = view4.who;
   if (buddyChatVoice || view4.device !== "allowed") return;
+  if (!view4.owner || view4.owner !== buddyChatOwner() || document.hidden || !buddyChatHere()) return;
   if (document.getElementById("rl-rec-layer") || document.querySelector(".is-recording")) {
     toast("别处正在录音。等那边录完，再用这里的语音。", true);
     return;
@@ -29913,9 +29957,13 @@ async function buddyChatMic() {
     return;
   }
   buddyChatKeepDraft();
+  buddyChatRemember();
   const field2 = buddyChatRoot()?.querySelector(".buddy-chat-text");
   const voice = buddyChatVoice = {
     who: who2,
+    owner: view4.owner,
+    session: runtime.sessionEpoch,
+    epoch: view4.chats[who2].epoch,
     phase: "asking",
     cancelled: false,
     chunks: [],
@@ -29927,6 +29975,11 @@ async function buddyChatMic() {
     to: Number.isInteger(field2?.selectionEnd) ? field2.selectionEnd : null
   };
   buddyChatPaint();
+  voice.guard = setInterval(() => buddyChatCurrent(voice), 200);
+  if (globalThis.MutationObserver && document.body) {
+    voice.observer = new MutationObserver(() => buddyChatCurrent(voice));
+    voice.observer.observe(document.body, { childList: true, subtree: true });
+  }
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -29934,7 +29987,7 @@ async function buddyChatMic() {
     if (buddyChatVoice === voice && !voice.cancelled) buddyChatVoiceEnd(buddyChatMicProblem(error2));
     return;
   }
-  if (buddyChatVoice !== voice || voice.cancelled || !buddyChatHere()) {
+  if (!buddyChatCurrent(voice)) {
     try {
       stream.getTracks().forEach((track) => track.stop());
     } catch {
@@ -29958,7 +30011,11 @@ async function buddyChatMic() {
     if (buddyChatVoice === voice) buddyChatVoiceEnd("录音出错了，这段没有保留。请重说一遍，或者直接打字。");
   };
   recorder.onstop = () => {
-    if (voice.cancelled || buddyChatVoice !== voice) return;
+    if (!buddyChatCurrent(voice)) return;
+    if (voice.phase !== "transcribing") {
+      buddyChatVoiceEnd("录音被打断，请重新录。");
+      return;
+    }
     voice.blob = new Blob(voice.chunks, { type: recorder.mimeType || type || "audio/webm" });
     voice.chunks = [];
     try {
@@ -29994,12 +30051,14 @@ async function buddyChatMic() {
     const seconds = Math.min(55, Math.floor((Date.now() - voice.startedAt) / 1e3)), clock5 = buddyChatRoot()?.querySelector("#buddy-chat-rec-time");
     if (clock5) clock5.textContent = "00:" + String(seconds).padStart(2, "0");
   }, 250);
-  voice.limit = setTimeout(() => buddyChatVoiceDone(), BUDDY_CHAT_VOICE_MS);
+  voice.limit = setTimeout(() => {
+    if (buddyChatCurrent(voice)) buddyChatVoiceEnd("已到 55 秒，未上传。请重新录一段短的。");
+  }, BUDDY_CHAT_VOICE_MS);
   buddyChatPaint();
 }
 function buddyChatVoiceDone() {
   const voice = buddyChatVoice;
-  if (!voice || voice.phase !== "recording") return;
+  if (!voice || voice.phase !== "recording" || !buddyChatCurrent(voice)) return;
   clearInterval(voice.tick);
   clearTimeout(voice.limit);
   voice.tick = voice.limit = 0;
@@ -30012,30 +30071,27 @@ function buddyChatVoiceDone() {
     buddyChatVoiceEnd("录音没能收尾，这段没有保留。");
   }
 }
-function buddyChatVoiceRetry() {
-  const voice = buddyChatVoice;
-  if (voice?.phase === "failed" && voice.blob) {
-    voice.cancelled = false;
-    void buddyChatTranscribe(voice);
-  }
-}
 async function buddyChatTranscribe(voice) {
-  const fail6 = (words, keep) => {
-    if (buddyChatVoice !== voice || voice.cancelled) return;
-    if (!keep) voice.blob = null;
-    Object.assign(voice, { phase: "failed", problem: words });
-    buddyChatPaint();
+  const fail6 = (words) => {
+    if (buddyChatCurrent(voice)) buddyChatVoiceEnd(words + " 这段录音没有保留，请重新录。");
   };
   if (!voice.blob?.size) {
-    fail6("没有录到声音。请重说一遍。", false);
+    fail6("没有录到声音。");
     return;
   }
-  Object.assign(voice, { phase: "transcribing", problem: "" });
   buddyChatPaint();
-  const me2 = state.me, abort = voice.abort = new AbortController(), timer = setTimeout(() => abort.abort(), BUDDY_CHAT_VOICE_WAIT_MS);
-  let response, payload = null;
+  const me2 = state.me, abort = voice.abort = new AbortController();
+  voice.wait = setTimeout(() => fail6("转写超时。"), BUDDY_CHAT_VOICE_WAIT_MS);
+  const allowed2 = async () => {
+    const check2 = await fetch("/api/v1/buddy/chat", { credentials: "same-origin", cache: "no-store", signal: abort.signal });
+    const data2 = check2.ok && (await check2.json())?.data;
+    if (data2?.device !== "allowed" || data2.chats?.[voice.who]?.epoch !== voice.epoch) throw new Error("无法确认聊天权限");
+    return buddyChatCurrent(voice);
+  };
+  let spoken2;
   try {
-    response = await fetch("/api/v1/speech/transcribe", {
+    if (!await allowed2() || !buddyChatCurrent(voice)) return;
+    const response = await fetch("/api/v1/speech/transcribe", {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",
@@ -30045,36 +30101,33 @@ async function buddyChatTranscribe(voice) {
         Accept: "application/json",
         "Content-Type": voice.blob.type || "audio/webm",
         "X-Audio-Duration-Ms": String(voice.ms),
-        ...me2?.publicBusiness ? { "X-Public-Business": "1" } : { "X-CSRF-Token": me2?.csrfToken || "" }
+        "X-Buddy-Chat": "1",
+        "X-Recording-Owner": me2.recordingScope || "unverified",
+        ...me2.publicBusiness ? { "X-Public-Business": "1" } : { "X-CSRF-Token": me2.csrfToken || "" }
       }
     });
-    payload = await response.json().catch(() => null);
+    if (!buddyChatCurrent(voice)) return;
+    if (!response.ok) {
+      fail6("没转成文字。");
+      return;
+    }
+    spoken2 = String((await response.json())?.data?.text || "").trim();
+    if (!buddyChatCurrent(voice) || !await allowed2() || !buddyChatCurrent(voice)) return;
   } catch {
-    clearTimeout(timer);
-    fail6("没连上网站，或者等太久了，没转成文字。这段录音还在这一页里，可以再转一次；不想要了就点「不要这段了」。", true);
-    return;
-  } finally {
-    clearTimeout(timer);
-    voice.abort = null;
-  }
-  if (buddyChatVoice !== voice || voice.cancelled) return;
-  if (!buddyChatHere()) {
-    buddyChatVoiceEnd("");
+    fail6("没能完成转写，请检查网络和聊天权限。");
     return;
   }
-  if (!response.ok) {
-    const again = response.status >= 500 || response.status === 429;
-    fail6(payload?.error?.message || (response.status === 401 || response.status === 403 ? "没有权限用语音，请刷新页面后再试。" : "没转成文字。"), again);
-    return;
-  }
-  const spoken2 = String(payload?.data?.text || "").trim();
   if (!spoken2) {
-    fail6("没听清说了什么。请重说一遍，或者直接打字。", false);
+    fail6("没听清说了什么。");
     return;
   }
   const who2 = voice.who, view4 = buddyChatView, field2 = buddyChatRoot()?.querySelector(".buddy-chat-text");
   const base = who2 === view4.who && field2 ? field2.value : view4.drafts[who2];
-  const put = insertVoiceText(base, spoken2, { selectionStart: voice.from, selectionEnd: voice.to, maxLength: BUDDY_CHAT_TEXT_MAX });
+  const put = insertVoiceText(base, spoken2, { selectionStart: voice.from, selectionEnd: voice.to });
+  if (put.value.length > BUDDY_CHAT_TEXT_MAX) {
+    fail6("合起来超过 2000 字，原草稿已保留。");
+    return;
+  }
   buddyChatVoiceRelease(voice);
   buddyChatVoice = null;
   view4.drafts[who2] = put.value;
@@ -30092,7 +30145,7 @@ async function buddyChatTranscribe(voice) {
   }
   toast("已转成文字，核对后再点发送。");
 }
-var BUDDY_CHAT_DEVICES, BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, buddyChatBlank, buddyChatView, buddyChatTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatNow, buddyChatName, buddyChatPost, buddyChatAll, buddyChatGateNow, buddyChatKey, buddyChatButton, buddyChatMicIcon, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, reloadBuddyChat, buddyChatMicProblem, buddyChatVoiceCancel;
+var BUDDY_CHAT_DEVICES, BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, buddyChatBlank, buddyChatView, buddyChatTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatNow, buddyChatName, buddyChatPost, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyChatMicIcon, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, reloadBuddyChat, buddyChatMicProblem, buddyChatVoiceCancel;
 var init_fish_buddy_chat2 = __esm({
   "web/pages/fish-buddy-chat.mjs"() {
     init_api();
@@ -30145,7 +30198,12 @@ var init_fish_buddy_chat2 = __esm({
       name: buddyChatName(who2),
       unreachable: buddyChatView.unreachable
     });
-    buddyChatKey = () => "hdy-buddy-chat:" + (state.me?.id ?? "");
+    buddyChatOwner = () => {
+      const me2 = state.me;
+      if (!me2?.login || !me2.id || me2.publicBusiness && !me2.recordingScope) return null;
+      return me2.publicBusiness ? me2.id + ":" + me2.recordingScope : me2.id;
+    };
+    buddyChatKey = () => "hdy-buddy-chat:" + buddyChatView.owner;
     buddyChatButton = (action, id2, label) => `<button type="button" class="buddy-chat-act" data-action="${action}" data-id="${e(id2)}"${buddyChatView.acting.has(id2) ? " disabled" : ""}>${label}</button>`;
     buddyChatMicIcon = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>';
     buddyChatDraftRow = (who2, more2) => ({
@@ -30211,6 +30269,7 @@ var init_fish_buddy_chat2 = __esm({
     buddyChatRevoke = (id2) => buddyChatActing(id2, async () => {
       const row = buddyChatView.devices.find((item) => item.id === id2);
       if (!row || !globalThis.confirm?.("撤销「" + row.label + "」的聊天开通？\n\n撤销后那台设备马上不能在鱼搭子里发话，也看不到聊天记录。")) return;
+      if (row.current) buddyChatVoiceEnd("");
       await apiNetwork(BUDDY_CHAT_DEVICES + "/revoke", { method: "POST", body: { id: id2 }, silent: true });
       toast("已撤销。");
       buddyChatView.devices = [];
@@ -40762,7 +40821,6 @@ var actions = {
   "buddy-chat-mic": () => buddyChatMic(),
   "buddy-chat-voice-done": () => buddyChatVoiceDone(),
   "buddy-chat-voice-cancel": () => buddyChatVoiceCancel(),
-  "buddy-chat-voice-retry": () => buddyChatVoiceRetry(),
   "dc-recheck": () => dataCenterRecheck(),
   "dc-reload": () => dataCenterReload(),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),

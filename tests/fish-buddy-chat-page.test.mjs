@@ -26,10 +26,10 @@ test('一句话现在的样子：只照网站回来的代号说；没有回执�
   assert.match(say('failed', {why: 'closed'}).text, /这类事现在还不能在这里办，没有送给二哈/); assert.equal(say('failed', {why: 'closed'}).retry, false);
   assert.match(say('failed', {why: 'unverified'}).text, /没通过权限核对/);
   assert.match(say('failed', {why: 'scope'}).text, /还没开通「交办给阿雅」/); assert.equal(say('failed', {why: 'scope'}).retry, false);
-  assert.equal(say('failed', {why: 'timeout'}).retry, true); assert.equal(say('failed', {why: 'stopped'}).tone, '');
+  assert.equal(say('failed', {why: 'timeout'}).retry, false); assert.equal(say('failed', {why: 'stopped'}).tone, '');
   assert.equal(say('failed', {why: '<script>'}).text, '没办成，原因不明。');
   assert.equal(say('done').text, ''); assert.equal(say('cancelled').text, '已撤回，没有送出。'); assert.equal(say('编的状态').text, '状态不明。');
-  assert.deepEqual(say('unsent', {problem: '没收到网站回话'}), {tone: 'bad', text: '没收到网站回话', open: true, retry: true, drop: true});
+  assert.deepEqual(say('unsent', {problem: '没收到网站回话'}), {tone: 'bad', text: '没收到网站回话', open: true, check: true});
   assert.equal(say('taken', {kind: 'stop'}).stop, false); assert.equal(say('failed', {kind: 'stop', why: 'timeout'}).retry, false);
   assert.deepEqual(['sending', 'unsent', 'queued', 'taken', 'done', 'failed', 'cancelled'].map(state => buddyChatIsOpen({state})), [true, true, true, true, false, false, false]);
   assert.deepEqual(['progress', 'done', 'need', 'refused', 'said', 'x'].map(buddyChatTag), ['进度', '完成', '要你确认', '办不了', '', '']);
@@ -104,4 +104,13 @@ test('发一句：编号先定好，重试还是它；没收到回话的留着�
   const stop = await buddyChatSend({who: 'aya', id, text: '', stop: 'target-id', post: post([{message: {id}}])});
   assert.equal(stop.sent, true); assert.deepEqual(calls, [['aya', {id, stop: 'target-id'}]]);
   await assert.rejects(buddyChatSend({who: 'aya', id, text: '在吗', post: post([new TypeError('程序自己的错')])}), TypeError);
+});
+
+test('可能已经送达或结果不明时不给重试，停止失败也不说已停',()=>{
+  for(const why of ['maybe','lost','unsure','timeout','quota','approval','rejected','detached','ended','unclear','crashed']) {
+    const shown=buddyChatStatus(mine('failed',{why}),'阿雅');
+    assert.equal(shown.retry,false,why);
+    assert.doesNotMatch(shown.text,/没有送出|没送到/);
+  }
+  assert.match(buddyChatStatus(mine('failed',{kind:'stop',why:'nostop'}),'阿雅').text,/可能还在办/);
 });

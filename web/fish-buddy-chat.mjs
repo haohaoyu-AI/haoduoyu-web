@@ -18,7 +18,12 @@ export const buddyChatTag = tag => BUDDY_CHAT_TAGS[tag] || "";
 const buddyChatWhy = (why, name) => ({
   stale: "存下半小时还没被取走，这句作废了，没有送给" + name + "。",
   revoked: "发这句的设备已经撤销，这句没有送出。",
-  lost: "接单台重启时丢了这句，没有送出。",
+  lost: "接单台失去了这句的记录，可能已送到，结果不确定。",
+  maybe: "这句可能已送到，结果不确定。请先核实，避免重复办理。",
+  detached: "原来的专用对话已撤销，事情可能还在办，这里不再收它的回信。",
+  nostop: "没能确认停止请求已转达，事情可能还在办。",
+  over: "事情已经办完了。",
+  rejected: "网站没收下回信，事情可能已经办完，请先核实。",
   closed: "这类事现在还不能在这里办，没有送给" + name + "。",
   unverified: name + "的专用对话没通过权限核对，这句没有送出。",
   toolong: "太长了，没有送出。",
@@ -63,7 +68,7 @@ const buddyChatStage = (stage, name) => ({
 export function buddyChatStatus(message, name, now = Date.now()) {
   const state = message?.state, stop = message?.kind === "stop";
   if (state === "sending") return {tone: "wait", text: "发送中…", open: true};
-  if (state === "unsent") return {tone: "bad", text: message.problem || "没发出去。", open: true, retry: true, drop: true};
+  if (state === "unsent") return {tone: "bad", text: message.problem || "不确定这句存没存上。", open: true, check: true};
   if (state === "queued") {
     if (now - Date.parse(message.at) > BUDDY_CHAT_STALE_MS) return {tone: "bad", text: buddyChatWhy("stale", name), retry: !stop};
     return {tone: "wait", text: "已存到网站，等接单台来取", open: true, cancel: true};
@@ -73,8 +78,9 @@ export function buddyChatStatus(message, name, now = Date.now()) {
     return {tone: hold ? "hold" : "work", text: buddyChatStage(message.stage, name), open: true,
       typing: ["accepted", "sent", "working"].includes(message.stage), stop: !stop};
   }
-  if (state === "failed") return {tone: message.why === "stopped" ? "" : "bad", text: buddyChatWhy(message.why, name),
-    retry: !stop && !["stopped", "closed", "revoked", "scope", "nodate", "baddate", "toomany", "oversize", "diary", "open", "toolong"].includes(message.why)};
+  if (state === "failed") return {tone: message.why === "stopped" ? "" : "bad",
+    text: buddyChatWhy(stop && message.why !== "over" ? "nostop" : message.why, name),
+    retry: !stop && ["stale", "unverified", "offline", "unsent"].includes(message.why)};
   if (state === "cancelled") return {tone: "", text: "已撤回，没有送出。"};
   if (state === "done") return {tone: "", text: ""};
   return {tone: "", text: "状态不明。"};
@@ -135,7 +141,7 @@ export function buddyChatGate({device, can, mode, name, unreachable = false}) {
 export function buddyChatScope(who, mode) {
   const person = BUDDY_CHAT_PEOPLE[who];
   if (mode === "all") return "这里连着" + person.name + "本人的专用对话：可以聊天、直接交办、补充和追问。发布、删除、付款、对外发送、改权限这些，" +
-    person.name + "会停下来等你到 Orca 里单独确认。";
+    "需要等你到 Orca 里单独确认。";
   if (mode === "tasks") return person.name + "本人的聊天还没开通。这里现在只是原来交办的入口，只能办：" + person.tasks + "（" + person.old +
     "）。比如「" + person.example + "」。别的话不会送出去。";
   return person.name + "本人的聊天还没开通。";
@@ -165,10 +171,10 @@ export async function buddyChatSend({who, id, text, stop = null, post}) {
   const body = stop ? {id, stop} : {id, text};
   try {
     const data = await post(who, body);
-    if (!data?.message || data.message.id !== id) return {sent: false, keep: true, problem: "网站回的话对不上，不确定这句存没存上。点重试会先核对，不会发成两句。"};
+    if (!data?.message || data.message.id !== id) return {sent: false, keep: true, problem: "网站回的话对不上，不确定这句存没存上。请先核对，不会发成两句。"};
     return {sent: true, message: data.message};
   } catch (error) {
-    if (buddyChatLost(error)) return {sent: false, keep: true, problem: "没收到网站回话，不确定这句存没存上。点重试会先核对，不会发成两句。"};
+    if (buddyChatLost(error)) return {sent: false, keep: true, problem: "没收到网站回话，不确定这句存没存上。请先核对，不会发成两句。"};
     if (!(error?.status >= 400)) throw error;
     return {sent: false, keep: false, code: error.code, problem: error.message || "没发出去，请稍后再试。"};
   }

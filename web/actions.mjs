@@ -19,7 +19,7 @@ import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTem
 import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
 import { buddyChooseWho, buddyToggleRow, buddyUsePreset, reloadBuddy } from "./pages/fish-buddy.mjs";
 import { buddyChatApplyDevice, buddyChatCancel, buddyChatChoose, buddyChatDrop, buddyChatMic, buddyChatNew, buddyChatOlder, buddyChatRetry, buddyChatRevoke,
-  buddyChatStop, buddyChatVoiceCancel, buddyChatVoiceDone, buddyChatVoiceRetry, reloadBuddyChat } from "./pages/fish-buddy-chat.mjs";
+  buddyChatStop, buddyChatVoiceCancel, buddyChatVoiceDone, reloadBuddyChat } from "./pages/fish-buddy-chat.mjs";
 import { dataCenterRecheck, dataCenterReload } from "./pages/data-center.mjs";
 import { changeTodoCount, changeTodoTemplate, deleteTodo, openTodoCount,
   openTodoMenu, openTodoNote, openTodoText, restoreTodo } from "./pages/todo-actions.mjs";
@@ -129,7 +129,6 @@ const actions = {
   "buddy-chat-mic": () => buddyChatMic(),
   "buddy-chat-voice-done": () => buddyChatVoiceDone(),
   "buddy-chat-voice-cancel": () => buddyChatVoiceCancel(),
-  "buddy-chat-voice-retry": () => buddyChatVoiceRetry(),
   "dc-recheck": () => dataCenterRecheck(),
   "dc-reload": () => dataCenterReload(),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),
