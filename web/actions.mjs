@@ -18,7 +18,6 @@ import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
 import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
 import { buddyChooseWho, buddyToggleRow, buddyUsePreset, reloadBuddy } from "./pages/fish-buddy.mjs";
-import { dataCenterRecheck, dataCenterReload } from "./pages/data-center.mjs";
 import { changeTodoCount, changeTodoTemplate, deleteTodo, openTodoCount,
   openTodoMenu, openTodoNote, openTodoText, restoreTodo } from "./pages/todo-actions.mjs";
 import { formEnd } from "./ui/components.mjs";
@@ -114,8 +113,6 @@ const actions = {
   "buddy-preset": ({ target }) => buddyUsePreset(target.dataset.index),
   "buddy-row": ({ target }) => buddyToggleRow(target.dataset.id),
   "buddy-reload": () => reloadBuddy(),
-  "dc-recheck": () => dataCenterRecheck(),
-  "dc-reload": () => dataCenterReload(),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),
   "todo-restore": ({ target }) => restoreTodo(target.dataset),
   "todo-make-template": ({ target }) => changeTodoTemplate(target.dataset),

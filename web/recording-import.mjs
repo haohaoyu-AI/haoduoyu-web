@@ -14,11 +14,8 @@ const nameOf = file => String(file.name || '').replace(/\.[^.]+$/, '').trim() ||
 let importing = false;
 /** 正在读文件、切段：这时关页面，还没存进这台设备的就没了。 */
 export const importBusy = () => importing;
-/** 升级前选的、还没登记的那几条：本机这份名单说得清它是导入的（7 天内、还没整理）。 */
-export const importedBefore = id => readImported().some(row => row.id === id);
-/** keep(parts,title,file) 存进这台设备的待传队列，返回编号；kept() 有存好的以后叫一次。
- *  track（可以不给）：进度窗口用的，一个文件一格。begin(file) 开一格，stored(格,编号,几段) 存好了，failed(格,原因) 没成。 */
-export async function importRecordings(files, { keep, kept, say, track }) {
+/** keep(parts,title) 存进这台设备的待传队列，返回编号；kept() 有存好的以后叫一次。 */
+export async function importRecordings(files, { keep, kept, say }) {
   if (importing) { say('上一批还在处理，稍等一下再导入', true); return; }
   importing = true;
   const failed = [];
@@ -27,16 +24,11 @@ export async function importRecordings(files, { keep, kept, say, track }) {
     if (files.length > MAX_FILES) { say('一次最多导入 ' + MAX_FILES + ' 个文件', true); return; }
     say(files.length > 1 ? `正在处理 ${files.length} 个文件…` : '正在处理录音…');
     for (const file of files) {
-      const slot = track?.begin(file);
       try {
-        const parts = await splitAudio(file), id = await keep(parts, nameOf(file), file);
+        const id = await keep(await splitAudio(file), nameOf(file));
         writeImported([...readImported(), { id, owner: voiceOwner(), at: Date.now() }]);
-        track?.stored(slot, id, parts);
         done++;
-      } catch (error) {
-        track?.failed(slot, error?.message || '没能导入');
-        failed.push(nameOf(file) + '：' + (error?.message || '没能导入'));
-      }
+      } catch (error) { failed.push(nameOf(file) + '：' + (error?.message || '没能导入')); }
     }
   } finally { importing = false; }
   if (done) { say(`已导入 ${done} 条，正在上传。传完自动转文字，转好后自动整理`); kept(); }

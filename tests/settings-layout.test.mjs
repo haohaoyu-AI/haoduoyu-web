@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {page} from './recording-page.mjs';
 
-const TABS = ['appearance', 'todo', 'recording', 'ai', 'data', 'security', 'about'];
+const TABS = ['appearance', 'todo', 'recording', 'ai', 'security', 'about'];
 const css = await readFile(new URL('../public/workbench.css', import.meta.url), 'utf8');
 async function settings(me = {publicBusiness: true, login: true}) {
   const app = await page();
@@ -20,17 +20,14 @@ async function settings(me = {publicBusiness: true, login: true}) {
     }};
 }
 
-test('设置分七块，登录才有数据管理中心和账号安全，操作日志只给老管理员', async () => {
+test('设置分六块，登录才有账号安全，操作日志只给老管理员', async () => {
   const app = await settings(), tabs = me => app.run(`Object.assign(state.me, ${JSON.stringify(me)}); Object.keys(availableSettingsTabs())`);
   assert.deepEqual([...tabs({})], TABS);
-  assert.deepEqual([...tabs({login: false})], TABS.filter(tab => !['data', 'security'].includes(tab)));
-  // 数据管理中心只给网站登录着的主人：老管理员那一套登录没有这一页。
-  assert.deepEqual([...tabs({publicBusiness: false})], [...TABS.filter(tab => tab !== 'data'), 'log']);
-  assert.deepEqual([...tabs({publicBusiness: true, login: true})].slice(3, 5), ['ai', 'data']);   // 挨着 API 管理
-  assert.equal(app.run("availableSettingsTabs().data"), '数据管理中心');
+  assert.deepEqual([...tabs({login: false})], TABS.filter(tab => tab !== 'security'));
+  assert.deepEqual([...tabs({publicBusiness: false})], [...TABS, 'log']);
   assert.equal(app.run("availableSettingsTabs().ai"), 'API 管理'); // 编号还是 ai，老链接和 Windows 照样能到
   for (const [raw, tab, expected] of [['settings', 'keys', 'ai'], ['settings', 'openai', 'ai'], ['settings', 'workspace', 'todo'], ['keys', '', 'ai'],
-    ['settings', 'recording', 'recording'], ['settings', 'data', 'data'], ['settings', 'about', 'about'], ['settings', 'security', 'security'], ['settings', null, 'todo']])
+    ['settings', 'recording', 'recording'], ['settings', 'about', 'about'], ['settings', 'security', 'security'], ['settings', null, 'todo']])
     assert.equal(app.run(`resolvedSettingsTab(${JSON.stringify(raw)}, ${JSON.stringify(tab)})`), expected, `${raw} ${tab}`);
 });
 
@@ -139,22 +136,4 @@ test('「让阿雅整理碎碎念」：在账号安全里，说清这台能不�
     const html = await security(broken);
     assert.doesNotMatch(html, /id="ayah-device"/); assert.match(html, /site-login-password-form/);
   }
-});
-
-test('数据管理中心：没登录的人就算拿着链接进来，也只看到一句说明，页面不去读接口', async () => {
-  for (const me of [{publicBusiness: true, login: false}, {publicBusiness: false, login: true}]) {
-    const app = await settings(me), html = await app.body('data');
-    assert.match(html, /数据管理中心只给登录着的网站主人看/);
-    assert.doesNotMatch(html, /id="data-center"|dc-recheck/);
-    assert.deepEqual([...app.shared.calls], []);
-  }
-  const app = await settings(), html = await app.body('data', {'/data-center': {now: new Date().toISOString(), snapshot: null, backups: [], desk: null, keys: {},
-    quota: {rowsReadPerDay: 5000000, rowsWrittenPerDay: 100000, databaseBytes: 524288000, resetUtcHour: 0}}});
-  assert.deepEqual([...app.shared.calls], ['/data-center']);
-  assert.match(html, /<div id="data-center" class="dc">/);
-  assert.match(html, /data-action="dc-recheck"/);
-  // 还没检查过：没有一个「正常」，容量条也不画。
-  assert.doesNotMatch(html, /data-state="ok"|<progress/);
-  assert.match(html, /还没有检查结果/);
-  assert.doesNotMatch(html, / style="/);   // 页面的安全策略不让写行内样式
 });
