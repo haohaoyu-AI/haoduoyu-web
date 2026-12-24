@@ -38,15 +38,18 @@ async function chatSite(t,more={}) {
     const cookie=r.headers.get('set-cookie').split(';')[0];
     const web=(method,path,body,extra={})=>call('/api/v1'+path,{method,body,headers:{Origin:origin,Cookie:cookie,'X-Public-Business':'1',...extra}});
     const me={cookie,web,
-      chat:(method,path='',body)=>web(method,'/buddy/chat'+path,body,{'X-Buddy-Chat':'1'}),
+      chat:(method,path='',body,grant=me.grant)=>web(method,'/buddy/chat'+path,body,{'X-Buddy-Chat':'1','X-Buddy-Grant':grant||''}),
       say:(who,text,id=randomUUID())=>me.chat('POST','/'+who,{id,text}),
       open:async(base='/auth/buddy-chat-devices')=>{const code=(await web('POST',base+'/apply',{})).data.code;
-        assert.equal((await approve(code,'approve',base.includes('chat')?'buddy-chat':undefined)).status,200);return code;}};
+        assert.equal((await approve(code,'approve',base.includes('chat')?'buddy-chat':undefined)).status,200);
+        if(base.includes('chat'))me.grant=(await web('GET',base)).data.grant;
+        return code;}};
     if(chat)await me.open();
     if(ayah)await me.open('/auth/ayah-devices');
     return me;
   };
-  const desk=(body,{at=Date.now(),key=deskKeys.keys.privateKey,target=origin+DESK_PATH,sent,headers={}}={})=>{
+  let clock=0;
+  const desk=(body,{at=clock=Math.max(clock+1,Date.now()),key=deskKeys.keys.privateKey,target=origin+DESK_PATH,sent,headers={}}={})=>{
     const raw=JSON.stringify(body);
     return call(DESK_PATH,{method:'POST',raw:sent??raw,headers:{'X-Buddy-Desk-Signature':'t='+at+',sig='+
       sign(null,Buffer.from(['POST',target,at,raw].join('\n')),key).toString('base64'),...headers}});
@@ -225,8 +228,8 @@ test('接单台只认它自己的签名：登录 cookie、错的钥匙、过期�
   assert.deepEqual((await s.pull()).data.items,[]);
   const a=(await me.say('aya','明天要上课，开场还没想好。')).data.message,e=(await me.say('erha','想写一篇关于拖延的文章，别讲大道理。')).data.message;
   const pulled=(await s.pull()).data.items;
-  assert.deepEqual(pulled,[{id:a.id,who:'aya',epoch:0,kind:'say',text:a.text,created_at:a.at,ayah:false,state:'queued'},
-    {id:e.id,who:'erha',epoch:0,kind:'say',text:e.text,created_at:e.at,ayah:false,state:'queued'}]);
+  assert.deepEqual(pulled,[{id:a.id,who:'aya',state:'queued'},
+    {id:e.id,who:'erha',state:'queued'}]);
   assert.ok(!JSON.stringify(pulled).includes('device'));
   const turn=await s.take(a.id);
   assert.equal((await s.desk({op:'claim',id:a.id,turn})).status,200);                       // 同一轮再认领：照给
@@ -315,7 +318,7 @@ test('撤回、请求停止、新对话：没取走的才能撤；在办的才�
   assert.equal(stop.status,201,stop.text);
   assert.deepEqual((({kind,target,text,state})=>({kind,target,text,state}))(stop.data.message),{kind:'stop',target:first.id,text:'',state:'queued'});
   assert.deepEqual((await s.pull()).data.items.find(row=>row.id===stop.data.message.id),
-    {id:stop.data.message.id,who:'aya',epoch:0,kind:'stop',text:'',created_at:stop.data.message.at,ayah:false,target:first.id,state:'queued'});
+    {id:stop.data.message.id,who:'aya',state:'queued'});
   // 还有话在办：不让开新对话。
   assert.equal((await me.chat('POST','/aya/reset',{epoch:0})).code,'CHAT_BUSY');
   const stopTurn=await s.take(stop.data.message.id);
@@ -353,7 +356,9 @@ test('建表：正式迁移和网站自己补建的是同一份；表不在时�
   const s=await chatSite(t),me=await s.device({chat:true});
   await s.app.db.prepare('DROP TABLE matrix_buddy_chat').run();
   const both=await Promise.all([s.pull(),s.pull(),me.chat('GET')]);
-  for(const r of both)assert.equal(r.status,200,r.text);
+  assert.equal(both[2].status,200);
+  assert.ok(both.slice(0,2).some(r=>r.status===200));
+  for(const r of both.slice(0,2))assert.ok(r.status===200||r.code==='CHAT_REPLAY',r.text);
   const said=(await me.say('aya','表是刚补上的')).data.message;
   for(const sql of BUDDY_CHAT_DDL)await s.app.db.prepare(sql).run();   // 之后再按正式流程执行迁移：不报错，也不清空
   assert.deepEqual((await me.chat('GET')).data.chats.aya.messages.map(row=>row.id),[said.id]);
@@ -366,7 +371,7 @@ test('聊天不借用交办授权；请求停止能单独了结；取走后太�
   await s.pull();
   const a=(await both.say('aya','把上周的碎碎念整理一下')).data.message,b=(await only.say('aya','把上周的碎碎念整理一下，第二台')).data.message;
   const items=(await s.pull()).data.items;
-  assert.equal(items.find(row=>row.id===a.id).ayah,false);assert.equal(items.find(row=>row.id===b.id).ayah,false);
+  for(const id of [a.id,b.id])assert.deepEqual(Object.keys(items.find(row=>row.id===id)).sort(),['id','state','who']);
   // 交办给阿雅那个范围在别处被撤销：再取这句时就不算了（聊天还能用，只是阿雅不替它读碎碎念）。
   const id=(await both.web('GET','/auth/ayah-devices')).data.devices[0].id;
   assert.equal((await only.web('POST','/auth/ayah-devices/revoke',{id})).status,200);
@@ -498,4 +503,119 @@ test('切换只接受这次核对，确认前出现新话则保留原对话',asy
   assert.equal(results.filter(x=>x.status===409).length,1);
   const current=(await me.chat('GET')).data.chats.aya;
   if(current.epoch===0)assert.equal(current.messages[0].text,'并发');else assert.equal(current.messages.length,0);
+});
+
+test('发话和操作绑定发起时的批准，撤销后重批不接旧包，语音同样受限',async t=>{
+  const s=await chatSite(t),a=await s.device({chat:true}),b=await s.device({chat:true});
+  await s.pull();
+  const initial=(await a.chat('GET')).data.grant,other=(await b.chat('GET')).data.grant;
+  assert.match(initial,/^[a-f0-9]{64}$/);assert.notEqual(initial,other);
+  const endpoint='/auth/buddy-chat-devices',devices=(await a.web('GET',endpoint)).data;
+  assert.equal(devices.grant,initial);assert.ok(!JSON.stringify(devices.devices).includes(other));
+  const stale=(await a.say('aya','旧消息')).data.message.id;
+  const {id}=devices.devices.find(d=>d.current);
+  assert.equal((await b.web('POST',endpoint+'/revoke',{id})).status,200);
+  assert.equal((await a.chat('GET')).status,403);
+  await a.open();const fresh=(await a.chat('GET')).data.grant;assert.notEqual(fresh,initial);
+  const current=(await a.say('aya','当前消息')).data.message.id;
+  const running=(await a.say('erha','进行中')).data.message.id;await s.take(running);
+  const late={id:randomUUID(),text:'尚在途中'};
+  for(const [path,body] of [['/aya',late],['/aya',{id:stale,text:'旧消息'}],['/aya/cancel',{id:current}],
+    ['/erha',{id:randomUUID(),stop:running}],['/aya/reset',{epoch:0}],['/aya/reset',{epoch:0,challenge:randomUUID()}]]) {
+    for(const token of ['',other,initial]) {
+      const r=await a.chat('POST',path,body,token);
+      assert.equal(r.code,'CHAT_GRANT',path+' '+r.text);
+    }
+  }
+  assert.ok(!(await s.rows()).some(row=>row.id===late.id));
+  const speech=grant=>a.web('POST','/speech/transcribe',{}, {'X-Buddy-Chat':'1','X-Buddy-Grant':grant});
+  for(const grant of ['',other,initial])assert.equal((await speech(grant)).code,'CHAT_DEVICE');
+  assert.equal((await speech(fresh)).status,415); // 合成 JSON 能通过权限核验，没有音频可送
+  assert.equal((await a.chat('POST','/aya/cancel',{id:current})).status,200);
+  assert.equal((await a.chat('POST','/erha',{id:randomUUID(),stop:running})).status,201);
+});
+
+test('报到只消费一次，取话不带正文。回信序号冲突不会使进度变成完成',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true});
+  const at=Date.now(),body={op:'pull',on:ON,slots:{aya:[0,1],erha:[0]}};
+  const pull=()=>s.desk(body,{at});
+  const both=await Promise.all([pull(),pull()]);
+  assert.deepEqual(both.map(r=>r.status).sort(),[200,409]);
+  const msg=(await me.say('aya','合成正文')).data.message;
+  const replay=await pull();assert.equal(replay.status,409);assert.doesNotMatch(replay.text,/合成正文|items|checks/);
+  const next=await s.pull();
+  assert.deepEqual(next.data.items,[{id:msg.id,who:'aya',state:'queued'}]);
+  const turn=randomUUID(),id=msg.id;
+  assert.equal((await s.desk({op:'claim',id,turn})).data.text,msg.text);
+  const progress={op:'reply',id,turn,n:1,text:'已开始',tag:'progress'};
+  assert.equal((await s.desk(progress)).data.saved,true);
+  assert.equal((await s.desk(progress)).data.replayed,true);
+  for(const diff of [{text:'不同的进度'},{tag:'done'},{tag:'done',text:'结果'}])
+    assert.equal((await s.desk({...progress,...diff})).code,'CHAT_REPLY_CONFLICT');
+  const chat=async()=>(await me.chat('GET')).data.chats.aya.messages;
+  assert.equal((await chat())[0].state,'taken');
+  const final={...progress,n:2,text:'结果',tag:'done'};
+  const replies=await Promise.all([s.desk(final),s.desk(final)]);
+  assert.equal(replies.filter(r=>r.data.saved).length,1);assert.equal(replies.filter(r=>r.data.replayed).length,1);
+  assert.deepEqual((await chat()).map(m=>m.state||m.tag),['done','progress','done']);
+});
+
+test('六条同时发送也受四条在办及每小时上限约束，重放不占位，停止另计',async t=>{
+  const s=await chatSite(t),a=await s.device({chat:true}),b=await s.device({chat:true});await s.pull();
+  const burst=()=>Promise.all(Array.from({length:6},(_,i)=>(i%2?a:b).say('aya','合成'+i)));
+  const first=await burst();
+  assert.deepEqual(first.map(x=>x.status).sort(),[201,201,201,201,409,409]);
+  const n=first.findIndex(x=>x.status===201),msg=first[n].data.message;
+  assert.equal((await (n%2?a:b).say('aya',msg.text,msg.id)).data.replayed,true);
+  await s.app.db.prepare("UPDATE matrix_buddy_chat SET state='done' WHERE state='queued'").run();
+  await s.app.db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+    INSERT INTO matrix_buddy_chat SELECT 'hour-'||i,user_id,who,epoch,role,'done',text,meta_json,created_at,updated_at
+    FROM matrix_buddy_chat,n WHERE id=?`).bind(CHAT_LIMITS.hourly-CHAT_LIMITS.open-1,msg.id).run();
+  const limited=await burst();
+  assert.deepEqual(limited.map(x=>x.status).sort(),[201,429,429,429,429,429]);
+  const id=limited.find(x=>x.status===201).data.message.id;await s.take(id);
+  const stop=()=>b.chat('POST','/aya',{id:randomUUID(),stop:id});
+  assert.deepEqual((await Promise.all([stop(),stop()])).map(x=>x.status).sort(),[201,409]);
+});
+
+test('语音读流中、上游返回前换批准都丢弃，失败不走第二次转写，新录音可用',async t=>{
+  const s=await chatSite(t),a=await s.device({chat:true}),b=await s.device({chat:true});
+  const base='/auth/buddy-chat-devices',id=(await a.web('GET',base)).data.devices.find(d=>d.current).id;
+  const renew=async()=>{
+    const before=a.grant;
+    assert.equal((await b.web('POST',base+'/revoke',{id})).status,200);
+    await a.open();assert.notEqual(a.grant,before);
+  };
+  const seen=[];
+  let reply=()=>Response.json({text:'合成转写'});
+  const env={...s.env,OPENAI_API_KEY:'synthetic-transcription-key',SPEECH_FETCH:async(url,options)=>{
+    seen.push(options.body instanceof FormData?await options.body.get('file').text():'第二次上传');return reply();
+  }};
+  const speech=body=>worker.fetch(new Request(s.origin+'/api/v1/speech/transcribe',{method:'POST',body,duplex:'half',
+    headers:{Cookie:a.cookie,Origin:s.origin,'Content-Type':'audio/mp4','X-Public-Business':'1','X-Buddy-Chat':'1',
+      'X-Buddy-Grant':a.grant,'X-Recording-Owner':digest('recording-owner:'+s.owner),'X-Audio-Duration-Ms':'56000'}}),env);
+  const started=Promise.withResolvers(),finish=Promise.withResolvers();
+  const stream=new ReadableStream({async pull(controller){
+    started.resolve();await finish.promise;controller.enqueue(new TextEncoder().encode('旧音频'));controller.close();
+  }},{highWaterMark:0});
+  const reading=speech(stream);
+  await Promise.race([started.promise,reading.then(r=>assert.fail('过早返回 '+r.status))]);
+  await renew();finish.resolve();
+  assert.equal((await reading).status,403);assert.deepEqual(seen,[]);
+  reply=async()=>{await renew();return Response.json({text:'旧转写'});};
+  const late=await speech('在途');assert.equal(late.status,403);assert.doesNotMatch(await late.text(),/旧转写/);
+  reply=()=>Response.json({text:'新转写'});
+  const fresh=await speech('新录音');assert.equal(fresh.status,200);assert.equal((await fresh.json()).data.text,'新转写');
+  // 模拟已排定两家服务的情况。首家当场拒绝也不向第二家重传。
+  env.GEMINI_API_KEY='synthetic-alternate-transcription';
+  const route={providers:[{provider:'openai'},{provider:'gemini'}]};
+  await s.app.db.prepare('INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)')
+    .bind('ai-providers:settings','ai-settings','ai-providers.settings','ai-providers:settings',
+      JSON.stringify({routes:{transcribe:route}}),new Date().toISOString()).run();
+  const {readProviderSettings}=await import('../src/ai-provider-settings.mjs'),{routedKeys}=await import('../src/ai-keys.mjs');
+  const configured=(await readProviderSettings(s.app.db)).routes.transcribe;
+  assert.deepEqual((await routedKeys(s.app.db,env,configured)).map(entry=>entry.type),['openai','gemini']);
+  reply=()=>new Response(null,{status:503});
+  assert.ok((await speech('上游失败')).status>=400);
+  assert.deepEqual(seen,['在途','新录音','上游失败']);
 });

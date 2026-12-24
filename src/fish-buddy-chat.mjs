@@ -43,9 +43,10 @@ const reply=(data,status=200)=>Response.json({data},{status,headers:{'Cache-Cont
 export const chatRoute=route=>ROUTE.test(route);
 /** 聊天开没开：只看有没有配接单台的公钥。 */
 export const chatEnabled=env=>Boolean(chatGeneration(env));
-export async function buddyChatVoiceAllowed(db,env,session) {
+export async function buddyChatVoiceAllowed(db,env,session,grant) {
   if(!chatEnabled(env)||!session||session.userId!==dailyNotesOwner(env))return false;
-  return (await chatDeviceState(storeFor(db),session.userId,session.hash,env)).state==='allowed';
+  const device=await chatDeviceState(storeFor(db),session.userId,session.hash,env);
+  return device.state==='allowed'&&grant===device.tag;
 }
 
 // 正式迁移是 drizzle/0036_buddy_chat.sql，和这里逐条一致（测试会核对）。生产 D1 不经发布流程执行迁移，所以第一次用到时用同样的 DDL 补建
@@ -115,7 +116,7 @@ function available({desk,paused},who,now,epoch) {
 
 // ---- 浏览器这一边 ----
 
-async function snapshot(db,owner,generation,expire=true) {
+async function snapshot(db,owner,device,expire=true) {
   const now=Date.now(),thread=who=>db.prepare(`SELECT ${COLUMNS} FROM matrix_buddy_chat WHERE user_id=?1 AND who=?2 AND role IN ('me','buddy')
     AND created_at>=${sinceOf(3)} AND epoch=${epochOf(3)} ORDER BY created_at DESC,rowid DESC LIMIT ?4`).bind(owner,who,stateId(owner,who),CHAT_LIMITS.page+1);
   const one=id=>db.prepare(`SELECT ${COLUMNS} FROM matrix_buddy_chat WHERE id=?`).bind(id);
@@ -125,12 +126,12 @@ async function snapshot(db,owner,generation,expire=true) {
   const stale=[...aya.results,...erha.results].filter(r=>r.state==='queued'&&now-Date.parse(r.created_at)>CHAT_LIMITS.stale);
   if(expire&&stale.length) {
     await db.batch(stale.map(r=>failRow(db,r.id,'stale',new Date(now).toISOString(),'queued')));
-    return snapshot(db,owner,generation,false);
+    return snapshot(db,owner,device,false);
   }
   const chat=(rows,state)=>({epoch:state.results[0]?.epoch||0,more:rows.results.length>CHAT_LIMITS.page||(state.results[0]?.epoch||0)>0,
     messages:rows.results.slice(0,CHAT_LIMITS.page).reverse().map(row=>shown(row,now))});
-  const link=reach(desk.results[0],signal.results[0],now,generation);
-  return reply({now:new Date(now).toISOString(),device:'allowed',desk:link.desk,paused:link.paused,
+  const link=reach(desk.results[0],signal.results[0],now,device.generation);
+  return reply({now:new Date(now).toISOString(),device:'allowed',grant:device.tag,desk:link.desk,paused:link.paused,
     can:{aya:available(link,'aya',now,stateAya.results[0]?.epoch||0),erha:available(link,'erha',now,stateErha.results[0]?.epoch||0)},
     chats:{aya:chat(aya,stateAya),erha:chat(erha,stateErha)}});
 }
@@ -166,10 +167,10 @@ const grantArgs=(device,owner)=>[device.id,device.grant,device.session,owner];
 async function say(db,request,owner,who,device) {
   const input=sayInput(await bodyFor(request)),now=Date.now(),at=new Date(now).toISOString(),hour=new Date(now-3600000).toISOString();
   const one=id=>db.prepare(`SELECT ${COLUMNS},user_id FROM matrix_buddy_chat WHERE id=?`).bind(id);
-  const [had,desk,signal,open,recent,state,target]=await db.batch([one(input.id),one(deskId(owner)),
+  const openSql="SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE state IN ('queued','taken') AND user_id=? AND who=? AND updated_at>?";
+  const hourSql="SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE user_id=? AND who=? AND created_at>? AND role='me'";
+  const [had,desk,signal,state,target]=await db.batch([one(input.id),one(deskId(owner)),
     db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(SIGNAL_ROW),
-    db.prepare("SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE state IN ('queued','taken') AND user_id=? AND who=? AND updated_at>?").bind(owner,who,alive(now)),
-    db.prepare("SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE user_id=? AND who=? AND created_at>? AND role='me'").bind(owner,who,hour),
     one(stateId(owner,who)),one(input.target||'')]);
   const same=row=>row.user_id===owner&&row.who===who&&row.role==='me'&&row.text===input.text&&(meta(row).kind||'say')===input.kind&&
     (meta(row).target||undefined)===input.target;
@@ -182,8 +183,6 @@ async function say(db,request,owner,who,device) {
   if(input.epoch!==epoch)throw fail(409,'CHAT_CHANGED','对话已切换，请重新核对后再发');
   const why=available(reach(desk.results[0],signal.results[0],now,device.generation),who,now,state.results[0]?.epoch||0);
   if(why)throw Object.assign(fail(409,'CHAT_UNAVAILABLE',UNAVAILABLE[why]),{why});
-  if(input.kind!=='stop'&&open.results[0].n>=CHAT_LIMITS.open)throw fail(409,'CHAT_BUSY','前面还有 '+CHAT_LIMITS.open+' 句没办完，等回了再发');
-  if(input.kind!=='stop'&&recent.results[0].n>=CHAT_LIMITS.hourly)throw fail(429,'RATE_LIMITED','发得太密了，过一会儿再发');
   if(input.kind==='stop') {
     const aim=target.results[0];
     if(!aim||aim.user_id!==owner||aim.who!==who||aim.role!=='me'||aim.state!=='taken'||meta(aim).kind==='stop')
@@ -191,17 +190,23 @@ async function say(db,request,owner,who,device) {
   }
   const details={device:device.id,grant:device.grant,kind:input.kind,...(input.target?{target:input.target}:{})};
   // 同一个写语句裁定对话位置和停止权。已提交、结果不明的停止都占位；只有明确未转达才释放。
+  // 同一条 INSERT 内计算剩余名额，停止沿用独立的目标去重。
   const stopGuard=input.target?` AND EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE id=? AND state='taken' AND epoch=?)
     AND NOT EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE user_id=? AND who=? AND role='me'
       AND json_extract(meta_json,'$.target')=? AND state<>'cancelled'
       AND NOT(state='failed' AND json_extract(meta_json,'$.commit') IS NULL AND
-        COALESCE(json_extract(meta_json,'$.why'),'') IN ('revoked','stale','nostop','unverified','offline','unsent')))`:'';
+        COALESCE(json_extract(meta_json,'$.why'),'') IN ('revoked','stale','nostop','unverified','offline','unsent')))`:` AND (${openSql})<? AND (${hourSql})<?`;
   const sent=await db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)
     SELECT ?,?,?,?,'me','queued',?,?,?,? WHERE COALESCE((SELECT epoch FROM matrix_buddy_chat WHERE id=?),0)=?
     AND ${grantGuard}${stopGuard} ON CONFLICT(id) DO NOTHING`)
     .bind(input.id,owner,who,epoch,input.text,JSON.stringify(details),at,at,stateId(owner,who),epoch,...grantArgs(device,owner),
-      ...(input.target?[input.target,epoch,owner,who,input.target]:[])).run();
+      ...(input.target?[input.target,epoch,owner,who,input.target]:[owner,who,alive(now),CHAT_LIMITS.open,owner,who,hour,CHAT_LIMITS.hourly])).run();
   const saved=await one(input.id).first();
+  if(!saved&&!input.target) {
+    const [open,recent]=await db.batch([db.prepare(openSql).bind(owner,who,alive(now)),db.prepare(hourSql).bind(owner,who,hour)]);
+    if(open.results[0].n>=CHAT_LIMITS.open)throw fail(409,'CHAT_BUSY','前面还有 '+CHAT_LIMITS.open+' 句没办完，等回了再发');
+    if(recent.results[0].n>=CHAT_LIMITS.hourly)throw fail(429,'RATE_LIMITED','发得太密了，过一会儿再发');
+  }
   if(!saved)throw fail(409,'CHAT_CHANGED',input.target?'已经请求停止或目标已结束，请核对状态':'对话或授权已变化，请重新核对');
   if(!same(saved))throw fail(409,'CHAT_ID_TAKEN','这个编号已经用在别的话上了');
   return reply({message:shown(saved,now),replayed:!sent.meta.changes},sent.meta.changes?201:200);
@@ -236,9 +241,10 @@ async function reset(db,request,owner,who,device) {
   if(!input.challenge) {
     const challenge=crypto.randomUUID();
     const info=JSON.stringify({challenge,grant:device.grant,next});
-    await db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)
-      VALUES(?,?,?,?,'state','checking','',?,?,?) ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,state='checking',
-      meta_json=excluded.meta_json,created_at=excluded.created_at,updated_at=excluded.updated_at`).bind(key,owner,who,epoch,info,at,at).run();
+    const pending=await db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)
+      SELECT ?,?,?,?,'state','checking','',?,?,? WHERE ${grantGuard} ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,state='checking',
+      meta_json=excluded.meta_json,created_at=excluded.created_at,updated_at=excluded.updated_at`).bind(key,owner,who,epoch,info,at,at,...grantArgs(device,owner)).run();
+    if(!pending.meta.changes)throw fail(409,'CHAT_GRANT','授权已变化，请重新核对');
     return reply({epoch,challenge,pending:true},202);
   }
   const ticket=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(key).first();
@@ -308,22 +314,24 @@ async function deskPull(db,owner,input,env,stamp) {
   if(!input.on||typeof input.on!=='object'||!exact({op:1,...input.on},'aya','erha')||!MODES.includes(input.on.aya)||!MODES.includes(input.on.erha))
     throw fail(400,'VALIDATION_ERROR','格式不对');
   const now=Date.now(),at=new Date(stamp).toISOString(),on=JSON.stringify({on:input.on,slots:input.slots,generation:chatGeneration(env)});
-  const [desk,open]=await db.batch([db.prepare('SELECT id,who,state,meta_json,updated_at FROM matrix_buddy_chat WHERE id IN (?,?,?)')
-    .bind(deskId(owner),switchId(owner,'aya'),switchId(owner,'erha')),
-    db.prepare(`SELECT ${COLUMNS} FROM matrix_buddy_chat WHERE state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT 40`).bind(owner)]);
-  const before=desk.results.find(x=>x.id===deskId(owner));
+  // 报到时间只能向前推进。只有赢得这次写入的请求才能读取同一事务里的索引。
+  const [tick,desk,open]=await db.batch([
+    db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at) VALUES(?,?,'-',0,'state','-','',?,?,?)
+      ON CONFLICT(id) DO UPDATE SET meta_json=excluded.meta_json,updated_at=excluded.updated_at WHERE excluded.updated_at>matrix_buddy_chat.updated_at`)
+      .bind(deskId(owner),owner,on,at,at),
+    db.prepare('SELECT who,state,meta_json,updated_at FROM matrix_buddy_chat WHERE changes()=1 AND id IN (?,?)')
+      .bind(switchId(owner,'aya'),switchId(owner,'erha')),
+    db.prepare(`SELECT id,who,state,meta_json,created_at FROM matrix_buddy_chat WHERE changes()=1 AND state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT 40`).bind(owner)]);
+  if(!tick.meta.changes)throw fail(409,'CHAT_REPLAY','已收到相同或更新的报到');
   const checks=desk.results.filter(x=>x.state==='checking'&&now-Date.parse(x.updated_at)<30000)
     .map(x=>({who:x.who,challenge:meta(x).challenge,next:meta(x).next}));
-  if(!before||stamp>Date.parse(before.updated_at))
-    await db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at) VALUES(?,?,'-',0,'state','-','',?,?,?)
-      ON CONFLICT(id) DO UPDATE SET meta_json=excluded.meta_json,updated_at=excluded.updated_at WHERE excluded.updated_at>matrix_buddy_chat.updated_at`).bind(deskId(owner),owner,on,at,at).run();
   const rows=open.results,queued=rows.filter(row=>row.state==='queued');
   const allowed=queued.length?await chatDevicesAllowed(storeFor(db),owner,env):new Set(),items=[],dead=[];
 
   for(const row of rows) {
     if(row.state==='taken') {items.push({id:row.id,who:row.who,state:'taken',turn:meta(row).turn||null});continue;}
     const why=expired(row,allowed,now);
-    if(why)dead.push(failRow(db,row.id,why,at,'queued'));else items.push({...handed(row),state:'queued'});
+    if(why)dead.push(failRow(db,row.id,why,at,'queued'));else items.push({id:row.id,who:row.who,state:'queued'});
   }
   if(dead.length)await db.batch(dead);
   return reply({now:at,items,checks});
@@ -405,10 +413,15 @@ async function deskReply(db,owner,input,env,stamp) {
   const [added]=await db.batch([
     db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at) VALUES(?,?,?,?,'buddy','shown',?,?,?,?)
       ON CONFLICT(id) DO NOTHING`).bind(row.id+':r'+input.n,owner,row.who,row.epoch,text,JSON.stringify({to:row.id,tag:input.tag}),at,at),
-    final?db.prepare(`UPDATE matrix_buddy_chat SET state='done',updated_at=? WHERE id=? AND state='taken'`).bind(at,row.id):
+    final?db.prepare(`UPDATE matrix_buddy_chat SET state='done',updated_at=? WHERE id=? AND state='taken' AND changes()=1`).bind(at,row.id):
       db.prepare(`UPDATE matrix_buddy_chat SET meta_json=json_set(meta_json,'$.stage','working','$.stamp',?),updated_at=?
         WHERE id=? AND state='taken' AND changes()=1 AND COALESCE(json_extract(meta_json,'$.stamp'),0)<?`).bind(stamp,at,row.id,stamp)]);
-  return reply({saved:Boolean(added.meta.changes)});
+  if(added.meta.changes)return reply({saved:true});
+  const prior=await db.prepare(`SELECT text,meta_json FROM matrix_buddy_chat
+    WHERE id=? AND role='buddy' AND user_id=? AND who=? AND epoch=?`).bind(row.id+':r'+input.n,owner,row.who,row.epoch).first();
+  if(!prior||prior.text!==text||meta(prior).to!==row.id||meta(prior).tag!==input.tag)
+    throw fail(409,'CHAT_REPLY_CONFLICT','回信序号已被不同内容占用');
+  return reply({saved:false,replayed:true});
 }
 async function deskFail(db,owner,input) {
   const turned=exact(input,'id','turn','why');
@@ -464,7 +477,8 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   const device=await chatDeviceState(storeFor(db),session.userId,session.hash,env);
   if(device.state!=='allowed')throw Object.assign(fail(403,'CHAT_DEVICE','这台设备还没有开通鱼搭子聊天'),{device:device.state});
   await ensureSchema(db);
-  if(read)return url.search?older(db,session.userId,url):snapshot(db,session.userId,device.generation);
+  if(read)return url.search?older(db,session.userId,url):snapshot(db,session.userId,device);
+  if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','授权已变化，请核对后重新操作');
   if(action==='cancel')return cancel(db,request,session.userId,who,device);
   if(action==='reset')return reset(db,request,session.userId,who,device);
   return say(db,request,session.userId,who,device);

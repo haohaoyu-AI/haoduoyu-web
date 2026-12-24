@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {state,runtime} from '../web/core/state.mjs';
-import {buddyChatDrop,buddyChatCancel,buddyChatChoose,buddyChatMic,buddyChatVoiceCancel,buddyChatVoiceDone,loadBuddyChat,renderBuddyChat,submitBuddyChat} from '../web/pages/fish-buddy-chat.mjs';
+import {buddyChatRetry,buddyChatDrop,buddyChatCancel,buddyChatChoose,buddyChatMic,buddyChatVoiceCancel,buddyChatVoiceDone,loadBuddyChat,renderBuddyChat,submitBuddyChat} from '../web/pages/fish-buddy-chat.mjs';
 
 const settle=()=>new Promise(done=>setImmediate(done));
 test('语音在开麦、录音、转写每一步都可以中断；失败不重传，成功只发送主人核过的文字',async t=>{
@@ -14,7 +14,7 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
   const doc={hidden:false,createElement:()=>({setAttribute(){},remove(){}}),querySelector:q=>q==='#toasts'?{append(){},children:[]}:q==='#buddy-chat'&&active?root:null,getElementById:()=>null,addEventListener:(k,f)=>{events[k]=f;}};
   const original=setTimeout;
   t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
-    const timer=original(fn,ms,...args);if(ms>=3000){timer.unref();timers.set(ms,fn);}return timer;
+    const timer=original(fn,ms,...args);if(ms>=2000){timer.unref();timers.set(ms,fn);}return timer;
   });
   const me={login:true,id:'public-business',publicBusiness:true,recordingScope:'owner-A'};
   Object.assign(state,{page:'buddy',me});
@@ -32,16 +32,17 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
     start(){this.state='recording';}
     stop(){this.state='inactive';this.ondataavailable?.({data:new Blob(['fake-audio'])});this.onstop?.();}
   });
+  let grant='first';
   const chat={epoch:0,messages:[],more:false};
   const response=text=>Response.json({data:{text}});
   install('fetch',async(url,options)=>{
     if(url.endsWith('/speech/transcribe')){uploads.push(options);return respond();}
-    if(url.endsWith('/buddy-chat-devices'))return Response.json({data:{state:allowed?'allowed':'none',devices:[{id:'test',current:true}]}});
+    if(url.endsWith('/buddy-chat-devices'))return Response.json({data:{grant,state:allowed?'allowed':'none',devices:[{id:'test',current:true}]}});
     if(options.method==='POST'){
-      const row=JSON.parse(options.body);posts.push({url,row});if(defer)return defer.promise;return Response.json({data:{message:{...row,role:'me',state:'queued'}}});
+      const row=JSON.parse(options.body);posts.push({url,row,grant:new Headers(options.headers).get('X-Buddy-Grant')});if(defer)return defer.promise;return Response.json({data:{message:{...row,role:'me',state:'queued'}}});
     }
     assert.equal(url,'/api/v1/buddy/chat');
-    return allowed?Response.json({data:{device:'allowed',chats:{aya:chat,erha:chat},desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''}}}):
+    return allowed?Response.json({data:{grant,device:'allowed',chats:{aya:chat,erha:chat},desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''}}}):
       Response.json({error:{code:'CHAT_DEVICE'}},{status:403});
   });
   t.after(()=>{active=false;buddyChatVoiceCancel();});
@@ -55,7 +56,7 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
     assert.match(renderBuddyChat(),/请重新录/);assert.doesNotMatch(renderBuddyChat(),/再转一次/);
     assert.equal(field.value,'原草稿');buddyChatVoiceCancel();
   }
-  for(const stage of ['asking','recording','transcribing'])for(const action of ['取消','后台','离开','关闭','退出','换账号','换人','撤销','会话失效']){
+  for(const stage of ['asking','recording','transcribing'])for(const action of ['取消','后台','离开','关闭','退出','换账号','换人','撤销','重批','轮询重批','会话失效']){
     const before=uploads.length,gate=Promise.withResolvers(),late=Promise.withResolvers();
     open=stage==='asking'?gate.promise:null;respond=()=>late.promise;
     const asking=buddyChatMic();
@@ -68,6 +69,8 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
     if(action==='退出')state.me=null;
     if(action==='换账号'){state.me={...me,recordingScope:'owner-B'};assert.doesNotMatch(renderBuddyChat(),/原草稿/);}
     if(action==='换人')buddyChatChoose('erha');
+    if(action==='轮询重批'){grant=crypto.randomUUID();await timers.get(2000)();await settle();}
+    if(action==='重批'){grant=crypto.randomUUID();await loadBuddyChat();}
     if(action==='撤销'){allowed=false;await loadBuddyChat();}
     if(action==='会话失效')runtime.sessionEpoch++;
     if(['离开','关闭','退出','会话失效'].includes(action))await new Promise(r=>original(r,230));
@@ -77,6 +80,20 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
     assert.equal(posts.length,0);assert.doesNotMatch([...stored.values()].join(),/迟到的文字|fake-audio/);
     buddyChatVoiceCancel();active=allowed=true;doc.hidden=false;state.me=me;state.page='buddy';
     await loadBuddyChat();buddyChatChoose('aya');assert.equal(field.value,'原草稿',stage+action);
+  }
+  open=null;
+  for(const phase of ['录音','转写']){
+    const before=uploads.length,late=Promise.withResolvers(),originalGrant=grant;
+    respond=()=>late.promise;await buddyChatMic();
+    if(phase==='录音')grant=crypto.randomUUID();
+    buddyChatVoiceDone();await settle();
+    if(phase==='转写'){
+      assert.equal(uploads.at(-1).headers['X-Buddy-Grant'],originalGrant);
+      grant=crypto.randomUUID();late.resolve(response('上代迟到'));await settle();
+    }
+    assert.equal(uploads.length,before+Number(phase==='转写'));assert.equal(field.value,'原草稿');
+    assert.ok(track.stopped);assert.equal(recorder.onstop,null);assert.equal(posts.length,0);
+    buddyChatVoiceCancel();await loadBuddyChat();
   }
   const before=uploads.length;
   open=null;await buddyChatMic();timers.get(55000)();assert.ok(track.stopped);assert.equal(uploads.length,before);
@@ -88,7 +105,7 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
   respond=()=>response('口述');await buddyChatMic();buddyChatVoiceDone();await settle();
   assert.equal(field.value,'原草稿口述');assert.equal(posts.length,0);
   field.value='本人改过的最终文字';await Promise.all([submitBuddyChat({form}),submitBuddyChat({form})]);await settle();
-  assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/v1/buddy/chat/aya');assert.equal(posts[0].row.text,'本人改过的最终文字');
+  assert.equal(posts.length,1);assert.equal(posts[0].grant,grant);assert.equal(posts[0].url,'/api/v1/buddy/chat/aya');assert.equal(posts[0].row.text,'本人改过的最终文字');
 
   // 口述后修改为满长文字。等待期间又写了另一份草稿并换人，409 后两稿都能原样找回。
   await buddyChatMic();buddyChatVoiceDone();await settle();
@@ -111,4 +128,16 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
   assert.equal(field.value,'新三字');assert.equal(kept().outbox.aya.length,2);
   buddyChatDrop(kept().outbox.aya[1].id);
   assert.equal(field.value,long);assert.ok(kept().heard.aya);assert.equal(posts.length,3);
+  field.value='在途旧话';defer=Promise.withResolvers();
+  const stale=submitBuddyChat({form});await settle();
+  assert.equal(posts.at(-1).grant,grant);grant=crypto.randomUUID();
+  field.value='新稿同样保留';events.input({target:field});
+  defer.resolve(Response.json({error:{code:'CHAT_GRANT',message:'授权已变'}},{status:409}));
+  await stale;await settle();assert.equal(field.value,'新稿同样保留');
+  assert.ok(kept().outbox.aya.some(row=>row.text==='在途旧话'&&row.state==='draft'));
+  field.value='结果不确定';defer=Promise.withResolvers();
+  const lost=submitBuddyChat({form});await settle();defer.reject(new TypeError('offline'));await lost;
+  const pendingRow=posts.at(-1);assert.equal(pendingRow.grant,grant);
+  grant=crypto.randomUUID();install('confirm',()=>true);await buddyChatRetry(pendingRow.row.id);await settle();
+  assert.equal(posts.length,5);assert.ok(kept().outbox.aya.some(row=>row.id===pendingRow.row.id&&row.grant===pendingRow.grant));
 });

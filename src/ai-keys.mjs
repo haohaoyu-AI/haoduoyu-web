@@ -312,7 +312,7 @@ async function settle(db,env,value,{entry,first,reason,until,trouble,id,route,fe
 /** 按顺序用钥匙。没给主人排的顺序（route）时照钥匙列表：prefer 把合适的排到前面，最多试 maxAttempts 把；
  * backup 是接在最后的备用钥匙，只有会按 Claude 的格式发请求的调用方才能给。
  * failover 为 false 时，没连上就不换下一把（同一件事只发一次）。有顺序时按顺序换下一家，被拒绝的不算等待。 */
-export async function withKeys(db,env,capability,call,preferred='openai',maxAttempts=2,{prefer,failover=true,feature,settings,route,backup=[]}={}) {
+export async function withKeys(db,env,capability,call,preferred='openai',maxAttempts=2,{prefer,failover=true,feature,settings,route,backup=[],singleAttempt=false}={}) {
   settings??=await readProviderSettings(db);
   if(route===undefined&&feature)route=settings.routes[feature];
   let keys=(route?await routedKeys(db,env,route):[...await availableKeys(db,env,preferred),...backup]).filter(k=>canServe(capability,k.type));
@@ -369,7 +369,8 @@ export async function withKeys(db,env,capability,call,preferred='openai',maxAtte
         if(route?why!=='lost'||others(index+1,account):backup.includes(k))passed.set(account,why);
         lost=error;
       }
-      if(++attempts>=tries+spare)break;
+      // 聊天原声只传一次。即使排了供应商顺序，当场拒绝也不发给另一家。
+      if(singleAttempt||++attempts>=tries+spare)break;
     }
   }
   if(lost)throw lost;

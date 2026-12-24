@@ -488,8 +488,14 @@ async function handle(request,env,trace) {
     if(route==='/note-entries'||route.startsWith('/note-entries/'))
       return handleNoteEntries(db,request,route,env,origin,state.revision,admitted?.session);
     if(route==='/speech/transcribe'&&request.headers.get('X-Buddy-Chat')==='1') {
-      if(!await buddyChatVoiceAllowed(db,env,admitted?.session))
-        throw fail(403,'CHAT_DEVICE','这台设备现在不能用聊天语音');
+      const check=async()=>{
+        if(request.signal.aborted||!await buddyChatVoiceAllowed(db,env,admitted?.session,request.headers.get('X-Buddy-Grant')))
+          throw fail(403,'CHAT_DEVICE','这台设备现在不能用聊天语音');
+      };
+      await check();
+      const result=await handleSpeechTranscribe(db,request,env,origin,check);
+      await check();
+      return result;
     }
     if(route==='/speech/transcribe')
       return handleSpeechTranscribe(db,request,env,origin);

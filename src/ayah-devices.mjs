@@ -17,6 +17,7 @@ export const AYAH_APPROVER=BASE+'/approver';
 const APPROVER_PUBLIC='/YymM86nPB1Ryvu1ln8lMiWF5/g5Jn+sBsdGtt2EDIA=';
 const SIGNED=/^t=(\d{13}),sig=([A-Za-z0-9+/]{86}==)$/;
 const reply=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
+const grantTag=row=>digest('buddy-chat:'+row.grant);
 const deviceOf=sessionHash=>digest('ayah-device:'+sessionHash).slice(0,32);
 const codeHash=(device,code)=>digest('ayah-code:'+device+':'+code);
 
@@ -113,7 +114,7 @@ export async function approveDevice(db,request,env,origin,ownerOf) {
 export async function chatDeviceState(store,owner,sessionHash,env) {
   const id=deviceOf(sessionHash),here=(await ledger(store,owner,CHAT_LEDGER)).devices.get(id);
   if(!here||!here.generation||here.generation!==chatGeneration(env))return {id,state:'none'};
-  return {id,grant:here.grant,generation:here.generation,session:sessionHash,state:here?.state===ALLOW?'allowed':waiting(here)?'waiting':'none'};
+  return {id,tag:grantTag(here),grant:here.grant,generation:here.generation,session:sessionHash,state:here?.state===ALLOW?'allowed':waiting(here)?'waiting':'none'};
 }
 /** 现在还开通着聊天的设备编号（登录还在、没撤销、没满 400 天）。接单台来取话时再核一遍用。 */
 export async function chatDevicesAllowed(store,owner,env) {
@@ -130,6 +131,7 @@ export async function handleAyahDevices(db,request,route,origin,session,env) {
     if(request.method!=='GET')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
     const {devices}=await ledger(storeFor(db),owner,book),here=book===CHAT_LEDGER&&(!generation||devices.get(mine)?.generation!==generation)?null:devices.get(mine);
     return reply({state:here?.state===ALLOW?'allowed':waiting(here)?'waiting':'none',expires_at:waiting(here)?here.expires_at:null,
+      ...(book===CHAT_LEDGER&&here?.state===ALLOW?{grant:grantTag(here)}:{}),
       devices:[...devices.values()].filter(row=>row.state===ALLOW&&(book!==CHAT_LEDGER||generation&&row.generation===generation)).map(({id,label,at})=>({id,label,allowed_at:at,current:id===mine}))});
   }
   if(request.method!=='POST')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
