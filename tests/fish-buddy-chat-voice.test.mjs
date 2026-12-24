@@ -2,15 +2,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {state,runtime} from '../web/core/state.mjs';
-import {buddyChatChoose,buddyChatMic,buddyChatVoiceCancel,buddyChatVoiceDone,loadBuddyChat,renderBuddyChat,submitBuddyChat} from '../web/pages/fish-buddy-chat.mjs';
+import {buddyChatDrop,buddyChatCancel,buddyChatChoose,buddyChatMic,buddyChatVoiceCancel,buddyChatVoiceDone,loadBuddyChat,renderBuddyChat,submitBuddyChat} from '../web/pages/fish-buddy-chat.mjs';
 
 const settle=()=>new Promise(done=>setImmediate(done));
 test('语音在开麦、录音、转写每一步都可以中断；失败不重传，成功只发送主人核过的文字',async t=>{
   const events={},stored=new Map(),posts=[],uploads=[],timers=new Map();
-  let active=true,allowed=true,open,respond,track,recorder;
-  const field={value:'',style:{},matches:()=>false,setAttribute(){},focus(){}};
+  let defer,active=true,allowed=true,open,respond,track,recorder;
+  const field={classList:{contains:()=>true},value:'',style:{},matches:()=>false,setAttribute(){},focus(){}};
   const form={dataset:{},querySelector:q=>q==='.buddy-chat-text'?field:null};
-  const root={dataset:{},querySelector:q=>q==='#buddy-chat-form'?form:form.querySelector(q)};
+  const root={contains:()=>true,dataset:{},querySelector:q=>q==='#buddy-chat-form'?form:form.querySelector(q)};
   const doc={hidden:false,createElement:()=>({setAttribute(){},remove(){}}),querySelector:q=>q==='#toasts'?{append(){},children:[]}:q==='#buddy-chat'&&active?root:null,getElementById:()=>null,addEventListener:(k,f)=>{events[k]=f;}};
   const original=setTimeout;
   t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
@@ -38,7 +38,7 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
     if(url.endsWith('/speech/transcribe')){uploads.push(options);return respond();}
     if(url.endsWith('/buddy-chat-devices'))return Response.json({data:{state:allowed?'allowed':'none',devices:[{id:'test',current:true}]}});
     if(options.method==='POST'){
-      const row=JSON.parse(options.body);posts.push({url,row});return Response.json({data:{message:{...row,role:'me',state:'queued'}}});
+      const row=JSON.parse(options.body);posts.push({url,row});if(defer)return defer.promise;return Response.json({data:{message:{...row,role:'me',state:'queued'}}});
     }
     assert.equal(url,'/api/v1/buddy/chat');
     return allowed?Response.json({data:{device:'allowed',chats:{aya:chat,erha:chat},desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''}}}):
@@ -89,4 +89,26 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
   assert.equal(field.value,'原草稿口述');assert.equal(posts.length,0);
   field.value='本人改过的最终文字';await Promise.all([submitBuddyChat({form}),submitBuddyChat({form})]);await settle();
   assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/v1/buddy/chat/aya');assert.equal(posts[0].row.text,'本人改过的最终文字');
+
+  // 口述后修改为满长文字。等待期间又写了另一份草稿并换人，409 后两稿都能原样找回。
+  await buddyChatMic();buddyChatVoiceDone();await settle();
+  const long='甲'.repeat(1998)+'😀';
+  field.value=long;defer=Promise.withResolvers();
+  const sending=submitBuddyChat({form});await settle();
+  const id=posts.at(-1).row.id;
+  field.value='新三字';buddyChatChoose('erha');field.value='另一位';events.input({target:field});
+  defer.resolve(Response.json({error:{code:'CHAT_BUSY',message:'暂时忙'}},{status:409}));
+  await sending;await settle();defer=null;
+  assert.equal(field.value,'另一位');buddyChatChoose('aya');assert.equal(field.value,'新三字');
+  buddyChatDrop(id);assert.equal(field.value,long);
+  const kept=()=>JSON.parse(stored.get('hdy-buddy-chat:public-business:owner-A'));
+  assert.equal(kept().heard.aya,true);assert.equal(kept().outbox.aya[0].text,'新三字');
+  buddyChatDrop(id);assert.equal(field.value,'新三字');assert.equal(kept().heard.aya,false);
+  assert.equal(posts.length,2);
+  const queued=crypto.randomUUID();
+  chat.messages=[{id:queued,kind:'say',role:'me',state:'queued',text:long,at:new Date().toISOString()}];
+  await loadBuddyChat();await buddyChatCancel(queued);
+  assert.equal(field.value,'新三字');assert.equal(kept().outbox.aya.length,2);
+  buddyChatDrop(kept().outbox.aya[1].id);
+  assert.equal(field.value,long);assert.ok(kept().heard.aya);assert.equal(posts.length,3);
 });

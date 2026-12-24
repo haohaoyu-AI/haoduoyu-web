@@ -9,23 +9,28 @@ import {BUDDY_CHAT_DDL,CHAT_LIMITS} from '../src/fish-buddy-chat.mjs';
 import {fixture,PASSWORD,USERNAME} from './harness.mjs';
 
 const pair=()=>{const keys=generateKeyPairSync('ed25519');return {keys,pub:keys.publicKey.export({type:'spki',format:'der'}).subarray(-32).toString('base64')};};
-const approverKeys=pair(),deskKeys=pair(),DESK_PATH='/api/v1/buddy/chat/desk';
+const approverKeys=pair(),chatApprover=pair(),deskKeys=pair(),DESK_PATH='/api/v1/buddy/chat/desk';
 const ON={aya:'all',erha:'all'};
 
 async function chatSite(t,more={}) {
   const app=await fixture(t),origin=app.origin,owner=(await app.db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
   const env={DB:app.db,SITE_ORIGIN:origin,LOGIN_REQUIRED:'1',DAILY_NOTES_OWNER_ID:owner,MEMOS_OWNER_ID:owner,PUBLIC_BUSINESS_USER_ID:owner,
-    PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',AYAH_APPROVER_PUBLIC:approverKeys.pub,BUDDY_CHAT_DESK_PUBLIC:deskKeys.pub,...more};
+    PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',AYAH_APPROVER_PUBLIC:approverKeys.pub,BUDDY_CHAT_APPROVER_PUBLIC:chatApprover.pub,BUDDY_CHAT_DESK_PUBLIC:deskKeys.pub,...more};
   const call=async(path,{method='GET',body,raw,headers={}}={})=>{
     const h=new Headers(headers);if(body!==undefined||raw!==undefined)h.set('Content-Type','application/json');
     const r=await worker.fetch(new Request(origin+path,{method,headers:h,redirect:'manual',body:raw??(body===undefined?undefined:JSON.stringify(body))}),env);
     const text=await r.text();let json;try {json=JSON.parse(text);} catch {}
     return {status:r.status,headers:r.headers,json,data:json?.data,code:json?.error?.code,text};
   };
-  const approve=async(code,action='approve',scope)=>{
-    const raw=JSON.stringify({action,code,...(scope?{scope}:{})}),at=Date.now(),target=origin+'/api/v1/auth/ayah-devices/approver';
+  const approve=async(code,action='approve',scope,challenge,key=scope==='buddy-chat'?chatApprover:approverKeys)=>{
+    if(scope==='buddy-chat'&&action==='approve'&&challenge===undefined) {
+      const show=await approve(code,'show',scope);
+      if(show.status!==200)return show;
+      challenge=show.data.challenge;
+    }
+    const raw=JSON.stringify({action,code,...(scope?{scope}:{}),...(challenge?{challenge}:{})}),at=Date.now(),target=origin+'/api/v1/auth/ayah-devices/approver';
     return call('/api/v1/auth/ayah-devices/approver',{method:'POST',raw,headers:{'X-Ayah-Signature':'t='+at+',sig='+
-      sign(null,Buffer.from(['POST',target,at,raw].join('\n')),approverKeys.keys.privateKey).toString('base64')}});
+      sign(null,Buffer.from(['POST',target,at,raw].join('\n')),key.keys.privateKey).toString('base64')}});
   };
   /** 一次网页登录就是一台设备。chat：顺手把「鱼搭子聊天」这个范围开通。 */
   const device=async({chat=false,ayah=false}={})=>{
@@ -54,14 +59,36 @@ async function chatSite(t,more={}) {
   return {app,env,origin,owner,call,approve,device,desk,pull,take,rows,revision};
 }
 
+async function verifiedReset(s,me) {
+  const first=await me.chat('POST','/aya/reset',{epoch:0});
+  assert.equal(first.status,202,first.text);
+  const {challenge}=first.data;
+  const checks=(await s.desk({op:'pull',on:ON,slots:{aya:[0,(await me.chat('GET')).data.desk.slots.aya.at(-1)],erha:[]}})).data.checks;
+  assert.equal(checks[0].challenge,challenge);
+  assert.equal((await s.desk({op:'verify',who:'aya',challenge,ok:true})).data.saved,true);
+  return me.chat('POST','/aya/reset',{epoch:0,challenge});
+}
+
 test('没配接单台公钥就是整个关着：聊天各口 404，鱼搭子原来的接口照旧，只多报一个 chat:false',async t=>{
-  const s=await chatSite(t,{BUDDY_CHAT_DESK_PUBLIC:undefined}),me=await s.device({chat:true});
-  for(const r of [await me.chat('GET'),await me.say('aya','在吗'),await s.pull()]) {assert.equal(r.status,404,r.text);assert.equal(r.code,'BUDDY_CHAT_CLOSED');}
+  const s=await chatSite(t,{BUDDY_CHAT_DESK_PUBLIC:undefined}),me=await s.device();
+  for(const r of [await me.web('POST','/auth/buddy-chat-devices/apply',{}),await s.approve('123456','approve','buddy-chat'),await me.chat('GET'),await me.say('aya','在吗'),await s.pull()]) {assert.equal(r.status,404,r.text);assert.equal(r.code,'BUDDY_CHAT_CLOSED');}
   const closed=(await me.web('GET','/buddy')).data;
   assert.equal(closed.chat,false);assert.deepEqual(Object.keys(closed).sort(),['chat','now','signal','tasks']);
   for(const bad of ['','short',deskKeys.pub+'A','not base64 !!']) {s.env.BUDDY_CHAT_DESK_PUBLIC=bad;assert.equal((await me.chat('GET')).status,404,bad);}
   s.env.BUDDY_CHAT_DESK_PUBLIC=deskKeys.pub;
-  assert.equal((await me.web('GET','/buddy')).data.chat,true);assert.equal((await me.chat('GET')).status,200);
+  for(const bad of [undefined,approverKeys.pub,deskKeys.pub]) {
+    s.env.BUDDY_CHAT_APPROVER_PUBLIC=bad;
+    assert.equal((await me.web('POST','/auth/buddy-chat-devices/apply',{})).status,404);
+    assert.equal((await me.web('GET','/buddy')).data.chat,false);
+  }
+  s.env.BUDDY_CHAT_APPROVER_PUBLIC=chatApprover.pub;
+  assert.equal((await me.web('GET','/buddy')).data.chat,true);assert.equal((await me.chat('GET')).status,403);await me.open();
+  await s.pull();
+  const other=await s.device(),pending=(await other.web('POST','/auth/buddy-chat-devices/apply',{})).data.code;
+  s.env.BUDDY_CHAT_DESK_PUBLIC=pair().pub;assert.equal((await me.chat('GET')).status,403);
+  assert.equal((await s.approve(pending,'approve','buddy-chat')).status,404);
+  assert.deepEqual((await me.web('GET','/auth/buddy-chat-devices')).data.devices,[]);
+  await me.open();assert.equal((await me.chat('GET')).data.desk,null);
   // 网站没开登录时认不出主人：整个鱼搭子（含聊天）不开。
   const open={...s.env};delete open.LOGIN_REQUIRED;open.PUBLIC_BUSINESS_MODE='1';
   const r=await worker.fetch(new Request(s.origin+'/api/v1/buddy/chat',{headers:{Cookie:me.cookie}}),open);
@@ -115,6 +142,12 @@ test('开通码分范围、只能用一次：交办的码开不了聊天，用�
   const ayahCode=(await me.web('POST','/auth/ayah-devices/apply',{})).data.code,chatCode=(await me.web('POST','/auth/buddy-chat-devices/apply',{})).data.code;
   assert.notEqual(ayahCode,chatCode);
   const C='buddy-chat';
+  const ticket=(await s.approve(chatCode,'show',C)).data.challenge;
+  assert.match(ticket,/^[a-f0-9]{64}$/);
+  assert.equal((await s.approve(chatCode,'approve',C,ticket,approverKeys)).status,401);
+  assert.equal((await s.approve(chatCode,'approve',C,ticket,deskKeys)).status,401);
+  assert.equal((await s.approve(chatCode,'approve',C,null)).status,400);
+  assert.equal((await s.approve(chatCode,'approve',C,'x')).status,409);
   assert.equal((await s.approve(ayahCode,'show')).data.scope,'ayah');assert.equal((await s.approve(chatCode,'show',C)).data.scope,C);
   // 原来那句「允许这台设备 ＋ 码」不带范围：只算交办，拿聊天的码去说也开不了；反过来也一样。说不认识的范围直接不收。
   assert.equal((await s.approve(chatCode)).status,404);assert.equal((await s.approve(chatCode,'approve','ayah')).status,404);
@@ -136,6 +169,7 @@ test('开通码分范围、只能用一次：交办的码开不了聊天，用�
   assert.equal((await me.web('GET','/auth/ayah-devices')).data.state,'allowed');
   const stale=(await me.web('POST','/auth/buddy-chat-devices/apply',{})).data.code,fresh=(await me.web('POST','/auth/buddy-chat-devices/apply',{})).data.code;
   if(stale!==fresh)assert.equal((await s.approve(stale,'approve',C)).status,404);
+  assert.equal((await s.approve(fresh,'approve',C,ticket)).status,409);
   assert.equal((await s.approve(fresh,'approve',C)).status,200);assert.equal((await me.chat('GET')).status,200);
 });
 
@@ -258,6 +292,7 @@ test('撤销、退出以后：读不到历史，没取走的话作废不送，�
   await s.app.db.prepare('UPDATE matrix_buddy_chat SET created_at=? WHERE id=?').bind(new Date(Date.now()-CHAT_LIMITS.stale-60000).toISOString(),old.id).run();
   const shown=(await later.chat('GET')).data.chats.aya.messages.find(row=>row.id===old.id);
   assert.deepEqual([shown.state,shown.why],['failed','stale']);
+  assert.equal((await s.rows()).find(r=>r.id===old.id).state,'failed');
   assert.equal((await s.desk({op:'claim',id:old.id,turn:randomUUID()})).code,'CHAT_GONE');
   assert.deepEqual((await s.pull()).data.items,[]);
   // 接单台很久没来：页面知道现在发不了。
@@ -287,14 +322,15 @@ test('撤回、请求停止、新对话：没取走的才能撤；在办的才�
   assert.equal((await s.desk({op:'fail',id:first.id,turn,why:'stopped'})).data.saved,true);
   assert.equal((await s.desk({op:'reply',id:stop.data.message.id,turn:stopTurn,n:1,tag:'done',text:'已经停下，还没动任何东西。'})).data.saved,true);
   for(const bad of [{},{epoch:-1},{epoch:'0'},{epoch:0,who:'erha'}])assert.equal((await me.chat('POST','/aya/reset',bad)).status,400);
-  const fresh=await me.chat('POST','/aya/reset',{epoch:0});
+  const fresh=await verifiedReset(s,me);
   assert.deepEqual(fresh.data,{epoch:1,started:true});
   assert.deepEqual((await me.chat('POST','/aya/reset',{epoch:0})).data,{epoch:1,started:false});   // 连点两下、另一台刚开过：不开第二次
   const now=(await me.chat('GET')).data.chats;
   assert.deepEqual([now.aya.epoch,now.aya.messages.length,now.aya.more,now.erha.epoch],[1,0,true,0]);
   // 旧对话里那句迟到的回信：挂回旧对话，不出现在新对话里。
   assert.equal((await s.desk({op:'reply',id:stop.data.message.id,turn:stopTurn,n:2,tag:'said',text:'迟到的一句'})).data.saved,true);
-  const next=(await me.say('aya','新对话的第一句')).data.message;
+  assert.equal((await me.say('aya','旧页面发的')).status,409);
+  const next=(await me.chat('POST','/aya',{id:randomUUID(),epoch:1,text:'新对话的第一句'})).data.message;
   assert.equal(next.epoch,1);
   assert.deepEqual((await me.chat('GET')).data.chats.aya.messages.map(row=>row.id),[next.id]);
   const old=(await me.chat('GET','?who=aya&before='+next.at)).data;
@@ -305,7 +341,7 @@ test('撤回、请求停止、新对话：没取走的才能撤；在办的才�
   // 接单台要衔接上下文时只拿得到同一位、同一个对话里办完的话。
   const turnNext=await s.take(next.id);
   assert.equal((await s.desk({op:'reply',id:next.id,turn:turnNext,n:1,tag:'done',text:'新对话的回答'})).data.saved,true);
-  const follow=(await me.say('aya','接着问')).data.message;
+  const follow=(await me.chat('POST','/aya',{id:randomUUID(),epoch:1,text:'接着问'})).data.message;
   assert.deepEqual((await s.desk({op:'history',who:'aya',epoch:1,before:follow.id})).data.messages,[{role:'me',text:'新对话的第一句'},{role:'buddy',text:'新对话的回答'}]);
   assert.deepEqual((await s.desk({op:'history',who:'erha',epoch:0,before:follow.id})).data.messages,[]);
 });
@@ -325,12 +361,12 @@ test('建表：正式迁移和网站自己补建的是同一份；表不在时�
   assert.match(JSON.stringify(plan),/matrix_buddy_chat_open/);assert.doesNotMatch(JSON.stringify(plan),/TEMP B-TREE|SCAN/);
 });
 
-test('接单台看得到这台设备是不是也开通着「交办给阿雅」；请求停止能单独了结；取走后太久没动静的照实显示丢了，不挡新话和新对话',async t=>{
+test('聊天不借用交办授权；请求停止能单独了结；取走后太久没动静的照实显示丢了，不挡新话和新对话',async t=>{
   const s=await chatSite(t),both=await s.device({chat:true,ayah:true}),only=await s.device({chat:true});
   await s.pull();
   const a=(await both.say('aya','把上周的碎碎念整理一下')).data.message,b=(await only.say('aya','把上周的碎碎念整理一下，第二台')).data.message;
   const items=(await s.pull()).data.items;
-  assert.equal(items.find(row=>row.id===a.id).ayah,true);assert.equal(items.find(row=>row.id===b.id).ayah,false);
+  assert.equal(items.find(row=>row.id===a.id).ayah,false);assert.equal(items.find(row=>row.id===b.id).ayah,false);
   // 交办给阿雅那个范围在别处被撤销：再取这句时就不算了（聊天还能用，只是阿雅不替它读碎碎念）。
   const id=(await both.web('GET','/auth/ayah-devices')).data.devices[0].id;
   assert.equal((await only.web('POST','/auth/ayah-devices/revoke',{id})).status,200);
@@ -353,7 +389,7 @@ test('接单台看得到这台设备是不是也开通着「交办给阿雅」�
   assert.equal(hung.state,'failed');assert.equal(hung.why,'lost');assert.equal(hung.stage,undefined);
   assert.equal((await only.say('aya','新的一句')).status,201);
   assert.equal((await only.chat('POST','/aya/cancel',{id:(await only.chat('GET')).data.chats.aya.messages.at(-1).id})).data.cancelled,true);
-  assert.deepEqual((await only.chat('POST','/aya/reset',{epoch:0})).data,{epoch:1,started:true});
+  assert.deepEqual((await verifiedReset(s,only)).data,{epoch:1,started:true});
 });
 
 test('停止不受在办数和小时上限阻挡，重放不多停一次，也不能越权',async t=>{
@@ -366,13 +402,20 @@ test('停止不受在办数和小时上限阻挡，重放不多停一次，也�
   assert.equal((await me.chat('POST','/aya',stop)).status,201);
   assert.equal((await other.chat('POST','/aya',stop)).status,403);
   assert.equal((await me.chat('POST','/aya',stop)).data.replayed,true);
+  assert.equal((await me.chat('POST','/aya',{id:randomUUID(),stop:id})).status,409);
+  await s.desk({op:'fail',id:stop.id,turn:await s.take(stop.id),why:'nostop'});
   await s.app.db.prepare("UPDATE matrix_buddy_chat SET state='done' WHERE state='queued'").run();
   await s.app.db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
     INSERT INTO matrix_buddy_chat SELECT 'sample-'||i,user_id,who,epoch,role,'done',text,meta_json,created_at,updated_at
     FROM matrix_buddy_chat,n WHERE id=?`).bind(CHAT_LIMITS.hourly,id).run();
   assert.equal((await me.say('aya','小时上限')).status,429);
-  const second=(await me.chat('POST','/aya',{id:randomUUID(),stop:id})).data.message;
-  assert.equal((await s.desk({op:'fail',id:second.id,turn:await s.take(second.id),why:'nostop'})).data.saved,true);
+  const concurrent=await Promise.all(Array.from({length:6},()=>me.chat('POST','/aya',{id:randomUUID(),stop:id})));
+  assert.deepEqual(concurrent.map(x=>x.status).sort(),[201,409,409,409,409,409]);
+  const second=concurrent.find(x=>x.status===201).data.message;
+  const secondTurn=await s.take(second.id);
+  assert.equal((await s.desk({op:'commit',id:second.id,turn:secondTurn,request:randomUUID()})).status,200);
+  assert.equal((await s.desk({op:'fail',id:second.id,turn:secondTurn,why:'nostop'})).data.saved,true);
+  assert.equal((await me.chat('POST','/aya',{id:randomUUID(),stop:id})).status,409);
   assert.equal((await s.desk({op:'reply',id,turn,n:1,tag:'done',text:'仍然收到结果'})).data.saved,true);
 });
 
@@ -384,7 +427,7 @@ test('投递许可和再次认领重查撤销，错误轮次不能改状态，�
     const id=(await phone.say('aya',text)).data.message.id,turn=await s.take(id);
     items.push({op:'permit',id,turn,sent:false});
   }
-  assert.deepEqual((await s.desk(items[0])).data,{allowed:true});
+  assert.deepEqual((await s.desk(items[0])).data,{prepared:true});
   assert.equal((await s.desk({...items[0],sent:0})).status,400);
   const id=(await phone.web('GET','/auth/buddy-chat-devices')).data.devices.find(x=>x.current).id;
   await pc.web('POST','/auth/buddy-chat-devices/revoke',{id});
@@ -412,5 +455,47 @@ test('已送到的超时照实说，没备用不能换，跳过撤销的空位�
   assert.equal((await s.pull(ON,{aya:[2,1],erha:[]})).status,400);
   await s.pull(ON,{aya:[0,2],erha:[]});
   assert.equal((await me.say('erha','无对话')).code,'CHAT_UNAVAILABLE');
-  assert.deepEqual((await me.chat('POST','/aya/reset',{epoch:0})).data,{epoch:2,started:true});
+  assert.deepEqual((await verifiedReset(s,me)).data,{epoch:2,started:true});
+});
+
+test('投递与撤销按写入顺序裁决，重批不复活，旧报到和进度不能重放',async t=>{
+  const s=await chatSite(t),phone=await s.device({chat:true}),pc=await s.device({chat:true});
+  const at=Date.now(),heartbeat={op:'pull',on:ON,slots:{aya:[0,1],erha:[0]}};
+  await s.desk(heartbeat,{at});
+  const a=(await phone.say('aya','提交')).data.message.id,b=(await phone.say('aya','只预检')).data.message.id;
+  const c=(await phone.say('aya','没认领')).data.message.id;
+  const turn=await s.take(a),t2=await s.take(b),commit={op:'commit',id:a,turn,request:randomUUID()};
+  assert.equal((await s.desk({op:'permit',id:b,turn:t2,sent:false})).data.prepared,true);
+  const twice=await Promise.all([s.desk(commit),s.desk(commit)]);
+  assert.deepEqual(twice.map(x=>x.status).sort(),[200,409]);
+  const id=(await phone.web('GET','/auth/buddy-chat-devices')).data.devices.find(x=>x.current).id;
+  assert.match((await pc.web('POST','/auth/buddy-chat-devices/revoke',{id})).data.notice,/可能仍会送达/);
+  await phone.open();
+  assert.equal((await s.desk({...commit,id:b,turn:t2})).status,409);
+  assert.equal((await s.desk({...commit,request:randomUUID()})).status,409);
+  await s.pull();
+  const after=(await pc.chat('GET')).data.chats.aya.messages;
+  for(const x of [b,c])assert.equal(after.find(m=>m.id===x).why,'revoked');
+  const old={op:'stage',id:a,turn,stage:'sent'};
+  await s.desk(old,{at});await s.desk({...old,stage:'working'});
+  await s.pull({aya:'off',erha:'off'});const before=(await pc.chat('GET')).data;
+  await s.desk(heartbeat,{at});assert.equal((await s.desk(old,{at})).data.saved,false);
+  const latest=(await pc.chat('GET')).data;
+  assert.deepEqual(latest.desk,before.desk);assert.equal(latest.desk.on.aya,'off');
+  assert.equal(latest.chats.aya.messages[0].stage,'working');
+});
+
+test('切换只接受这次核对，确认前出现新话则保留原对话',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true});await s.pull();
+  const reset=challenge=>me.chat('POST','/aya/reset',{epoch:0,...(challenge?{challenge}:{})});
+  const first=(await reset()).data.challenge;
+  assert.equal((await reset(first)).status,202);
+  const next=(await reset()).data.challenge;
+  assert.equal((await s.desk({op:'verify',challenge:first,who:'aya',ok:true})).data.saved,false);
+  assert.equal((await reset(first)).status,409);
+  await s.desk({op:'verify',challenge:next,who:'aya',ok:true});
+  const results=await Promise.all([reset(next),me.say('aya','并发')]);
+  assert.equal(results.filter(x=>x.status===409).length,1);
+  const current=(await me.chat('GET')).data.chats.aya;
+  if(current.epoch===0)assert.equal(current.messages[0].text,'并发');else assert.equal(current.messages.length,0);
 });

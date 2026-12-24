@@ -335,7 +335,7 @@ export const accountRoute=route=>ACCOUNT_ROUTES.has(route)||REVOKE.test(route)||
 export async function handleAccount(db,request,route,env,origin,admitted) {
   const session=admitted?.session;
   if(!session)throw fail(403,'FORBIDDEN','请在网站上登录后操作');
-  if(ayahDeviceRoute(route))return handleAyahDevices(db,request,route,origin,session);
+  if(ayahDeviceRoute(route))return handleAyahDevices(db,request,route,origin,session,env);
   const method=request.method,actor='user:'+session.userId;
   if(route==='/auth/account') {
     if(method!=='GET')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');

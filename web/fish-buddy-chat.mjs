@@ -1,10 +1,7 @@
 // 鱼搭子聊天的纯计算：每句话现在该怎么说、能不能发、两位各自的状态怎么互不串、发一句的整个过程。不碰页面、不碰网络。
 // 状态只认网站回来的那几个固定代号（接单台按真实回执报的）。没有回执的不猜，认不出的代号照实说「状态不明」。
 export const BUDDY_CHAT_PEOPLE = Object.freeze({
-  aya: Object.freeze({name: "阿雅", tasks: "整理某几天的碎碎念（要写清哪几天）", example: "把上周的碎碎念按主题整理一下",
-    old: "由原来那套一次性的整理来办，不是阿雅本人在回"}),
-  erha: Object.freeze({name: "二哈", tasks: "给 V字 或 Z极客 选三个科技新闻选题", example: "帮我给 V字 选三个科技新闻选题",
-    old: "走原来的选题派单，每次单独一单，不接着聊"})
+  aya: Object.freeze({name: "阿雅"}), erha: Object.freeze({name: "二哈"})
 });
 export const BUDDY_CHAT_WHO = Object.freeze(["aya", "erha"]);
 export const BUDDY_CHAT_TEXT_MAX = 2000;
@@ -52,6 +49,7 @@ const buddyChatWhy = (why, name) => ({
   cutoff: "Orca 断线太久，收不到" + name + "的回信。连上后要是有结果会补在这里。"
 }[why] || "没办成，原因不明。");
 const buddyChatStage = (stage, name) => ({
+  committed: "已提交投递，可能已经送到，无法撤回",
   accepted: name + "已接单，正在办",
   queued: name + "已接单，排队中：前面还有一件",
   sent: "已送进" + name + "的专用对话，等回信",
@@ -67,10 +65,11 @@ const buddyChatStage = (stage, name) => ({
  */
 export function buddyChatStatus(message, name, now = Date.now()) {
   const state = message?.state, stop = message?.kind === "stop";
+  if (state === "draft") return {tone: "wait", text: "草稿已单独保留，放回时会保留正在写的另一份。", drop: true};
   if (state === "sending") return {tone: "wait", text: "发送中…", open: true};
   if (state === "unsent") return {tone: "bad", text: message.problem || "不确定这句存没存上。", open: true, check: true};
   if (state === "queued") {
-    if (now - Date.parse(message.at) > BUDDY_CHAT_STALE_MS) return {tone: "bad", text: buddyChatWhy("stale", name), retry: !stop};
+    if (now - Date.parse(message.at) > BUDDY_CHAT_STALE_MS) return {tone: "bad", text: "状态可能已变化，请刷新核对，避免重复办理。", open: true, retry: false};
     return {tone: "wait", text: "已存到网站，等接单台来取", open: true, cancel: true};
   }
   if (state === "taken") {
@@ -80,7 +79,7 @@ export function buddyChatStatus(message, name, now = Date.now()) {
   }
   if (state === "failed") return {tone: message.why === "stopped" ? "" : "bad",
     text: buddyChatWhy(stop && message.why !== "over" ? "nostop" : message.why, name),
-    retry: !stop && ["stale", "unverified", "offline", "unsent"].includes(message.why)};
+    retry: false};
   if (state === "cancelled") return {tone: "", text: "已撤回，没有送出。"};
   if (state === "done") return {tone: "", text: ""};
   return {tone: "", text: "状态不明。"};
@@ -129,21 +128,15 @@ export function buddyChatGate({device, can, mode, name, unreachable = false}) {
   if (device !== "allowed") return {blocked: true, why: "unknown", text: "没读到这台设备开没开通，过一会儿再试。"};
   if (unreachable) return {blocked: true, why: "offline", text: "现在连不上网站。写的话留着，连上后再发。"};
   if (can === "paused") return {blocked: true, why: "paused", text: "接单台现在是暂停的，发了也没人接。写的话留着，等它恢复。"};
-  if (can === "off" || mode === "off")
+  if (can === "off" || mode !== "all")
     return {blocked: true, why: "off", text: name + "本人的聊天还没开通，这里发不出去。原来那两类交办在下面「写进碎碎念的交办和记录」里，照旧能用。"};
   if (can) return {blocked: true, why: "silent", text: "现在联系不上接单台，发了也送不到" + name + "那里。写的话留着，过一会儿再试。"};
   return {blocked: false, why: "", text: ""};
 }
-/**
- * 这一位现在能办什么，说清楚。
- * all：连着本人的专用对话，说什么都只送给本人。tasks：本人的聊天没开，这里只是原来那类交办的兼容入口（另有开关，默认关着），照实写不是本人在回。
- */
 export function buddyChatScope(who, mode) {
   const person = BUDDY_CHAT_PEOPLE[who];
   if (mode === "all") return "这里连着" + person.name + "本人的专用对话：可以聊天、直接交办、补充和追问。发布、删除、付款、对外发送、改权限这些，" +
     "需要等你到 Orca 里单独确认。";
-  if (mode === "tasks") return person.name + "本人的聊天还没开通。这里现在只是原来交办的入口，只能办：" + person.tasks + "（" + person.old +
-    "）。比如「" + person.example + "」。别的话不会送出去。";
   return person.name + "本人的聊天还没开通。";
 }
 

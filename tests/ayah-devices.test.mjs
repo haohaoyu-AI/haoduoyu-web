@@ -131,6 +131,9 @@ test('多端各批各的；从电脑撤销手机，手机写过的证明马上�
   assert.equal((await s.proof(a.id)).data.verified,false);assert.equal((await s.proof(b.id)).data.verified,true);
   assert.equal((await s.proof((await phone.write()).id)).status,404);
   assert.equal((await desk.web('POST',BASE+'/revoke',{id:devices.find(d=>!d.current).id})).status,404);
+  assert.equal((await s.approve((await phone.apply()).data.code)).status,200);
+  assert.equal((await s.proof(a.id)).data.verified,false);
+  assert.equal((await s.proof((await phone.write()).id)).data.verified,true);
   assert.equal((await desk.web('POST','/auth/sign-out')).status,200);
   assert.equal((await s.proof(b.id)).data.verified,false);
 });

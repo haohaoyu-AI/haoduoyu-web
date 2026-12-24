@@ -13,7 +13,9 @@ test('一句话现在的样子：只照网站回来的代号说；没有回执�
   const say = (state, more) => buddyChatStatus(mine(state, more), '二哈', NOW);
   assert.deepEqual(say('sending'), {tone: 'wait', text: '发送中…', open: true});
   assert.equal(say('queued').text, '已存到网站，等接单台来取'); assert.equal(say('queued').cancel, true); assert.equal(say('queued').typing, undefined);
-  assert.match(say('queued', {at: at(BUDDY_CHAT_STALE_MS + 1000)}).text, /作废了，没有送给二哈/);
+  assert.match(say('queued', {at: at(BUDDY_CHAT_STALE_MS + 1000)}).text, /请刷新核对/);
+  assert.equal(say('queued', {at: at(BUDDY_CHAT_STALE_MS + 1000)}).retry, false);
+  assert.match(say('taken',{stage:'committed'}).text,/可能已经送到/);
   assert.equal(say('taken').text, '接单台已取走，正在安排'); assert.equal(say('taken').typing, false);
   for (const [stage, words, typing] of [['accepted', '二哈已接单，正在办', true], ['queued', '二哈已接单，排队中：前面还有一件', false],
     ['sent', '已送进二哈的专用对话，等回信', true], ['working', '二哈正在办', true], ['hold-quota', '二哈的额度用完了，恢复后会自动接着办', false],
@@ -36,15 +38,15 @@ test('一句话现在的样子：只照网站回来的代号说；没有回执�
 });
 
 test('能不能发：设备没开通、连不上、暂停、这一位没开、接单台没来过，各说各的原因；能办什么照接单台报的写', () => {
-  const gate = more => buddyChatGate({device: 'allowed', can: '', mode: 'tasks', name: '阿雅', ...more});
+  const gate = more => buddyChatGate({device: 'allowed', can: '', mode: 'all', name: '阿雅', ...more});
   assert.deepEqual(gate(), {blocked: false, why: '', text: ''});
   assert.equal(gate({device: 'checking'}).why, 'checking');
   for (const device of ['none', 'waiting']) { assert.equal(gate({device}).why, 'device'); assert.equal(gate({device}).go, true); }
   assert.equal(gate({device: 'unknown'}).why, 'unknown'); assert.equal(gate({unreachable: true}).why, 'offline');
   assert.equal(gate({can: 'paused'}).why, 'paused'); assert.equal(gate({can: 'off'}).why, 'off'); assert.equal(gate({mode: 'off'}).why, 'off');
   assert.equal(gate({can: 'silent'}).why, 'silent'); assert.match(gate({can: 'silent'}).text, /联系不上接单台/);
-  assert.match(buddyChatScope('aya', 'tasks'), /阿雅本人的聊天还没开通。.*只是原来交办的入口，只能办：整理某几天的碎碎念.*不是阿雅本人在回.*别的话不会送出去/);
-  assert.match(buddyChatScope('erha', 'tasks'), /二哈本人的聊天还没开通。.*只能办：给 V字 或 Z极客 选三个科技新闻选题.*原来的选题派单/);
+  assert.equal(gate({mode:'tasks'}).blocked,true);
+  assert.equal(buddyChatScope('aya','tasks'),'阿雅本人的聊天还没开通。');
   assert.match(buddyChatScope('erha', 'all'), /连着二哈本人的专用对话：可以聊天、直接交办、补充和追问.*等你到 Orca 里单独确认/);
   assert.match(buddyChatScope('aya', 'off'), /本人的聊天还没开通/); assert.match(buddyChatScope('aya', undefined), /本人的聊天还没开通/);
 });

@@ -65,10 +65,10 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {autoPairArchived} from './diary-archive-pair.mjs';
-import {chatEnabled} from './fish-buddy-chat.mjs';
-import {AYAH_APPROVER,approveDevice,chatDeviceState} from './ayah-devices.mjs';
+import {AYAH_APPROVER,approveDevice} from './ayah-devices.mjs';
 import {voiceSummaries} from './external-voice.mjs';
 import {buddyRoute,handleBuddy} from './fish-buddy.mjs';
+import {buddyChatVoiceAllowed} from './fish-buddy-chat.mjs';
 import {dataCenterRoute,handleDataCenter} from './data-center.mjs';
 import {loginRequired,diaryOwner,admit,admitService,signIn,setUp,accountRoute,handleAccount,checkCurrentPassword} from './site-login.mjs';
 // 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
@@ -488,9 +488,7 @@ async function handle(request,env,trace) {
     if(route==='/note-entries'||route.startsWith('/note-entries/'))
       return handleNoteEntries(db,request,route,env,origin,state.revision,admitted?.session);
     if(route==='/speech/transcribe'&&request.headers.get('X-Buddy-Chat')==='1') {
-      const session=admitted?.session;
-      if(!chatEnabled(env)||!session||session.userId!==dailyNotesOwner(env)||
-        (await chatDeviceState(storeFor(db),session.userId,session.hash)).state!=='allowed')
+      if(!await buddyChatVoiceAllowed(db,env,admitted?.session))
         throw fail(403,'CHAT_DEVICE','这台设备现在不能用聊天语音');
     }
     if(route==='/speech/transcribe')
