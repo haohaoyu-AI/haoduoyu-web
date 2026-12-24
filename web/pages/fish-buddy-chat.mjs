@@ -51,6 +51,8 @@ const buddyChatNow = () => Date.now() + buddyChatView.offset;
 const buddyChatName = who => BUDDY_CHAT_PEOPLE[who].name;
 const buddyChatPost = (who, body, more = "", grant = buddyChatView.grant) => buddyChatRequest("/buddy/chat/" + who + more,
   {method: "POST", body, headers: {...BUDDY_CHAT_HEADERS, "X-Buddy-Grant": grant || ""}}, who);
+// 重开被拒只属于当时的对话。其余提示仍跟着助手和未发草稿。
+const buddyChatProblem = who => buddyChatView.problem[who]?.text ?? buddyChatView.problem[who];
 const buddyChatAll = who => [...buddyChatView.older[who], ...buddyChatMerge(buddyChatView.chats[who].messages, buddyChatView.outbox[who])];
 const buddyChatGateNow = (who = buddyChatView.who) => buddyChatGate({device: buddyChatView.device, can: buddyChatView.can[who],
   mode: buddyChatView.desk?.on?.[who], name: buddyChatName(who), unreachable: buddyChatView.unreachable});
@@ -224,7 +226,7 @@ export function renderBuddyChat() {
     `placeholder="跟${e(buddyChatName(who))}说…">${e(view.drafts[who])}</textarea>
 <button type="button" class="buddy-chat-mic" data-action="buddy-chat-mic" aria-label="语音输入：先转成字，核对后再发" title="语音输入：先转成字，核对后再发">${buddyChatMicIcon}</button>
 <button type="submit" class="buddy-chat-send">发送</button></div>
-<p class="form-message" id="buddy-chat-problem" role="alert">${e(view.problem[who])}</p></form>
+<p class="form-message" id="buddy-chat-problem" role="alert">${e(buddyChatProblem(who))}</p></form>
 <div id="buddy-chat-devices">${buddyChatDevices()}</div></section>`;
 }
 function buddyChatSet(root, id, html) {
@@ -271,7 +273,7 @@ function buddyChatPaint({bottom = false, draft = false} = {}) {
   if (send) send.disabled = gate.blocked || Boolean(voice) || !view.loaded;
   if (mic) { mic.disabled = !usable || Boolean(voice); mic.classList.toggle("is-on", voice?.phase === "recording"); }
   const problem = form.querySelector("#buddy-chat-problem");
-  if (problem && problem.textContent !== view.problem[who]) problem.textContent = view.problem[who];
+  if (problem && problem.textContent !== buddyChatProblem(who)) problem.textContent = buddyChatProblem(who);
 }
 function buddyChatGrow(field) {
   field.style.height = "auto";
@@ -329,6 +331,10 @@ async function buddyChatRead() {
     if (seq !== view.seq) return;
     if (view.grant && data.grant !== view.grant) buddyChatForget();
     if (!buddyChatApply(view, data, seq)) return;
+    for (const who of BUDDY_CHAT_WHO) {
+      const epoch = view.problem[who]?.resetEpoch;
+      if (epoch !== undefined && epoch !== view.chats[who].epoch) view.problem[who] = "";
+    }
     view.grant = data.grant;
     if (buddyChatVoice) buddyChatCurrent(buddyChatVoice);
     const first = view.device !== "allowed";
@@ -480,7 +486,8 @@ async function buddyChatDeliver(who, row) {
     if (row.kind === "stop") view.outbox[who].splice(mine, 1);
     else buddyChatRestore(who, row);
     view.problem[who] = row.kind === "stop" ? "停止请求可能没转达，事情可能还在办。" :
-      buddyChatDenied(done) ? "上一条发送时未获授权，原稿已保留。" : done.problem;
+      buddyChatDenied(done) ? "上一条发送时未获授权，原稿已保留。" :
+      done.code === "CHAT_BUSY" ? "原稿已保留。上次发送时网站提示“" + done.problem + "”。" : done.problem;
     if (buddyChatDenied(done)) {
       buddyChatPaint({draft: who === view.who});
       buddyChatClose();
@@ -607,7 +614,8 @@ export const buddyChatNew = () => buddyChatActing("new", async () => {
     view.problem[who] = result.started ? "" : "对话已经变化，请核对后再操作。";
   } catch (error) {
     if (buddyChatDenied(error) || error?.status !== 409) throw error;
-    view.problem[who] = error.code === "CHAT_BUSY" ? "上次开新对话时还有话在办，未切换。办完或撤回后可以再试。" : error.message;
+    view.problem[who] = error.code === "CHAT_BUSY" ?
+      {resetEpoch: view.chats[who].epoch, text: "上次开新对话时还有话在办，未切换。办完或撤回后可以再试。"} : error.message;
   }
   await loadBuddyChat();
   buddyChatPaint({bottom: true});

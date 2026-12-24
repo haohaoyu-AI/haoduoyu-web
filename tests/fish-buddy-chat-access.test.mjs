@@ -286,3 +286,40 @@ test('在办时重开被拒只说明那次未切换，原任务办完后仍可�
   refuse('CHAT_NO_SPARE','没有备用对话');await p.chat.buddyChatNew();
   assert.equal(p.problem.textContent,'没有备用对话');
 });
+
+test('另一端重开后只清对应对话的未切换提示，另一位的错误与两份草稿不动',async t=>{
+  const p=await page(t);
+  const refuse=async(code,message)=>{
+    p.once('reset',Response.json({error:{code,message}},{status:409}));
+    await p.chat.buddyChatNew();
+  };
+  await refuse('CHAT_BUSY','还有话在办');
+  assert.match(p.problem.textContent,/未切换/);
+  p.chat.buddyChatChoose('erha');p.type('另一份草稿');
+  await refuse('CHAT_NO_SPARE','没有可用的备用对话');
+  p.data.epoch++;
+  await p.chat.loadBuddyChat();
+  assert.equal(p.problem.textContent,'没有可用的备用对话');
+  assert.equal(p.field.value,'另一份草稿');
+  p.chat.buddyChatChoose('aya');
+  assert.equal(p.problem.textContent,'');assert.equal(p.field.value,'本人草稿');
+  assert.doesNotMatch(p.chat.renderBuddyChat(),/未切换/);
+  await refuse('CHAT_NO_SPARE','没有可用的备用对话');
+  p.data.epoch++;await p.chat.loadBuddyChat();
+  assert.equal(p.problem.textContent,'没有可用的备用对话');
+});
+
+test('发送受限说明上次发送时的具体原因，办完后保留第五句且不自动重试',async t=>{
+  const p=await page(t),why='前面还有 4 句没办完，等回了再发';
+  const snapshot=state=>ok({device:'allowed',grant:'one',can:{aya:''},desk:{on:{aya:'all'}},
+    chats:{aya:{epoch:1,messages:Array.from({length:4},(_,i)=>row(String(i),'在办'+i,state))},erha:{epoch:0,messages:[]}}});
+  p.once('chat',snapshot('taken'));await p.chat.loadBuddyChat();
+  p.type('第五句');p.once('aya',Response.json({error:{code:'CHAT_BUSY',message:why}},{status:409}));
+  p.once('chat',snapshot('taken'));await p.chat.submitBuddyChat({form:p.form});await tick();
+  assert.ok(p.problem.textContent.includes(why));assert.equal(p.field.value,'第五句');
+  p.once('chat',snapshot('done'));await p.chat.loadBuddyChat();
+  assert.match(p.problem.textContent,/上次发送时.*前面还有 4 句没办完/);
+  assert.match(p.chat.renderBuddyChat(),/上次发送时.*前面还有 4 句没办完/);
+  assert.equal(p.field.value,'第五句');assert.equal(p.calls.filter(c=>c.path==='aya').length,1);
+  p.type('第五句修改稿');assert.equal(p.problem.textContent,'');
+});

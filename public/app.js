@@ -29586,7 +29586,7 @@ function renderBuddyChat() {
 <div class="buddy-chat-row"><textarea class="buddy-chat-text" name="text" rows="1" maxlength="${BUDDY_CHAT_TEXT_MAX}" aria-label="跟${e(buddyChatName(who2))}说的话" placeholder="跟${e(buddyChatName(who2))}说…">${e(view4.drafts[who2])}</textarea>
 <button type="button" class="buddy-chat-mic" data-action="buddy-chat-mic" aria-label="语音输入：先转成字，核对后再发" title="语音输入：先转成字，核对后再发">${buddyChatMicIcon}</button>
 <button type="submit" class="buddy-chat-send">发送</button></div>
-<p class="form-message" id="buddy-chat-problem" role="alert">${e(view4.problem[who2])}</p></form>
+<p class="form-message" id="buddy-chat-problem" role="alert">${e(buddyChatProblem(who2))}</p></form>
 <div id="buddy-chat-devices">${buddyChatDevices()}</div></section>`;
 }
 function buddyChatSet(root2, id2, html) {
@@ -29649,7 +29649,7 @@ function buddyChatPaint({ bottom = false, draft: draft3 = false } = {}) {
     mic.classList.toggle("is-on", voice?.phase === "recording");
   }
   const problem2 = form.querySelector("#buddy-chat-problem");
-  if (problem2 && problem2.textContent !== view4.problem[who2]) problem2.textContent = view4.problem[who2];
+  if (problem2 && problem2.textContent !== buddyChatProblem(who2)) problem2.textContent = buddyChatProblem(who2);
 }
 function buddyChatGrow(field2) {
   field2.style.height = "auto";
@@ -29723,6 +29723,10 @@ async function buddyChatRead() {
     if (seq !== view4.seq) return;
     if (view4.grant && data2.grant !== view4.grant) buddyChatForget();
     if (!buddyChatApply(view4, data2, seq)) return;
+    for (const who2 of BUDDY_CHAT_WHO) {
+      const epoch = view4.problem[who2]?.resetEpoch;
+      if (epoch !== void 0 && epoch !== view4.chats[who2].epoch) view4.problem[who2] = "";
+    }
     view4.grant = data2.grant;
     if (buddyChatVoice) buddyChatCurrent(buddyChatVoice);
     const first = view4.device !== "allowed";
@@ -29894,7 +29898,7 @@ async function buddyChatDeliver(who2, row) {
     }
     if (row.kind === "stop") view4.outbox[who2].splice(mine2, 1);
     else buddyChatRestore(who2, row);
-    view4.problem[who2] = row.kind === "stop" ? "停止请求可能没转达，事情可能还在办。" : buddyChatDenied(done3) ? "上一条发送时未获授权，原稿已保留。" : done3.problem;
+    view4.problem[who2] = row.kind === "stop" ? "停止请求可能没转达，事情可能还在办。" : buddyChatDenied(done3) ? "上一条发送时未获授权，原稿已保留。" : done3.code === "CHAT_BUSY" ? "原稿已保留。上次发送时网站提示“" + done3.problem + "”。" : done3.problem;
     if (buddyChatDenied(done3)) {
       buddyChatPaint({ draft: who2 === view4.who });
       buddyChatClose();
@@ -30282,7 +30286,7 @@ async function buddyChatTranscribe(voice) {
   }
   toast("已转成文字，核对后再点发送。");
 }
-var BUDDY_CHAT_DEVICES, BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatNow, buddyChatName, buddyChatPost, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyChatMicIcon, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, reloadBuddyChat, buddyChatMicProblem, buddyChatVoiceCancel;
+var BUDDY_CHAT_DEVICES, BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyChatMicIcon, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, reloadBuddyChat, buddyChatMicProblem, buddyChatVoiceCancel;
 var init_fish_buddy_chat2 = __esm({
   "web/pages/fish-buddy-chat.mjs"() {
     init_api();
@@ -30335,6 +30339,7 @@ var init_fish_buddy_chat2 = __esm({
       { method: "POST", body: body4, headers: { ...BUDDY_CHAT_HEADERS, "X-Buddy-Grant": grant || "" } },
       who2
     );
+    buddyChatProblem = (who2) => buddyChatView.problem[who2]?.text ?? buddyChatView.problem[who2];
     buddyChatAll = (who2) => [...buddyChatView.older[who2], ...buddyChatMerge(buddyChatView.chats[who2].messages, buddyChatView.outbox[who2])];
     buddyChatGateNow = (who2 = buddyChatView.who) => buddyChatGate({
       device: buddyChatView.device,
@@ -30405,7 +30410,7 @@ var init_fish_buddy_chat2 = __esm({
         view4.problem[who2] = result.started ? "" : "对话已经变化，请核对后再操作。";
       } catch (error2) {
         if (buddyChatDenied(error2) || error2?.status !== 409) throw error2;
-        view4.problem[who2] = error2.code === "CHAT_BUSY" ? "上次开新对话时还有话在办，未切换。办完或撤回后可以再试。" : error2.message;
+        view4.problem[who2] = error2.code === "CHAT_BUSY" ? { resetEpoch: view4.chats[who2].epoch, text: "上次开新对话时还有话在办，未切换。办完或撤回后可以再试。" } : error2.message;
       }
       await loadBuddyChat();
       buddyChatPaint({ bottom: true });
