@@ -923,7 +923,9 @@ async function handleEntryAction(target, entries) {
   const id = target.closest('[data-note-entry]')?.dataset.noteEntry, item = entries.entry(id);
   if (!item) return;
   const action = target.dataset.noteEntryAction;
-  if (action === 'edit') openEditor(id);
+  // 卡片上的小垃圾桶和编辑框里的删除走同一套确认、删除、撤销；只是键盘焦点跟着走，问的时候停在「取消」上。
+  const onCard = Boolean(target.closest('.note-entry-saved'));
+  if (action === 'edit') { if (notesConfirmEntry === id) notesConfirmEntry = ''; openEditor(id); }
   else if (action === 'save') {
     const attempt = Symbol('note-send'); item.manualSubmitted = attempt;
     item.ayahSend = /^阿雅[，,]/.test(item.draft) ? attempt : null;
@@ -937,8 +939,8 @@ async function handleEntryAction(target, entries) {
     paintDailyNotesPage();
   }
   else if (action === 'restore') await entries.restoreEntry(id);
-  else if (action === 'delete') { notesConfirmEntry = id; paintDailyNotesPage(); }
-  else if (action === 'cancel-delete') { notesConfirmEntry = ''; paintDailyNotesPage(); }
+  else if (action === 'delete') { notesConfirmEntry = id; paintDailyNotesPage(); if (onCard) focusNoteCard(id, 'cancel-delete'); }
+  else if (action === 'cancel-delete') { notesConfirmEntry = ''; paintDailyNotesPage(); if (onCard) focusNoteCard(id, 'delete'); }
   else if (action === 'confirm-delete') {
     const view = editorViews.page(item.category, item.date), revision = view.revision;
     const saved = Boolean(item.version || item.localVersion); // 从没发出去过的草稿，网站上没有，删了就没有「撤销」
@@ -962,6 +964,10 @@ async function handleEntryAction(target, entries) {
   else if (action === 'retry') await entries.retryPending(id);
   else if (action === 'use-server') entries.useServer(id);
   else if (action === 'use-draft') await entries.useDraft(id);
+}
+function focusNoteCard(id, action) {
+  const card = [...document.querySelectorAll('#daily-notes .note-entry-saved')].find(node => node.dataset.noteEntry === id);
+  card?.querySelector('[data-note-entry-action="' + action + '"]')?.focus?.({preventScroll:false});
 }
 /** Timeline open/back and sort order. Returns whether the click was one of these. */
 // Page state lives in data-history-sort / data-history-open-day so the root never matches the button selectors below.
@@ -1125,6 +1131,14 @@ function registerDailyNotesSurfaceEvents() {
     if (drop) { event.preventDefault(); closePopover({restoreFocus:false}); void dropHistoryLabel(drop); }
   });
   registerLongPress('#daily-notes :is([data-unlabel-id],[data-unlabel-ids])', openUnlabelMenu);
+  // 卡片上问「删除这条碎碎念？」时按 Esc：等于点「取消」，焦点回到垃圾桶。
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !notesConfirmEntry || !notesVisible()) return;
+    const card = event.target.closest?.('#daily-notes .note-entry-saved');
+    if (!card || card.dataset.noteEntry !== notesConfirmEntry) return;
+    event.preventDefault(); event.stopPropagation();
+    card.querySelector('[data-note-entry-action="cancel-delete"]')?.click();
+  });
   setNoteSuggestRepaint(() => paintDailyNotesPage());
   setLabelBackfillRepaint(() => paintDailyNotesPage());
   document.addEventListener('click', event => {

@@ -7,6 +7,7 @@ import {state} from "../core/state.mjs";
 import {vibrationSetting} from "../core/touch-feedback.mjs";
 import {getOfflineRuntime} from "../offline/runtime.mjs";
 import {renderAudit, renderKeys, renderSecurity} from "./settings.mjs";
+import {dataCenterTab} from "./data-center.mjs";
 import {siteLoginAccountTab, siteLoginConnectors} from "./site-login-account.mjs";
 import {loadTodoPreferences, renderTodoPreferences} from "./todo-preferences.mjs";
 import {loadWidgetTags, renderWidgetTags} from "./widget-tags.mjs";
@@ -58,6 +59,7 @@ export async function renderSettingsTab(context) {
   if (tab === "recording") return renderRecordingSettings();
   if (tab === "about") return "";
   if (tab === "ai") return aiTab(context);
+  if (tab === "data") return dataCenterTab(context);
   if (tab === "security") return state.me?.publicBusiness ? siteLoginAccountTab(context) : renderSecurity();
   if (tab === "log") {
     const [audit, keys] = await Promise.all([api("/audit", {context}), api("/api-keys", {context})]);

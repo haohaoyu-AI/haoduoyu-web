@@ -122,3 +122,64 @@ test('queued state updates reuse the focused editor node and preserve Chinese co
   assert.equal(host.firstElementChild, card); assert.equal(card.querySelector('textarea'), editor);
   assert.equal(editor.value, '拼音输入中的文字'); assert.equal(editor.selectionStart, 3); assert.equal(editor.selectionEnd, 3);
 });
+
+// ---- 卡片上「编辑」旁边的小垃圾桶（2026-12-24） ----
+const binOf = card => ({bin: card.querySelector('.note-entry-bin'), ask: card.querySelector('.note-entry-bin-confirm')});
+test('the card bin shows only for saved, editable entries and asks on that card before deleting', t => {
+  const saved = entry({version: 3, phase: 'saved', localQueued: false, serverText: '已存上的字'}), other = entry({version: 2, phase: 'saved'});
+  const v = view(t, [saved, other]); v.paint();
+  let a = binOf(entryCard(v.root, saved.id)), b = binOf(entryCard(v.root, other.id));
+  assert.equal(a.bin.hidden, false); assert.equal(a.bin.disabled, false); assert.equal(a.bin['aria-expanded'], 'false'); assert.equal(a.ask.hidden, true);
+  // 点了这一张的垃圾桶：只在这一张上问，别的卡片不动。
+  v.paint({confirmId: saved.id});
+  a = binOf(entryCard(v.root, saved.id)); b = binOf(entryCard(v.root, other.id));
+  assert.equal(a.ask.hidden, false); assert.equal(a.bin['aria-expanded'], 'true');
+  assert.equal(b.ask.hidden, true); assert.equal(b.bin['aria-expanded'], 'false');
+  v.paint();
+  assert.equal(binOf(entryCard(v.root, saved.id)).ask.hidden, true);
+});
+test('the card bin is absent for read-only, deleted, never-saved or unfinished-draft entries and never clickable while saving or in conflict', t => {
+  const cases = {
+    readonly: entry({version: 3, phase: 'saved', canEdit: false}),
+    deleted: entry({version: 3, phase: 'saved', deleted: true}),
+    unsaved: entry({version: 0, localVersion: 0, phase: 'dirty', localQueued: false, durableText: '', draft: ''}),
+    draft: entry({version: 3, phase: 'dirty', dirty: true, serverText: '旧字', durableText: '旧字', draft: '没写完的新字'}),
+  };
+  const saving = entry({version: 3, phase: 'saving', pending: {kind: 'put', saveId: randomUUID()}});
+  const conflict = entry({version: 3, phase: 'conflict'}), unknown = entry({version: 3, phase: 'unknown'});
+  const v = view(t, [...Object.values(cases), saving, conflict, unknown]);
+  v.current.canEdit = true; v.paint({confirmId: cases.deleted.id});
+  for (const [name, item] of Object.entries(cases)) {
+    const card = entryCard(v.root, item.id);
+    if (!card) continue;   // 没存过也没内容的那条本来就不画
+    const {bin, ask} = binOf(card);
+    assert.equal(bin.hidden, true, name); assert.equal(ask.hidden, true, name);
+  }
+  for (const item of [saving, conflict, unknown]) {
+    const {bin} = binOf(entryCard(v.root, item.id));
+    assert.ok(bin.hidden || bin.disabled, item.phase);   // 正在存、有冲突、结果待核对：要么不出现，要么点不了
+  }
+});
+test('the card bin keeps the edit button, the ⋯ menu and the existing delete flow', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const [page, controller, css, mobile] = await Promise.all(['../web/pages/daily-notes.mjs', '../web/daily-notes-controller.mjs', '../public/workbench.css',
+    '../public/mobile.css'].map(path => readFile(new URL(path, import.meta.url), 'utf8')));
+  // 「编辑」「⋯」原样还在，垃圾桶紧跟在「编辑」后面；图标是线框的 trash，有读屏用的名字。
+  const more = page.indexOf('class="btn text note-entry-more" type="button" data-note-more aria-label="更多：编辑、放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button>');
+  const edit = page.indexOf('<button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button>');
+  const bin = page.indexOf('<button class="icon-btn plain note-entry-bin" type="button" data-note-entry-action="delete" aria-label="删除这条碎碎念" title="删除" hidden>');
+  assert.ok(more > 0 && edit > more && bin > edit && bin - edit < 400, [more, edit, bin].join());
+  assert.ok(page.slice(bin, bin + 260).includes("${icon('trash', 19)}</button>"));
+  assert.match(page, /role="group" aria-label="确认删除这条碎碎念" hidden><p>删除这条碎碎念？<\/p>/);
+  assert.match(page, /data-note-entry-action="cancel-delete">取消<\/button>' \+\s*'<button class="btn note-entry-bin-ok" type="button" data-note-entry-action="confirm-delete">确认删除/);
+  // 确认以后走的还是原来那一条删除：entries.deleteEntry + 「已删除 · 撤销」+ 最近删除；没有新的删除接口。
+  assert.match(controller, /else if \(action === 'confirm-delete'\) \{[\s\S]{0,400}entries\.deleteEntry\(id\)[\s\S]{0,300}noteWasDeleted\(/);
+  assert.equal([...controller.matchAll(/entries\.deleteEntry\(/g)].length, 1);
+  assert.match(controller, /else if \(action === 'delete'\) \{ notesConfirmEntry = id; paintDailyNotesPage\(\); if \(onCard\) focusNoteCard\(id, 'cancel-delete'\); \}/);
+  assert.match(controller, /else if \(action === 'cancel-delete'\) \{ notesConfirmEntry = ''; paintDailyNotesPage\(\); if \(onCard\) focusNoteCard\(id, 'delete'\); \}/);
+  assert.match(controller, /event\.key !== 'Escape'/);
+  // 电脑：44px 的点按区，「编辑」往左让一格；手机：排在这一行最右边。
+  assert.match(css, /\.note-entry-saved \.note-entry-bin \{ position:absolute; top:6px; right:6px; width:var\(--size-control\)/);
+  assert.match(css, /\.note-entry-saved:has\(> \.note-entry-bin:not\(\[hidden\]\)\) > \.note-entry-edit \{ right:calc\(6px \+ var\(--size-control\)\); \}/);
+  assert.match(mobile, /> \.note-entry-saved > \.note-entry-bin \{\s*order:6; top:auto; right:auto; width:44px; min-width:44px; height:36px;/);
+});

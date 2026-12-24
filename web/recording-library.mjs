@@ -17,8 +17,12 @@ import { toast as showToast } from './ui/toast.mjs';
 import { checkSwitches } from './ai-switch-notices.mjs';
 import { autoOrganize, forgetOrganizing, organizeRecording, organizeRunning, organizeWords, organizing, watchOrganizing,
   watchServerOrganizing } from './recording-organizer.mjs';
-import { importBusy, importRecordings, organizeImported } from './recording-import.mjs';
-import { LABEL_MAX, LABELS_PER_RECORDING, forgetLabels, labelChoices, labelsOf, labelsReady, loadLabels, saveLabels } from './recording-labels.mjs';
+import { importBusy, importRecordings, importedBefore, organizeImported } from './recording-import.mjs';
+import { LABEL_MAX, LABELS_PER_RECORDING, changeLabels, forgetLabels, importedRecording, labelChoices, labelsFailed, labelsOf, labelsReady,
+  loadLabels, noteImportedRecording } from './recording-labels.mjs';
+import { installTransfers, transferAction, transferAsk, transferBegin, transferBrief, transferButtonHtml, transferClose, transferDuplicates,
+  transferFailedFile, transferForget, transferIsOpen, transferMissed, transferOpen, transferOutbox, transferPart, transferRound, transferSegment,
+  transferSegmentDone, transferSite, transferStoredFile } from './recording-transfers.mjs';
 import { paintNavigation } from './ui/workbench.mjs';
 import { TODO_READ_MAX, findTodosIn, noteReadingEnabled, onNoteSuggestRepaint, paintNoteSuggestion, todoReadingText } from './pages/note-suggest.mjs';
 import { dismissVoiceSaved, phoneRecorder, recordingOpen, registerRecordingLibrary,
@@ -58,6 +62,7 @@ const ICONS = {
     + 'm0-.6a1.6 1.6 0 0 1 3.2 0v3.4a6.2 6.2 0 0 1-6.2 6.2h-.8a6.2 6.2 0 0 1-5-2.6'
     + 'l-2.3-3.3a1.6 1.6 0 0 1 2.6-1.9L9 15"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  tag: '<path d="M3.5 5v6.9l8.9 8.9 7.4-7.4-8.9-8.9H4.5a1 1 0 0 0-1 .5Z"/><circle cx="8" cy="8.6" r="1.1"/>',
 };
 const MODES = {
   other: ['其他录音','mic'],
@@ -69,7 +74,7 @@ const ui = {
   archive: [], archiveError: false, readError: false, source:'all',
   expanded: new Set(), filter: 'all', query: '', deleted: false, days: [], failed: 0, more: false, before: '',
   loaded: false, selected: '', detail: null, tab: 'ai', speed: 1, playing: false,
-  organizeAsk: '', organizeFresh: '', label: '', labelEdit: '', labelBusy: false,
+  organizeAsk: '', organizeFresh: '', label: '', labelEdit: '', labelAt: '', labelBusy: false,
 };
 let installed = false, badgeStarted = false, ticket = 0, paneKey = '', searchTimer = 0, busy = false;
 let draft = null, rec = null, pendingDelete = null;
@@ -88,7 +93,9 @@ function checkLibraryOwner() {
     clearSelection();
     if (pendingDelete) closeDialog();
     forgetLabels();
-    Object.assign(ui,{days:[], archive:[], label:'', labelEdit:'', archiveError:false, query:'', deleted:false, loaded:false, more:false, before:'', failed:0});
+    transferClose();
+    Object.assign(ui,{days:[], archive:[], label:'', labelEdit:'', labelAt:'', source:'all', archiveError:false, query:'', deleted:false, loaded:false,
+      more:false, before:'', failed:0});
     const root = libraryRoot();
     if (root) { delete root.dataset.rlReady; root.innerHTML = ''; }
     badgeStarted = false;
@@ -452,6 +459,8 @@ function paintLectureEntry(section) {
 }
 function clearHeader() {
   detailController?.abort();
+  transferClose(); // 进度窗口跟着录音库走：离开这一页就收起，上传照常
+
   // 切回碎碎念时详情还在 DOM 里。只暂停，回来仍能从原位置继续。
   if (libraryRoot()?.hidden) {
     audioNode()?.pause();
@@ -461,20 +470,25 @@ function clearHeader() {
   libraryRoot()?.classList.remove('is-detail');
 }
 
+// 来源：好多鱼自己录的、得到大脑搬来的、从文件导入的。「导入」只认网站记下的标记，登录的主人才读得到，所以只给主人这一项。
+function sourceOptions() {
+  if (ui.source === 'import' && !state.me?.login || ui.source === 'dedao' && !state.diaryPage) ui.source = 'all';
+  return [['all','全部来源'],['haoduoyu','好多鱼'],...(state.diaryPage ? [['dedao','得到大脑']] : []),...(state.me?.login ? [['import','导入']] : [])]
+    .map(([value,label]) => `<option value="${value}"${value === ui.source ? ' selected' : ''}>${label}</option>`).join('');
+}
 function archiveTools() {
-  const options = [['all','全部来源'],['haoduoyu','好多鱼'],['dedao','得到大脑']].map(([value,label]) =>
-    `<option value="${value}"${value === ui.source ? ' selected' : ''}>${label}</option>`).join('');
   return `<div class="dj-tools"><label class="dj-search">${icon('search')}
     <input type="search" class="rl-search" maxlength="40" placeholder="搜标题和录音里说的话" aria-label="搜标题和录音里说的话" value="${esc(ui.query)}">
-    </label><select class="dj-btn" aria-label="录音来源">${options}</select></div>
+    </label><select class="dj-btn rl-source${ui.source === 'all' ? '' : ' is-on'}" aria-label="录音来源">${sourceOptions()}</select></div>
     <div class="rl-toolbar">${kindFilters()}${importButton()}</div>`;
 }
 const KIND_TABS = [['all','全部'],['long','长录音'],['diary','日记']];
 const kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${KIND_TABS.map(([mode,label]) =>
   `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join('')}</div>`;
-// 从这台设备选录音文件。登录的主人才有：转写、整理都算在主人名下。
-const importButton = () => state.me?.login ? `<button type="button" class="btn rl-new" data-rl-action="import">${icon('plus', 16)}导入录音</button>
-  <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden>` : '';
+// 从这台设备选录音文件。登录的主人才有：转写、整理都算在主人名下。旁边的「导入进度」一直在，收起的进度窗口从这里再打开。
+const importButton = () => state.me?.login ? `<div class="rl-import-bar">${transferButtonHtml()}
+  <button type="button" class="btn primary rl-new" data-rl-action="import">${icon('plus', 16)}导入录音</button>
+  <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : '';
 function paintShell(section) {
   section.classList.toggle('is-wide', wide());
   section.innerHTML = `<div class="rl-lib${state.diaryPage ? ' rl-archive' : ''}">
@@ -482,8 +496,10 @@ function paintShell(section) {
     <div class="rl-toolbar">
       ${kindFilters()}${importButton()}
       <input class="input rl-search" placeholder="搜标题和原文" aria-label="搜标题和原文" value="${esc(ui.query)}">
+      ${state.me?.login ? `<select class="input rl-source" aria-label="录音来源">${sourceOptions()}</select>` : ''}
     </div>`}
     <div class="rl-label-filter" role="group" aria-label="按标签筛选" hidden></div>
+    <div class="rl-label-problem" role="status" hidden></div>
     <div class="rl-lecture-slot"></div>
     <div class="rl-body"><div class="rl-list"></div><div class="rl-pane"></div></div>
     <p class="rl-foot"></p>
@@ -492,6 +508,7 @@ function paintShell(section) {
   section.querySelector('select')?.addEventListener('change',event => {
     ui.source = event.target.value;
     event.target.classList.toggle('is-on',ui.source !== 'all');
+    ui.label = ''; ui.labelEdit = '';
     clearSelection();
     paintList();
   });
@@ -621,14 +638,16 @@ function clearSelection() {
 function visibleGroups(label = ui.label) {
   const days = libraryDays();
   if (ui.deleted) return days;
-  const groups = state.diaryPage ? recordingGroups(days, ui.archive, ui.source, ui.filter) : days;
+  const groups = state.diaryPage ? recordingGroups(days, ui.archive, ui.source === 'import' ? 'haoduoyu' : ui.source, ui.filter) : days;
   return groups.map(group => ({...group, items:group.items.filter(item =>
     !item.pendingKind && ['diary','long'].includes(item.mode) && (ui.filter === 'all' || item.mode === ui.filter) &&
-    (!label || labelsOf(item.id).includes(label))
+    (ui.source === 'all' || recordingOrigin(item) === ui.source) && (!label || labelsOf(item.id).includes(label))
   )})).filter(group => group.items.length);
 }
+/** 这条算哪个来源。「导入」只认两样：网站记下的标记，或这台设备上还带着导入标记、没传完的那条。别的不猜，照旧算好多鱼。 */
+const recordingOrigin = item => item.source === 'dedao' ? 'dedao' : item.imported || importedRecording(item.id) ? 'import' : 'haoduoyu';
 function recoveryCards(items,desktop,open) {
-  if (ui.deleted || ui.query || ui.source === 'dedao') return '';
+  if (ui.deleted || ui.query || !['all','haoduoyu'].includes(ui.source)) return '';
   const pending = items.filter(item => item.pendingKind ||
     item.mode === 'note' && (item.localOnly || item.localPending || item.confirmation === 'save-note' || item.status === 'failed'));
   if (!pending.length) return '';
@@ -647,6 +666,7 @@ function groupHtml(groups, desktop) {
     return heading + items.map(item => cardHtml(item,desktop)).join('');
   }).join('');
 }
+let recordingListHtml = '';
 function paintList(withDetail = true) {
   const root = libraryRoot();
   const list = root?.querySelector('.rl-list');
@@ -660,24 +680,29 @@ function paintList(withDetail = true) {
   const desktop = wide();
   paintLabelFilter(root);
   const groups = visibleGroups();
+  let html;
   if (!ui.loaded && !phoneRows.length) {
-    list.innerHTML = '<p class="rl-note hdy-wait" role="status">正在读取录音库…</p>';
+    html = '<p class="rl-note hdy-wait" role="status">正在读取录音库…</p>';
   } else if (ui.deleted && ui.readError) {
-    list.innerHTML = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
+    html = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
   } else if (state.diaryPage && !ui.deleted) {
-    list.innerHTML = (groupHtml(groups,desktop) + recovery) || '<p class="rl-note">没有找到这样的录音。</p>';
-    if (ui.archiveError) list.innerHTML += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
-    applyRecordingMetrics(list);
+    html = (groupHtml(groups,desktop) + recovery) || '<p class="rl-note">没有找到这样的录音。</p>';
+    if (ui.archiveError) html += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
   } else if (!groups.length && !recovery) {
-    list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。'}</p>`;
+    html = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。'}</p>`;
   } else {
-    list.innerHTML = groups.map(day => {
+    html = groups.map(day => {
       const visible = day.items || [];
       if (!visible.length) return '';
       return `<div class="rl-day">${esc(day.label || day.day)}</div>` + visible.map(item => cardHtml(item, desktop)).join('');
     }).join('') + recovery;
+  }
+  // 卡片上正开着标签编辑框时，后台重读列表多半没变：一模一样就不动它，打到一半的拼音还在；真变了也把写着的字和光标带过去。
+  if (!list.querySelector?.('.rl-label-new') || recordingListHtml !== html) {
+    keepLabelTyping(list, () => { list.innerHTML = html; });
     applyRecordingMetrics(list);
   }
+  recordingListHtml = html;
   const foot = root.querySelector('.rl-foot');
   if (foot) {
     if (state.diaryPage) foot.innerHTML = ui.more && ui.source !== 'dedao' && !ui.deleted
@@ -695,7 +720,7 @@ function paintList(withDetail = true) {
 /** 列表里的一行小字：几点、多长、从哪来。日期在上面的小标题里。 */
 function listMeta(item) {
   return [item.started_at ? clock(item.started_at) : '', item.duration_ms == null ? '' : formatDuration(item.duration_ms),
-    item.category ? sourceOf(item) : sourceLabel(item.source)].filter(Boolean).join(' · ');
+    recordingOrigin(item) === 'import' ? '导入' : item.category ? sourceOf(item) : sourceLabel(item.source)].filter(Boolean).join(' · ');
 }
 const labelChips = item => item.mode === 'long' ? labelsOf(item.id).map(name => `<span class="rl-label-chip">${esc(name)}</span>`).join('') : '';
 function paintLabelFilter(root) {
@@ -706,21 +731,51 @@ function paintLabelFilter(root) {
   const here = new Set(ui.deleted || ui.filter === 'diary' ? [] : visibleGroups('').flatMap(day => day.items).flatMap(item => labelsOf(item.id)));
   const names = labelChoices().filter(name => here.has(name) || name === ui.label);
   row.hidden = !names.length;
-  row.innerHTML = names.map(name => `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
-    aria-pressed="${name === ui.label}">${esc(name)}</button>`).join('');
+  row.innerHTML = names.length ? [['', '全部标签'], ...names.map(name => [name, name])].map(([name, text]) =>
+    `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
+    aria-pressed="${name === ui.label}">${esc(text)}</button>`).join('') : '';
+  // 标签（连同哪几条是导入的）没读出来：明说，给一个重试。读成功以前不让改，免得拿空名单盖掉网站上的。
+  const problem = root.querySelector('.rl-label-problem'), failed = Boolean(state.me?.login) && !ui.deleted && labelsFailed(recordingOwner());
+  if (!problem || problem.hidden === !failed && (!failed || problem.innerHTML)) return;
+  problem.hidden = !failed;
+  problem.innerHTML = failed ? `<span>标签和「导入」来源没读出来，现在看到的可能不全。</span>
+    <button type="button" class="btn text" data-rl-action="labels-reload">重试</button>` : '';
 }
-/** 详情里贴标签：点一下贴上或撕掉，也能写一个新的。 */
-function labelEditor(detail) {
-  if (!state.me?.login || detail.mode !== 'long' || detail.deleted_at || detail.pendingKind || detail.phone || onDevice(detail) ||
-    !labelsReady(recordingOwner())) return '';
-  const own = labelsOf(detail.id), open = ui.labelEdit === detail.id, off = ui.labelBusy ? ' disabled' : '', id = esc(detail.id);
+// 能贴标签的：登录的主人、长录音、已经在网站上的。还在这台设备上没传完的先不贴。
+const canLabel = item => Boolean(state.me?.login) && item.mode === 'long' && !item.deleted_at && !item.pendingKind && !item.phone && !onDevice(item);
+/** 贴标签：点一下贴上或撕掉，也能写一个新的。at 是它画在哪：列表卡片上（list）还是详情里（detail），两处各开各的。 */
+function labelEditor(detail, at = 'detail') {
+  if (!canLabel(detail)) return '';
+  const owner = recordingOwner(), id = esc(detail.id);
+  if (!labelsReady(owner)) return at === 'detail' && labelsFailed(owner)
+    ? '<button type="button" class="btn text" data-rl-action="labels-reload">标签没读出来，点这里重试</button>' : '';
+  const own = labelsOf(detail.id), open = ui.labelEdit === detail.id && ui.labelAt === at, off = ui.labelBusy ? ' disabled' : '';
   const chips = (open ? [...new Set([...own, ...labelChoices()])] : own).map(name => open
     ? `<button type="button" class="rl-chip" data-rl-action="label-toggle" data-id="${id}" data-label="${esc(name)}"
       aria-pressed="${own.includes(name)}"${off}>${own.includes(name) ? icon('check', 13, 3) : ''}${esc(name)}</button>`
     : `<span class="rl-label-chip">${esc(name)}</span>`).join('');
-  return `${chips}<button type="button" class="btn text" data-rl-action="label-edit" data-id="${id}">${open ? '完成' : own.length ? '改标签' : '贴标签'}</button>
-    ${open ? `<form class="rl-label-new" data-id="${id}"><input class="input" maxlength="${LABEL_MAX}" placeholder="新标签"
-      aria-label="新标签"${off}><button class="btn" type="submit"${off}>加上</button></form>` : ''}`;
+  return `${chips}<button type="button" class="btn text rl-label-edit" data-rl-action="label-edit" data-id="${id}" data-at="${at}"
+    aria-expanded="${open}">${open ? '完成' : icon('tag', 14) + (own.length ? '改标签' : '添加标签')}</button>
+    ${open ? `<form class="rl-label-new" data-id="${id}"><input class="input" maxlength="${LABEL_MAX}" placeholder="输入新标签"
+      aria-label="新标签"${off}><button class="btn" type="submit" data-rl-action="label-add" data-id="${id}"${off}>加上</button></form>` : ''}`;
+}
+/** 列表卡片上的标签那一行：主人看到的是能直接点的「添加标签 / 改标签」，别人只看到贴着的标签。 */
+function recordingCardLabels(item) {
+  if (item.mode !== 'long') return '';
+  const html = canLabel(item) ? labelEditor(item, 'list') : '';
+  if (html) return `<div class="rl-card-labels" data-rl-action="label-box">${html}</div>`;
+  const chips = labelChips(item);
+  return chips ? `<div class="rl-card-labels">${chips}</div>` : '';
+}
+// 重画有新标签输入框的那一块时：写到一半的字、光标都留着。
+function keepLabelTyping(root, paint) {
+  const old = root?.querySelector?.('.rl-label-new input'), typed = old?.value || '', writing = Boolean(old) && document.activeElement === old;
+  const id = old?.closest('.rl-label-new')?.dataset.id;
+  paint();
+  const input = root?.querySelector?.('.rl-label-new input');
+  if (!input || !old || input === old || input.closest('.rl-label-new').dataset.id !== id) return;
+  if (typed && !labelsOf(id).includes(typed.trim())) input.value = typed;
+  if (writing) input.focus();
 }
 function paintLabels() {
   paintList(false);
@@ -730,19 +785,13 @@ function paintLabels() {
   next.innerHTML = labelEditor(ui.detail);
   // 后台重读列表时多半没变：不动它，正在写的新标签、打到一半的拼音都还在。
   if (next.innerHTML === slot.innerHTML) return;
-  const old = slot.querySelector('.rl-label-new input'), typed = old?.value || '', writing = old && document.activeElement === old;
-  slot.innerHTML = next.innerHTML;
-  const input = slot.querySelector('.rl-label-new input');
-  if (!input || !typed || labelsOf(ui.detail.id).includes(typed.trim())) return;
-  input.value = typed;
-  if (writing) input.focus();
+  keepLabelTyping(slot, () => { slot.innerHTML = next.innerHTML; });
 }
-async function setLabels(id, names) {
-  if (ui.labelBusy) return;
-  if (names.length > LABELS_PER_RECORDING) { toast('一条录音最多 ' + LABELS_PER_RECORDING + ' 个标签', true); return; }
+async function changeLabel(id, change) {
+  if (ui.labelBusy || !id) return;
   const owner = recordingOwner();
   ui.labelBusy = true; paintLabels();
-  try { await saveLabels(id, names, authHeaders()); }
+  try { await changeLabels(id, change, owner, authHeaders()); }
   catch (error) { if (owner === recordingOwner()) toast(error?.message || '标签没存上，请再试一次', true); }
   ui.labelBusy = false;
   if (owner === recordingOwner()) paintLabels();
@@ -750,39 +799,66 @@ async function setLabels(id, names) {
 function labelAction(action, target, id) {
   if (action === 'filter-label') {
     ui.label = ui.label === target.dataset.label ? '' : target.dataset.label;
+    ui.labelEdit = '';
     clearSelection(); paintList();
   } else if (action === 'label-edit') {
-    const open = ui.labelEdit === id, own = labelsOf(id);
-    const typed = open && libraryRoot()?.querySelector('.rl-label-new input')?.value.trim();
-    ui.labelEdit = open ? '' : id;
+    const at = target.dataset.at === 'list' ? 'list' : 'detail', open = ui.labelEdit === id && ui.labelAt === at;
+    const typed = open && target.parentElement?.querySelector('.rl-label-new input')?.value.trim();
+    ui.labelEdit = open ? '' : id; ui.labelAt = open ? '' : at;
     // 写好了没点「加上」就点「完成」：也算。存不下（满了、断网）会说一声，编辑框照样收起。
-    if (typed && !own.includes(typed)) void setLabels(id, [...own, typed]);
+    if (typed) void changeLabel(id, { add: typed });
     paintLabels();
+    if (!open) libraryRoot()?.querySelector(at === 'list' ? '.rl-list .rl-label-new input' : '.rl-labels .rl-label-new input')?.focus?.();
   }
   else if (action === 'label-toggle') {
-    const own = labelsOf(id), name = target.dataset.label;
-    void setLabels(id, own.includes(name) ? own.filter(item => item !== name) : [...own, name]);
-  } else return false;
+    const name = target.dataset.label;
+    void changeLabel(id, labelsOf(id).includes(name) ? { remove: name } : { add: name });
+  }
+  else if (action === 'label-add') {
+    const input = target.closest('.rl-label-new')?.querySelector('input'), name = input?.value.trim();
+    if (name) { input.value = ''; void changeLabel(id, { add: name }); }
+  }
+  else if (action === 'labels-reload') void readLabels(recordingOwner(), true);
+  else if (action !== 'label-box') return false; // label-box：卡片上那一行里的空白处，点了不算打开这条录音
   return true;
 }
 function onSubmit(event) {
   const form = event.target.closest?.('#notes-recordings .rl-label-new');
   if (!form) return;
   event.preventDefault();
-  const name = form.querySelector('input').value.trim(), own = labelsOf(form.dataset.id);
-  if (name && !own.includes(name)) void setLabels(form.dataset.id, [...own, name]);
+  const input = form.querySelector('input'), name = input.value.trim();
+  if (name) { input.value = ''; void changeLabel(form.dataset.id, { add: name }); }
 }
 // 导入：切好的几段照「录好的长录音」放进这台设备的待传队列，之后登记、上传、收尾、断网补传都走原来那条路。
-async function importFiles(files) {
+// 每段都带着导入标记（imported）和整份文件的大小、段数：登记时告诉网站这条是导入的，进度窗口靠它算百分比。
+// again：本人看过提醒、点了「仍要再导入一次」。
+async function importFiles(files, { again = false } = {}) {
   const owner = voiceOwner(), first = !importBusy(); // 上一批还没处理完又选了一次：锁是上一批的，别替它松开
+  if (first && state.me?.login && !again) {
+    // 同一个文件又选了一次：正在传的不再收；传完的先问，免得再转写、再花一次钱。
+    const sorted = transferDuplicates(owner, files);
+    if (sorted.busy.length) toast(sorted.busy.map(file => '「' + (file.name || '录音') + '」').join('、') + '正在导入，没有重复导入', true);
+    if (sorted.again.length) transferAsk(sorted.again);
+    if (sorted.busy.length || sorted.again.length) transferOpen(sorted.again.length ? '' : 'sending');
+    files = sorted.fresh;
+    if (!files.length) return;
+  }
   if (first) lockTake('import'); // Windows 客户端看到录音锁就不会换新版页面
-  try { await importRecordings(files, { say: toast, keep: async (parts, title) => {
+  // 进度窗口开着时，「正在处理」「已导入」这两句它自己已经画着了，不再弹一条盖住它；出错的照说。
+  const say = (message, bad) => { if (bad || !transferIsOpen()) toast(message, bad); };
+  try { await importRecordings(files, { say, track: {
+    begin: file => { const slot = transferBegin(owner, file, clip(String(file.name || '').replace(/\.[^.]+$/, '').trim() || '导入的录音', 40));
+      if (first) transferOpen('sending'); return slot; },
+    stored: (slot, id, parts) => transferStoredFile(slot, id, parts),
+    failed: (slot, problem) => transferFailedFile(slot, problem),
+  }, keep: async (parts, title) => {
     if (!voiceCanSend(owner)) throw new Error('账号已切换，没有导入');
     const last = parts.at(-1), id = crypto.randomUUID();
     const session = { id, owner, mode: 'long', title: clip(title, 40), startedAt: Date.now() - (last.startMs + last.durationMs), unregistered: true };
-    const rows = parts.map((part, at) => sliceRow(session, at + 1, part.blob, part.startMs, part.durationMs, undefined, false));
+    const mark = { imported: true, fileBytes: parts.reduce((sum, part) => sum + (part.blob?.size || 0), 0), fileParts: parts.length };
+    const rows = parts.map((part, at) => ({ ...sliceRow(session, at + 1, part.blob, part.startMs, part.durationMs, undefined, false), ...mark }));
     // 几段和收尾标记一次存进去：要么都在，要么都不在。半路关掉页面也不会剩半条传上去。
-    try { await outboxPutAll([...rows, { id: id + ':finish', recordingId: id, finish: true, localOnly: false, owner }]); }
+    try { await outboxPutAll([...rows, { id: id + ':finish', recordingId: id, finish: true, localOnly: false, owner, imported: true }]); }
     catch { throw new Error('这台设备空间不够，没有导入'); }
     return id;
   }, kept: () => {
@@ -795,7 +871,7 @@ async function importFiles(files) {
 }
 function recordingMeta(item) {
   if (!item.category) return clock(item.started_at) + ' · ' + sourceLabel(item.source);
-  return [monthDay(item.business_day), archiveCategory(item), sourceOf(item)].filter(Boolean).join(' · ');
+  return [monthDay(item.business_day), archiveCategory(item), recordingOrigin(item) === 'import' ? '导入' : sourceOf(item)].filter(Boolean).join(' · ');
 }
 // 老缓存中也可能有已删除的标题和正文，受保护的行永远只给找回入口。
 function protectedDelete(item) {
@@ -827,7 +903,7 @@ function cardHtml(item, desktop) {
   return `<article class="rl-item${failed ? ' is-failed' : ''}${selected ? ' is-selected' : ''}"
     data-rl-action="open" data-id="${esc(item.id)}">
     <div class="rl-item-top">${modeChip(item.pendingKind ? 'pending' : item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span></div>
-    <div class="rl-meta"><span>${esc(listMeta(item))}</span>${labelChips(item)}</div>
+    <div class="rl-meta"><span>${esc(listMeta(item))}</span></div>${recordingCardLabels(item)}
     ${item.preview && !desktop && !(state.diaryPage && item.mode === 'diary' && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ''}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ''}
     ${statusRow(item)}
@@ -872,7 +948,8 @@ function paintPane() {
     <h2>${esc(itemTitle(detail))}</h2>
     <div class="rl-detail-meta">${esc(when)}
       ${durationSuffix(detail.duration_ms, ' · ')}
-      ${detail.category ? '' : ' · ' + esc(sourceLabel(detail.source,true))}</div>
+      ${detail.category ? '' : ' · ' + esc(recordingOrigin(detail) === 'import' ? '从' + sourceLabel(detail.source) + '导入的'
+        : sourceLabel(detail.source,true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
     <div class="rl-labels">${labelEditor(detail)}</div>
     ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>'
@@ -1209,10 +1286,15 @@ async function refresh(append, active) {
         if (q && !(local.title + ' ' + local.preview).toLowerCase().includes(q.toLowerCase())) continue;
         const found = known.get(local.id);
         if (!found) group.items.unshift(local);
-        else { found.status_label = progressLabel(local.id) || '还没传上去'; found.localPending = true; found[legacyQueue] = local[legacyQueue]; }
+        else {
+          found.status_label = progressLabel(local.id) || '还没传上去'; found.localPending = true; found[legacyQueue] = local[legacyQueue];
+          if (local.imported) found.imported = true;
+        }
       }
     }
     ui.days = append ? mergeDays(ui.days, incoming) : incoming;
+    // 进度窗口里「已上传」的那几条，顺手带上网站现在说的状态（不为它多读一次）。
+    if (!deleted) for (const day of incoming) for (const item of day.items) if (!item.localPending && !item.localOnly) transferSite(item.id, item);
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
@@ -1238,8 +1320,14 @@ async function refresh(append, active) {
   }
 }
 // 标签单独读，读不到不碍着录音列表。
-async function readLabels(owner) {
-  try { await loadLabels(owner, authHeaders()); } catch { return; }
+async function readLabels(owner, byHand = false) {
+  try { await loadLabels(owner, authHeaders()); }
+  catch {
+    if (owner !== recordingOwner()) return;
+    paintLabels(); // 没读出来也画一次：列表上方那句「没读出来 · 重试」要出来
+    if (byHand) toast('标签还是没读出来，请稍后再试', true);
+    return;
+  }
   if (owner === recordingOwner()) paintLabels(); else forgetLabels();
 }
 function mergeDays(current, extra) {
@@ -1396,6 +1484,7 @@ async function removeItem(request) {
     }
     if (owner !== recordingOwner()) return;
     desktopCache = null;
+    transferForget(item.id);
     removeFromView(item,version);
     if (pendingDelete === request) closeDialog();
     toast(local ? '已从这台设备拿掉' : '已放进最近删除');
@@ -2781,6 +2870,7 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
       checkSend();
       await recordingCall(url + '/parts/' + at / RECORDING_PART_BYTES,
         { method: 'PUT', credentials: 'same-origin', headers, body: blob.slice(at, at + RECORDING_PART_BYTES) }, '原声没传上去');
+      transferPart(id, Math.min(blob.size, at + RECORDING_PART_BYTES)); // 导入进度：这一块网站确认收下了
     }
   }
   const verified = await recordingHeaders(owner);
@@ -3088,7 +3178,9 @@ async function outboxDelete(id, source) {
 }
 /** 手机里存的（只看本人的），连「待删」标记一起。 */
 async function outboxRows() {
-  const rows = await loginOutboxRows();
+  return outboxMine(await loginOutboxRows());
+}
+function outboxMine(rows) {
   // 整条录音必须属于同一人、同一个库。碰到冲突保留原件，不拼段、不上传。
   const current = new Set(rows.filter(row => !row[legacyQueue]).map(row => row.recordingId));
   const blocked = new Set(rows.filter(row => !voiceCanSend(row.owner) || row[legacyQueue] && current.has(row.recordingId)).map(row => row.recordingId));
@@ -3096,7 +3188,9 @@ async function outboxRows() {
 }
 /** 补传、找回、列表用的：记了「待删」的那条整条不算，只等着再删，不会交给网站。 */
 async function outboxAll() {
-  const rows = await outboxRows();
+  return outboxKept(await outboxRows());
+}
+function outboxKept(rows) {
   const dropping = new Set(rows.filter(row => row.drop).map(row => row.recordingId));
   return dropping.size ? rows.filter(row => !dropping.has(row.recordingId)) : rows;
 }
@@ -3303,8 +3397,18 @@ function showProgress(id) {
     if (libraryRoot() && !libraryRoot().hidden) paintList();
   } catch { /* 画进度出了错也不能挡住上传 */ }
 }
+/** 拿整份待传队列和导入进度核对一遍。三样都成立才核对：读之前这个人网站核实过（before）、整份队列读出来了（raw 没滤过）、
+ *  读完还是同一个人而且仍然核实着。身份没核实时本人的段会被 outboxMine 滤掉，那种空名单不能当成「都传完了」。 */
+function tellTransfers(before, raw) {
+  const owner = voiceOwner();
+  if (!before || before !== owner || !voiceCanSend(owner)) return false;
+  const saved = new Set(raw.map(row => row.id));
+  return transferOutbox(owner, [...raw, ...[...heldRows.values()].filter(row => !saved.has(row.id))]); // 只在内存里的段也算没传完
+}
 async function localCards() {
-  const stored = await outboxAll().catch(() => []);
+  // 读成功了才告诉进度窗口：没读出来不能当成「都传完了」。
+  const sure = voiceCanSend(voiceOwner()) ? voiceOwner() : '';
+  const stored = await loginOutboxRows().then(raw => { tellTransfers(sure, raw); return outboxKept(outboxMine(raw)); }).catch(() => []);
   const rows = [...stored.filter(row => !heldRows.has(row.id)), ...heldRows.values()];
   const byId = new Map();
   for (const row of rows) {
@@ -3330,6 +3434,7 @@ async function localCards() {
         : row.waiting ? (row.textOnly ? '文字存好就清掉这段临时原声' : '等碎碎念存好再归档')
         : waitText ? (row.noSpeech ? '没听清，原声暂存在这台设备上' : '还没转成文字，原声暂存在这台设备上，可点重试') : '还没传上去',
       ...(parked ? { pendingKind: true } : {}),
+      ...(row.imported ? { imported: true } : {}),
       preview: row.text || '', audio_store: 'none', audio_bytes: 0,
       drive_state: 'none', segment_count: 0, version: 0, localOnly: Boolean(row.localOnly), sending: sending && !row.pick,
       localPending: !row.localOnly,
@@ -3442,16 +3547,36 @@ async function sendOutbox(retry = '') {
     return await sendRows(retry,[...rows.filter(row => !row[legacyGuard]),...selected],locked);
   } finally { for (const id of locked) unlockTake(id); }
 }
+/** 补传前给网站登记这一条。导入的带一句来源，网站记下来；旧网站不认识这一句也照常登记。
+ *  升级前选的、还没登记的那几条，本机那份名单认得出是导入的。 */
+async function registerOutboxRow(row) {
+  const body = {
+    id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), started_at: row.startedAt,
+    duration_ms: row.durationMs || 0, title: row.title || null,
+  };
+  if (row.text) body.transcript = row.text;
+  if (row.noteId) body.note_entry_id = row.noteId;
+  if (row.mode === 'diary' && row.businessDay) {
+    body.business_day = row.businessDay;
+    body.day_basis = 'manual';
+  }
+  const imported = body.mode === 'long' && Boolean(row.imported || importedBefore(row.recordingId));
+  await inTime(REGISTER_MS, signal => recordingPost(row.owner, '/recordings', { body, signal,
+    ...(imported ? { headers: { 'X-Recording-Origin': 'import' } } : {}) }));
+  if (imported) noteImportedRecording(row.recordingId);
+}
 // 收过尾、网站还在排队转文字的。头一次算有进展，之后每轮只是去问一声，没变就不算：一次导入好几条时，免得列表一直重读。
 const waitingFinish = new Set();
 async function sendRows(retry,rows,locked) {
   let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
   // 同一轮里一个编号只登记一次；登记没成的，这条后面几段这一轮就不再试。
   const registered = new Map();
+  transferRound(retry);
   const missed = async (error, row) => {
     if (isRequestAbort(error) || error?.code === 'RECORDING_OWNER_CHANGED') return;
     noteLimit(error);
     if (row && error?.code === 'SEGMENT_BUSY') busySince.set(row.id, Date.now());
+    if (row) transferMissed(row.recordingId, error, passing(error));
     if (passing(error)) {
       again = true; waitMs = Math.max(waitMs, error?.retryAfterMs || 0);
       if (row?.refused) { const { refused, ...rest } = row; await outboxPut(rest).catch(() => {}); } // 人点了重试、这回只是暂时没成：交回自动补传
@@ -3469,30 +3594,22 @@ async function sendRows(retry,rows,locked) {
       if (await stillBusy(row)) { again = true; soonMs = Math.min(soonMs, busySince.get(row.id) + BUSY_STALE_MS - Date.now()); continue; }
       if (row.localOnly && registered.has(row.recordingId) && !registered.get(row.recordingId)) continue;
       if (row.localOnly && !registered.get(row.recordingId)) {
-        const body = {
-          id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), started_at: row.startedAt,
-          duration_ms: row.durationMs || 0, title: row.title || null,
-        };
-        if (row.text) body.transcript = row.text;
-        if (row.noteId) body.note_entry_id = row.noteId;
-        if (row.mode === 'diary' && row.businessDay) {
-          body.business_day = row.businessDay;
-          body.day_basis = 'manual';
-        }
         registered.set(row.recordingId, false);
-        await inTime(REGISTER_MS, signal => recordingPost(row.owner, '/recordings', { body, signal }));
+        await registerOutboxRow(row);
         registered.set(row.recordingId, true);
       }
       row.localOnly = false;
       // 旧待传段没有测量值，补传时直接读取保存的音频。已关联碎碎念的按住录音只需归档。
       const level = row.level ?? (row.noteId ? undefined : null);
       if (uploadProgress.has(row.recordingId)) showProgress(row.recordingId);
+      transferSegment(row.recordingId, row.blob?.size || 0);
       const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner,
         row.direct);
       if (heldRows.delete(row.id)) { paintHeldNotice(); await outboxDelete(row.id,row).catch(() => {}); } // 只在内存里的：手机里多半没有这一行
       else await outboxDelete(row.id,row);
       busySince.delete(row.id);
       sent++;
+      transferSegmentDone(row.recordingId, row.blob?.size || 0);
       const step = uploadProgress.get(row.recordingId);
       if (step) { step.done++; showProgress(row.recordingId); }
       // 录的时候在面板里选的标签：补传上去、字进了碎碎念，这时贴上。录完再选的随手记进了碎碎念，碎碎念页马上重读。
@@ -3512,6 +3629,7 @@ async function sendRows(retry,rows,locked) {
     if (!row.finish || !voiceCanSend(row.owner) || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId, row.owner);
+      transferSite(row.recordingId, saved);
       const known = waitingFinish.has(row.recordingId);
       if (finished(saved)) { await outboxDelete(row.id,row); heldRows.delete(row.id); paintHeldNotice(); } // 收尾标记也在内存里时，收完撤掉「先别关」
       else if (saved?.status !== 'organizing') again = true;
@@ -3549,6 +3667,38 @@ function screenAction(action, target) {
   else return false;
   return true;
 }
+// 打开选文件的窗口。上一批还在读文件时先不开，说一声。
+function pickImportFiles() {
+  if (importBusy()) { toast('上一批还在处理，稍等一下再导入', true); return false; }
+  const input = libraryRoot()?.querySelector('.rl-import-file');
+  if (!input) return false;
+  input.click();
+  return true;
+}
+/** 进度窗口里点「查看录音」：回到录音库，筛到「导入」，打开这一条。 */
+async function viewImported(id) {
+  clearSelection();
+  Object.assign(ui, { filter: 'all', source: state.me?.login ? 'import' : 'all', label: '', labelEdit: '' });
+  if (ui.query || ui.deleted) { Object.assign(ui, { query: '', deleted: false, before: '', days: [], loaded: false }); delete libraryRoot()?.dataset.rlReady; }
+  await openLibrary();
+  const root = libraryRoot();
+  if (root && root.dataset.rlReady === '1') {
+    const select = root.querySelector('select.rl-source');
+    if (select) { select.innerHTML = sourceOptions(); select.classList.toggle('is-on', ui.source !== 'all'); }
+    paintList();
+  }
+  if (!findItem(id)) await refresh(false);
+  // 网站没记下它是导入的（比如登记时网站还是旧版）：别让「导入」这个筛选把它藏起来。
+  const found = findItem(id);
+  if (found && ui.source === 'import' && recordingOrigin(found) !== 'import') {
+    ui.source = 'all';
+    const select = libraryRoot()?.querySelector('select.rl-source');
+    if (select) { select.value = 'all'; select.classList.remove('is-on'); }
+    paintList();
+  }
+  if (found) void openItem(id);
+  else toast('这条录音不在最近 30 天的列表里，可能已经删掉了', true);
+}
 function recordingSettings(event) {
   if (event.isTrusted && window.__haoduoyuRecordingSettings === true) window.chrome?.webview?.postMessage('recording-settings');
 }
@@ -3573,7 +3723,8 @@ function onClick(event) {
     paintList();
     return;
   }
-  if (action === 'import') { libraryRoot()?.querySelector('.rl-import-file')?.click(); return; }
+  if (action === 'import') { pickImportFiles(); return; }
+  if (transferAction(action, target)) return;
   if (labelAction(action, target, id)) return;
   if (action === 'nav-record') { toggleNavRecording(); return; }
   if (action === 'close-sheet' || action === 'cancel') { closeSheet(); closeDialog(); return; }
@@ -3775,6 +3926,15 @@ export function install() {
   watchOrganizing(paintOrganizing, organizedDone, paintServerOrganizing);
   if (installed || typeof document === 'undefined') return;
   installed = true;
+  installTransfers({
+    owner: () => state.me?.login ? voiceOwner() : '', verified: owner => owner === voiceOwner() && voiceCanSend(owner),
+    organizing: id => Boolean(organizeRunning(id)), metrics: applyRecordingMetrics,
+    read: id => apiNetwork('/recordings/' + encodeURIComponent(id), { headers: authHeaders(), silent: true }),
+    retry: id => { void flushOutbox(id).then(() => refresh(false)).catch(() => {}); },
+    resume: () => { void flushOutbox().then(sent => { if (sent) void refresh(false); }).catch(() => {}); },
+    view: id => { void viewImported(id); }, again: files => { void importFiles(files, { again: true }); },
+    shown: () => Boolean(state.recordingLibrary && libraryRoot() && !libraryRoot().hidden && state.page === 'notes'),
+  });
   if (hasLectureBridge()) {
     observePhoneCaptions();
     window.__haoduoyuLecture = receiveLecture;
@@ -3848,20 +4008,49 @@ export async function recordingIndex() {
   }
   const {rows,partial} = await desktopCache.job;
   if (scope !== catalogScope()) throw new Error('身份已变化');
-  return {partial,items:rows.map(row => ({
+  // 标签和「导入」来源只有登录的主人读得到；没读出来就照实说，宿主那边不显示也不让改。
+  const owner = recordingOwner(), login = Boolean(state.me?.login);
+  if (login && (!labelsReady(owner) || labelsFailed(owner))) await loadLabels(owner, authHeaders()).catch(() => {});
+  if (scope !== catalogScope()) throw new Error('身份已变化');
+  const labelled = login && labelsReady(owner) && !labelsFailed(owner);
+  return {partial,labels:labelled ? 'ready' : login ? 'failed' : 'none',label_choices:labelled ? labelChoices().slice(0,24) : [],
+    import:login,transfers:login ? transferBrief() : null,items:rows.map(row => ({
     id:row.id,source:row.source,mode:row.pendingKind ? 'pending' : row.mode,title:itemTitle(row),
     business_day:row.business_day,created_at:row.created_at ?? row.started_at,duration_ms:row.duration_ms,
     status:row.status,status_label:row.status_label || '',preview:String(row.preview || '').slice(0,180),
-    localOnly:Boolean(row.localOnly),archive_id:row.archiveId || linkedFolder(row) || ''
+    localOnly:Boolean(row.localOnly),archive_id:row.archiveId || linkedFolder(row) || '',
+    origin:recordingOrigin(row),labels:labelled && row.mode === 'long' ? labelsOf(row.id) : [],can_label:labelled && canLabel(row)
   }))};
 }
-export async function openRecordingTools() {
+/** Windows 原生录音库给一条长录音贴上（add）或撕掉（remove）一个标签。走的就是网页自己那条保存：先读最新的再改。 */
+export async function recordingLabels({id, add = '', remove = ''} = {}) {
+  const scope = catalogScope(), owner = recordingOwner();
+  if (!state.me?.login || typeof id !== 'string' || !id) throw new Error('请先登录');
+  const labels = await changeLabels(id, {add:String(add).slice(0,LABEL_MAX + 8), remove:String(remove)}, owner, authHeaders());
+  if (scope !== catalogScope()) throw new Error('身份已变化');
+  if (libraryRoot() && !libraryRoot().hidden) paintLabels();
+  return {id,labels,choices:labelChoices().slice(0,24)};
+}
+/** Windows 原生录音库顶栏上的进度：正在传几个、百分之几、几个要处理。只读，不碰上传。 */
+export function recordingTransfers() {
+  catalogScope();
+  return state.me?.login ? transferBrief() : null;
+}
+/** 打开网页录音库。transfers：顺手打开导入进度窗口；pick：再打开选文件的窗口（要宿主带着「本人点的」这层许可来叫才开得了，
+ *  开不了也没关系，进度窗口里的「导入录音」就在眼前）。旧客户端不带这两样，照旧只打开录音库。 */
+export async function openRecordingTools({transfers = false, pick = false} = {}) {
   const scope = catalogScope();
   clearSelection();
-  Object.assign(ui,{filter:'all',source:'all',label:'',query:'',deleted:false});
+  Object.assign(ui,{filter:'all',source:'all',label:'',labelEdit:'',query:'',deleted:false});
   await openLibrary();
   if (scope !== catalogScope() || !libraryRoot() || libraryRoot().hidden) throw new Error('请重新打开录音库');
-  return {opened:true};
+  let shown = false, picker = false;
+  if ((transfers || pick) && state.me?.login) {
+    if (libraryRoot().dataset.rlReady !== '1') render(document.querySelector('#daily-notes'));
+    shown = transferOpen();
+    if (pick && !importBusy()) picker = pickImportFiles();
+  }
+  return {opened:true,transfers:shown,picker};
 }
 export async function openRecording({id} = {}) {
   const scope = catalogScope();

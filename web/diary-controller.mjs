@@ -26,6 +26,7 @@ import {dayLineBlock, dayLineRow, dayRest, diaryDay, diaryList, diarySearch, aud
 import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween} from './diary-weekly.mjs';
 import {readHeart,readHeartDates} from './diary-heart.mjs';
 import {dayLineSource,readDayLine,writeDayLine} from './diary-line.mjs';
+import {djPlaceForget,djPlaceKeep,djPlaceReopened,djPlaceTake} from './diary-place.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay, pendingSearch = '';
@@ -592,24 +593,58 @@ function openDiaryDay(view,date,id='') {
     }
   }
   if (view.trail) Object.assign(view.trail,{date,id});
+  keepPlace(view);
   return showDay(view,date,id);
+}
+// 这一步记下的位置也在这个标签页里存一份（diary-place.mjs）：刷新、被系统收走重开以后，返回还回原来的月份和位置。
+const placeScope = () => state.me?.recordingScope || '';
+function keepPlace(view, live = false) {
+  const trail = view.trail;
+  if (!trail || globalThis.history?.state?.diaryStep !== trail.step) return;
+  // 还停在列表上（没点进某一天）：滚到哪、翻了几页按眼前的记。
+  if (live && view.mode !== 'day') Object.assign(trail,{mode:view.mode, scroll:window.scrollY, limit:view.limit, query:view.query});
+  djPlaceKeep(placeScope(),{...trail, month:view.month, jump:view.jump});
+}
+/** 退出登录时一起忘掉。 */
+export const forgetDiaryPlace = djPlaceForget;
+// 换了月份、筛选（年月滚轮、日历、「回到今天」「全部」）：在历史里现在这一条上做个记号，刷新以后还是这个月。
+// 只改现在这一条，不叠新的；从底栏、侧栏进日记时那一条是新写的，没有记号，照旧是今天。
+function markList(view) {
+  if (typeof history === 'undefined' || !history.replaceState || view.mode !== 'list') return;
+  const route = history.state || {};
+  if (route.detail) return; // 还站在「某一天」那一条上（重新摆过页面）：留给 openDiaryDay 接着用
+  const step = route.diaryStep || ++diaryStep;
+  if (!route.diaryStep) history.replaceState({...route, diaryStep:step, detail:false},'');
+  // 这一条后面要是还连着刚才点开的那一天（浏览器「前进」能到），日期照旧记着。
+  const {date = '', id = ''} = view.trail?.step === step ? view.trail : {};
+  view.trail = {step, mode:'list', scroll:0, limit:view.keepLimit ? view.limit : PAGE, query:'', date, id};
+  keepPlace(view);
 }
 export function restoreDiaryStep() {
   const view = current, trail = view?.trail;
-  if (!trail || history.state?.diaryStep !== trail.step) return false;
-  if (!active(view)) {
-    // 从碎碎念、设置回到日记：页面要重新摆，记着刚才看的是哪一天。
-    if (history.state.detail && trail.date) pendingDay = {date:trail.date, id:trail.id, trail};
-    return false;
-  }
+  // 页面要重新摆的（从碎碎念、设置回到日记，或者这一步不是这次打开里记的）：交给 mountDiary 按记下的位置摆。
+  if (!trail || history.state?.diaryStep !== trail.step || !active(view)) return false;
   if (history.state.detail) {
     void showDay(view,trail.date,trail.id);
-  } else {
-    Object.assign(view,{mode:trail.mode, query:trail.query, date:'', id:'', limit:trail.limit, keepLimit:true, restore:trail.scroll});
-    if (trail.mode === 'search') view.field.value = trail.query;
-    void paint(view);
-  }
+  } else backToList(view,trail);
   return true;
+}
+// 回到点开某一天之前的列表：原来的月份、搜的字、翻了几页、滚到哪。
+function backToList(view, trail) {
+  Object.assign(view,{mode:trail.mode, query:trail.query, date:'', id:'', limit:trail.limit || PAGE, keepLimit:true, restore:trail.scroll});
+  if (trail.mode === 'search') view.field.value = trail.query;
+  return paint(view);
+}
+// 重新摆日记页时，历史里现在这一步是不是日记自己记过的。同一次打开里的（内存里那份）优先；
+// 没有就看这个标签页存的（刷新、被系统收走重开）。都对不上返回 null：正常进日记，照旧是今天。
+function keptPlace(previous) {
+  const route = globalThis.history?.state, step = route?.diaryStep;
+  if (!step) return null;
+  const trail = previous?.trail;
+  if (trail?.step === step && previous.epoch === runtime.sessionEpoch)
+    return {...trail, month:previous.month, jump:previous.jump || '', detail:Boolean(route.detail)};
+  const saved = djPlaceTake(placeScope(),step,Date.now(),{opened:globalThis.performance?.timeOrigin || 0, reopened:djPlaceReopened()});
+  return saved ? {...saved, detail:Boolean(route.detail)} : null;
 }
 export function diaryBack() {
   const view = current;
@@ -628,13 +663,14 @@ function showDay(view, date, id='', options) {
   Object.assign(view,{date, id, mode:'day', today});
   return paint(view,options);
 }
-function showList(view, month, {restore = false} = {}) {
+function showList(view, month, {restore = false, mark = Boolean(month)} = {}) {
   const today = dailyNotesToday();
   if (today !== view.today) { view.todayData = null; view.today = today; }
   if (month) { view.month = month; view.jump = ''; }
   view.restore = restore ? view.listScroll ?? null : null;
   view.keepLimit = restore;
   Object.assign(view,{mode:'list', date:'', id:''});
+  if (mark) markList(view);
   return paint(view);
 }
 function searchDiary(view) {
@@ -764,6 +800,7 @@ function finishTitle(view, save) {
 }
 export function mountDiary(signal) {
   const lines = current && sameOwner(current) ? current.lines : new Map();
+  const previous = current;
   current?.player?.dispose();
   current?.request?.abort();
   const root = $('#diary'), today = dailyNotesToday();
@@ -821,11 +858,21 @@ export function mountDiary(signal) {
     const name = target.dataset?.block;
     if (name && target.isConnected) view.folded[target.open ? 'delete' : 'add'](name);
   },{capture:true, signal});
-  const {date, id = '', wait = false, trail} = pendingDay || {}, wanted = pendingSearch;
+  // 离开这一页、刷新、切到后台之前，把列表眼前的位置记一下（系统收走页面以后靠它回来）。
+  const remember = () => { if (active(view)) keepPlace(view,true); };
+  window.addEventListener('pagehide',remember,{signal});
+  document.addEventListener('visibilitychange',() => { if (document.visibilityState === 'hidden') remember(); },{signal});
+  const {date, id = '', wait = false} = pendingDay || {}, wanted = pendingSearch;
+  // 刚录完跳过来、从全局搜索点过来的，各走各的；其余看历史里这一步有没有记过位置。
+  const place = pendingDay || wanted ? null : keptPlace(previous);
   pendingDay = null; pendingSearch = '';
-  if (trail) view.trail = trail;
   view.field.value = wanted;
-  if (wanted) searchDiary(view); else void (date ? showDay(view,date,id,{wait}) : showList(view));
+  if (place) {
+    const {detail, month, jump, ...trail} = place;
+    Object.assign(view,{month, jump, jumped:false, trail});
+    if (detail && (trail.date || trail.id)) void showDay(view,trail.date,trail.id);
+    else void backToList(view,trail);
+  } else if (wanted) searchDiary(view); else void (date ? showDay(view,date,id,{wait}) : showList(view));
   return view.shown;
 }
 /** 从全局搜索点过来：下一次打开日记页就按这几个字找。 */
@@ -929,7 +976,7 @@ function calendarAction(view,value) {
     if (canReadHeart(view) && !rowsOfDay(value).length && value !== view.today && !hasVoiceDay(value)) return openDiaryDay(view,value);
     view.jump = value;
     view.jumped = false;
-    return showList(view);
+    return showList(view,null,{mark:true});
   } else if (value && Number(value) >= 1 && Number(value) <= 12) {
     c.month = c.month.slice(0,5) + value.padStart(2,'0');
     c.year = false;
