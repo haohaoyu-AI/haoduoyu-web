@@ -65,9 +65,11 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {autoPairArchived} from './diary-archive-pair.mjs';
+import {pairProbeRows} from './diary-pair-probe.mjs';
 import {AYAH_APPROVER,approveDevice} from './ayah-devices.mjs';
 import {voiceSummaries} from './external-voice.mjs';
 import {buddyRoute,handleBuddy} from './fish-buddy.mjs';
+import {dataCenterRoute,handleDataCenter} from './data-center.mjs';
 import {loginRequired,diaryOwner,admit,admitService,signIn,setUp,accountRoute,handleAccount,checkCurrentPassword} from './site-login.mjs';
 // 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
 // 没登录、编的 cookie、认不出的钥匙 401；老 API 凭证、别的登录身份 403。公开模式开着时不走这里。
@@ -187,6 +189,8 @@ async function protectedRead(db,request,route,query,initialRevision,publicActor=
       requireAdmin(actor);
       return json((await store.all('SELECT id,name,account_ids_json,permissions_json,created_at,revoked_at,last_used_at FROM api_keys ORDER BY created_at DESC')).map(({account_ids_json,permissions_json,...row})=>({...row,account_ids:JSON.parse(account_ids_json),permissions:JSON.parse(permissions_json)})));
     }
+    // ?only=diary-pair-probe：只给日记录音接回的那几行诊断（按主键取，不扫整张表，不带文章标题）。照旧只有管理员能读。
+    if(route==='/audit'&&query.only==='diary-pair-probe') {requireAdmin(actor);return json(await pairProbeRows(store));}
     if(route==='/audit') {requireAdmin(actor);return json((await store.all("SELECT log.*,article.title AS entity_label FROM audit AS log LEFT JOIN articles AS article ON article.id=log.entity_id AND (log.action IN ('POST /articles','PATCH /articles','article.create','article.update') OR log.action='PUT /articles/'||article.id) ORDER BY log.created_at DESC,log.rowid DESC LIMIT 200")).map(({detail_json,...row})=>({...row,detail:JSON.parse(detail_json)})));}
     if(route==='/backup') {
       // 美国服务器每天备份用自己的后台钥匙（登录总闸核过、只开这一个读接口），不再用主人的密码登录。
@@ -352,6 +356,7 @@ async function handle(request,env,trace) {
       if(route===AYAH_APPROVER)return approveDevice(db,request,env,origin,diaryOwner);
       if(accountRoute(route))return handleAccount(db,request,route,env,origin,admitted);
       if(buddyRoute(route))return handleBuddy(db,request,route,env,origin,admitted);
+      if(dataCenterRoute(route))return handleDataCenter(db,request,route,env,origin,admitted);
     }else if(route==='/auth/setup'&&method==='POST') {
       throw fail(409,'LOGIN_NOT_ON','网站还没打开登录，等打开以后再用这个链接');
     }else if(/^Bearer hdys_/.test(request.headers.get('authorization')||'')) {
@@ -361,6 +366,8 @@ async function handle(request,env,trace) {
     }
     // 鱼搭子只在网站要登录时开：没开登录就认不出主人，不给看交办记录，也不收状态信号。
     if(buddyRoute(route))throw fail(404,'BUDDY_CLOSED','鱼搭子要在网站打开登录后才能用');
+    // 数据管理中心也一样：没开登录就认不出主人，整组接口当作不存在（后台钥匙在总闸没开时也进不来）。
+    if(dataCenterRoute(route))throw fail(404,'DATA_CENTER_CLOSED','数据管理中心要在网站打开登录后才能用');
     // 新网页带上开录时的归属。核实后到交付前若换了 cookie、换主人或退回公开态，拒绝接收。
     if(request.headers.has('X-Recording-Owner')&&(route.startsWith('/recordings')||route==='/speech/transcribe')) {
       const userId=admitted?.session?.userId;

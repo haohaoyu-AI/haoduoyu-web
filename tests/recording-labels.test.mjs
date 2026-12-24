@@ -24,7 +24,8 @@ async function setup(t) {
     return row.id;
   };
   const put=(id,labels,headers)=>call('/recordings/labels','PUT',{id,labels},headers),all=async()=>(await call('/recordings/labels')).data.items;
-  return {app,env,owner,call,add,put,all};
+  const auth={Cookie:session.cookie,'X-CSRF-Token':session.csrfToken,Origin:app.origin},origins=async()=>(await call('/recordings/labels')).data.origins;
+  return {app,env,owner,call,add,put,all,auth,origins};
 }
 test('标签：只有主人能读能改，只贴长录音和归档录音；不改版本，录音清掉时一起清',async t=>{
   const {app,call,add,put,all}=await setup(t);
@@ -44,7 +45,7 @@ test('标签：只有主人能读能改，只贴长录音和归档录音；不�
 });
 
 test('存进 Drive 满 30 天、按归档编号显示的录音，标签还在；从哪边改都是同一份',async t=>{
-  const {app,env,owner,call,add,put,all}=await setup(t);
+  const {app,env,owner,call,add,put,all,origins}=await setup(t);
   Object.assign(env,{DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex')});
   const day=new Date(Date.now()-40*86400000).toISOString().slice(0,10),stamp=new Date().toISOString();
   // 配对回执照归档同步时写的样子：站内编号的摘要 ↔ 目录编号，两边互相指着。
@@ -60,10 +61,14 @@ test('存进 Drive 满 30 天、按归档编号显示的录音，标签还在；
   const id=await pair('long','folder-old'),diary=await pair('diary','folder-diary');
   assert.equal((await put(id,['会议'])).status,200);
   assert.deepEqual(await all(),{[id]:['会议'],'archive:folder-old':['会议']},'两种编号都带着');
+  // 这条当初是导入的：来源和标签记在同一行，归档编号下也带着；从归档那边改标签不丢它。
+  await app.db.prepare("UPDATE matrix_audit SET detail_json=json_set(detail_json,'$.origin','import') WHERE id=?").bind('recording-labels:'+id).run();
+  assert.deepEqual(await origins(),{[id]:'import','archive:folder-old':'import'});
   const list=(await call('/recordings')).data.days.flatMap(group=>group.items.map(item=>item.id));
   assert.ok(!list.includes(id),'超过 30 天，头一页只剩归档那条');
   assert.deepEqual((await put('archive:folder-old',['上课','会议'])).data,{id:'archive:folder-old',labels:['上课','会议']});
   assert.deepEqual(await all(),{[id]:['上课','会议'],'archive:folder-old':['上课','会议']});
+  assert.deepEqual(await origins(),{[id]:'import','archive:folder-old':'import'});
   assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_audit WHERE id LIKE 'recording-labels:%'").first()).n,1,'只存一份');
   assert.equal((await put('archive:folder-diary',['会议'])).status,400,'日记录音从归档那边也贴不了');
   assert.equal((await put(diary,['会议'])).status,400);
@@ -73,4 +78,41 @@ test('存进 Drive 满 30 天、按归档编号显示的录音，标签还在；
   assert.equal((await call('/recordings/'+id+'/restore','POST')).status,200);
   assert.deepEqual((await all())[id],['上课','会议']);
   await put('archive:folder-old',[]);assert.deepEqual(await all(),{});
+  assert.deepEqual(await origins(),{[id]:'import','archive:folder-old':'import'},'标签撕光了，来源还记着');
+});
+
+test('导入来源：只在登记那一刻、带着标记的网页或 App 长录音才记；和标签同一行，换标签、撕光都不丢；没记的不猜',async t=>{
+  const {app,call,owner,put,all,auth,origins}=await setup(t);
+  const register=async(mode,mark,more={},id=randomUUID())=>{
+    const res=await call('/recordings','POST',{id,mode,source:'web',started_at:1798000000000,duration_ms:0,...more},{...auth,...(mark==null?{}:{'X-Recording-Origin':mark})});
+    assert.equal(res.status,200,JSON.stringify(res));return id;
+  };
+  const row=id=>app.db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind('recording-labels:'+id).first().then(found=>found&&JSON.parse(found.detail_json));
+  const imported=await register('long','import'),fromApp=await register('long','import',{source:'app'}),plain=await register('long');
+  const diary=await register('diary','import'),odd=await register('long','IMPORT'),desk=await register('long','import',{source:'desktop'});
+  assert.deepEqual(await origins(),{[imported]:'import',[fromApp]:'import'},'日记、写法不对的、电脑客户端录的都不记');
+  assert.deepEqual(await all(),{},'只记了来源，没有凭空多出标签');
+  assert.deepEqual(await row(imported),{owner,labels:[],origin:'import'});
+  for(const id of [plain,diary,odd,desk])assert.equal(await row(id),null);
+  // 同一条再登记一次（网页没收到回执时会重发）：带不带标记都不改已经记下的
+  await register('long',null,{},imported);await register('long','import',{},plain);
+  assert.deepEqual(await origins(),{[imported]:'import',[fromApp]:'import'});
+  // 换标签、撕光标签
+  assert.deepEqual((await put(imported,['会议'])).data,{id:imported,labels:['会议']});
+  assert.deepEqual(await row(imported),{owner,labels:['会议'],origin:'import'});
+  await put(imported,[]);
+  assert.deepEqual(await row(imported),{owner,labels:[],origin:'import'},'这一行留着，只是没有标签');
+  assert.deepEqual(await all(),{});assert.equal((await origins())[imported],'import');
+  await put(plain,['会议']);await put(plain,[]);assert.equal(await row(plain),null,'没记来源的，撕光了就不留行，和以前一样');
+  // 别人的、看不懂的写法：不列
+  await app.db.prepare('UPDATE matrix_audit SET detail_json=? WHERE id=?').bind(JSON.stringify({owner:'someone-else',labels:[],origin:'import'}),'recording-labels:'+fromApp).run();
+  assert.deepEqual(await origins(),{[imported]:'import'});
+  assert.deepEqual((await put(fromApp,['会议'])).data.labels,['会议']);assert.deepEqual(await row(fromApp),{owner,labels:['会议']},'别人那行的来源不接过来');
+  // 没登录读不到；删掉不列，找回来还在；清掉时一起清
+  assert.equal((await call('/recordings/labels','GET',undefined,{})).status,401);
+  const {version}=(await call('/recordings/'+imported)).data;
+  assert.equal((await call('/recordings/'+imported,'DELETE',{version})).status,200);assert.deepEqual(await origins(),{});
+  assert.equal((await call('/recordings/'+imported+'/restore','POST')).status,200);assert.deepEqual(await origins(),{[imported]:'import'});
+  await app.db.prepare('UPDATE matrix_recordings SET deleted_at=? WHERE id=?').bind(Date.now()-31*86400000,imported).run();
+  await call('/recordings');assert.equal(await row(imported),null,'最近删除满 30 天清掉时，来源那一行跟着走');
 });
