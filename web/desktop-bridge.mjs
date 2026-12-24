@@ -1,4 +1,4 @@
-import {recordingIndex, openRecording, openRecordingTools, recordingLabels, recordingTransfers} from './recording-library.mjs';
+import {recordingIndex, openRecording, openRecordingTools} from './recording-library.mjs';
 import {api, apiNetwork} from './core/api.mjs';
 import {state} from './core/state.mjs';
 import {todoCountChange} from './core/todo-count.mjs';
@@ -201,7 +201,7 @@ export function installDesktopBridge(page) {
     return row;
   }
   Object.defineProperty(page, 'haoduoyuDesktop', {value: Object.freeze({
-    version: 1, snapshot, recordingIndex, openRecording, openRecordingTools, recordingLabels, recordingTransfers,
+    version: 1, snapshot, recordingIndex, openRecording, openRecordingTools,
     async flushDrafts() {
       const resume = await beforeRefresh(page);
       await resume();

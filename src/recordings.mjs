@@ -24,7 +24,7 @@ import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mj
 import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from './recording-organize.mjs';
 import {autoOrganizeOn,handleOrganize,organizeJobId,organizeView,serverOrganizeQueue,serverOrganizeState,serverOrganizeStep} from './recording-organizer.mjs';
 import {recordingVoiceSummary} from './diary-voice.mjs';
-import {handleRecordingLabels,markImportedRecording,recordingLabelsId} from './recording-labels.mjs';
+import {handleRecordingLabels,recordingLabelsId} from './recording-labels.mjs';
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const DAY_MS=86_400_000,KEEP_MS=30*DAY_MS,NOTE_AUDIO_MS=7*DAY_MS,RETRY_GAP_MS=10*60*1000,SEGMENT_MS=5*60*1000,MAX_SEGMENT=12*1024*1024;
@@ -930,7 +930,6 @@ async function createRecording(db,request,env,origin,owner) {
     store.expectChange();
     if(lecture)store.queue('INSERT INTO matrix_recording_lectures(recording_id) VALUES(?)',input.id);
     if(draft)store.queue('INSERT INTO matrix_lecture_previews(recording_id,draft) VALUES(?,?)',input.id,draft);
-    markImportedRecording(store,request,owner,input,source,lecture);
   });
   return json(view({id:input.id,mode:input.mode,source,title,started_at:input.started_at,duration_ms:duration,
     business_day:day,day_basis:basis,status,transcript,note_entry_id:noteId,organized:organized?JSON.stringify(organized):null,

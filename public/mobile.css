@@ -987,12 +987,6 @@ body > .app-voice-button:not(.is-floating) { display:none; }
   #main #daily-notes #notes-entry-list > .note-entry-saved > .note-entry-more {
     order:6; margin-left:auto; min-width:44px; min-height:36px; padding:0 8px; font-size:20px; color:var(--color-text-secondary,#6b625c);
   }
-  /* 小垃圾桶排在这一行最右边、「⋯」后面；没有「⋯」时自己靠右。问「删除这条碎碎念？」那一条单独占一行。 */
-  #main #daily-notes #notes-entry-list > .note-entry-saved > .note-entry-bin {
-    order:6; top:auto; right:auto; width:44px; min-width:44px; height:36px; min-height:36px; margin:0 -10px 0 0; border-radius:10px;
-  }
-  #main #daily-notes #notes-entry-list > .note-entry-saved:not(:has(> .note-entry-more:not([hidden]))) > .note-entry-bin { margin-left:auto; }
-  #main #daily-notes #notes-entry-list > .note-entry-saved > .note-entry-bin-confirm { order:7; flex:1 0 100%; margin:6px 0 10px; }
   #main #daily-notes #notes-entry-list > .note-entry-saved > :is(.note-entry-message, .note-suggest) { order:7; flex:1 0 100%; }
   #main #daily-notes #notes-entry-list > .note-entry-saved > .note-entry-message[hidden] { display:none; }
   #main #daily-notes #notes-entry-list > .note-entry-saved > .note-entry-edit,
@@ -1002,7 +996,7 @@ body > .app-voice-button:not(.is-floating) { display:none; }
   #main #daily-notes #notes-entry-list > .note-entry-saved:not([data-draft="true"]) > [data-note-entry-action="edit"] { display:none; }
   #main #daily-notes #notes-entry-list > .note-entry-saved > [hidden] { display:none; }
   /* 「⋯」不出现的那几条（标签还没核实、没联网）：行高照样留着，不挤。 */
-  #main #daily-notes #notes-entry-list > .note-entry-saved:not(:has(> :is(.note-entry-more, .note-entry-bin):not([hidden]))) { padding-bottom:10px; }
+  #main #daily-notes #notes-entry-list > .note-entry-saved:not(:has(> .note-entry-more:not([hidden]))) { padding-bottom:10px; }
 }
 /* 打分和小标题 2026-12-16 挪去日记页：日期下面不再接东西，去掉那条分隔线。 */
 @media (max-width:767px) {
@@ -1300,8 +1294,8 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
   #main #daily-notes .notes-month-field input.input { min-height:44px; }
   #main #daily-notes .notes-calendar-filters .icon-btn { position:relative; }
   #main #daily-notes .notes-calendar-filters .icon-btn::before { content:""; position:absolute; inset:-3px; }
-  #main #daily-notes #notes-entry-list > .note-entry-saved > :is(.note-entry-more, .note-entry-idea, .note-entry-edit, .note-entry-bin) { position:relative; }
-  #main #daily-notes #notes-entry-list > .note-entry-saved > :is(.note-entry-more, .note-entry-idea, .note-entry-edit, .note-entry-bin)::before {
+  #main #daily-notes #notes-entry-list > .note-entry-saved > :is(.note-entry-more, .note-entry-idea, .note-entry-edit) { position:relative; }
+  #main #daily-notes #notes-entry-list > .note-entry-saved > :is(.note-entry-more, .note-entry-idea, .note-entry-edit)::before {
     content:""; position:absolute; inset:-5px 0;
   }
   #daily-notes #notes-composer > .notes-composer-heading .icon-btn { position:relative; }
