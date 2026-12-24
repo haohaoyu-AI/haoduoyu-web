@@ -479,7 +479,8 @@ async function buddyChatDeliver(who, row) {
     }
     if (row.kind === "stop") view.outbox[who].splice(mine, 1);
     else buddyChatRestore(who, row);
-    view.problem[who] = row.kind === "stop" ? "停止请求可能没转达，事情可能还在办。" : done.problem;
+    view.problem[who] = row.kind === "stop" ? "停止请求可能没转达，事情可能还在办。" :
+      buddyChatDenied(done) ? "上一条发送时未获授权，原稿已保留。" : done.problem;
     if (buddyChatDenied(done)) {
       buddyChatPaint({draft: who === view.who});
       buddyChatClose();

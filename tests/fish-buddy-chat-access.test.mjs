@@ -16,7 +16,7 @@ async function page(t) {
   const mic={classList:{toggle(){}}},send={},form={dataset:{},querySelector:q=>nodes[q]};
   const part=()=>({querySelector:()=>null,setAttribute(){}});
   const log=part(),devices=part();
-  const nodes={'#buddy-chat-log':log,'#buddy-chat-devices':devices,'#buddy-chat-form':form,
+  const nodes={'#buddy-chat-problem':{textContent:''},'#buddy-chat-log':log,'#buddy-chat-devices':devices,'#buddy-chat-form':form,
     '.buddy-chat-text':field,'.buddy-chat-mic':mic,'.buddy-chat-send':send};
   const root={dataset:{},contains:()=>true,querySelector:q=>nodes[q]};
   const install=(key,value)=>{
@@ -223,4 +223,42 @@ test('等待复核时旧设备列表不能补画，新批准就绪后原设备�
   list.resolve(p.list());await tick();p.locked();
   p.data.grant='next';p.data.text='新记录';fresh.resolve(p.snapshot());await tick();
   assert.match(p.log.innerHTML,/新记录/);assert.equal(p.field.value,'本人草稿');assert.ok(!p.form.hidden);
+});
+
+for(const status of [401,403])test('发送收到 '+status+' 后重新核准，提示只说上次发送，双稿可换、编辑清提示',async t=>{
+  const p=await page(t),reply=p.hold('aya'),fresh=p.hold('chat');
+  const problem=()=>p.form.querySelector('#buddy-chat-problem').textContent;
+  const sending=p.chat.submitBuddyChat({form:p.form});
+  const id=JSON.parse(p.calls.at(-1).opts.body).id;
+  if(status===403)p.type('另起一稿');
+  reply.resolve(denied(status));await sending;await tick();
+  p.locked(status===403?'另起一稿':'本人草稿');
+  p.data.grant='new';fresh.resolve(p.snapshot());await tick();
+  p.chat.buddyChatChoose('erha');assert.equal(problem(),'');
+  p.chat.buddyChatChoose('aya');await p.chat.loadBuddyChat();
+  assert.ok(!p.form.hidden&&!p.form.querySelector('.buddy-chat-send').disabled);
+  assert.equal(problem(),'上一条发送时未获授权，原稿已保留。');
+  if(status===403){
+    assert.equal(p.field.value,'另起一稿');p.chat.buddyChatDrop(id);
+    assert.match(p.log.innerHTML,/另起一稿/);
+  }
+  assert.equal(p.field.value,'本人草稿');
+  p.type('亲自编辑');assert.equal(problem(),'');
+  assert.equal(p.calls.filter(c=>c.path==='aya').length,1);
+});
+
+test('正常回执和回执不明都不提示未获授权，回执不明只提示核对',async t=>{
+  const p=await page(t);
+  for(const lost of [false,true]){
+    const reply=p.hold('aya'),sending=p.chat.submitBuddyChat({form:p.form});
+    const {id,text}=JSON.parse(p.calls.at(-1).opts.body);
+    if(lost)reply.reject(new TypeError('offline'));
+    else reply.resolve(ok({message:row(id,text)}));
+    await sending;await tick();
+    assert.equal(p.form.querySelector('#buddy-chat-problem').textContent,'');
+    assert.doesNotMatch(p.log.innerHTML,/未获授权|没送出|没有送出/);
+    if(lost)assert.match(p.log.innerHTML,/不确定这句存没存上.*核对这句/);
+    else p.type('下一句');
+  }
+  assert.equal(p.calls.filter(c=>c.path==='aya').length,2);
 });
