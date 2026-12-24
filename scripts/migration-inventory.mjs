@@ -70,6 +70,8 @@ export async function createSourceInventory(db) {
     // Transient phone captions and Drive mirrors stay outside business backups. Only populated lectures require v23.
     const exported = schema.map(row => row.name).filter(name =>
       name !== 'matrix_private_one_page' && name !== 'matrix_drive_archive' && name !== 'matrix_lecture_previews' &&
+      name !== 'matrix_buddy_chat' && // 鱼搭子聊天只给主人在开通过的设备上看，不进业务备份
+
       (hasLectures || name !== 'matrix_recording_lectures'));
     assert.deepEqual(exported.sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
     const result = {};

@@ -27,6 +27,7 @@ const ADMIN_ROUTE=/^\/(?:backup|audit|api-keys(?:\/[^/]+)?|auth\/logout|auth\/pa
 // 自己带凭证、由接口自己核对的：初始化密钥、归档同步密钥、录音搬运签名、日记小标题签名。
 function selfAuthenticated(route,request) {
   if(route===AYAH_APPROVER)return true;   // 只认私钥签名，见 ayah-devices.mjs
+  if(route==='/buddy/chat/desk')return true;   // 接单台来取话、写回信：只认它自己的私钥签名，见 fish-buddy-chat.mjs
   if(route==='/bootstrap'||route==='/drive-archive/sync'||route==='/drive-archive/sync/v2')return true;
   if(route==='/recording-sync'||route.startsWith('/recording-sync/'))return true;
   return route.startsWith('/diary-titles/')&&(request.headers.has('signature-input')||request.headers.has('signature'));

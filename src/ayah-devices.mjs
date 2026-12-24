@@ -7,8 +7,11 @@ import {randomInt} from 'node:crypto';
 import {bodyFor,digest,fail,requireOrigin} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
 
-const LEDGER='ayah-devices',APPLY='ayah_device.apply',ALLOW='ayah_device.allow',REVOKE='ayah_device.revoke',ASKED='note.owner_request';
-const APPLY_MS=10*60000,MAX_APPLIES=10,DAY=86400000,BASE='/auth/ayah-devices';
+const LEDGER='ayah-devices',CHAT_LEDGER='buddy-chat-devices',APPLY='ayah_device.apply',ALLOW='ayah_device.allow',REVOKE='ayah_device.revoke',ASKED='note.owner_request';
+const APPLY_MS=10*60000,MAX_APPLIES=10,DAY=86400000,BASE='/auth/ayah-devices',CHAT_BASE='/auth/buddy-chat-devices';
+// 两个范围各记各的账，互不通用：ayah 只管「在碎碎念里交办给阿雅整理」；buddy-chat 只管「在鱼搭子里和阿雅、二哈聊天并交办」。
+// 开通过前一个不等于开通了后一个，撤销也各撤各的。
+const BOOKS=Object.freeze({[BASE]:LEDGER,[CHAT_BASE]:CHAT_LEDGER}),SCOPES=Object.freeze({[LEDGER]:'ayah',[CHAT_LEDGER]:'buddy-chat'});
 export const AYAH_CALL=/^阿雅[，,]/;
 export const AYAH_APPROVER=BASE+'/approver';
 const APPROVER_PUBLIC='/YymM86nPB1Ryvu1ln8lMiWF5/g5Jn+sBsdGtt2EDIA=';
@@ -24,9 +27,9 @@ function labelOf(request) {
   return system+' · '+browser+(/HeadlessChrome|Playwright|Puppeteer/i.test(ua)?' · 自动化程序':'');
 }
 /** 每台设备最后一件事说了算：apply 等核对，allow 可以交办，revoke 不行。登录已经没了的设备不算。 */
-async function ledger(store,owner) {
+async function ledger(store,owner,book=LEDGER) {
   const rows=await store.all("SELECT action,detail_json,created_at FROM audit WHERE entity_id=? AND created_at>? ORDER BY created_at,rowid",
-    LEDGER,new Date(Date.now()-400*DAY).toISOString());
+    book,new Date(Date.now()-400*DAY).toISOString());
   const live=new Set((await store.all('SELECT token_hash FROM sessions WHERE user_id=? AND expires_at>?',owner,new Date().toISOString())).map(row=>deviceOf(row.token_hash)));
   const devices=new Map();
   for(const row of rows) {
@@ -73,22 +76,35 @@ async function approverBody(request,env,origin) {
 export async function approveDevice(db,request,env,origin,ownerOf) {
   const {action,code}=await approverBody(request,env,origin),owner=await ownerOf(db,env);
   return (await mutate(db,async store=>{
-    const found=[...(await ledger(store,owner)).devices.values()].filter(row=>waiting(row)&&row.code_hash===codeHash(row.id,code));
+    // 两个范围的申请一起找：码在两本账里不会重，所以对得上的只会是一台设备的一个范围。
+    const found=[];
+    for(const book of [LEDGER,CHAT_LEDGER])
+      for(const row of (await ledger(store,owner,book)).devices.values())if(waiting(row)&&row.code_hash===codeHash(row.id,code))found.push({...row,book});
     if(found.length!==1)throw fail(404,'NOT_FOUND','没有等着核对的设备用这个码，可能已过期或用过，请在设备上重新申请');
-    const [{id,label,country,at}]=found,response=reply({label,country,applied_at:at,allowed:action==='approve'});
+    const [{id,label,country,at,book}]=found,response=reply({label,country,applied_at:at,allowed:action==='approve',scope:SCOPES[book]});
     if(action==='show')return {replayed:true,response};
-    store.audit('ayah-approver',ALLOW,LEDGER,{device:id});
+    store.audit('ayah-approver',ALLOW,book,{device:id});
     return {response};
   })).response;
 }
 
+/** 鱼搭子聊天用：这次登录的这台设备开没开通「聊天」这个范围。只看聊天那本账，交办给阿雅那本不算。 */
+export async function chatDeviceState(store,owner,sessionHash) {
+  const id=deviceOf(sessionHash),here=(await ledger(store,owner,CHAT_LEDGER)).devices.get(id);
+  return {id,state:here?.state===ALLOW?'allowed':waiting(here)?'waiting':'none'};
+}
+/** 现在还开通着聊天的设备编号（登录还在、没撤销、没满 400 天）。接单台来取话时再核一遍用。 */
+export async function chatDevicesAllowed(store,owner) {
+  return new Set([...(await ledger(store,owner,CHAT_LEDGER)).devices.values()].filter(row=>row.state===ALLOW).map(row=>row.id));
+}
+
 /** 设置页用的。只给浏览器里直接登录着的主人；MCP、后台钥匙进不来（见 site-login.mjs 的 accountRoute）。 */
-export const ayahDeviceRoute=route=>[BASE,BASE+'/apply',BASE+'/revoke'].includes(route);
+export const ayahDeviceRoute=route=>[BASE,CHAT_BASE].some(base=>[base,base+'/apply',base+'/revoke'].includes(route));
 export async function handleAyahDevices(db,request,route,origin,session) {
-  const owner=session.userId,mine=deviceOf(session.hash);
-  if(route===BASE) {
+  const owner=session.userId,mine=deviceOf(session.hash),base=route.startsWith(CHAT_BASE)?CHAT_BASE:BASE,book=BOOKS[base];
+  if(route===base) {
     if(request.method!=='GET')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
-    const {devices}=await ledger(storeFor(db),owner),here=devices.get(mine);
+    const {devices}=await ledger(storeFor(db),owner,book),here=devices.get(mine);
     return reply({state:here?.state===ALLOW?'allowed':waiting(here)?'waiting':'none',expires_at:waiting(here)?here.expires_at:null,
       devices:[...devices.values()].filter(row=>row.state===ALLOW).map(({id,label,at})=>({id,label,allowed_at:at,current:id===mine}))});
   }
@@ -96,21 +112,21 @@ export async function handleAyahDevices(db,request,route,origin,session) {
   requireOrigin(request,origin);
   if(request.headers.get('x-public-business')!=='1')throw fail(403,'CSRF','请从网站页面操作');
   const input=await bodyFor(request);
-  if(route===BASE+'/apply')return (await mutate(db,async store=>{
-    const {rows,devices}=await ledger(store,owner),hour=new Date(Date.now()-3600000).toISOString();
-    if(devices.get(mine)?.state===ALLOW)throw fail(409,'ALREADY_ALLOWED','这台设备已经可以交办了');
+  if(route===base+'/apply')return (await mutate(db,async store=>{
+    const {rows,devices}=await ledger(store,owner,book),other=(await ledger(store,owner,book===LEDGER?CHAT_LEDGER:LEDGER)).devices,hour=new Date(Date.now()-3600000).toISOString();
+    if(devices.get(mine)?.state===ALLOW)throw fail(409,'ALREADY_ALLOWED',book===LEDGER?'这台设备已经可以交办了':'这台设备已经开通了');
     if(rows.filter(row=>row.action===APPLY&&row.created_at>hour).length>=MAX_APPLIES)throw fail(429,'RATE_LIMITED','申请太频繁，过一小时再试');
-    const taken=code=>[...devices.values()].some(row=>waiting(row)&&row.code_hash===codeHash(row.id,code));
+    const taken=code=>[...devices.values(),...other.values()].some(row=>waiting(row)&&row.code_hash===codeHash(row.id,code));
     let code;do code=String(randomInt(1000000)).padStart(6,'0');while(taken(code));
     const expires_at=new Date(Date.now()+APPLY_MS).toISOString();
-    store.audit('user:'+owner,APPLY,LEDGER,{device:mine,code_hash:codeHash(mine,code),expires_at,label:labelOf(request),country:typeof request.cf?.country==='string'?request.cf.country:null});
+    store.audit('user:'+owner,APPLY,book,{device:mine,code_hash:codeHash(mine,code),expires_at,label:labelOf(request),country:typeof request.cf?.country==='string'?request.cf.country:null});
     return {response:reply({state:'waiting',code,expires_at})};
   })).response;
   if(typeof input.id!=='string'||!/^[a-f0-9]{32}$/.test(input.id))throw fail(400,'VALIDATION_ERROR','设备编号无效');
   return (await mutate(db,async store=>{
-    const row=(await ledger(store,owner)).devices.get(input.id);
+    const row=(await ledger(store,owner,book)).devices.get(input.id);
     if(!row||row.state===REVOKE)throw fail(404,'NOT_FOUND','没有这台设备，或者已经撤销');
-    store.audit('user:'+owner,REVOKE,LEDGER,{device:input.id});
+    store.audit('user:'+owner,REVOKE,book,{device:input.id});
     return {response:reply({revoked:true})};
   })).response;
 }

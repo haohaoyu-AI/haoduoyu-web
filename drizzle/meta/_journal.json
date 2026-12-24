@@ -253,6 +253,13 @@
       "when": 1797555000000,
       "tag": "0035_audit_bootstrap_index",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1798070400000,
+      "tag": "0036_buddy_chat",
+      "breakpoints": true
     }
   ]
 }
