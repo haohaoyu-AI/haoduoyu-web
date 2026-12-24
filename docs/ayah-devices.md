@@ -51,7 +51,7 @@
 3. 屏幕上只显示从 `statement` 里读出来的内容，条款全文照显，本人确认并通过本机验证后，才对这个 `challenge` 签名。
 4. 用回包里的 `now` 估算两边时钟差，不要因为本机慢几秒就把刚提交的申请当成未来时间。
 
-批准回执有 `label, country, applied_at, allowed, scope, apply_id, challenge, allowed_at, allowed_until`。`allowed_until` 是写死在这次批准里的截止时间，过了就停用。
+批准回执有 `label, country, applied_at, allowed, scope, apply_id, challenge, allowed_at, allowed_until`。`allowed_until` 是写死在这次批准里的截止时间，到达这一刻就停用。登录续期不会延长聊天批准。
 
 没收到回执，或者批准时收到 404、409、5xx（中间可能有人替你重发过），都不要再发 `approve`，拿看过的 `apply_id` 和 `challenge` 查 `result`：
 
@@ -61,7 +61,9 @@
 | `not_approved` | 是 | 这一份没批成，以后也批不成。`reason` 是 `replaced`（重新申请过）、`revoked`、`signed_out` 或 `expired` |
 | `pending` | 否 | 还没批。原来那次请求可能还在路上，隔几秒再查，最晚到申请的到期时间就有定论 |
 
-`result` 返回 404 是编号或摘要对不上、换过公钥，或条款在这期间改过，得不出结论，要到网站的设备清单里核实。401 是签名或时间不对，也不是结论。
+设备清单只列当前有效的批准，说明取自对应的申请。原申请和批准记录仍在、批准身份及摘要相符时，到期后仍可查原回执。登录仍有效且未撤销时，到期返回 `approved`、`active: false`、`reason: ended`。回执里的 `allowed` 只说明当时批过。查询不会续期或重新开通。
+
+`result` 返回 404 是找不到原申请、编号或摘要对不上、换过公钥，或条款在这期间改过，得不出结论，要到网站的设备清单里核实。401 是签名或时间不对，也不是结论。
 
 网站能证明的是「有这把私钥的一端签了这份确认书」，证明不了真人在场，也证明不了那一端真的把内容显示了出来。
 真实批准端还需要本人通过独立渠道核对公钥、验证每次签名都要本人在场。在此之前不配置、不启用，助手的聊天记录不能代替本人确认。
@@ -80,3 +82,5 @@
 
 `tests/ayah-devices.test.mjs`，全部合成数据：未批准、越权、签名、过期、重放、改写、撤销、多端。
 `tests/buddy-chat-approval.test.mjs`：聊天确认书与签名的绑定、并发和写入那一刻的检查、回执丢失后的查询、撤销和换申请。
+
+`tests/buddy-chat-receipt-time.test.mjs`：申请和批准错开两分钟，登录续期后跨过批准截止时间，核对设备说明、聊天可用性及只读历史回执。

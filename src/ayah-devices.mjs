@@ -5,7 +5,7 @@
 // 状态全部记在审计表里（entity_id 固定，走现成索引），不加表。私密内容不进审计：只存正文的摘要。
 import {randomInt,randomUUID} from 'node:crypto';
 import {bodyFor,digest,fail,requireOrigin} from './security.mjs';
-import {mutate,storeFor} from './storage.mjs';
+import {consistentRead,mutate,storeFor} from './storage.mjs';
 
 const LEDGER='ayah-devices',CHAT_LEDGER='buddy-chat-devices',APPLY='ayah_device.apply',ALLOW='ayah_device.allow',REVOKE='ayah_device.revoke',ASKED='note.owner_request';
 const APPLY_MS=10*60000,MAX_APPLIES=10,DAY=86400000,BASE='/auth/ayah-devices',CHAT_BASE='/auth/buddy-chat-devices';
@@ -28,17 +28,28 @@ function labelOf(request) {
   const browser=find([['微信',/MicroMessenger/],['Edge',/Edg\//],['Firefox',/Firefox\/|FxiOS/],['Chrome',/Chrome\/|CriOS/],['Safari',/Safari\//]])||'浏览器';
   return system+' · '+browser+(/HeadlessChrome|Playwright|Puppeteer/i.test(ua)?' · 自动化程序':'');
 }
-/** 每台设备最后一件事说了算：apply 等核对，allow 可以交办，revoke 不行。登录已经没了的设备不算。 */
-async function ledger(store,owner,book=LEDGER) {
-  const rows=await store.all("SELECT id,rowid AS seq,action,detail_json,created_at FROM audit WHERE entity_id=? AND created_at>? ORDER BY rowid",
-    book,new Date(Date.now()-400*DAY).toISOString());
-  const live=new Map((await store.all('SELECT token_hash FROM sessions WHERE user_id=? AND expires_at>?',owner,new Date().toISOString())).map(row=>[deviceOf(row.token_hash),row.token_hash]));
-  const devices=new Map();
+async function liveSessions(store,owner) {
+  const rows=await store.all('SELECT token_hash FROM sessions WHERE user_id=? AND expires_at>?',owner,new Date().toISOString());
+  return new Map(rows.map(row=>[deviceOf(row.token_hash),row.token_hash]));
+}
+/** 当前设备按提交顺序取最后状态。聊天批准的说明按申请主键一起取，原申请可能已在当前窗口之外。 */
+async function ledger(store,owner,book=LEDGER,{labels=false}={}) {
+  const since=new Date(Date.now()-(book===CHAT_LEDGER?CHAT_GRANT_DAYS:400)*DAY).toISOString();
+  const rows=labels&&book===CHAT_LEDGER?await store.all(`SELECT e.id,e.rowid AS seq,e.action,e.detail_json,e.created_at,
+      json_extract(a.detail_json,'$.label') AS applied_label
+    FROM audit e LEFT JOIN audit a ON e.action=? AND a.id=json_extract(e.detail_json,'$.apply')
+      AND a.entity_id=e.entity_id AND a.action=? AND json_extract(a.detail_json,'$.device')=json_extract(e.detail_json,'$.device')
+    WHERE e.entity_id=? AND e.created_at>? ORDER BY e.rowid`,ALLOW,APPLY,book,since):
+    await store.all('SELECT id,rowid AS seq,action,detail_json,created_at FROM audit WHERE entity_id=? AND created_at>? ORDER BY rowid',
+      book,since);
+  const live=await liveSessions(store,owner),devices=new Map();
   for(const row of rows) {
-    const {device,...detail}=JSON.parse(row.detail_json),before=devices.get(device);
+    const {device,...detail}=JSON.parse(row.detail_json);
+    if(!live.has(device))continue;
+    // 聊天只借用申请的说明，期限和授权代次绝不从同设备的旧记录继承。
+    const before=book===LEDGER?devices.get(device):row.action===ALLOW?{label:row.applied_label}:null;
     devices.set(device,{...before,...detail,id:device,grant:row.id,seq:row.seq,session:live.get(device),state:row.action,at:row.created_at});
   }
-  for(const id of [...devices.keys()])if(!live.has(id))devices.delete(id);
   return {rows,devices};
 }
 // 每次批准由独立的审计行标识。聊天开关换钥匙后，旧批准和申请不会沿用。
@@ -120,24 +131,31 @@ async function approverBody(request,env,origin) {
  * final 为真才是定论。pending 时原来那次请求可能还在路上，只能再查，不能重新提交；过了申请的截止时间就一定有定论。
  */
 async function chatResult(store,owner,origin,generation,{apply_id,challenge}) {
-  const {rows,devices}=await ledger(store,owner,CHAT_LEDGER),read=row=>JSON.parse(row.detail_json);
   const missing=()=>fail(404,'NOT_FOUND','没有这份申请，或内容对不上，请在网站的设备清单里核实');
-  const applied=rows.find(row=>row.id===apply_id&&row.action===APPLY),asked=applied&&read(applied);
+  const applied=await store.get('SELECT rowid AS seq,detail_json,created_at FROM audit WHERE id=? AND entity_id=? AND action=?',
+    apply_id,CHAT_LEDGER,APPLY);
+  const asked=applied&&JSON.parse(applied.detail_json);
   if(!asked||asked.generation!==generation)throw missing();
-  const later=rows.filter(row=>row.seq>applied.seq&&read(row).device===asked.device),allow=later.find(row=>row.action===ALLOW&&read(row).apply===apply_id);
-  const now=devices.get(asked.device),base={scope:'buddy-chat',apply_id,challenge,now:new Date().toISOString()};
-  if(allow) {
-    const given=read(allow);
-    if(given.challenge!==challenge)throw missing();
-    const active=now?.grant===allow.id&&chatAllowed(now,generation);
-    const why=active?null:later.some(row=>row.seq>allow.seq&&row.action===REVOKE)?'revoked':!now?'signed_out':'ended';
+  // 从指定申请（再从其批准）向后各取同设备的第一次变化，同毫秒仍按提交顺序。
+  // 每段最多查这一行在设备账本中可被操作的期间，不从今天倒推。期限外的新申请不改写旧的到期结论。
+  const nextEvent=row=>store.get(`SELECT rowid AS seq,action,detail_json,created_at FROM audit INDEXED BY matrix_audit_entity_time
+    WHERE entity_id=? AND created_at BETWEEN ? AND ? AND rowid>? AND json_extract(detail_json,'$.device')=? ORDER BY rowid LIMIT 1`,
+    CHAT_LEDGER,row.created_at,new Date(Date.parse(row.created_at)+CHAT_GRANT_DAYS*DAY).toISOString(),row.seq,asked.device);
+  const next=await nextEvent(applied),live=(await liveSessions(store,owner)).has(asked.device);
+  const base={scope:'buddy-chat',apply_id,challenge,now:new Date().toISOString()};
+  if(next?.action===ALLOW) {
+    const given=JSON.parse(next.detail_json);
+    if(given.apply!==apply_id||given.challenge!==challenge||given.generation!==generation)throw missing();
+    const after=await nextEvent(next);
+    const active=live&&!after&&chatAllowed({...given,state:ALLOW},generation);
+    const why=active?null:after?.action===REVOKE?'revoked':!live?'signed_out':'ended';
     return reply({...base,outcome:'approved',final:true,active,reason:why,
-      receipt:receiptOf({label:asked.label,country:asked.country,at:applied.created_at,grant:apply_id},challenge,allow.created_at,given.until)});
+      receipt:receiptOf({label:asked.label,country:asked.country,at:applied.created_at,grant:apply_id},challenge,next.created_at,given.until)});
   }
   if(chatStatement(origin,owner,{...asked,id:asked.device,grant:apply_id,at:applied.created_at}).challenge!==challenge)throw missing();
   // 没批成。到期用数据库的钟判断，和批准写入时的检查是同一个条件，说了「过期」就不会再批成。
-  const next=later[0]?.action,over=(await store.get("SELECT julianday(?)>julianday('now') AS open",asked.expires_at)).open!==1;
-  const reason=next===APPLY?'replaced':next===REVOKE?'revoked':!now?'signed_out':over?'expired':null;
+  const over=(await store.get("SELECT julianday(?)>julianday('now') AS open",asked.expires_at)).open!==1;
+  const reason=next?.action===APPLY?'replaced':next?.action===REVOKE?'revoked':!live?'signed_out':over?'expired':null;
   return reply({...base,outcome:reason?'not_approved':'pending',final:Boolean(reason),active:false,reason});
 }
 const receiptOf=({label,country,at,grant},challenge,allowed_at,allowed_until)=>
@@ -146,7 +164,7 @@ const receiptOf=({label,country,at,grant},challenge,allowed_at,allowed_until)=>
 export async function approveDevice(db,request,env,origin,ownerOf) {
   const body=await approverBody(request,env,origin),{action,code,scope='ayah',challenge}=body,owner=await ownerOf(db,env);
   const generation=chatGeneration(env);
-  if(action==='result')return (await mutate(db,async store=>({replayed:true,response:await chatResult(store,owner,origin,generation,body)}))).response;
+  if(action==='result')return consistentRead(db,store=>chatResult(store,owner,origin,generation,body));
   return (await mutate(db,async store=>{
     // 只在说明的那个范围里找：交办的码开不了聊天，聊天的码也开不了交办。没说范围的（原来的说法）只算交办。
     const book=Object.keys(SCOPES).find(key=>SCOPES[key]===scope),found=[];
@@ -191,7 +209,7 @@ export async function handleAyahDevices(db,request,route,origin,session,env) {
   if(book===CHAT_LEDGER&&route===base+'/apply'&&!generation)throw fail(404,'BUDDY_CHAT_CLOSED','聊天未开启，不能申请');
   if(route===base) {
     if(request.method!=='GET')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
-    const {devices}=await ledger(storeFor(db),owner,book),here=book===CHAT_LEDGER&&(!generation||devices.get(mine)?.generation!==generation)?null:devices.get(mine);
+    const {devices}=await ledger(storeFor(db),owner,book,{labels:true}),here=book===CHAT_LEDGER&&(!generation||devices.get(mine)?.generation!==generation)?null:devices.get(mine);
     return reply({state:allowed(here)?'allowed':waiting(here)?'waiting':'none',expires_at:waiting(here)?here.expires_at:null,
       ...(book===CHAT_LEDGER&&allowed(here)?{grant:grantTag(here)}:{}),
       devices:[...devices.values()].filter(allowed).map(({id,label,at})=>({id,label,allowed_at:at,current:id===mine}))});
