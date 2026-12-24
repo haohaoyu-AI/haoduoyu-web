@@ -38231,7 +38231,7 @@ var huntPressed = false, huntLate = false;
 var huntInput = () => $("#overlay #gs-input");
 var sameHunt = (search) => hunt === search && search.epoch === runtime.sessionEpoch;
 function huntCovered() {
-  return Boolean($("#overlay")?.firstChild) || $$("#rl-sheet-layer,#rl-rec-layer,#rl-dialog-layer,.review-drawer-overlay").some((node4) => node4.getClientRects().length);
+  return Boolean($("#overlay")?.firstChild) || $$("#rl-sheet-layer,#rl-rec-layer,#rl-dialog-layer,.review-drawer-overlay,dialog.writer-detail[open]").some((node4) => node4.getClientRects().length);
 }
 function showPanel() {
   openModal("搜索", searchPanel);
@@ -41938,12 +41938,14 @@ init_daily_notes_state();
 init_workbench();
 init_recording_hooks();
 init_touch_feedback();
+var writerDetail = () => $("dialog.writer-detail[open]");
 function workbenchBack() {
   const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
   const collapse = $('#rl-rec-layer [data-rl-action="collapse"]');
   if (cancel) cancel.click();
   else if (runtime.activePopover) closePopover();
   else if ($("#overlay")?.firstChild) requestCloseModal();
+  else if (writerDetail()) writerDetail().close();
   else if (collapse) collapse.click();
   else if ($("#rl-sheet-layer")) return true;
   else if ($(".shell.menu-open")) setMenu(false);
@@ -42149,9 +42151,10 @@ function handlePopstate() {
     return;
   }
   const modal = $("#overlay")?.firstChild;
-  if ((modal || runtime.activePopover) && undoRouteStep()) {
+  if ((modal || runtime.activePopover || writerDetail()) && undoRouteStep()) {
     if (runtime.activePopover) closePopover();
-    else requestCloseModal();
+    else if (modal) requestCloseModal();
+    else writerDetail().close();
     return;
   }
   const results = returningToResults();
