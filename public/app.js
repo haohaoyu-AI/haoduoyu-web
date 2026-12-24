@@ -133,7 +133,7 @@ var init_constants = __esm({
       { id: "ai-reports", label: "AI 日报", icon: "calendar" },
       { id: "settings", label: "设置", icon: "settings" }
     ];
-    settingsTabs = { appearance: "通用", todo: "待办与挂件", recording: "录音", ai: "API 管理", security: "账号安全", about: "关于与更新", log: "操作日志" };
+    settingsTabs = { appearance: "通用", todo: "待办与挂件", recording: "录音", ai: "API 管理", data: "数据管理中心", security: "账号安全", about: "关于与更新", log: "操作日志" };
     recordingKinds = {
       note: ["随手记", "mic", "最长 10 分钟", "转成文字，存进今天的碎碎念"],
       diary: ["日记", "diary", "最长 3 小时", "转成文字，第二天早上整理进那天的日记"],
@@ -14077,7 +14077,7 @@ function createEntryElement(item, editing) {
   node4.className = "note-entry " + (editing ? "note-entry-editing" : "note-entry-saved");
   node4.dataset.noteEntry = item.id;
   node4.dataset.category = item.category;
-  node4.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend class="sr-only">标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() : '<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多：编辑、放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button>');
+  node4.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend class="sr-only">标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() : `<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多：编辑、放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button><button class="icon-btn plain note-entry-bin" type="button" data-note-entry-action="delete" aria-label="删除这条碎碎念" title="删除" hidden>${icon("trash", 19)}</button><div class="note-entry-confirm note-entry-bin-confirm notes-confirm" role="group" aria-label="确认删除这条碎碎念" hidden><p>删除这条碎碎念？</p><span class="note-entry-bin-buttons"><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn note-entry-bin-ok" type="button" data-note-entry-action="confirm-delete">确认删除</button></span></div>`);
   return node4;
 }
 function paintEntrySummary(node4, item) {
@@ -14091,7 +14091,7 @@ function paintEntrySummary(node4, item) {
   message.textContent = item.error;
   message.hidden = !item.error;
 }
-function paintSavedEntry(node4, item) {
+function paintSavedEntry(node4, item, confirmId = "") {
   paintEntrySummary(node4, item);
   const sent = node4.querySelector(".note-entry-send-feedback");
   sent.textContent = item.manualSubmitted && !item.dirty && item.phase === "saved" ? "发送成功" : "";
@@ -14110,6 +14110,13 @@ function paintSavedEntry(node4, item) {
   more2.hidden = !ready;
   more2.disabled = Boolean(item.pending) || item.dirty;
   more2.dataset.inPool = inPool ? "1" : "";
+  const bin = node4.querySelector(".note-entry-bin"), ask2 = node4.querySelector(".note-entry-bin-confirm");
+  const busy3 = Boolean(item.pending) || ["conflict", "unknown"].includes(item.phase);
+  bin.hidden = !item.canEdit || item.deleted || draft3 || !(item.version > 0 || item.localVersion > 0);
+  bin.disabled = busy3 || item.dirty;
+  bin.setAttribute("aria-expanded", String(confirmId === item.id && !bin.hidden));
+  ask2.hidden = confirmId !== item.id || bin.hidden;
+  for (const button3 of ask2.querySelectorAll("button")) button3.disabled = busy3;
   paintNoteSuggestion(node4, item);
 }
 function paintEntryEditor(node4, item, confirmId, labels6, labelsVerified) {
@@ -14278,7 +14285,7 @@ function paintNoteEntries(root2, store, current4, legacy2, {
   for (const item of saved) {
     const node4 = nodes.get(item.id) || createEntryElement(item, false);
     (noteDraftNeedsAttention(item) ? unpublished2 : list2).append(node4);
-    paintSavedEntry(node4, item);
+    paintSavedEntry(node4, item, confirmId);
     node4.dataset.sortTime = item.createdAt || item.localCreatedAt || "";
   }
   paintActiveEditor(root2, store, active6, legacy2, confirmId, labels6, labelsVerified);
@@ -15470,7 +15477,7 @@ function readImported() {
     return [];
   }
 }
-async function importRecordings(files, { keep, kept, say: say2 }) {
+async function importRecordings(files, { keep, kept, say: say2, track }) {
   if (importing) {
     say2("上一批还在处理，稍等一下再导入", true);
     return;
@@ -15485,11 +15492,14 @@ async function importRecordings(files, { keep, kept, say: say2 }) {
     }
     say2(files.length > 1 ? `正在处理 ${files.length} 个文件…` : "正在处理录音…");
     for (const file of files) {
+      const slot = track?.begin(file);
       try {
-        const id2 = await keep(await splitAudio(file), nameOf(file));
+        const parts2 = await splitAudio(file), id2 = await keep(parts2, nameOf(file), file);
         writeImported([...readImported(), { id: id2, owner: voiceOwner(), at: Date.now() }]);
+        track?.stored(slot, id2, parts2);
         done3++;
       } catch (error2) {
+        track?.failed(slot, error2?.message || "没能导入");
         failed.push(nameOf(file) + "：" + (error2?.message || "没能导入"));
       }
     }
@@ -15520,7 +15530,7 @@ async function organizeImported(owner3, items, { read: read3, organize }) {
     tidying = false;
   }
 }
-var KEY, KEEP_MS, MAX_FILES, writeImported, nameOf, importing, importBusy, tidying;
+var KEY, KEEP_MS, MAX_FILES, writeImported, nameOf, importing, importBusy, importedBefore, tidying;
 var init_recording_import = __esm({
   "web/recording-import.mjs"() {
     init_audio_split();
@@ -15535,11 +15545,15 @@ var init_recording_import = __esm({
     nameOf = (file) => String(file.name || "").replace(/\.[^.]+$/, "").trim() || "导入的录音";
     importing = false;
     importBusy = () => importing;
+    importedBefore = (id2) => readImported().some((row) => row.id === id2);
     tidying = false;
   }
 });
 
 // web/recording-labels.mjs
+function noteImportedRecording(id2) {
+  if (id2) labelOriginsNoted.add(id2);
+}
 function labelChoices() {
   const used = /* @__PURE__ */ new Map();
   for (const names of labels2.values()) for (const name of names) used.set(name, (used.get(name) || 0) + 1);
@@ -15547,13 +15561,28 @@ function labelChoices() {
 }
 function forgetLabels() {
   labels2 = /* @__PURE__ */ new Map();
+  labelOrigins = /* @__PURE__ */ new Map();
+  labelOriginsNoted = /* @__PURE__ */ new Set();
   loadedFor = "";
+  labelsReadAt = 0;
+  labelsFailedFor = "";
 }
 async function loadLabels(owner3, headers3) {
-  const before = saves, { items } = await api("/recordings/labels", { headers: headers3, cache: "no-store", silent: true });
+  const before = saves;
+  let data2;
+  try {
+    data2 = await api("/recordings/labels", { headers: headers3, cache: "no-store", silent: true });
+  } catch (error2) {
+    labelsFailedFor = owner3;
+    throw error2;
+  }
+  labelsFailedFor = "";
   if (before !== saves && loadedFor === owner3) return;
-  labels2 = new Map(Object.entries(items || {}));
+  const fresh = Object.entries(data2?.items || {}).filter(([, names]) => Array.isArray(names) && names.length);
+  labels2 = new Map(fresh);
+  labelOrigins = new Map(Object.entries(data2?.origins || {}));
   loadedFor = owner3;
+  labelsReadAt = Date.now();
 }
 async function saveLabels(id2, names, headers3) {
   const saved = await apiNetwork("/recordings/labels", { method: "PUT", headers: headers3, body: { id: id2, labels: names } });
@@ -15563,15 +15592,507 @@ async function saveLabels(id2, names, headers3) {
   else labels2.delete(id2);
   return saved.labels;
 }
-var COMMON, LABEL_MAX, LABELS_PER_RECORDING, labels2, loadedFor, saves, labelsOf2, labelsReady;
+async function changeLabels(id2, { add = "", remove = "" }, owner3, headers3) {
+  if (loadedFor !== owner3 || labelsFailedFor === owner3 || Date.now() - labelsReadAt > LABEL_FRESH_MS) {
+    try {
+      await loadLabels(owner3, headers3);
+    } catch {
+      throw new Error("标签没读出来，先不改，免得盖掉别处刚贴的。请再试一次");
+    }
+  }
+  const own3 = labelsOf2(id2), name = String(add || "").trim();
+  const next = remove ? own3.filter((item) => item !== remove) : name && !own3.includes(name) ? [...own3, name] : own3;
+  if (next.length > LABELS_PER_RECORDING) throw new Error("一条录音最多 " + LABELS_PER_RECORDING + " 个标签");
+  if (next.length === own3.length && next.every((item, at2) => item === own3[at2])) return own3;
+  return saveLabels(id2, next, headers3);
+}
+var COMMON, LABEL_MAX, LABELS_PER_RECORDING, LABEL_FRESH_MS, labels2, labelOrigins, loadedFor, saves, labelsReadAt, labelsFailedFor, labelOriginsNoted, labelsOf2, importedRecording, labelsReady, labelsFailed;
 var init_recording_labels = __esm({
   "web/recording-labels.mjs"() {
     init_api();
     COMMON = ["会议", "上课", "采访", "电话", "灵感"];
     LABEL_MAX = 12, LABELS_PER_RECORDING = 6;
-    labels2 = /* @__PURE__ */ new Map(), loadedFor = "", saves = 0;
+    LABEL_FRESH_MS = 5e3;
+    labels2 = /* @__PURE__ */ new Map(), labelOrigins = /* @__PURE__ */ new Map(), loadedFor = "", saves = 0, labelsReadAt = 0, labelsFailedFor = "";
+    labelOriginsNoted = /* @__PURE__ */ new Set();
     labelsOf2 = (id2) => labels2.get(id2) || [];
+    importedRecording = (id2) => labelOrigins.get(id2) === "import" || labelOriginsNoted.has(id2);
     labelsReady = (owner3) => loadedFor === owner3;
+    labelsFailed = (owner3) => labelsFailedFor === owner3;
+  }
+});
+
+// web/recording-transfers.mjs
+function transferSize(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : (n ? Math.max(1, Math.round(n / 1024)) : 0) + " KB";
+}
+function transferClock(ms) {
+  const seconds = Math.max(0, Math.round((Number(ms) || 0) / 1e3)), h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(seconds % 60).padStart(2, "0");
+}
+function transferStored() {
+  try {
+    const rows2 = JSON.parse(localStorage.getItem(TRANSFER_KEY));
+    return Array.isArray(rows2) ? rows2.filter((row) => row?.id && row.owner && Date.now() - row.at < TRANSFER_KEEP_MS) : [];
+  } catch {
+    return [];
+  }
+}
+function transferChange(change3) {
+  const rows2 = transferStored(), next = change3(rows2) || rows2;
+  try {
+    localStorage.setItem(TRANSFER_KEY, JSON.stringify(next.slice(-TRANSFER_MAX)));
+  } catch {
+  }
+  transferPaintSoon();
+  return next;
+}
+function transferRows() {
+  const owner3 = transferOwner();
+  if (!owner3) return [];
+  return [
+    ...[...transferView.reading.values()].filter((row) => row.owner === owner3),
+    ...transferStored().filter((row) => row.owner === owner3).sort((a3, b) => b.at - a3.at)
+  ];
+}
+function transferLive(row) {
+  return transferView.live.get(row.id) || (Number.isFinite(row.left) ? { left: row.left, staged: 0, size: 0, refused: row.refused || "" } : null);
+}
+function transferTabOf(row) {
+  if (row.state === "reading") return "sending";
+  if (row.state === "failed") return "attention";
+  if (row.state === "sending") return transferLive(row)?.refused ? "attention" : "sending";
+  return row.site?.status === "failed" ? "attention" : "sent";
+}
+function transferPercent(row) {
+  if (row.state === "sent") return 100;
+  if (row.state !== "sending" || !(row.bytes > 0)) return 0;
+  const live4 = transferLive(row);
+  if (!live4) return 0;
+  const done3 = row.bytes - Math.min(row.bytes, live4.left) + Math.min(live4.staged || 0, live4.size || 0) / 2;
+  return Math.max(0, Math.min(99, Math.floor(100 * done3 / row.bytes)));
+}
+function transferSummary() {
+  const rows2 = transferRows(), by = { sending: [], sent: [], attention: [] };
+  for (const row of rows2) by[transferTabOf(row)].push(row);
+  const sized = by.sending.filter((row) => row.state === "sending" && row.bytes > 0);
+  const total = sized.reduce((sum, row) => sum + row.bytes, 0);
+  const done3 = sized.reduce((sum, row) => sum + row.bytes * transferPercent(row) / 100, 0);
+  return {
+    rows: rows2,
+    by,
+    total,
+    done: done3,
+    percent: total ? Math.floor(100 * done3 / total) : 0,
+    reading: by.sending.filter((row) => row.state === "reading").length
+  };
+}
+function transferBegin(owner3, file, name) {
+  const slot = "reading:" + Math.random().toString(36).slice(2);
+  transferView.reading.set(slot, { id: slot, owner: owner3, name, key: transferFileKey(file), bytes: Number(file?.size) || 0, at: Date.now(), state: "reading" });
+  transferPaintSoon();
+  return slot;
+}
+function transferStoredFile(slot, id2, parts2) {
+  const reading = transferView.reading.get(slot);
+  transferView.reading.delete(slot);
+  if (!reading) return;
+  const bytes = parts2.reduce((sum, part) => sum + (part.blob?.size || 0), 0), last2 = parts2.at(-1);
+  transferView.live.set(id2, { left: bytes, staged: 0, size: 0 });
+  transferChange((rows2) => [...rows2.filter((row) => row.id !== id2), {
+    id: id2,
+    owner: reading.owner,
+    name: reading.name,
+    key: reading.key,
+    bytes,
+    parts: parts2.length,
+    durationMs: last2 ? last2.startMs + last2.durationMs : 0,
+    at: Date.now(),
+    state: "sending",
+    left: bytes
+  }]);
+}
+function transferFailedFile(slot, problem2) {
+  const reading = transferView.reading.get(slot);
+  transferView.reading.delete(slot);
+  if (!reading) return;
+  transferChange((rows2) => [...rows2, { ...reading, id: "failed:" + reading.at + ":" + Math.random().toString(36).slice(2), state: "failed", problem: problem2 }]);
+}
+function transferOutbox(owner3, outboxRows2) {
+  if (!transferSure(owner3) || !Array.isArray(outboxRows2)) return false;
+  const groups = /* @__PURE__ */ new Map(), dropped = /* @__PURE__ */ new Set();
+  for (const row of outboxRows2) {
+    if (row.owner !== owner3) continue;
+    if (row.drop) {
+      dropped.add(row.recordingId);
+      continue;
+    }
+    const group = groups.get(row.recordingId) || { left: 0, parts: 0, refused: "", finish: false, first: row };
+    if (row.finish) group.finish = true;
+    else {
+      group.left += row.blob?.size || 0;
+      group.parts++;
+      if (row.refused) group.refused = row.refused.message || "网站没收";
+      if (!group.first.fileBytes && row.fileBytes) group.first = row;
+    }
+    groups.set(row.recordingId, group);
+  }
+  for (const id2 of dropped) {
+    groups.delete(id2);
+    transferView.live.delete(id2);
+  }
+  const stored = transferStored(), known3 = new Set(stored.map((row) => row.id));
+  const added = [];
+  for (const [id2, group] of groups) {
+    const live4 = transferView.live.get(id2) || { staged: 0, size: 0 };
+    transferView.live.set(id2, { ...live4, left: group.left, refused: group.refused });
+    if (known3.has(id2) || !group.first.imported || !group.parts) continue;
+    added.push({
+      id: id2,
+      owner: owner3,
+      name: group.first.fileName || group.first.title || "导入的录音",
+      key: "",
+      bytes: group.first.fileBytes || group.left,
+      parts: group.first.fileParts || group.parts,
+      durationMs: 0,
+      at: Date.now(),
+      state: "sending",
+      left: group.left,
+      refused: group.refused
+    });
+  }
+  const fix = (row) => {
+    if (row.owner !== owner3 || !["sending", "sent"].includes(row.state)) return row;
+    if (dropped.has(row.id)) return null;
+    const group = groups.get(row.id);
+    if (!group?.parts) return row.state === "sent" ? row : { ...row, state: "sent", sentAt: Date.now(), left: 0, refused: "" };
+    if (row.state === "sent") {
+      const { sentAt, site, ...rest } = row;
+      return { ...rest, state: "sending", left: group.left, refused: group.refused };
+    }
+    return row.left === group.left && (row.refused || "") === group.refused ? row : { ...row, left: group.left, refused: group.refused };
+  };
+  for (const row of stored) if (row.owner === owner3 && row.state === "sending" && !groups.get(row.id)?.parts) transferView.live.delete(row.id);
+  if (added.length || stored.some((row) => fix(row) !== row)) transferChange((rows2) => [
+    ...rows2.map(fix).filter(Boolean),
+    ...added.filter((one) => !rows2.some((row) => row.id === one.id))
+  ]);
+  else transferPaintSoon();
+  return true;
+}
+function transferKeep(id2) {
+  const live4 = transferView.live.get(id2), before = transferStored().find((row) => row.id === id2);
+  if (!live4 || before?.state !== "sending" || before.left === live4.left && (before.refused || "") === (live4.refused || "")) return;
+  transferChange((rows2) => rows2.map((row) => row.id === id2 && row.state === "sending" ? { ...row, left: live4.left, refused: live4.refused || "" } : row));
+}
+function transferRound(retry = "") {
+  for (const [id2, live4] of transferView.live) {
+    live4.waiting = "";
+    if (id2 === retry) live4.refused = "";
+  }
+  transferPaintSoon();
+}
+function transferSegment(id2, size) {
+  const live4 = transferView.live.get(id2);
+  if (!live4) return;
+  Object.assign(live4, { staged: 0, size, active: true });
+  transferPaintSoon();
+}
+function transferPart(id2, bytes) {
+  const live4 = transferView.live.get(id2);
+  if (!live4) return;
+  live4.staged = bytes;
+  transferPaintSoon();
+}
+function transferSegmentDone(id2, size) {
+  const live4 = transferView.live.get(id2);
+  if (!live4) return;
+  Object.assign(live4, { left: Math.max(0, live4.left - size), staged: 0, size: 0, active: false });
+  transferKeep(id2);
+  transferPaintSoon();
+}
+function transferMissed(id2, error2, temporary) {
+  const live4 = transferView.live.get(id2);
+  if (!live4) return;
+  Object.assign(live4, { staged: 0, size: 0, active: false });
+  if (!temporary) live4.refused = error2?.message || "网站没收";
+  else live4.waiting = error2?.status === 401 ? "登录过期了，重新登录后自动接着传" : error2?.status === 429 ? "网站让等一会儿，到点自动接着传" : error2?.code === "AUDIO_CACHE_FULL" ? "网站的临时音频库快满了，腾出来以后自动接着传" : "连接中断，稍后自动重试";
+  transferKeep(id2);
+  transferPaintSoon();
+}
+function transferSite(id2, item) {
+  if (!item || typeof item.status !== "string") return;
+  const site = { status: item.status, label: String(item.status_label || ""), organized: Boolean(item.organized || item.markdown) };
+  const before = transferStored().find((row) => row.id === id2);
+  if (!before || before.site?.status === site.status && before.site.label === site.label && before.site.organized === site.organized) return;
+  transferChange((rows2) => rows2.map((row) => row.id === id2 ? { ...row, site } : row));
+}
+function transferForget(id2) {
+  transferView.live.delete(id2);
+  if (transferStored().some((row) => row.id === id2)) transferChange((rows2) => rows2.filter((row) => row.id !== id2));
+}
+function transferDuplicates(owner3, files) {
+  const rows2 = [...[...transferView.reading.values()], ...transferStored()].filter((row) => row.owner === owner3 && row.key && row.state !== "failed");
+  const fresh = [], busy3 = [], again = [];
+  for (const file of files) {
+    const found = rows2.find((row) => row.key === transferFileKey(file));
+    if (!found) fresh.push(file);
+    else if (found.state === "sent") again.push(file);
+    else busy3.push(file);
+  }
+  return { fresh, busy: busy3, again };
+}
+function transferAsk(files) {
+  transferView.asking = files.length ? { owner: transferOwner(), files } : null;
+  transferPaintSoon();
+}
+function transferStage(row) {
+  const site = row.site, id2 = row.id;
+  if (transferView.hooks?.organizing(id2)) return ["wait", "文字稿已完成 · 正在整理"];
+  if (!site) return ["wait", "已上传 · 等待转文字"];
+  if (site.status === "done") return ["ok", site.organized || /整理好/.test(site.label) ? "文字稿和整理稿都好了" : "文字稿已完成"];
+  if (site.status === "organizing") return ["wait", "文字稿已完成 · 正在整理"];
+  if (site.status === "failed") return ["bad", site.label || "没转成文字，点「查看录音」处理"];
+  return ["wait", "已上传 · " + (site.label && !/上传|录音/.test(site.label) ? site.label : "正在转文字")];
+}
+function transferCard(row) {
+  const live4 = transferLive(row), tab = transferTabOf(row), id2 = transferEsc(row.id), percent3 = transferPercent(row);
+  const info = [row.bytes ? transferSize(row.bytes) : "", row.durationMs ? transferClock(row.durationMs) : ""].filter(Boolean).join(" · ");
+  const button3 = (action, label, kind = "text") => `<button type="button" class="btn ${kind}" data-rl-action="${action}" data-id="${id2}">${label}</button>`;
+  let side = "", bar = "", meta = "", extra = "", tone = "";
+  if (row.state === "reading") {
+    side = '<span class="rl-tf-pct">读取中</span>';
+    meta = "正在读取文件、切成小段。这一步请先别关页面。";
+    tone = "wait";
+  } else if (row.state === "failed") {
+    side = button3("transfer-dismiss", "知道了");
+    meta = row.problem || "没能导入";
+    tone = "bad";
+  } else if (tab === "attention" && row.state === "sending") {
+    side = button3("transfer-retry", "重试", "");
+    meta = "网站没收：" + (live4?.refused || "原因不明") + (percent3 ? " · 传好的 " + percent3 + "% 不用重传，重试只传剩下的" : " · 原声还在这台设备上，可以重试");
+    tone = "bad";
+  } else if (row.state === "sending") {
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false, unsure = !transferSure(row.owner);
+    const waiting2 = offline ? "现在没有网络，联网后自动接着传" : unsure ? "还没核对上登录身份，先不传" : !live4?.active && live4?.waiting || "";
+    const queued = !waiting2 && !live4?.active && !percent3;
+    const closing = !waiting2 && Boolean(live4) && live4.left === 0 && !live4.active;
+    side = `<span class="rl-tf-pct${waiting2 ? " is-wait" : ""}">${queued ? "排队中" : closing ? "收尾中" : percent3 + "%"}</span>`;
+    bar = `<div class="rl-progress"><i data-rl-pct="${closing ? 100 : percent3}"></i></div>`;
+    meta = waiting2 ? waiting2 + (percent3 ? " · 传好的 " + percent3 + "% 不用重传" : " · 原声还在这台设备上") : queued ? "等待上传" : closing ? "原声已全部传上去，等网站确认收下" : "已上传 " + transferSize(row.bytes * percent3 / 100) + " / " + transferSize(row.bytes);
+    if (waiting2 && !offline && !unsure) extra = button3("transfer-retry", "现在重试");
+    tone = waiting2 ? "wait" : "";
+  } else {
+    const [kind, text] = transferStage(row);
+    side = button3("transfer-view", "查看录音");
+    meta = text;
+    tone = kind;
+  }
+  return `<article class="rl-tf-card" data-id="${id2}">
+    <div class="rl-tf-row"><span class="rl-tf-wave">${transferIcon("wave", 20)}</span>
+      <div class="rl-tf-name"><b>${transferEsc(row.name)}</b>${info ? `<small>${transferEsc(info)}</small>` : ""}</div>${side}</div>
+    ${bar}<div class="rl-tf-meta${tone ? " " + tone : ""}"${tone ? ' role="status"' : ""}>${transferEsc(meta)}${extra}</div>
+  </article>`;
+}
+function transferAskHtml() {
+  const ask2 = transferView.asking;
+  if (!ask2 || ask2.owner !== transferOwner()) return "";
+  const names = ask2.files.map((file) => "「" + transferNameOf(file) + "」").join("、");
+  return `<div class="rl-tf-ask" role="alert"><p>${transferEsc(names)}已经导入过。再导入会再转写、再整理一次，也就再算一次钱。</p>
+    <div class="rl-actions"><button type="button" class="btn" data-rl-action="transfer-dup-skip">不重复导入</button>
+    <button type="button" class="btn text" data-rl-action="transfer-dup-again">仍要再导入一次</button></div></div>`;
+}
+function transferTotalHtml(summary3) {
+  const { by, total, done: done3, percent: percent3, reading } = summary3;
+  if (!by.sending.length) return `<div class="rl-tf-total"><p>${by.attention.length ? `有 ${by.attention.length} 个文件需要处理` : by.sent.length ? "没有正在上传的文件" : "还没有导入过文件。点「导入录音」从这台设备选。"}</p></div>`;
+  const paused = typeof navigator !== "undefined" && navigator.onLine === false || !transferSure(transferOwner());
+  return `<div class="rl-tf-total"><p><b>${paused ? "已暂停" : "正在上传"} ${by.sending.length} 个文件</b>${total ? ` · ${transferSize(done3)} / ${transferSize(total)} · ${percent3}%` : ""}${reading ? ` · ${reading} 个还在读取` : ""}</p>
+    ${total ? `<div class="rl-progress"><i data-rl-pct="${percent3}"></i></div>` : ""}</div>`;
+}
+function transferHtml() {
+  const summary3 = transferSummary(), { by } = summary3;
+  if (!by[transferView.tab].length) transferView.tab = TRANSFER_TABS.map(([tab]) => tab).find((tab) => by[tab].length) || transferView.tab;
+  const tabs = TRANSFER_TABS.map(([tab, label]) => `<button type="button" data-rl-action="transfer-tab" data-tab="${tab}"
+    aria-pressed="${tab === transferView.tab}">${label}<i>${by[tab].length}</i></button>`).join("");
+  const cards = by[transferView.tab].map(transferCard).join("") || '<p class="rl-note">这里暂时没有文件。</p>';
+  const settled2 = by.sent.some((row) => row.site?.status === "done");
+  return `<header class="rl-tf-head"><h3 id="rl-tf-title">导入进度</h3><div class="rl-tf-head-actions">
+      <button type="button" class="btn primary rl-tf-pick" data-rl-action="import">${transferIcon("plus", 16)}导入录音</button>
+      <button type="button" class="rl-tf-close" data-rl-action="transfer-close" aria-label="收起进度窗口" title="收起，回到录音库">${transferIcon("x", 20)}</button>
+    </div></header>
+    ${transferTotalHtml(summary3)}${transferAskHtml()}
+    <div class="rl-tf-tabs" role="group" aria-label="导入的文件">${tabs}</div>
+    <div class="rl-tf-list">${cards}</div>
+    <footer class="rl-tf-foot"><p>上传只是第一步：传完以后网站再转文字、整理，在「已上传」里看。</p>
+      <p>收起这个窗口、切到别的页面都不会中断上传。关掉好多鱼，或手机切到后台、锁屏时会先暂停，回来自动接着传，传完的部分不重传。</p>
+      <div class="rl-actions">${settled2 ? '<button type="button" class="btn text" data-rl-action="transfer-clear">清掉已完成的记录</button>' : ""}
+        <button type="button" class="btn text" data-rl-action="transfer-close">回到录音库</button></div></footer>`;
+}
+function transferLayer() {
+  try {
+    return document.getElementById("rl-transfer-layer");
+  } catch {
+    return null;
+  }
+}
+function transferPaint() {
+  transferView.painting = 0;
+  try {
+    transferPaintButton();
+    const layer = transferLayer();
+    if (transferView.open && transferView.hooks && !transferView.hooks.shown()) {
+      transferClose();
+      return;
+    }
+    if (!transferView.open || !layer) return;
+    const panel2 = layer.querySelector(".rl-transfer"), list2 = panel2.querySelector(".rl-tf-list"), top = list2?.scrollTop || 0;
+    const focused = document.activeElement?.closest?.(".rl-transfer") ? document.activeElement.dataset : null;
+    const html = transferHtml();
+    if (panel2.dataset.html === html) return;
+    panel2.innerHTML = html;
+    panel2.dataset.html = html;
+    transferView.hooks?.metrics(panel2);
+    const next = panel2.querySelector(".rl-tf-list");
+    if (next) next.scrollTop = top;
+    if (focused?.rlAction) [...panel2.querySelectorAll("[data-rl-action]")].find((node4) => node4.dataset.rlAction === focused.rlAction && (node4.dataset.id || "") === (focused.id || "") && (node4.dataset.tab || "") === (focused.tab || ""))?.focus?.();
+  } catch {
+  }
+}
+function transferPaintSoon() {
+  if (transferView.painting) return;
+  try {
+    transferView.painting = setTimeout(transferPaint, 120);
+  } catch {
+    transferView.painting = 0;
+  }
+}
+function transferButtonHtml() {
+  const { by, percent: percent3, total } = transferSummary();
+  const badge = by.attention.length ? `<i class="rl-tf-badge bad">${by.attention.length}</i>` : by.sending.length ? `<i class="rl-tf-badge">${total ? percent3 + "%" : by.sending.length}</i>` : "";
+  const label = by.attention.length ? `导入进度，${by.attention.length} 个需要处理` : by.sending.length ? `导入进度，正在上传 ${by.sending.length} 个` : "导入进度";
+  return `<button type="button" class="btn text rl-tf-open" data-rl-action="transfer-open" aria-label="${label}">${transferIcon("up", 16)}导入进度${badge}</button>`;
+}
+function transferPaintButton() {
+  const button3 = document.querySelector?.("#notes-recordings .rl-tf-open");
+  if (!button3) return;
+  const next = transferButtonHtml();
+  if (button3.dataset.html === next) return;
+  button3.outerHTML = next;
+  const fresh = document.querySelector("#notes-recordings .rl-tf-open");
+  if (fresh) fresh.dataset.html = next;
+}
+async function transferPoll() {
+  const hooks3 = transferView.hooks;
+  if (transferView.open && hooks3 && !hooks3.shown()) transferClose();
+  if (!transferView.open || !hooks3 || document.hidden || navigator.onLine === false) return;
+  const waiting2 = transferRows().filter((row) => row.state === "sent" && !["done", "failed"].includes(row.site?.status) && Date.now() - (row.sentAt || row.at) < TRANSFER_ASK_MS).slice(0, 3);
+  for (const row of waiting2) {
+    try {
+      const item = await hooks3.read(row.id);
+      if (item?.deleted_at) transferForget(row.id);
+      else transferSite(row.id, item);
+    } catch (error2) {
+      if (error2?.status === 404) transferForget(row.id);
+    }
+  }
+}
+function transferOpen(tab = "") {
+  if (!transferView.hooks || !transferOwner() || typeof document === "undefined" || !document.body) return false;
+  let layer = transferLayer();
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.id = "rl-transfer-layer";
+    layer.innerHTML = '<div class="rl-backdrop" data-rl-action="transfer-close"></div><section class="rl-transfer" role="dialog" aria-modal="true" aria-labelledby="rl-tf-title" tabindex="-1"></section>';
+    document.body.append(layer);
+  }
+  transferView.open = true;
+  if (tab) transferView.tab = tab;
+  delete layer.querySelector(".rl-transfer").dataset.html;
+  transferPaint();
+  layer.querySelector(".rl-tf-close")?.focus?.();
+  clearInterval(transferView.timer);
+  transferView.timer = setInterval(() => {
+    void transferPoll();
+  }, TRANSFER_POLL_MS);
+  void transferPoll();
+  return true;
+}
+function transferClose() {
+  if (!transferView.open) return;
+  transferView.open = false;
+  clearInterval(transferView.timer);
+  transferLayer()?.remove();
+  try {
+    document.querySelector("#notes-recordings .rl-tf-open")?.focus?.();
+  } catch {
+  }
+}
+function transferAction(action, target) {
+  const hooks3 = transferView.hooks, id2 = target?.dataset?.id || "";
+  if (!hooks3 || !action?.startsWith("transfer-")) return false;
+  if (action === "transfer-open") transferOpen();
+  else if (action === "transfer-close") transferClose();
+  else if (action === "transfer-tab") {
+    transferView.tab = TRANSFER_TABS.some(([tab]) => tab === target.dataset.tab) ? target.dataset.tab : "sending";
+    transferPaint();
+  } else if (action === "transfer-retry") {
+    const live4 = transferView.live.get(id2);
+    if (live4) live4.waiting = "";
+    hooks3.retry(id2);
+    transferPaintSoon();
+  } else if (action === "transfer-view") {
+    transferClose();
+    hooks3.view(id2);
+  } else if (action === "transfer-dismiss") transferChange((rows2) => rows2.filter((row) => row.id !== id2));
+  else if (action === "transfer-clear") transferChange((rows2) => rows2.filter((row) => !(row.owner === transferOwner() && row.state === "sent" && row.site?.status === "done")));
+  else if (action === "transfer-dup-skip") transferAsk([]);
+  else if (action === "transfer-dup-again") {
+    const files = transferView.asking?.files || [];
+    transferAsk([]);
+    if (files.length) hooks3.again(files);
+  } else return false;
+  return true;
+}
+function installTransfers(hooks3) {
+  transferView.hooks = hooks3;
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  for (const name of ["online", "offline"]) window.addEventListener?.(name, transferPaintSoon);
+  window.addEventListener?.("storage", (event) => {
+    if (event.key === TRANSFER_KEY) transferPaintSoon();
+  });
+  window.addEventListener?.("popstate", transferPaintSoon);
+  document.addEventListener?.("keydown", (event) => {
+    if (event.key === "Escape" && transferView.open && !event.defaultPrevented) transferClose();
+  });
+  document.addEventListener?.("visibilitychange", () => {
+    if (!document.hidden && transferRows().some((row) => row.state === "sending")) hooks3.resume();
+  });
+}
+function transferBrief() {
+  const { by, percent: percent3, total } = transferSummary();
+  return { sending: by.sending.length, sent: by.sent.length, attention: by.attention.length, percent: total ? percent3 : 0 };
+}
+var TRANSFER_KEY, TRANSFER_KEEP_MS, TRANSFER_MAX, TRANSFER_POLL_MS, TRANSFER_ASK_MS, TRANSFER_TABS, TRANSFER_ICONS, transferView, transferEsc, transferIcon, transferFileKey, transferOwner, transferSure, transferNameOf, transferIsOpen;
+var init_recording_transfers = __esm({
+  "web/recording-transfers.mjs"() {
+    TRANSFER_KEY = "hdy-import-transfers", TRANSFER_KEEP_MS = 7 * 864e5, TRANSFER_MAX = 60, TRANSFER_POLL_MS = 3e4;
+    TRANSFER_ASK_MS = 2 * 36e5;
+    TRANSFER_TABS = [["sending", "正在上传"], ["sent", "已上传"], ["attention", "需处理"]];
+    TRANSFER_ICONS = {
+      wave: '<path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/>',
+      plus: '<path d="M12 5v14M5 12h14"/>',
+      x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+      up: '<path d="M12 16V4m-5 5 5-5 5 5M4.5 15v3.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V15"/>'
+    };
+    transferView = { open: false, tab: "sending", reading: /* @__PURE__ */ new Map(), live: /* @__PURE__ */ new Map(), asking: null, timer: 0, painting: 0, hooks: null };
+    transferEsc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+    transferIcon = (name, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TRANSFER_ICONS[name]}</svg>`;
+    transferFileKey = (file) => [String(file?.name || ""), Number(file?.size) || 0, Number(file?.lastModified) || 0].join("|");
+    transferOwner = () => transferView.hooks?.owner() || "";
+    transferSure = (owner3) => Boolean(owner3 && transferView.hooks?.verified?.(owner3));
+    transferNameOf = (file) => String(file?.name || "").replace(/\.[^.]+$/, "").trim() || "导入的录音";
+    transferIsOpen = () => transferView.open;
   }
 });
 
@@ -15967,7 +16488,9 @@ __export(recording_library_exports, {
   install: () => install,
   openRecording: () => openRecording,
   openRecordingTools: () => openRecordingTools,
-  recordingIndex: () => recordingIndex
+  recordingIndex: () => recordingIndex,
+  recordingLabels: () => recordingLabels,
+  recordingTransfers: () => recordingTransfers
 });
 function checkLibraryOwner() {
   const owner3 = recordingOwner();
@@ -15977,7 +16500,22 @@ function checkLibraryOwner() {
     clearSelection();
     if (pendingDelete) closeDialog();
     forgetLabels();
-    Object.assign(ui, { days: [], archive: [], label: "", labelEdit: "", archiveError: false, query: "", deleted: false, loaded: false, more: false, before: "", failed: 0 });
+    transferClose();
+    Object.assign(ui, {
+      days: [],
+      archive: [],
+      label: "",
+      labelEdit: "",
+      labelAt: "",
+      source: "all",
+      archiveError: false,
+      query: "",
+      deleted: false,
+      loaded: false,
+      more: false,
+      before: "",
+      failed: 0
+    });
     const root2 = libraryRoot();
     if (root2) {
       delete root2.dataset.rlReady;
@@ -16339,6 +16877,7 @@ function paintLectureEntry(section) {
 }
 function clearHeader() {
   detailController?.abort();
+  transferClose();
   if (libraryRoot()?.hidden) {
     audioNode()?.pause();
     releaseLocalPlayer();
@@ -16346,11 +16885,14 @@ function clearHeader() {
   document.querySelector("#page-header")?.removeAttribute("data-rl-detail");
   libraryRoot()?.classList.remove("is-detail");
 }
+function sourceOptions() {
+  if (ui.source === "import" && !state.me?.login || ui.source === "dedao" && !state.diaryPage) ui.source = "all";
+  return [["all", "全部来源"], ["haoduoyu", "好多鱼"], ...state.diaryPage ? [["dedao", "得到大脑"]] : [], ...state.me?.login ? [["import", "导入"]] : []].map(([value, label]) => `<option value="${value}"${value === ui.source ? " selected" : ""}>${label}</option>`).join("");
+}
 function archiveTools() {
-  const options3 = [["all", "全部来源"], ["haoduoyu", "好多鱼"], ["dedao", "得到大脑"]].map(([value, label]) => `<option value="${value}"${value === ui.source ? " selected" : ""}>${label}</option>`).join("");
   return `<div class="dj-tools"><label class="dj-search">${icon2("search")}
     <input type="search" class="rl-search" maxlength="40" placeholder="搜标题和录音里说的话" aria-label="搜标题和录音里说的话" value="${esc(ui.query)}">
-    </label><select class="dj-btn" aria-label="录音来源">${options3}</select></div>
+    </label><select class="dj-btn rl-source${ui.source === "all" ? "" : " is-on"}" aria-label="录音来源">${sourceOptions()}</select></div>
     <div class="rl-toolbar">${kindFilters()}${importButton()}</div>`;
 }
 function paintShell(section) {
@@ -16360,8 +16902,10 @@ function paintShell(section) {
     <div class="rl-toolbar">
       ${kindFilters()}${importButton()}
       <input class="input rl-search" placeholder="搜标题和原文" aria-label="搜标题和原文" value="${esc(ui.query)}">
+      ${state.me?.login ? `<select class="input rl-source" aria-label="录音来源">${sourceOptions()}</select>` : ""}
     </div>`}
     <div class="rl-label-filter" role="group" aria-label="按标签筛选" hidden></div>
+    <div class="rl-label-problem" role="status" hidden></div>
     <div class="rl-lecture-slot"></div>
     <div class="rl-body"><div class="rl-list"></div><div class="rl-pane"></div></div>
     <p class="rl-foot"></p>
@@ -16370,6 +16914,8 @@ function paintShell(section) {
   section.querySelector("select")?.addEventListener("change", (event) => {
     ui.source = event.target.value;
     event.target.classList.toggle("is-on", ui.source !== "all");
+    ui.label = "";
+    ui.labelEdit = "";
     clearSelection();
     paintList();
   });
@@ -16507,13 +17053,13 @@ function clearSelection() {
 function visibleGroups(label = ui.label) {
   const days2 = libraryDays();
   if (ui.deleted) return days2;
-  const groups = state.diaryPage ? recordingGroups(days2, ui.archive, ui.source, ui.filter) : days2;
+  const groups = state.diaryPage ? recordingGroups(days2, ui.archive, ui.source === "import" ? "haoduoyu" : ui.source, ui.filter) : days2;
   return groups.map((group) => ({ ...group, items: group.items.filter(
-    (item) => !item.pendingKind && ["diary", "long"].includes(item.mode) && (ui.filter === "all" || item.mode === ui.filter) && (!label || labelsOf2(item.id).includes(label))
+    (item) => !item.pendingKind && ["diary", "long"].includes(item.mode) && (ui.filter === "all" || item.mode === ui.filter) && (ui.source === "all" || recordingOrigin(item) === ui.source) && (!label || labelsOf2(item.id).includes(label))
   ) })).filter((group) => group.items.length);
 }
 function recoveryCards(items, desktop, open) {
-  if (ui.deleted || ui.query || ui.source === "dedao") return "";
+  if (ui.deleted || ui.query || !["all", "haoduoyu"].includes(ui.source)) return "";
   const pending = items.filter((item) => item.pendingKind || item.mode === "note" && (item.localOnly || item.localPending || item.confirmation === "save-note" || item.status === "failed"));
   if (!pending.length) return "";
   return `<details class="rl-recovery" ${open ? "open" : ""}><summary>需要处理的录音 · ${pending.length}</summary>
@@ -16542,24 +17088,30 @@ function paintList(withDetail = true) {
   const desktop = wide();
   paintLabelFilter(root2);
   const groups = visibleGroups();
+  let html;
   if (!ui.loaded && !phoneRows.length) {
-    list2.innerHTML = '<p class="rl-note hdy-wait" role="status">正在读取录音库…</p>';
+    html = '<p class="rl-note hdy-wait" role="status">正在读取录音库…</p>';
   } else if (ui.deleted && ui.readError) {
-    list2.innerHTML = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
+    html = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
   } else if (state.diaryPage && !ui.deleted) {
-    list2.innerHTML = groupHtml(groups, desktop) + recovery || '<p class="rl-note">没有找到这样的录音。</p>';
-    if (ui.archiveError) list2.innerHTML += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
-    applyRecordingMetrics(list2);
+    html = groupHtml(groups, desktop) + recovery || '<p class="rl-note">没有找到这样的录音。</p>';
+    if (ui.archiveError) html += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
   } else if (!groups.length && !recovery) {
-    list2.innerHTML = `<p class="rl-note">${ui.deleted ? "最近删除里是空的。" : ui.query ? "没有找到这样的录音。" : "还没有录音。"}</p>`;
+    html = `<p class="rl-note">${ui.deleted ? "最近删除里是空的。" : ui.query ? "没有找到这样的录音。" : "还没有录音。"}</p>`;
   } else {
-    list2.innerHTML = groups.map((day11) => {
+    html = groups.map((day11) => {
       const visible3 = day11.items || [];
       if (!visible3.length) return "";
       return `<div class="rl-day">${esc(day11.label || day11.day)}</div>` + visible3.map((item) => cardHtml(item, desktop)).join("");
     }).join("") + recovery;
+  }
+  if (!list2.querySelector?.(".rl-label-new") || recordingListHtml !== html) {
+    keepLabelTyping(list2, () => {
+      list2.innerHTML = html;
+    });
     applyRecordingMetrics(list2);
   }
+  recordingListHtml = html;
   const foot = root2.querySelector(".rl-foot");
   if (foot) {
     if (state.diaryPage) foot.innerHTML = ui.more && ui.source !== "dedao" && !ui.deleted ? '<button type="button" class="btn text" data-rl-action="more">更早的网站录音</button>' : "";
@@ -16576,7 +17128,7 @@ function listMeta(item) {
   return [
     item.started_at ? clock2(item.started_at) : "",
     item.duration_ms == null ? "" : formatDuration2(item.duration_ms),
-    item.category ? sourceOf(item) : sourceLabel(item.source)
+    recordingOrigin(item) === "import" ? "导入" : item.category ? sourceOf(item) : sourceLabel(item.source)
   ].filter(Boolean).join(" · ");
 }
 function paintLabelFilter(root2) {
@@ -16586,17 +17138,41 @@ function paintLabelFilter(root2) {
   const here = new Set(ui.deleted || ui.filter === "diary" ? [] : visibleGroups("").flatMap((day11) => day11.items).flatMap((item) => labelsOf2(item.id)));
   const names = labelChoices().filter((name) => here.has(name) || name === ui.label);
   row.hidden = !names.length;
-  row.innerHTML = names.map((name) => `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
-    aria-pressed="${name === ui.label}">${esc(name)}</button>`).join("");
+  row.innerHTML = names.length ? [["", "全部标签"], ...names.map((name) => [name, name])].map(([name, text]) => `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
+    aria-pressed="${name === ui.label}">${esc(text)}</button>`).join("") : "";
+  const problem2 = root2.querySelector(".rl-label-problem"), failed = Boolean(state.me?.login) && !ui.deleted && labelsFailed(recordingOwner());
+  if (!problem2 || problem2.hidden === !failed && (!failed || problem2.innerHTML)) return;
+  problem2.hidden = !failed;
+  problem2.innerHTML = failed ? `<span>标签和「导入」来源没读出来，现在看到的可能不全。</span>
+    <button type="button" class="btn text" data-rl-action="labels-reload">重试</button>` : "";
 }
-function labelEditor(detail) {
-  if (!state.me?.login || detail.mode !== "long" || detail.deleted_at || detail.pendingKind || detail.phone || onDevice(detail) || !labelsReady(recordingOwner())) return "";
-  const own3 = labelsOf2(detail.id), open = ui.labelEdit === detail.id, off = ui.labelBusy ? " disabled" : "", id2 = esc(detail.id);
+function labelEditor(detail, at2 = "detail") {
+  if (!canLabel(detail)) return "";
+  const owner3 = recordingOwner(), id2 = esc(detail.id);
+  if (!labelsReady(owner3)) return at2 === "detail" && labelsFailed(owner3) ? '<button type="button" class="btn text" data-rl-action="labels-reload">标签没读出来，点这里重试</button>' : "";
+  const own3 = labelsOf2(detail.id), open = ui.labelEdit === detail.id && ui.labelAt === at2, off = ui.labelBusy ? " disabled" : "";
   const chips2 = (open ? [.../* @__PURE__ */ new Set([...own3, ...labelChoices()])] : own3).map((name) => open ? `<button type="button" class="rl-chip" data-rl-action="label-toggle" data-id="${id2}" data-label="${esc(name)}"
       aria-pressed="${own3.includes(name)}"${off}>${own3.includes(name) ? icon2("check", 13, 3) : ""}${esc(name)}</button>` : `<span class="rl-label-chip">${esc(name)}</span>`).join("");
-  return `${chips2}<button type="button" class="btn text" data-rl-action="label-edit" data-id="${id2}">${open ? "完成" : own3.length ? "改标签" : "贴标签"}</button>
-    ${open ? `<form class="rl-label-new" data-id="${id2}"><input class="input" maxlength="${LABEL_MAX}" placeholder="新标签"
-      aria-label="新标签"${off}><button class="btn" type="submit"${off}>加上</button></form>` : ""}`;
+  return `${chips2}<button type="button" class="btn text rl-label-edit" data-rl-action="label-edit" data-id="${id2}" data-at="${at2}"
+    aria-expanded="${open}">${open ? "完成" : icon2("tag", 14) + (own3.length ? "改标签" : "添加标签")}</button>
+    ${open ? `<form class="rl-label-new" data-id="${id2}"><input class="input" maxlength="${LABEL_MAX}" placeholder="输入新标签"
+      aria-label="新标签"${off}><button class="btn" type="submit" data-rl-action="label-add" data-id="${id2}"${off}>加上</button></form>` : ""}`;
+}
+function recordingCardLabels(item) {
+  if (item.mode !== "long") return "";
+  const html = canLabel(item) ? labelEditor(item, "list") : "";
+  if (html) return `<div class="rl-card-labels" data-rl-action="label-box">${html}</div>`;
+  const chips2 = labelChips(item);
+  return chips2 ? `<div class="rl-card-labels">${chips2}</div>` : "";
+}
+function keepLabelTyping(root2, paint4) {
+  const old = root2?.querySelector?.(".rl-label-new input"), typed = old?.value || "", writing = Boolean(old) && document.activeElement === old;
+  const id2 = old?.closest(".rl-label-new")?.dataset.id;
+  paint4();
+  const input = root2?.querySelector?.(".rl-label-new input");
+  if (!input || !old || input === old || input.closest(".rl-label-new").dataset.id !== id2) return;
+  if (typed && !labelsOf2(id2).includes(typed.trim())) input.value = typed;
+  if (writing) input.focus();
 }
 function paintLabels() {
   paintList(false);
@@ -16605,24 +17181,17 @@ function paintLabels() {
   const next = document.createElement("div");
   next.innerHTML = labelEditor(ui.detail);
   if (next.innerHTML === slot.innerHTML) return;
-  const old = slot.querySelector(".rl-label-new input"), typed = old?.value || "", writing = old && document.activeElement === old;
-  slot.innerHTML = next.innerHTML;
-  const input = slot.querySelector(".rl-label-new input");
-  if (!input || !typed || labelsOf2(ui.detail.id).includes(typed.trim())) return;
-  input.value = typed;
-  if (writing) input.focus();
+  keepLabelTyping(slot, () => {
+    slot.innerHTML = next.innerHTML;
+  });
 }
-async function setLabels(id2, names) {
-  if (ui.labelBusy) return;
-  if (names.length > LABELS_PER_RECORDING) {
-    toast2("一条录音最多 " + LABELS_PER_RECORDING + " 个标签", true);
-    return;
-  }
+async function changeLabel(id2, change3) {
+  if (ui.labelBusy || !id2) return;
   const owner3 = recordingOwner();
   ui.labelBusy = true;
   paintLabels();
   try {
-    await saveLabels(id2, names, authHeaders());
+    await changeLabels(id2, change3, owner3, authHeaders());
   } catch (error2) {
     if (owner3 === recordingOwner()) toast2(error2?.message || "标签没存上，请再试一次", true);
   }
@@ -16632,38 +17201,71 @@ async function setLabels(id2, names) {
 function labelAction(action, target, id2) {
   if (action === "filter-label") {
     ui.label = ui.label === target.dataset.label ? "" : target.dataset.label;
+    ui.labelEdit = "";
     clearSelection();
     paintList();
   } else if (action === "label-edit") {
-    const open = ui.labelEdit === id2, own3 = labelsOf2(id2);
-    const typed = open && libraryRoot()?.querySelector(".rl-label-new input")?.value.trim();
+    const at2 = target.dataset.at === "list" ? "list" : "detail", open = ui.labelEdit === id2 && ui.labelAt === at2;
+    const typed = open && target.parentElement?.querySelector(".rl-label-new input")?.value.trim();
     ui.labelEdit = open ? "" : id2;
-    if (typed && !own3.includes(typed)) void setLabels(id2, [...own3, typed]);
+    ui.labelAt = open ? "" : at2;
+    if (typed) void changeLabel(id2, { add: typed });
     paintLabels();
+    if (!open) libraryRoot()?.querySelector(at2 === "list" ? ".rl-list .rl-label-new input" : ".rl-labels .rl-label-new input")?.focus?.();
   } else if (action === "label-toggle") {
-    const own3 = labelsOf2(id2), name = target.dataset.label;
-    void setLabels(id2, own3.includes(name) ? own3.filter((item) => item !== name) : [...own3, name]);
-  } else return false;
+    const name = target.dataset.label;
+    void changeLabel(id2, labelsOf2(id2).includes(name) ? { remove: name } : { add: name });
+  } else if (action === "label-add") {
+    const input = target.closest(".rl-label-new")?.querySelector("input"), name = input?.value.trim();
+    if (name) {
+      input.value = "";
+      void changeLabel(id2, { add: name });
+    }
+  } else if (action === "labels-reload") void readLabels(recordingOwner(), true);
+  else if (action !== "label-box") return false;
   return true;
 }
 function onSubmit(event) {
   const form = event.target.closest?.("#notes-recordings .rl-label-new");
   if (!form) return;
   event.preventDefault();
-  const name = form.querySelector("input").value.trim(), own3 = labelsOf2(form.dataset.id);
-  if (name && !own3.includes(name)) void setLabels(form.dataset.id, [...own3, name]);
+  const input = form.querySelector("input"), name = input.value.trim();
+  if (name) {
+    input.value = "";
+    void changeLabel(form.dataset.id, { add: name });
+  }
 }
-async function importFiles(files) {
+async function importFiles(files, { again = false } = {}) {
   const owner3 = voiceOwner(), first = !importBusy();
+  if (first && state.me?.login && !again) {
+    const sorted = transferDuplicates(owner3, files);
+    if (sorted.busy.length) toast2(sorted.busy.map((file) => "「" + (file.name || "录音") + "」").join("、") + "正在导入，没有重复导入", true);
+    if (sorted.again.length) transferAsk(sorted.again);
+    if (sorted.busy.length || sorted.again.length) transferOpen(sorted.again.length ? "" : "sending");
+    files = sorted.fresh;
+    if (!files.length) return;
+  }
   if (first) lockTake("import");
+  const say2 = (message, bad) => {
+    if (bad || !transferIsOpen()) toast2(message, bad);
+  };
   try {
-    await importRecordings(files, { say: toast2, keep: async (parts2, title) => {
+    await importRecordings(files, { say: say2, track: {
+      begin: (file) => {
+        const slot = transferBegin(owner3, file, clip(String(file.name || "").replace(/\.[^.]+$/, "").trim() || "导入的录音", 40));
+        if (first) transferOpen("sending");
+        return slot;
+      },
+      stored: (slot, id2, parts2) => transferStoredFile(slot, id2, parts2),
+      failed: (slot, problem2) => transferFailedFile(slot, problem2)
+    }, keep: async (parts2, title) => {
       if (!voiceCanSend(owner3)) throw new Error("账号已切换，没有导入");
       const last2 = parts2.at(-1), id2 = crypto.randomUUID();
       const session = { id: id2, owner: owner3, mode: "long", title: clip(title, 40), startedAt: Date.now() - (last2.startMs + last2.durationMs), unregistered: true };
-      const rows2 = parts2.map((part, at2) => sliceRow(session, at2 + 1, part.blob, part.startMs, part.durationMs, void 0, false));
+      const mark = { imported: true, fileBytes: parts2.reduce((sum, part) => sum + (part.blob?.size || 0), 0), fileParts: parts2.length };
+      const rows2 = parts2.map((part, at2) => ({ ...sliceRow(session, at2 + 1, part.blob, part.startMs, part.durationMs, void 0, false), ...mark }));
       try {
-        await outboxPutAll([...rows2, { id: id2 + ":finish", recordingId: id2, finish: true, localOnly: false, owner: owner3 }]);
+        await outboxPutAll([...rows2, { id: id2 + ":finish", recordingId: id2, finish: true, localOnly: false, owner: owner3, imported: true }]);
       } catch {
         throw new Error("这台设备空间不够，没有导入");
       }
@@ -16680,7 +17282,7 @@ async function importFiles(files) {
 }
 function recordingMeta(item) {
   if (!item.category) return clock2(item.started_at) + " · " + sourceLabel(item.source);
-  return [monthDay(item.business_day), archiveCategory(item), sourceOf(item)].filter(Boolean).join(" · ");
+  return [monthDay(item.business_day), archiveCategory(item), recordingOrigin(item) === "import" ? "导入" : sourceOf(item)].filter(Boolean).join(" · ");
 }
 function protectedDelete(item) {
   return item?.deleted_at && (item.title == null || item.audio_store === "drive" || item.drive_state === "done" || item.source === "app" && item.mode === "long" || item.status === "done" && ["diary", "long"].includes(item.mode) && ["pending", "failed"].includes(item.drive_state));
@@ -16706,7 +17308,7 @@ function cardHtml(item, desktop) {
   return `<article class="rl-item${failed ? " is-failed" : ""}${selected ? " is-selected" : ""}"
     data-rl-action="open" data-id="${esc(item.id)}">
     <div class="rl-item-top">${modeChip(item.pendingKind ? "pending" : item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span></div>
-    <div class="rl-meta"><span>${esc(listMeta(item))}</span>${labelChips(item)}</div>
+    <div class="rl-meta"><span>${esc(listMeta(item))}</span></div>${recordingCardLabels(item)}
     ${item.preview && !desktop && !(state.diaryPage && item.mode === "diary" && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ""}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ""}
     ${statusRow(item)}
@@ -16749,7 +17351,7 @@ function paintPane() {
     <h2>${esc(itemTitle(detail))}</h2>
     <div class="rl-detail-meta">${esc(when)}
       ${durationSuffix(detail.duration_ms, " · ")}
-      ${detail.category ? "" : " · " + esc(sourceLabel(detail.source, true))}</div>
+      ${detail.category ? "" : " · " + esc(recordingOrigin(detail) === "import" ? "从" + sourceLabel(detail.source) + "导入的" : sourceLabel(detail.source, true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
     <div class="rl-labels">${labelEditor(detail)}</div>
     ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>' : audio ? playerHtml(detail) : draft3 ? "" : '<p class="rl-note">暂无原声</p>'}
@@ -17079,10 +17681,14 @@ async function refresh(append, active6) {
           found.status_label = progressLabel(local.id) || "还没传上去";
           found.localPending = true;
           found[legacyQueue] = local[legacyQueue];
+          if (local.imported) found.imported = true;
         }
       }
     }
     ui.days = append ? mergeDays(ui.days, incoming) : incoming;
+    if (!deleted2) {
+      for (const day11 of incoming) for (const item of day11.items) if (!item.localPending && !item.localOnly) transferSite(item.id, item);
+    }
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
@@ -17111,10 +17717,13 @@ async function refresh(append, active6) {
     if (!locals.length && libraryRoot() && !libraryRoot().hidden) toast2(error2?.message || "录音库没读出来", true);
   }
 }
-async function readLabels(owner3) {
+async function readLabels(owner3, byHand = false) {
   try {
     await loadLabels(owner3, authHeaders());
   } catch {
+    if (owner3 !== recordingOwner()) return;
+    paintLabels();
+    if (byHand) toast2("标签还是没读出来，请稍后再试", true);
     return;
   }
   if (owner3 === recordingOwner()) paintLabels();
@@ -17283,6 +17892,7 @@ async function removeItem(request2) {
     }
     if (owner3 !== recordingOwner()) return;
     desktopCache = null;
+    transferForget(item.id);
     removeFromView(item, version2);
     if (pendingDelete === request2) closeDialog();
     toast2(local ? "已从这台设备拿掉" : "已放进最近删除");
@@ -18813,6 +19423,7 @@ async function uploadSegment(id2, seq, blob, startMs2, durationMs, level, noSpee
         { method: "PUT", credentials: "same-origin", headers: headers3, body: blob.slice(at2, at2 + RECORDING_PART_BYTES) },
         "原声没传上去"
       );
+      transferPart(id2, Math.min(blob.size, at2 + RECORDING_PART_BYTES));
     }
   }
   const verified = await recordingHeaders(owner3);
@@ -19145,13 +19756,17 @@ async function outboxDelete(id2, source) {
   }
 }
 async function outboxRows() {
-  const rows2 = await loginOutboxRows();
+  return outboxMine(await loginOutboxRows());
+}
+function outboxMine(rows2) {
   const current4 = new Set(rows2.filter((row) => !row[legacyQueue]).map((row) => row.recordingId));
   const blocked2 = new Set(rows2.filter((row) => !voiceCanSend(row.owner) || row[legacyQueue] && current4.has(row.recordingId)).map((row) => row.recordingId));
   return rows2.filter((row) => !blocked2.has(row.recordingId));
 }
 async function outboxAll() {
-  const rows2 = await outboxRows();
+  return outboxKept(await outboxRows());
+}
+function outboxKept(rows2) {
   const dropping = new Set(rows2.filter((row) => row.drop).map((row) => row.recordingId));
   return dropping.size ? rows2.filter((row) => !dropping.has(row.recordingId)) : rows2;
 }
@@ -19363,8 +19978,18 @@ function showProgress(id2) {
   } catch {
   }
 }
+function tellTransfers(before, raw) {
+  const owner3 = voiceOwner();
+  if (!before || before !== owner3 || !voiceCanSend(owner3)) return false;
+  const saved = new Set(raw.map((row) => row.id));
+  return transferOutbox(owner3, [...raw, ...[...heldRows.values()].filter((row) => !saved.has(row.id))]);
+}
 async function localCards() {
-  const stored = await outboxAll().catch(() => []);
+  const sure = voiceCanSend(voiceOwner()) ? voiceOwner() : "";
+  const stored = await loginOutboxRows().then((raw) => {
+    tellTransfers(sure, raw);
+    return outboxKept(outboxMine(raw));
+  }).catch(() => []);
   const rows2 = [...stored.filter((row) => !heldRows.has(row.id)), ...heldRows.values()];
   const byId = /* @__PURE__ */ new Map();
   for (const row of rows2) {
@@ -19390,6 +20015,7 @@ async function localCards() {
       status: sending || row.pick ? "transcribing" : "failed",
       status_label: row.pick === "incomplete" ? "旧录音分段不完整，原声已保留，未归类" : unsafe ? "旧录音未能确认隔离，请关闭旧版、腾出空间后重试" : parked ? "待归类 · 原声在这台设备上" : row.pick ? "录好了，正在选种类" : sending ? progressLabel(row.recordingId) || "正在上传" : row.snapshot ? "只有中断前的部分原声，可点重试转文字" : heldRows.has(row.id) && row.textOnly ? "原声未完整存入本机，请腾出空间后重试" : row.refused ? "网站没收：" + (row.refused.message || "原因不明") + "。原声在这台设备上，可点重试" : row.waiting ? row.textOnly ? "文字存好就清掉这段临时原声" : "等碎碎念存好再归档" : waitText ? row.noSpeech ? "没听清，原声暂存在这台设备上" : "还没转成文字，原声暂存在这台设备上，可点重试" : "还没传上去",
       ...parked ? { pendingKind: true } : {},
+      ...row.imported ? { imported: true } : {},
       preview: row.text || "",
       audio_store: "none",
       audio_bytes: 0,
@@ -19510,13 +20136,38 @@ async function sendOutbox(retry = "") {
     for (const id2 of locked) unlockTake(id2);
   }
 }
+async function registerOutboxRow(row) {
+  const body4 = {
+    id: row.recordingId,
+    mode: row.mode || "note",
+    source: sourceNow(),
+    started_at: row.startedAt,
+    duration_ms: row.durationMs || 0,
+    title: row.title || null
+  };
+  if (row.text) body4.transcript = row.text;
+  if (row.noteId) body4.note_entry_id = row.noteId;
+  if (row.mode === "diary" && row.businessDay) {
+    body4.business_day = row.businessDay;
+    body4.day_basis = "manual";
+  }
+  const imported = body4.mode === "long" && Boolean(row.imported || importedBefore(row.recordingId));
+  await inTime(REGISTER_MS, (signal) => recordingPost(row.owner, "/recordings", {
+    body: body4,
+    signal,
+    ...imported ? { headers: { "X-Recording-Origin": "import" } } : {}
+  }));
+  if (imported) noteImportedRecording(row.recordingId);
+}
 async function sendRows(retry, rows2, locked) {
   let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
   const registered4 = /* @__PURE__ */ new Map();
+  transferRound(retry);
   const missed = async (error2, row) => {
     if (isRequestAbort(error2) || error2?.code === "RECORDING_OWNER_CHANGED") return;
     noteLimit(error2);
     if (row && error2?.code === "SEGMENT_BUSY") busySince.set(row.id, Date.now());
+    if (row) transferMissed(row.recordingId, error2, passing(error2));
     if (passing(error2)) {
       again = true;
       waitMs = Math.max(waitMs, error2?.retryAfterMs || 0);
@@ -19544,27 +20195,14 @@ async function sendRows(retry, rows2, locked) {
       }
       if (row.localOnly && registered4.has(row.recordingId) && !registered4.get(row.recordingId)) continue;
       if (row.localOnly && !registered4.get(row.recordingId)) {
-        const body4 = {
-          id: row.recordingId,
-          mode: row.mode || "note",
-          source: sourceNow(),
-          started_at: row.startedAt,
-          duration_ms: row.durationMs || 0,
-          title: row.title || null
-        };
-        if (row.text) body4.transcript = row.text;
-        if (row.noteId) body4.note_entry_id = row.noteId;
-        if (row.mode === "diary" && row.businessDay) {
-          body4.business_day = row.businessDay;
-          body4.day_basis = "manual";
-        }
         registered4.set(row.recordingId, false);
-        await inTime(REGISTER_MS, (signal) => recordingPost(row.owner, "/recordings", { body: body4, signal }));
+        await registerOutboxRow(row);
         registered4.set(row.recordingId, true);
       }
       row.localOnly = false;
       const level = row.level ?? (row.noteId ? void 0 : null);
       if (uploadProgress.has(row.recordingId)) showProgress(row.recordingId);
+      transferSegment(row.recordingId, row.blob?.size || 0);
       const saved = await uploadSegment(
         row.recordingId,
         row.seq,
@@ -19584,6 +20222,7 @@ async function sendRows(retry, rows2, locked) {
       } else await outboxDelete(row.id, row);
       busySince.delete(row.id);
       sent++;
+      transferSegmentDone(row.recordingId, row.blob?.size || 0);
       const step = uploadProgress.get(row.recordingId);
       if (step) {
         step.done++;
@@ -19605,6 +20244,7 @@ async function sendRows(retry, rows2, locked) {
     if (!row.finish || !voiceCanSend(row.owner) || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId, row.owner);
+      transferSite(row.recordingId, saved);
       const known3 = waitingFinish.has(row.recordingId);
       if (finished(saved)) {
         await outboxDelete(row.id, row);
@@ -19654,6 +20294,47 @@ function screenAction(action, target) {
   else return false;
   return true;
 }
+function pickImportFiles() {
+  if (importBusy()) {
+    toast2("上一批还在处理，稍等一下再导入", true);
+    return false;
+  }
+  const input = libraryRoot()?.querySelector(".rl-import-file");
+  if (!input) return false;
+  input.click();
+  return true;
+}
+async function viewImported(id2) {
+  clearSelection();
+  Object.assign(ui, { filter: "all", source: state.me?.login ? "import" : "all", label: "", labelEdit: "" });
+  if (ui.query || ui.deleted) {
+    Object.assign(ui, { query: "", deleted: false, before: "", days: [], loaded: false });
+    delete libraryRoot()?.dataset.rlReady;
+  }
+  await openLibrary();
+  const root2 = libraryRoot();
+  if (root2 && root2.dataset.rlReady === "1") {
+    const select2 = root2.querySelector("select.rl-source");
+    if (select2) {
+      select2.innerHTML = sourceOptions();
+      select2.classList.toggle("is-on", ui.source !== "all");
+    }
+    paintList();
+  }
+  if (!findItem(id2)) await refresh(false);
+  const found = findItem(id2);
+  if (found && ui.source === "import" && recordingOrigin(found) !== "import") {
+    ui.source = "all";
+    const select2 = libraryRoot()?.querySelector("select.rl-source");
+    if (select2) {
+      select2.value = "all";
+      select2.classList.remove("is-on");
+    }
+    paintList();
+  }
+  if (found) void openItem(id2);
+  else toast2("这条录音不在最近 30 天的列表里，可能已经删掉了", true);
+}
 function recordingSettings(event) {
   if (event.isTrusted && window.__haoduoyuRecordingSettings === true) window.chrome?.webview?.postMessage("recording-settings");
 }
@@ -19683,9 +20364,10 @@ function onClick(event) {
     return;
   }
   if (action === "import") {
-    libraryRoot()?.querySelector(".rl-import-file")?.click();
+    pickImportFiles();
     return;
   }
+  if (transferAction(action, target)) return;
   if (labelAction(action, target, id2)) return;
   if (action === "nav-record") {
     toggleNavRecording();
@@ -20002,6 +20684,30 @@ function install() {
   watchOrganizing(paintOrganizing, organizedDone, paintServerOrganizing);
   if (installed || typeof document === "undefined") return;
   installed = true;
+  installTransfers({
+    owner: () => state.me?.login ? voiceOwner() : "",
+    verified: (owner3) => owner3 === voiceOwner() && voiceCanSend(owner3),
+    organizing: (id2) => Boolean(organizeRunning(id2)),
+    metrics: applyRecordingMetrics,
+    read: (id2) => apiNetwork("/recordings/" + encodeURIComponent(id2), { headers: authHeaders(), silent: true }),
+    retry: (id2) => {
+      void flushOutbox(id2).then(() => refresh(false)).catch(() => {
+      });
+    },
+    resume: () => {
+      void flushOutbox().then((sent) => {
+        if (sent) void refresh(false);
+      }).catch(() => {
+      });
+    },
+    view: (id2) => {
+      void viewImported(id2);
+    },
+    again: (files) => {
+      void importFiles(files, { again: true });
+    },
+    shown: () => Boolean(state.recordingLibrary && libraryRoot() && !libraryRoot().hidden && state.page === "notes")
+  });
   if (hasLectureBridge()) {
     observePhoneCaptions();
     window.__haoduoyuLecture = receiveLecture;
@@ -20095,28 +20801,61 @@ async function recordingIndex() {
   }
   const { rows: rows2, partial } = await desktopCache.job;
   if (scope !== catalogScope()) throw new Error("身份已变化");
-  return { partial, items: rows2.map((row) => ({
-    id: row.id,
-    source: row.source,
-    mode: row.pendingKind ? "pending" : row.mode,
-    title: itemTitle(row),
-    business_day: row.business_day,
-    created_at: row.created_at ?? row.started_at,
-    duration_ms: row.duration_ms,
-    status: row.status,
-    status_label: row.status_label || "",
-    preview: String(row.preview || "").slice(0, 180),
-    localOnly: Boolean(row.localOnly),
-    archive_id: row.archiveId || linkedFolder(row) || ""
-  })) };
+  const owner3 = recordingOwner(), login = Boolean(state.me?.login);
+  if (login && (!labelsReady(owner3) || labelsFailed(owner3))) await loadLabels(owner3, authHeaders()).catch(() => {
+  });
+  if (scope !== catalogScope()) throw new Error("身份已变化");
+  const labelled = login && labelsReady(owner3) && !labelsFailed(owner3);
+  return {
+    partial,
+    labels: labelled ? "ready" : login ? "failed" : "none",
+    label_choices: labelled ? labelChoices().slice(0, 24) : [],
+    import: login,
+    transfers: login ? transferBrief() : null,
+    items: rows2.map((row) => ({
+      id: row.id,
+      source: row.source,
+      mode: row.pendingKind ? "pending" : row.mode,
+      title: itemTitle(row),
+      business_day: row.business_day,
+      created_at: row.created_at ?? row.started_at,
+      duration_ms: row.duration_ms,
+      status: row.status,
+      status_label: row.status_label || "",
+      preview: String(row.preview || "").slice(0, 180),
+      localOnly: Boolean(row.localOnly),
+      archive_id: row.archiveId || linkedFolder(row) || "",
+      origin: recordingOrigin(row),
+      labels: labelled && row.mode === "long" ? labelsOf2(row.id) : [],
+      can_label: labelled && canLabel(row)
+    }))
+  };
 }
-async function openRecordingTools() {
+async function recordingLabels({ id: id2, add = "", remove = "" } = {}) {
+  const scope = catalogScope(), owner3 = recordingOwner();
+  if (!state.me?.login || typeof id2 !== "string" || !id2) throw new Error("请先登录");
+  const labels6 = await changeLabels(id2, { add: String(add).slice(0, LABEL_MAX + 8), remove: String(remove) }, owner3, authHeaders());
+  if (scope !== catalogScope()) throw new Error("身份已变化");
+  if (libraryRoot() && !libraryRoot().hidden) paintLabels();
+  return { id: id2, labels: labels6, choices: labelChoices().slice(0, 24) };
+}
+function recordingTransfers() {
+  catalogScope();
+  return state.me?.login ? transferBrief() : null;
+}
+async function openRecordingTools({ transfers = false, pick = false } = {}) {
   const scope = catalogScope();
   clearSelection();
-  Object.assign(ui, { filter: "all", source: "all", label: "", query: "", deleted: false });
+  Object.assign(ui, { filter: "all", source: "all", label: "", labelEdit: "", query: "", deleted: false });
   await openLibrary();
   if (scope !== catalogScope() || !libraryRoot() || libraryRoot().hidden) throw new Error("请重新打开录音库");
-  return { opened: true };
+  let shown2 = false, picker = false;
+  if ((transfers || pick) && state.me?.login) {
+    if (libraryRoot().dataset.rlReady !== "1") render(document.querySelector("#daily-notes"));
+    shown2 = transferOpen();
+    if (pick && !importBusy()) picker = pickImportFiles();
+  }
+  return { opened: true, transfers: shown2, picker };
 }
 async function openRecording({ id: id2 } = {}) {
   const scope = catalogScope();
@@ -20128,7 +20867,7 @@ async function openRecording({ id: id2 } = {}) {
   await openItem(id2, row);
   return { opened: ui.detail?.id === id2 && scope === catalogScope() };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, KIND_TABS, kindFilters, importButton, localPlayer, labelChips, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, KIND_TABS, kindFilters, importButton, localPlayer, recordingOrigin, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_caption_scroll();
@@ -20149,6 +20888,7 @@ var init_recording_library = __esm({
     init_recording_organizer();
     init_recording_import();
     init_recording_labels();
+    init_recording_transfers();
     init_workbench();
     init_note_suggest();
     init_recording_hooks();
@@ -20180,7 +20920,8 @@ var init_recording_library = __esm({
       pen: '<path d="M12 20h8"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
       wave: '<path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/>',
       hand: '<path d="M9 11.5V5.8a1.6 1.6 0 0 1 3.2 0v5.2m0-1.2a1.6 1.6 0 0 1 3.2 0V12m0-.6a1.6 1.6 0 0 1 3.2 0v3.4a6.2 6.2 0 0 1-6.2 6.2h-.8a6.2 6.2 0 0 1-5-2.6l-2.3-3.3a1.6 1.6 0 0 1 2.6-1.9L9 15"/>',
-      search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>'
+      search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+      tag: '<path d="M3.5 5v6.9l8.9 8.9 7.4-7.4-8.9-8.9H4.5a1 1 0 0 0-1 .5Z"/><circle cx="8" cy="8.6" r="1.1"/>'
     };
     MODES = {
       other: ["其他录音", "mic"],
@@ -20210,6 +20951,7 @@ var init_recording_library = __esm({
       organizeFresh: "",
       label: "",
       labelEdit: "",
+      labelAt: "",
       labelBusy: false
     };
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
@@ -20226,9 +20968,13 @@ var init_recording_library = __esm({
     fishSince = /* @__PURE__ */ new Map();
     KIND_TABS = [["all", "全部"], ["long", "长录音"], ["diary", "日记"]];
     kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${KIND_TABS.map(([mode, label]) => `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join("")}</div>`;
-    importButton = () => state.me?.login ? `<button type="button" class="btn rl-new" data-rl-action="import">${icon2("plus", 16)}导入录音</button>
-  <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden>` : "";
+    importButton = () => state.me?.login ? `<div class="rl-import-bar">${transferButtonHtml()}
+  <button type="button" class="btn primary rl-new" data-rl-action="import">${icon2("plus", 16)}导入录音</button>
+  <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : "";
+    recordingOrigin = (item) => item.source === "dedao" ? "dedao" : item.imported || importedRecording(item.id) ? "import" : "haoduoyu";
+    recordingListHtml = "";
     labelChips = (item) => item.mode === "long" ? labelsOf2(item.id).map((name) => `<span class="rl-label-chip">${esc(name)}</span>`).join("") : "";
+    canLabel = (item) => Boolean(state.me?.login) && item.mode === "long" && !item.deleted_at && !item.pendingKind && !item.phone && !onDevice(item);
     paneKeyOf = (detail) => [detail?.id || "", ui.tab, detail?.version || "", detail?.status || "", wide() ? "w" : "m"].join(":");
     findable = (detail) => Boolean(detail && (detail.readOnly || detail.status === "done") && !detail.deleted_at && !detail.pendingKind && [...String(detail.transcript || "").trim()].length >= 4 && noteReadingEnabled());
     todoKey = (detail) => "recording:" + detail.id;
@@ -23089,8 +23835,11 @@ async function handleEntryAction(target, entries) {
   const id2 = target.closest("[data-note-entry]")?.dataset.noteEntry, item = entries.entry(id2);
   if (!item) return;
   const action = target.dataset.noteEntryAction;
-  if (action === "edit") openEditor(id2);
-  else if (action === "save") {
+  const onCard = Boolean(target.closest(".note-entry-saved"));
+  if (action === "edit") {
+    if (notesConfirmEntry === id2) notesConfirmEntry = "";
+    openEditor(id2);
+  } else if (action === "save") {
     const attempt = /* @__PURE__ */ Symbol("note-send");
     item.manualSubmitted = attempt;
     item.ayahSend = /^阿雅[，,]/.test(item.draft) ? attempt : null;
@@ -23110,9 +23859,11 @@ async function handleEntryAction(target, entries) {
   else if (action === "delete") {
     notesConfirmEntry = id2;
     paintDailyNotesPage();
+    if (onCard) focusNoteCard(id2, "cancel-delete");
   } else if (action === "cancel-delete") {
     notesConfirmEntry = "";
     paintDailyNotesPage();
+    if (onCard) focusNoteCard(id2, "delete");
   } else if (action === "confirm-delete") {
     const view4 = editorViews.page(item.category, item.date), revision2 = view4.revision;
     const saved = Boolean(item.version || item.localVersion);
@@ -23134,6 +23885,10 @@ async function handleEntryAction(target, entries) {
   } else if (action === "retry") await entries.retryPending(id2);
   else if (action === "use-server") entries.useServer(id2);
   else if (action === "use-draft") await entries.useDraft(id2);
+}
+function focusNoteCard(id2, action) {
+  const card4 = [...document.querySelectorAll("#daily-notes .note-entry-saved")].find((node4) => node4.dataset.noteEntry === id2);
+  card4?.querySelector('[data-note-entry-action="' + action + '"]')?.focus?.({ preventScroll: false });
 }
 function historyViewClick(root2, target) {
   const { historyOpen, historyBack, historyOrder, historyMode } = target.dataset;
@@ -23335,6 +24090,14 @@ function registerDailyNotesSurfaceEvents() {
     }
   });
   registerLongPress("#daily-notes :is([data-unlabel-id],[data-unlabel-ids])", openUnlabelMenu);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !notesConfirmEntry || !notesVisible()) return;
+    const card4 = event.target.closest?.("#daily-notes .note-entry-saved");
+    if (!card4 || card4.dataset.noteEntry !== notesConfirmEntry) return;
+    event.preventDefault();
+    event.stopPropagation();
+    card4.querySelector('[data-note-entry-action="cancel-delete"]')?.click();
+  });
   setNoteSuggestRepaint(() => paintDailyNotesPage());
   setLabelBackfillRepaint(() => paintDailyNotesPage());
   document.addEventListener("click", (event) => {
@@ -26925,6 +27688,512 @@ var init_settings = __esm({
   }
 });
 
+// web/data-center-status.mjs
+function dcWhen(value, now = Date.now()) {
+  const time3 = typeof value === "number" ? value : dcTime(value);
+  if (time3 == null) return "";
+  const at2 = new Date(time3 + 8 * DC_HOUR), today2 = new Date(now + 8 * DC_HOUR);
+  const day11 = `${dcPad(at2.getUTCMonth() + 1)}-${dcPad(at2.getUTCDate())}`, clock5 = `${dcPad(at2.getUTCHours())}:${dcPad(at2.getUTCMinutes())}`;
+  return (at2.getUTCFullYear() === today2.getUTCFullYear() ? "" : at2.getUTCFullYear() + "-") + day11 + " " + clock5;
+}
+function dcAgo(value, now = Date.now()) {
+  const time3 = typeof value === "number" ? value : dcTime(value);
+  if (time3 == null) return "";
+  const gap = Math.max(0, now - time3);
+  if (gap < 6e4) return "刚刚";
+  if (gap < DC_HOUR) return Math.floor(gap / 6e4) + " 分钟前";
+  if (gap < 2 * DC_DAY) return Math.floor(gap / DC_HOUR) + " 小时前";
+  return Math.floor(gap / DC_DAY) + " 天前";
+}
+function dcBytes(value) {
+  if (dcNumber(value) == null) return "";
+  if (value < 1024) return value + " B";
+  if (value < 1024 * 1024) return (value / 1024).toFixed(value < 10240 ? 1 : 0) + " KB";
+  if (value < 1024 ** 3) return (value / 1024 / 1024).toFixed(value < 10 * 1024 * 1024 ? 1 : 0) + " MB";
+  return (value / 1024 ** 3).toFixed(2) + " GB";
+}
+function dcModules(snapshot, now = Date.now()) {
+  const found = new Map((snapshot?.modules || []).map((item) => [item.id, item]));
+  return Object.entries(DC_MODULES).map(([id2, [name, unit, names]]) => {
+    const item = found.get(id2), parts2 = Object.entries(names).map(([key, label]) => ({ key, label, ...item?.parts?.[key] || {} })).filter((part) => dcNumber(part.count) != null);
+    if (!item?.known || !parts2.length) return { id: id2, name, unit, known: false, total: null, latest: "", parts: [] };
+    const total = parts2.reduce((sum, part) => sum + part.count, 0);
+    const stamps = parts2.filter((part) => part.latest_kind !== "date").map((part) => dcTime(part.latest)).filter((time3) => time3 != null);
+    const dates = parts2.filter((part) => part.latest_kind === "date" && typeof part.latest === "string").map((part) => part.latest).sort();
+    const latest2 = stamps.length ? "最近更新 " + dcWhen(Math.max(...stamps), now) : dates.length ? "最新一" + unit + " " + dates.at(-1) : total ? "更新时间未核实" : "还没有内容";
+    return { id: id2, name, unit, known: true, total, latest: latest2, parts: parts2.length > 1 ? parts2.map((part) => ({ label: part.label, count: part.count })) : [] };
+  });
+}
+function dcDatabase(data2, now) {
+  const snapshot = data2?.snapshot, db = snapshot?.database, quota = data2?.quota || {}, items = [];
+  if (!snapshot) {
+    return [
+      dcItem("db-link", "连接", "unknown", "还没检查过", "点「重新检查」看一次"),
+      dcItem("db-schema", "表结构版本", "unknown", "未核实"),
+      dcItem("db-size", "容量", "unknown", "未核实"),
+      dcUsage(quota, null, now)
+    ];
+  }
+  items.push(dcItem(
+    "db-link",
+    "连接",
+    db?.connected === true ? "ok" : "unknown",
+    db?.connected === true ? "检查时连得上" : "未核实",
+    "检查于 " + dcWhen(snapshot.checked_at, now) + (dcNumber(snapshot.took_ms) != null ? `，用了 ${snapshot.took_ms} 毫秒` : "")
+  ));
+  const schema = db?.schema || {}, expected = schema.expected || data2.schema_expected || "";
+  const tables = dcNumber(schema.tables) != null ? `，共 ${schema.tables} 张表` : "";
+  if (!schema.found) items.push(dcItem("db-schema", "表结构版本", "unknown", "未核实", "数据库里认不出表结构到了哪一步"));
+  else if (schema.found === expected) items.push(dcItem("db-schema", "表结构版本", "ok", schema.found, "和这版网站需要的一致" + tables));
+  else items.push(dcItem(
+    "db-schema",
+    "表结构版本",
+    schema.found < expected ? "bad" : "warn",
+    schema.found,
+    (schema.found < expected ? "比这版网站需要的旧，网站需要 " : "比这版网站需要的新，网站只认到 ") + expected + tables
+  ));
+  const size = dcNumber(db?.size_bytes), limit = dcNumber(quota.databaseBytes);
+  if (size == null || !limit) items.push(dcItem("db-size", "容量", "unknown", "未核实", "这次检查没拿到数据库大小"));
+  else {
+    const ratio = size / limit, state2 = ratio >= DC_RULES.sizeBad ? "bad" : ratio >= DC_RULES.sizeWarn ? "warn" : "ok";
+    items.push({ ...dcItem(
+      "db-size",
+      "容量",
+      state2,
+      `${dcBytes(size)} / ${dcBytes(limit)}`,
+      `用了 ${ratio < 1e-3 ? "不到 0.1" : (ratio * 100).toFixed(1)}%（免费版单个数据库上限 ${dcBytes(limit)}）`
+    ), meter: Math.min(1, ratio) });
+  }
+  items.push(dcUsage(quota, snapshot, now, data2.page_rows_read));
+  return items;
+}
+function dcUsage(quota, snapshot, now, pageRows) {
+  const read3 = dcNumber(quota.rowsReadPerDay), written = dcNumber(quota.rowsWrittenPerDay), hour = dcNumber(quota.resetUtcHour) ?? 0;
+  const next = new Date(now);
+  next.setUTCHours(hour, 0, 0, 0);
+  if (next.getTime() <= now) next.setUTCDate(next.getUTCDate() + 1);
+  const left = Math.max(1, Math.ceil((next.getTime() - now) / DC_HOUR));
+  const lines = [];
+  if (read3 && written) lines.push(`免费额度：每天读 ${dcCount(read3)} 行、写 ${dcCount(written)} 行`);
+  lines.push(`统计窗口：每天北京时间 ${dcPad((hour + 8) % 24)}:00 清零（Cloudflare 按 UTC 的一天算），离下次清零约 ${left} 小时`);
+  const rows2 = dcNumber(snapshot?.rows_read);
+  if (rows2 != null && read3) lines.push(`最近这次检查读了 ${dcCount(rows2)} 行，约占一天额度的 ${dcShare(rows2 / read3)}`);
+  if (dcNumber(pageRows) != null) lines.push(`打开这一页读了 ${dcCount(pageRows)} 行`);
+  return { ...dcItem("db-usage", "今天已用的读写量", "unknown", "未核实", "网站里拿不到 Cloudflare 的用量统计，要到 Cloudflare 后台看"), lines };
+}
+function dcBackup(data2, now = Date.now()) {
+  const list2 = Array.isArray(data2?.backups) ? data2.backups.filter((item) => dcTime(item?.at) != null) : [];
+  const key = data2?.keys?.server, used = key?.last_used_at;
+  const visited = used ? `备份程序最近一次来网站取数据是 ${dcWhen(used, now)}（${dcAgo(used, now)}），但来取过不等于备份成功` : key ? "备份程序的钥匙还没用过" : "没有找到备份程序的钥匙";
+  const history2 = list2.map((item) => ({
+    at: dcWhen(item.at, now),
+    ok: item.ok === true,
+    place: DC_PLACES[item.place] || "其他位置",
+    size: item.ok === true || item.bytes > 0 ? dcBytes(item.bytes) : "—",
+    verified: DC_VERIFIED[item.verified] || "没核验",
+    state: !item.ok || item.verified === "failed" ? "bad" : item.verified === "passed" ? "ok" : "unknown"
+  }));
+  if (!list2.length) {
+    return { item: dcItem("backup", "备份", "unknown", "未核实", "网站还没收到过备份回执。" + visited), facts: [], history: history2, visited };
+  }
+  const latest2 = list2[0], success = list2.find((item) => item.ok === true), age = now - dcTime(latest2.at);
+  const facts = success ? [
+    ["最近一次成功备份", dcWhen(success.at, now) + "（" + dcAgo(success.at, now) + "）"],
+    ["放在哪", DC_PLACES[success.place] || "其他位置"],
+    ["大小", dcBytes(success.bytes)],
+    ["核验结果", DC_VERIFIED[success.verified] || "没核验"]
+  ] : [["最近一次成功备份", "未核实（回执里没有成功的）"]];
+  let state2, text, detail = "";
+  if (!latest2.ok) {
+    state2 = "bad";
+    text = "最近一次备份失败";
+    detail = `${dcWhen(latest2.at, now)} 那次没备份成`;
+  } else if (latest2.verified === "failed") {
+    state2 = "bad";
+    text = "备份了，但核验没通过";
+    detail = `${dcWhen(latest2.at, now)} 那份备份核验失败`;
+  } else if (latest2.verified !== "passed") {
+    state2 = "unknown";
+    text = "未核实";
+    detail = `${dcWhen(latest2.at, now)} 备份了，但没有核验结果`;
+  } else if (age > DC_RULES.backupLate) {
+    state2 = "warn";
+    text = "备份有点旧";
+    detail = `最近一次核验通过的备份是 ${dcAgo(latest2.at, now)}`;
+  } else {
+    state2 = "ok";
+    text = "备份正常";
+    detail = `${dcWhen(latest2.at, now)} 备份成功并核验通过`;
+  }
+  return { item: dcItem("backup", "备份", state2, text, detail), facts, history: history2, visited };
+}
+function dcJob(id2, label, key, now) {
+  if (!key) return dcItem(id2, label, "unknown", "未核实", "没有找到这个程序的钥匙");
+  if (!key.last_used_at) return dcItem(id2, label, "unknown", "未核实", "这个程序还没来连过网站");
+  const age = now - dcTime(key.last_used_at), when = `${dcWhen(key.last_used_at, now)}（${dcAgo(key.last_used_at, now)}）`;
+  if (age > DC_RULES.dailyJobLate) return dcItem(id2, label, "warn", "好久没来了", `最近一次来连网站是 ${when}，这个程序本该每天来`);
+  return dcItem(id2, label, "unknown", "来过，结果未核实", `最近一次来连网站是 ${when}；它没报回执，办没办成网站不知道`);
+}
+function dcSync(data2, now, local) {
+  const snapshot = data2?.snapshot, items = [], checked3 = dcTime(snapshot?.checked_at);
+  const rec2 = snapshot?.recording;
+  if (!rec2?.known) {
+    items.push(dcItem("sync-drive", "录音原声进 Google Drive", "unknown", "未核实", "还没检查过"));
+    items.push(dcItem("sync-transcribe", "录音转文字", "unknown", "未核实", "还没检查过"));
+  } else {
+    const done3 = dcCount(rec2.drive_done), oldPending = dcTime(rec2.drive_pending_oldest), oldBusy = dcTime(rec2.transcribing_oldest);
+    if (rec2.drive_failed > 0) items.push(dcItem(
+      "sync-drive",
+      "录音原声进 Google Drive",
+      "bad",
+      `${rec2.drive_failed} 条没传成`,
+      `已进 Drive ${done3} 条，等着传 ${rec2.drive_pending} 条，失败 ${rec2.drive_failed} 条`
+    ));
+    else if (rec2.drive_pending > 0) {
+      const late = oldPending != null && checked3 != null && checked3 - oldPending > DC_RULES.pendingLate;
+      items.push(dcItem(
+        "sync-drive",
+        "录音原声进 Google Drive",
+        late || oldPending == null ? "warn" : "ok",
+        `${rec2.drive_pending} 条等着传`,
+        `已进 Drive ${done3} 条；等着的里面最早一条` + (oldPending == null ? "不知道等了多久" : late ? `从 ${dcWhen(oldPending, now)} 等到现在，超过两天了` : `是 ${dcWhen(oldPending, now)} 的，还在两天以内`)
+      ));
+    } else items.push(dcItem("sync-drive", "录音原声进 Google Drive", "ok", "没有等着传的", `已进 Drive ${done3} 条，失败 0 条`));
+    if (rec2.failed > 0) items.push(dcItem("sync-transcribe", "录音转文字", "bad", `${rec2.failed} 条没转成`, `还在转 ${rec2.transcribing} 条，失败 ${rec2.failed} 条`));
+    else if (rec2.transcribing > 0) {
+      const late = oldBusy == null || checked3 == null || checked3 - oldBusy > DC_RULES.transcribeLate;
+      items.push(dcItem(
+        "sync-transcribe",
+        "录音转文字",
+        late ? "warn" : "ok",
+        `${rec2.transcribing} 条还在转`,
+        oldBusy == null ? "不知道转了多久" : late ? `最早一条从 ${dcWhen(oldBusy, now)} 转到现在，超过一小时，可能卡住了` : `最早一条是 ${dcWhen(oldBusy, now)} 开始的`
+      ));
+    } else items.push(dcItem("sync-transcribe", "录音转文字", "ok", "都转完了", `网站里 ${dcCount(rec2.total)} 条录音，没有卡住和失败的`));
+  }
+  const diary = snapshot?.modules?.find((item) => item.id === "diary")?.parts?.main, today2 = dcBeijingDay(now);
+  if (!snapshot || dcNumber(diary?.count) == null) items.push(dcItem("sync-diary", "日记放上网站", "unknown", "未核实", "还没检查过"));
+  else if (!diary.latest) items.push(dcItem("sync-diary", "日记放上网站", "unknown", "未核实", "网站上还没有带日期的日记"));
+  else {
+    const gap = dcDayGap(diary.latest, today2);
+    items.push(dcItem(
+      "sync-diary",
+      "日记放上网站",
+      gap >= DC_RULES.diaryLateDays ? "warn" : "ok",
+      `最新一篇是 ${diary.latest}`,
+      gap >= DC_RULES.diaryLateDays ? `已经 ${gap} 天没有新日记上来：可能是这几天没写，也可能是没放上来` : `共 ${dcCount(diary.count)} 篇`
+    ));
+  }
+  const delivery = snapshot?.delivery, live4 = dcTime(delivery?.live_at);
+  if (!delivery?.known || live4 == null) items.push(dcItem("sync-delivery", "日记补记送进 Drive", "unknown", "未核实", snapshot ? "代存服务没有报到记录" : "还没检查过"));
+  else {
+    const fresh = checked3 != null && checked3 - live4 <= DC_RULES.deliveryFresh, waiting2 = dcNumber(delivery.waiting) ?? 0;
+    const queue = waiting2 ? `有 ${waiting2} 份补记排着队` + (dcTime(delivery.oldest) != null ? `，最早一份是 ${dcWhen(delivery.oldest, now)} 的` : "") : "没有排队的补记";
+    items.push(dcItem(
+      "sync-delivery",
+      "日记补记送进 Drive",
+      !fresh ? "warn" : waiting2 ? "warn" : "ok",
+      !fresh ? "代存服务没报到" : waiting2 ? `${waiting2} 份排着队` : "在线，没有排队的",
+      `检查时，代存服务最近一次报到是 ${dcWhen(live4, now)}` + (fresh ? "" : "，超过半小时了，这时候补记提交不了") + "；" + queue
+    ));
+  }
+  const desk = data2?.desk, deskAt = dcTime(desk?.at);
+  if (deskAt == null) items.push(dcItem("sync-desk", "东京接单台", "unknown", "未核实", "没有收到过状态信号"));
+  else if (now - deskAt > DC_RULES.deskFresh) items.push(dcItem(
+    "sync-desk",
+    "东京接单台",
+    "warn",
+    "好一会儿没报到",
+    `最近一次报到是 ${dcWhen(deskAt, now)}（${dcAgo(deskAt, now)}）`
+  ));
+  else items.push(dcItem(
+    "sync-desk",
+    "东京接单台",
+    desk.desk === "ok" ? "ok" : desk.desk === "paused" ? "warn" : "bad",
+    desk.desk === "ok" ? "在线" : desk.desk === "paused" ? "暂停着" : "报了故障",
+    `最近一次报到是 ${dcWhen(deskAt, now)}`
+  ));
+  const keys = data2?.keys || {};
+  items.push(dcJob("job-archive", "美国服务器每天往 Drive 抄", keys.archive, now));
+  items.push(dcJob("job-diary", "东京每天放日记", keys.diary, now));
+  items.push(dcJob("job-recording", "东京每天接录音", keys.recording, now));
+  if (local && typeof local === "object") {
+    const conflicts = dcNumber(local.conflicts) ?? 0, pending = dcNumber(local.pending) ?? 0;
+    items.push(dcItem(
+      "sync-local",
+      "这台设备",
+      conflicts ? "warn" : pending ? "warn" : "ok",
+      conflicts ? `${conflicts} 处要你拿主意` : pending ? `${pending} 处等着传` : "没有等着传的",
+      conflicts || pending ? "到「关于与更新」里的「本地待处理」看" : "这台设备上写的都已经传上网站"
+    ));
+  } else items.push(dcItem("sync-local", "这台设备", "unknown", "未核实", "这台设备没有本地暂存"));
+  return items;
+}
+function dcAssess(data2, { now = Date.now(), local = null } = {}) {
+  const snapshot = data2?.snapshot || null, checked3 = dcTime(snapshot?.checked_at);
+  const database = dcDatabase(data2, now), backup = dcBackup(data2, now), sync = dcSync(data2, now, local), modules = dcModules(snapshot, now);
+  const all = [...database, backup.item, ...sync];
+  const unknownModules = modules.filter((item) => !item.known);
+  if (snapshot && unknownModules.length) all.push(dcItem("modules", "数据概览", "unknown", "未核实", unknownModules.map((item) => item.name).join("、") + " 没数出来"));
+  const stale = checked3 != null && now - checked3 > DC_STALE_MS;
+  if (stale) all.push(dcItem("stale", "检查结果", "warn", "有点旧了", `这份结果是 ${dcAgo(checked3, now)} 查的，点「重新检查」更新`));
+  const alerts = all.filter((item) => item.state !== "ok").sort((a3, b) => DC_ORDER[a3.state] - DC_ORDER[b.state]);
+  const counts = { ok: 0, warn: 0, bad: 0, unknown: 0 };
+  for (const item of all) counts[item.state]++;
+  const overall = counts.bad ? "bad" : counts.warn ? "warn" : counts.unknown ? "unknown" : "ok";
+  const summary3 = counts.bad ? `${counts.bad} 项异常` + (counts.warn ? `，${counts.warn} 项要留意` : "") : counts.warn ? `${counts.warn} 项要留意` : counts.unknown ? `核实过的都正常，另有 ${counts.unknown} 项未核实` : "都正常";
+  return { checkedAt: checked3, stale, never: !snapshot, modules, database, backup, sync, alerts, counts, overall, summary: summary3 };
+}
+var DC_HOUR, DC_DAY, DC_STATES, DC_STALE_MS, DC_RULES, dcTime, dcNumber, dcPad, dcCount, dcItem, dcBeijingDay, dcDayGap, DC_MODULES, dcShare, DC_PLACES, DC_VERIFIED, DC_ORDER, dcAlertLevel;
+var init_data_center_status = __esm({
+  "web/data-center-status.mjs"() {
+    DC_HOUR = 36e5, DC_DAY = 24 * DC_HOUR;
+    DC_STATES = Object.freeze({ ok: "正常", warn: "留意", bad: "异常", unknown: "未核实" });
+    DC_STALE_MS = DC_DAY;
+    DC_RULES = {
+      dailyJobLate: 36 * DC_HOUR,
+      backupLate: 36 * DC_HOUR,
+      deskFresh: 5 * 6e4,
+      deliveryFresh: 30 * 6e4,
+      pendingLate: 48 * DC_HOUR,
+      transcribeLate: DC_HOUR,
+      diaryLateDays: 3,
+      sizeWarn: 0.7,
+      sizeBad: 0.9
+    };
+    dcTime = (value) => {
+      const time3 = typeof value === "string" ? Date.parse(value) : NaN;
+      return Number.isFinite(time3) ? time3 : null;
+    };
+    dcNumber = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
+    dcPad = (value) => String(value).padStart(2, "0");
+    dcCount = (value) => dcNumber(value) == null ? "" : value.toLocaleString("en-US");
+    dcItem = (id2, label, state2, text, detail = "") => ({ id: id2, label, state: state2, text, detail });
+    dcBeijingDay = (now) => new Date(now + 8 * DC_HOUR).toISOString().slice(0, 10);
+    dcDayGap = (from, to) => Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / DC_DAY);
+    DC_MODULES = {
+      diary: ["日记", "篇", { main: "" }],
+      recording: ["录音", "条", { main: "网站里", archive: "云盘归档" }],
+      note: ["碎碎念", "条", { main: "" }],
+      todo: ["待办", "条", { main: "按天的", unscheduled: "待安排" }],
+      article: ["文章", "篇", { main: "内容复盘", ledger: "发文记录" }],
+      heart: ["心灵交流", "篇", { main: "" }],
+      report: ["AI 日报", "篇", { main: "" }],
+      memo: ["备忘录", "条", { main: "" }]
+    };
+    dcShare = (ratio) => ratio < 1e-4 ? "不到 0.01%" : (ratio * 100).toFixed(ratio < 0.01 ? 2 : 1) + "%";
+    DC_PLACES = { server: "美国服务器", drive: "Google Drive", r2: "Cloudflare 存储", local: "本机", other: "其他位置" };
+    DC_VERIFIED = { passed: "核验通过", failed: "核验没通过", none: "没核验" };
+    DC_ORDER = { bad: 0, warn: 1, unknown: 2, ok: 3 };
+    dcAlertLevel = (assessed) => assessed?.counts?.bad ? "bad" : assessed?.counts?.warn ? "warn" : "";
+  }
+});
+
+// web/pages/data-center.mjs
+function dcRow(item) {
+  const meter = typeof item.meter === "number" ? `<progress class="dc-meter" data-state="${item.state}" max="1000" value="${Math.max(4, Math.round(item.meter * 1e3))}" aria-label="已用 ${(item.meter * 100).toFixed(1)}%"></progress>` : "";
+  const lines = Array.isArray(item.lines) ? `<ul class="dc-lines">${item.lines.map((line) => `<li>${e(line)}</li>`).join("")}</ul>` : "";
+  return `<li class="dc-row" data-state="${item.state}"><div class="dc-row-head"><b>${e(item.label)}</b>${dcBadge(item.state)}</div><p class="dc-row-text">${e(item.text)}</p>${meter}${item.detail ? `<p class="dc-row-detail">${e(item.detail)}</p>` : ""}${lines}</li>`;
+}
+function dcTop(assessed) {
+  const now = Date.now(), checking2 = dcView.checking;
+  const when = assessed.never ? "还没检查过" : `数据更新于 ${dcWhen(assessed.checkedAt, now)}（${dcAgo(assessed.checkedAt, now)}，北京时间）`;
+  const state2 = assessed.never ? "unknown" : assessed.overall;
+  return `<section class="card panel dc-top" data-state="${state2}"><div class="dc-top-main">${dcBadge(state2)}<p class="dc-summary">${e(assessed.never ? "还没有检查结果" : assessed.summary)}</p></div><div class="dc-top-side"><p class="dc-when" aria-live="polite">${e(checking2 ? "正在检查…" : when)}</p><button type="button" class="btn" data-action="dc-recheck"${checking2 ? " disabled" : ""}>${icon("refresh", 16)}${checking2 ? "正在检查" : "重新检查"}</button></div>` + (dcView.notice ? `<p class="dc-notice" role="status">${e(dcView.notice)}</p>` : "") + `</section>`;
+}
+function dcAlerts(assessed) {
+  if (assessed.never) return "";
+  const list2 = assessed.alerts;
+  if (!list2.length) return dcCard("alerts", "提醒", "", `<p class="dc-fine">${dcBadge("ok")}<span>核实过的都正常，没有要处理的。</span></p>`);
+  return dcCard(
+    "alerts",
+    "提醒",
+    "红的先看，黄的留意；灰的是拿不到可靠回执、没法核实的。",
+    `<ul class="dc-alerts">${list2.map((item) => `<li data-state="${item.state}">${dcBadge(item.state)}<span><b>${e(item.label)}</b>：${e(item.text)}${item.detail ? `<small>${e(item.detail)}</small>` : ""}</span></li>`).join("")}</ul>`
+  );
+}
+function dcOverview(assessed) {
+  const tiles2 = assessed.modules.map((item) => {
+    const split = item.parts.map((part) => `${e(part.label)} ${dcCount(part.count)}`).join(" · ");
+    const parts2 = split ? `<small class="dc-tile-parts">${split}</small>` : "";
+    return `<li class="dc-tile" data-known="${item.known}"><span class="dc-tile-name">${e(item.name)}</span>` + (item.known ? `<b class="dc-tile-value">${dcCount(item.total)}<small>${e(item.unit)}</small></b>${parts2}<small class="dc-tile-when">${e(item.latest)}</small>` : `<b class="dc-tile-value dc-unknown">未核实</b><small class="dc-tile-when">${assessed.never ? "还没检查过" : "这次没数出来"}</small>`) + `</li>`;
+  }).join("");
+  return dcCard("overview", "数据概览", "各个模块现在有多少条。数字是上面那个时间数出来的，不是实时的。", `<ul class="dc-tiles">${tiles2}</ul>`);
+}
+function dcBackupCard(assessed) {
+  const { item, facts, history: history2, visited } = assessed.backup;
+  const factRows = facts.map(([name, value]) => `<div><dt>${e(name)}</dt><dd>${e(value)}</dd></div>`).join("");
+  const factList = factRows ? `<dl class="dc-facts">${factRows}</dl>` : "";
+  const rows2 = history2.map((row) => `<tr><td>${e(row.at)}</td><td>${dcBadge(row.state, row.ok ? "备份成功" : "备份失败")}</td><td>${e(row.place)}</td><td>${e(row.size)}</td><td>${e(row.verified)}</td></tr>`).join("");
+  const table3 = history2.length ? `<details class="dc-history"${history2.length <= 5 ? " open" : ""}><summary>历史记录（最近 ${history2.length} 次）</summary><div class="dc-table-wrap"><table><thead><tr><th>时间</th><th>结果</th><th>放在哪</th><th>大小</th><th>核验</th></tr></thead><tbody>${rows2}</tbody></table></div></details>` : `<p class="dc-row-detail">历史记录：还没有。备份程序报了回执以后，这里才会有。</p>`;
+  return dcCard(
+    "backup",
+    "备份管理",
+    "只认备份程序自己报回来的回执。计划到点跑了、程序来连过网站，都不算备份成功。",
+    `<ul class="dc-rows">${dcRow(item)}</ul>${factList}${facts.length ? `<p class="dc-row-detail">${e(visited)}</p>` : ""}${table3}`
+  );
+}
+function dcPage() {
+  if (dcView.error && !dcView.data) {
+    return `<div id="data-center" class="dc"><section class="card panel dc-top" data-state="bad"><div class="dc-top-main">${dcBadge("bad")}<p class="dc-summary">没读到数据管理中心</p></div><div class="dc-top-side"><p class="dc-when">${e(dcView.error)}</p><button type="button" class="btn" data-action="dc-reload">${icon("refresh", 16)}再读一次</button></div><p class="dc-notice">没读到的时候，数据库、备份和同步的状态都算未核实。</p></section></div>`;
+  }
+  const assessed = dcAssessed();
+  const stale = dcView.error ? `<p class="dc-notice dc-notice-warn" role="status">刚才没读到最新的（${e(dcView.error)}），下面是上一次读到的。</p>` : "";
+  return `<div id="data-center" class="dc">${dcTop(assessed)}${stale}${dcAlerts(assessed)}${dcOverview(assessed)}` + dcCard("database", "数据库状态", "网站用的 Cloudflare D1 数据库。", `<ul class="dc-rows">${assessed.database.map(dcRow).join("")}</ul>`) + dcBackupCard(assessed) + dcCard(
+    "sync",
+    "同步状态",
+    "网站、服务器、Google Drive 之间已有的几条同步。只写真有回执和数字的；没回执的写未核实。",
+    `<ul class="dc-rows">${assessed.sync.map(dcRow).join("")}</ul>`
+  ) + `<p class="dc-foot">这一页只能看，不能改数据、删数据或恢复数据库，也不显示密钥、日记和录音的内容。</p></div>`;
+}
+function dcPaint() {
+  const root2 = dcRoot();
+  if (root2 && state.page === "settings" && state.settingsTab === "data") root2.outerHTML = dcPage();
+  dcRemember();
+}
+function dcStoredAlert() {
+  try {
+    const saved = JSON.parse(globalThis.localStorage?.getItem(DC_ALERT_KEY) || "null");
+    return saved && saved.scope === (state.me?.recordingScope || "") && ["bad", "warn", ""].includes(saved.level) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+function dcRemember() {
+  if (!dcView.data || !dataCenterAvailable()) return;
+  try {
+    globalThis.localStorage?.setItem(DC_ALERT_KEY, JSON.stringify({ level: dcAlertLevel(dcAssessed()), at: Date.now(), scope: state.me?.recordingScope || "" }));
+  } catch {
+  }
+  paintDataCenterAlert();
+}
+function forgetDataCenter() {
+  Object.assign(dcView, { data: null, error: "", checking: false, notice: "", autoFor: "", loadedAt: 0 });
+  try {
+    globalThis.localStorage?.removeItem(DC_ALERT_KEY);
+  } catch {
+  }
+  paintDataCenterAlert();
+}
+function paintDataCenterAlert() {
+  const doc = globalThis.document;
+  if (!doc?.querySelectorAll) return;
+  const level = dataCenterAvailable() ? dcStoredAlert()?.level || "" : "";
+  for (const node4 of doc.querySelectorAll('[data-nav="settings"], [data-action="settings-tab"][data-tab="data"]')) {
+    if (level) node4.setAttribute("data-dc-alert", level);
+    else node4.removeAttribute("data-dc-alert");
+    const tab = node4.getAttribute("data-tab") === "data", base = tab ? "数据管理中心" : "设置";
+    const label = level === "bad" ? base + "，数据管理中心有异常" : level === "warn" ? base + "，数据管理中心有要留意的" : "";
+    if (label) node4.setAttribute("aria-label", label);
+    else if (tab) node4.removeAttribute("aria-label");
+    else if (node4.hasAttribute("aria-label")) node4.setAttribute("aria-label", "设置");
+  }
+  dcWatch();
+}
+function dcWatch() {
+  if (dcWatched || dcWatchTimer || !dataCenterAvailable() || typeof setTimeout !== "function") return;
+  const saved = dcStoredAlert();
+  if (saved && Date.now() - saved.at < DC_WATCH_MS) {
+    dcWatched = true;
+    return;
+  }
+  dcWatchTimer = setTimeout(async () => {
+    dcWatchTimer = 0;
+    dcWatched = true;
+    if (!dataCenterAvailable() || globalThis.document?.hidden) return;
+    try {
+      dcView.data = await apiNetwork("/data-center", { silent: true });
+      dcView.loadedAt = Date.now();
+      dcRemember();
+    } catch {
+    }
+  }, DC_WATCH_DELAY);
+}
+async function dataCenterTab(context) {
+  if (!dataCenterAvailable()) {
+    return `<section class="card panel"><h2>数据管理中心</h2><p class="muted">数据管理中心只给登录着的网站主人看。</p></section>`;
+  }
+  try {
+    dcView.data = await api("/data-center", { ...context ? { context } : {}, silent: Boolean(context?.silent) });
+    dcView.error = "";
+    dcView.loadedAt = Date.now();
+  } catch (error2) {
+    if (isRequestAbort(error2) || error2.staleSession) throw error2;
+    dcView.error = error2?.status === 403 ? "只有登录着的主人能看。" : error2?.message || "没读出来，请稍后再试。";
+  }
+  const checked3 = Date.parse(dcView.data?.snapshot?.checked_at || ""), due = dcView.data && (!Number.isFinite(checked3) || Date.now() - checked3 > DC_STALE_MS);
+  const key = String(dcView.data?.snapshot?.checked_at || "never");
+  if (due && !dcView.checking && dcView.autoFor !== key && !context?.silent) {
+    dcView.autoFor = key;
+    setTimeout(() => {
+      if (dcRoot()) void dataCenterRecheck({ auto: true });
+    }, 0);
+  }
+  setTimeout(dcRemember, 0);
+  return dcPage();
+}
+async function dataCenterReload() {
+  if (!dataCenterAvailable()) return;
+  try {
+    dcView.data = await apiNetwork("/data-center");
+    dcView.error = "";
+    dcView.loadedAt = Date.now();
+  } catch (error2) {
+    if (isRequestAbort(error2) || error2.staleSession) return;
+    dcView.error = error2?.message || "没读出来，请稍后再试。";
+  }
+  dcPaint();
+}
+async function dataCenterRecheck({ auto = false } = {}) {
+  if (!dataCenterAvailable() || dcView.checking) return;
+  Object.assign(dcView, { checking: true, notice: "" });
+  dcPaint();
+  try {
+    const result = await apiNetwork("/data-center/check", { method: "POST", silent: auto });
+    if (result?.snapshot) dcView.data = { ...dcView.data || {}, snapshot: result.snapshot };
+    const wait = Math.max(1, Math.ceil((result?.retry_after_seconds || 60) / 60));
+    dcView.notice = result?.saved === false ? (result.reason === "daily" ? `今天已经查了很多次，为了省数据库的读量，约 ${Math.ceil(wait / 60)} 小时后才能再查；` : `刚查过，${wait} 分钟后才能再查；`) + "下面是上一次的结果。" : auto ? "" : "检查好了。";
+    dcView.error = "";
+    try {
+      const fresh = await apiNetwork("/data-center", { silent: true });
+      dcView.data = { ...fresh, snapshot: result?.snapshot || fresh.snapshot };
+    } catch {
+    }
+  } catch (error2) {
+    if (isRequestAbort(error2) || error2.staleSession) {
+      dcView.checking = false;
+      return;
+    }
+    dcView.notice = "这次没检查成：" + (error2?.message || "请稍后再试。") + " 下面还是上一次的结果。";
+  }
+  dcView.checking = false;
+  dcPaint();
+}
+var DC_ALERT_KEY, DC_WATCH_MS, DC_WATCH_DELAY, dcView, dcWatchTimer, dcWatched, dataCenterAvailable, dcRoot, dcLocal, dcAssessed, DC_MARKS, dcBadge, dcCard;
+var init_data_center = __esm({
+  "web/pages/data-center.mjs"() {
+    init_api();
+    init_dom();
+    init_requests();
+    init_state();
+    init_data_center_status();
+    init_runtime();
+    DC_ALERT_KEY = "haoduoyu.dataCenter.alert", DC_WATCH_MS = 6 * 36e5, DC_WATCH_DELAY = 12e3;
+    dcView = { data: null, error: "", checking: false, notice: "", autoFor: "", loadedAt: 0 };
+    dcWatchTimer = 0, dcWatched = false;
+    dataCenterAvailable = () => state.me?.publicBusiness === true && state.me.login === true;
+    dcRoot = () => globalThis.document?.getElementById?.("data-center") || null;
+    dcLocal = () => {
+      const local = getOfflineRuntime()?.state;
+      return local ? { pending: local.pending, conflicts: local.conflicts } : null;
+    };
+    dcAssessed = () => dcAssess(dcView.data, { now: Date.now(), local: dcLocal() });
+    DC_MARKS = { ok: "✓", warn: "!", bad: "✕", unknown: "?" };
+    dcBadge = (state2, text = DC_STATES[state2]) => `<span class="dc-badge" data-state="${state2}"><i aria-hidden="true">${DC_MARKS[state2]}</i>${e(text)}</span>`;
+    dcCard = (id2, title, about, body4) => `<section class="card panel dc-card" id="dc-${id2}" aria-labelledby="dc-${id2}-title"><h2 id="dc-${id2}-title">${title}</h2>${about ? `<p class="dc-about">${about}</p>` : ""}${body4}</section>`;
+  }
+});
+
 // web/pages/ayah-device.mjs
 function ayahWaitingHtml(data2) {
   const code = ayahCode && Date.parse(ayahCode.expires_at) > Date.now() ? ayahCode.code : "";
@@ -27261,6 +28530,7 @@ async function renderSettingsTab(context) {
   if (tab === "recording") return renderRecordingSettings();
   if (tab === "about") return "";
   if (tab === "ai") return aiTab(context);
+  if (tab === "data") return dataCenterTab(context);
   if (tab === "security") return state.me?.publicBusiness ? siteLoginAccountTab(context) : renderSecurity();
   if (tab === "log") {
     const [audit, keys] = await Promise.all([api("/audit", { context }), api("/api-keys", { context })]);
@@ -27288,6 +28558,7 @@ var init_workbench_settings = __esm({
     init_touch_feedback();
     init_runtime();
     init_settings();
+    init_data_center();
     init_site_login_account();
     init_todo_preferences();
     init_widget_tags();
@@ -32927,9 +34198,9 @@ function renderPageHeader() {
   return `<div class="heading-left">${backButton()}<div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions2}`;
 }
 function availableSettingsTabs() {
-  const { appearance, todo, recording, ai: ai2, security, about } = settingsTabs;
-  if (state.me?.publicBusiness) return { appearance, todo, recording, ai: ai2, ...state.me.login === true ? { security } : {}, about };
-  return settingsTabs;
+  const { appearance, todo, recording, ai: ai2, data: data2, security, about, log } = settingsTabs;
+  if (state.me?.publicBusiness) return { appearance, todo, recording, ai: ai2, ...state.me.login === true ? { data: data2, security } : {}, about };
+  return { appearance, todo, recording, ai: ai2, security, about, log };
 }
 function mainContent() {
   const tab = state.page === "settings" ? state.settingsTab : "";
@@ -32975,6 +34246,7 @@ function renderShell() {
   )}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
   paintSyncStatus();
+  paintDataCenterAlert();
   syncMenu();
   setupSidebarResize();
   setupMobileViewport();
@@ -33097,6 +34369,7 @@ async function renderPage({ foreground = false, signal } = {}) {
         break;
       case "settings":
         paintSettingsBadge();
+        paintDataCenterAlert();
         if (!foreground && getOfflineRuntime()?.state.online === false) markPageBehind(true);
         html = await renderSettingsTab(context);
         break;
@@ -33364,6 +34637,8 @@ function savedViews() {
 }
 async function siteLoginForgetLocal() {
   forgetSession();
+  forgetDiaryPlace();
+  forgetDataCenter();
   await forgetBook().catch(() => {
   });
   await forgetOfflineLogin().catch(() => {
@@ -33523,6 +34798,7 @@ var init_controller = __esm({
     init_ai_reports_controller();
     init_ideas();
     init_fish_buddy();
+    init_data_center();
     init_content_review();
     init_review_controller();
     init_focus_controller();
@@ -36457,12 +37733,91 @@ var init_diary_line = __esm({
   }
 });
 
+// web/diary-place.mjs
+function djPlaceKeep(scope, place2, now = Date.now()) {
+  const store = djPlaceStore();
+  if (!store || !Number.isSafeInteger(place2?.step) || !djPlaceMonth(place2.month)) return false;
+  const saved = {
+    scope: String(scope || ""),
+    step: place2.step,
+    at: now,
+    mode: place2.mode === "search" ? "search" : "list",
+    month: place2.month,
+    scroll: Math.max(0, Math.round(Number(place2.scroll) || 0)),
+    limit: Math.max(0, Math.round(Number(place2.limit) || 0)),
+    date: djPlaceDate(place2.date) ? place2.date : "",
+    id: typeof place2.id === "string" ? place2.id.slice(0, 80) : "",
+    jump: djPlaceDate(place2.jump) ? place2.jump : ""
+  };
+  try {
+    store.setItem(DJ_PLACE_KEY, JSON.stringify(saved));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function djPlaceReopened() {
+  try {
+    return ["reload", "back_forward"].includes(globalThis.performance?.getEntriesByType?.("navigation")?.[0]?.type);
+  } catch {
+    return false;
+  }
+}
+function djPlaceTake(scope, step, now = Date.now(), { opened = 0, reopened = true } = {}) {
+  const store = djPlaceStore();
+  if (!store || !Number.isSafeInteger(step)) return null;
+  let saved;
+  try {
+    saved = JSON.parse(store.getItem(DJ_PLACE_KEY) || "null");
+  } catch {
+    return null;
+  }
+  if (!saved || saved.step !== step || saved.scope !== String(scope || "") || !djPlaceMonth(saved.month)) return null;
+  if (!Number.isFinite(saved.at) || now - saved.at > DJ_PLACE_MS || saved.at - now > 6e4) return null;
+  if (saved.at < opened && !reopened) return null;
+  const searched2 = saved.mode === "search", date2 = djPlaceDate(saved.date) ? saved.date : "";
+  if (searched2 && !date2) return null;
+  return {
+    step,
+    mode: "list",
+    query: "",
+    month: searched2 ? date2.slice(0, 7) : saved.month,
+    scroll: searched2 ? null : Math.max(0, Number(saved.scroll) || 0),
+    limit: searched2 ? 0 : Math.max(0, Number(saved.limit) || 0),
+    date: date2,
+    id: typeof saved.id === "string" ? saved.id : "",
+    jump: searched2 ? date2 : djPlaceDate(saved.jump) ? saved.jump : ""
+  };
+}
+function djPlaceForget() {
+  try {
+    djPlaceStore()?.removeItem(DJ_PLACE_KEY);
+  } catch {
+  }
+}
+var DJ_PLACE_KEY, DJ_PLACE_MS, djPlaceMonth, djPlaceDate, djPlaceStore;
+var init_diary_place = __esm({
+  "web/diary-place.mjs"() {
+    DJ_PLACE_KEY = "haoduoyu.diary.place", DJ_PLACE_MS = 6 * 36e5;
+    djPlaceMonth = (value) => typeof value === "string" && /^(?:\d{4}-(?:0[1-9]|1[0-2])|all|none)$/.test(value);
+    djPlaceDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    djPlaceStore = () => {
+      try {
+        return globalThis.sessionStorage || null;
+      } catch {
+        return null;
+      }
+    };
+  }
+});
+
 // web/diary-controller.mjs
 var diary_controller_exports = {};
 __export(diary_controller_exports, {
   diaryBack: () => diaryBack,
   diarySessionReady: () => diarySessionReady,
   diaryShell: () => diaryShell,
+  forgetDiaryPlace: () => forgetDiaryPlace,
   mountDiary: () => mountDiary,
   openRecordedDiary: () => openRecordedDiary,
   refreshDiary: () => refreshDiary,
@@ -37042,23 +38397,46 @@ function openDiaryDay(view4, date2, id2 = "") {
     }
   }
   if (view4.trail) Object.assign(view4.trail, { date: date2, id: id2 });
+  keepPlace(view4);
   return showDay(view4, date2, id2);
+}
+function keepPlace(view4, live4 = false) {
+  const trail = view4.trail;
+  if (!trail || globalThis.history?.state?.diaryStep !== trail.step) return;
+  if (live4 && view4.mode !== "day") Object.assign(trail, { mode: view4.mode, scroll: window.scrollY, limit: view4.limit, query: view4.query });
+  djPlaceKeep(placeScope(), { ...trail, month: view4.month, jump: view4.jump });
+}
+function markList(view4) {
+  if (typeof history === "undefined" || !history.replaceState || view4.mode !== "list") return;
+  const route2 = history.state || {};
+  if (route2.detail) return;
+  const step = route2.diaryStep || ++diaryStep;
+  if (!route2.diaryStep) history.replaceState({ ...route2, diaryStep: step, detail: false }, "");
+  const { date: date2 = "", id: id2 = "" } = view4.trail?.step === step ? view4.trail : {};
+  view4.trail = { step, mode: "list", scroll: 0, limit: view4.keepLimit ? view4.limit : PAGE, query: "", date: date2, id: id2 };
+  keepPlace(view4);
 }
 function restoreDiaryStep() {
   const view4 = current3, trail = view4?.trail;
-  if (!trail || history.state?.diaryStep !== trail.step) return false;
-  if (!active5(view4)) {
-    if (history.state.detail && trail.date) pendingDay = { date: trail.date, id: trail.id, trail };
-    return false;
-  }
+  if (!trail || history.state?.diaryStep !== trail.step || !active5(view4)) return false;
   if (history.state.detail) {
     void showDay(view4, trail.date, trail.id);
-  } else {
-    Object.assign(view4, { mode: trail.mode, query: trail.query, date: "", id: "", limit: trail.limit, keepLimit: true, restore: trail.scroll });
-    if (trail.mode === "search") view4.field.value = trail.query;
-    void paint3(view4);
-  }
+  } else backToList(view4, trail);
   return true;
+}
+function backToList(view4, trail) {
+  Object.assign(view4, { mode: trail.mode, query: trail.query, date: "", id: "", limit: trail.limit || PAGE, keepLimit: true, restore: trail.scroll });
+  if (trail.mode === "search") view4.field.value = trail.query;
+  return paint3(view4);
+}
+function keptPlace(previous) {
+  const route2 = globalThis.history?.state, step = route2?.diaryStep;
+  if (!step) return null;
+  const trail = previous?.trail;
+  if (trail?.step === step && previous.epoch === runtime.sessionEpoch)
+    return { ...trail, month: previous.month, jump: previous.jump || "", detail: Boolean(route2.detail) };
+  const saved = djPlaceTake(placeScope(), step, Date.now(), { opened: globalThis.performance?.timeOrigin || 0, reopened: djPlaceReopened() });
+  return saved ? { ...saved, detail: Boolean(route2.detail) } : null;
 }
 function diaryBack() {
   const view4 = current3;
@@ -37077,7 +38455,7 @@ function showDay(view4, date2, id2 = "", options3) {
   Object.assign(view4, { date: date2, id: id2, mode: "day", today: today2 });
   return paint3(view4, options3);
 }
-function showList(view4, month, { restore = false } = {}) {
+function showList(view4, month, { restore = false, mark = Boolean(month) } = {}) {
   const today2 = dailyNotesToday();
   if (today2 !== view4.today) {
     view4.todayData = null;
@@ -37090,6 +38468,7 @@ function showList(view4, month, { restore = false } = {}) {
   view4.restore = restore ? view4.listScroll ?? null : null;
   view4.keepLimit = restore;
   Object.assign(view4, { mode: "list", date: "", id: "" });
+  if (mark) markList(view4);
   return paint3(view4);
 }
 function searchDiary(view4) {
@@ -37230,6 +38609,7 @@ function finishTitle(view4, save) {
 }
 function mountDiary(signal) {
   const lines = current3 && sameOwner(current3) ? current3.lines : /* @__PURE__ */ new Map();
+  const previous = current3;
   current3?.player?.dispose();
   current3?.request?.abort();
   const root2 = $("#diary"), today2 = dailyNotesToday();
@@ -37304,12 +38684,24 @@ function mountDiary(signal) {
     const name = target.dataset?.block;
     if (name && target.isConnected) view4.folded[target.open ? "delete" : "add"](name);
   }, { capture: true, signal });
-  const { date: date2, id: id2 = "", wait = false, trail } = pendingDay || {}, wanted = pendingSearch;
+  const remember = () => {
+    if (active5(view4)) keepPlace(view4, true);
+  };
+  window.addEventListener("pagehide", remember, { signal });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") remember();
+  }, { signal });
+  const { date: date2, id: id2 = "", wait = false } = pendingDay || {}, wanted = pendingSearch;
+  const place2 = pendingDay || wanted ? null : keptPlace(previous);
   pendingDay = null;
   pendingSearch = "";
-  if (trail) view4.trail = trail;
   view4.field.value = wanted;
-  if (wanted) searchDiary(view4);
+  if (place2) {
+    const { detail, month, jump, ...trail } = place2;
+    Object.assign(view4, { month, jump, jumped: false, trail });
+    if (detail && (trail.date || trail.id)) void showDay(view4, trail.date, trail.id);
+    else void backToList(view4, trail);
+  } else if (wanted) searchDiary(view4);
   else void (date2 ? showDay(view4, date2, id2, { wait }) : showList(view4));
   return view4.shown;
 }
@@ -37426,7 +38818,7 @@ function calendarAction(view4, value) {
     if (canReadHeart(view4) && !rowsOfDay(value).length && value !== view4.today && !hasVoiceDay(value)) return openDiaryDay(view4, value);
     view4.jump = value;
     view4.jumped = false;
-    return showList(view4);
+    return showList(view4, null, { mark: true });
   } else if (value && Number(value) >= 1 && Number(value) <= 12) {
     c.month = c.month.slice(0, 5) + value.padStart(2, "0");
     c.year = false;
@@ -37838,7 +39230,7 @@ function playDiary(view4, button3, event) {
   const start = audioPosition(item, from);
   play(start.index, start.offset);
 }
-var current3, pendingDay, pendingSearch, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, canReadHeart, canReadDayHeart, heartDates, allDated, previews2, byDate, djWeekEnd, onlyParts, diaryStep, driveHref, readOnlyActions;
+var current3, pendingDay, pendingSearch, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, canReadHeart, canReadDayHeart, heartDates, allDated, previews2, byDate, djWeekEnd, onlyParts, diaryStep, placeScope, forgetDiaryPlace, driveHref, readOnlyActions;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
     init_diary_calendar();
@@ -37866,6 +39258,7 @@ var init_diary_controller = __esm({
     init_diary_weekly();
     init_diary_heart();
     init_diary_line();
+    init_diary_place();
     init_diary();
     pendingSearch = "";
     todayKey = () => "diary/today/" + state.me?.recordingScope, PAGE = 50, offlineText = "没连上网站，先看手机里存的", FIRST_YEAR = 2016, ROW = 44;
@@ -37883,6 +39276,8 @@ var init_diary_controller = __esm({
     };
     onlyParts = (view4, data2) => view4.mode === "day" && Boolean(view4.data?.parts) && dayRest(view4, data2).join("\n") === dayRest(view4, view4.data).join("\n");
     diaryStep = Date.now();
+    placeScope = () => state.me?.recordingScope || "";
+    forgetDiaryPlace = djPlaceForget;
     driveHref = (id2) => "https://drive.google.com/file/d/" + encodeURIComponent(id2) + "/view";
     readOnlyActions = [
       "today",
@@ -39267,6 +40662,7 @@ init_todo_templates();
 init_ideas();
 init_fish_buddy();
 init_fish_buddy_chat2();
+init_data_center();
 init_todo_actions();
 init_components();
 init_menu();
@@ -39367,6 +40763,8 @@ var actions = {
   "buddy-chat-voice-done": () => buddyChatVoiceDone(),
   "buddy-chat-voice-cancel": () => buddyChatVoiceCancel(),
   "buddy-chat-voice-retry": () => buddyChatVoiceRetry(),
+  "dc-recheck": () => dataCenterRecheck(),
+  "dc-reload": () => dataCenterReload(),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),
   "todo-restore": ({ target }) => restoreTodo(target.dataset),
   "todo-make-template": ({ target }) => changeTodoTemplate(target.dataset),
@@ -43298,6 +44696,8 @@ function installDesktopBridge(page) {
     recordingIndex,
     openRecording,
     openRecordingTools,
+    recordingLabels,
+    recordingTransfers,
     async flushDrafts() {
       const resume = await beforeRefresh(page);
       await resume();

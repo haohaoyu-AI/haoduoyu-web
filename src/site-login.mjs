@@ -56,8 +56,8 @@ const SERVICES={
     one('/work-reminders','GET'),one('/work-reminders/:id','PUT')]),
   // 二哈写作（Claude）：写手交稿预检和补录、AI 日报，「AI 日报 → 周报」（读同一周那份、新建、改）。
   erha:allowed([...REPORTS,one('/review/writers','POST'),one('/review/reports','GET'),one('/review/reports/:id','GET','PUT','PATCH')]),
-  // 美国服务器：每天备份，出问题时记一条待办。
-  server:allowed([one('/backup','GET'),one('/todos','POST')]),
+  // 美国服务器：每天备份，出问题时记一条待办；备份完报一条回执（只有成败、时间、大小、放哪、核验结果，见 data-center.mjs）。
+  server:allowed([one('/backup','GET'),one('/todos','POST'),one('/data-center/receipts/backup','PUT')]),
   // 东京每天放日记的工具：放完核对一篇（只读这一篇，不碰同步数据和录音）。
   diary:allowed([one('/drive-archive/diaries/(?!catalog$|months$|texts$)[a-zA-Z0-9_-]+','GET')]),
   // 东京每天接录音的工具：接完核对一条（只读这一条的文字，和它自己的原声分块；不给目录、搜索、同步数据和站内录音）。
