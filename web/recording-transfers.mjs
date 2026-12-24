@@ -46,17 +46,24 @@ function transferRows() {
   return [...[...transferView.reading.values()].filter(row => row.owner === owner),
     ...transferStored().filter(row => row.owner === owner).sort((a, b) => b.at - a.at)];
 }
+/** 这一条传到哪了：这一页量到的优先。页面重开后还没和待传队列核对上时，用上次存下的那份
+ *  （只记网站确认收下的整段、网站明确不收的原因），进度和「需处理」不会因为重开就没了。 */
+function transferLive(row) {
+  return transferView.live.get(row.id) || (Number.isFinite(row.left) ? { left: row.left, staged: 0, size: 0, refused: row.refused || '' } : null);
+}
+/** 现在这个人网站核实过没有。缓存的身份、离线、网站还没答的时候是没有：这时只照着上次存下的画，什么都不改。 */
+const transferSure = owner => Boolean(owner && transferView.hooks?.verified?.(owner));
 function transferTabOf(row) {
   if (row.state === 'reading') return 'sending';
   if (row.state === 'failed') return 'attention';
-  if (row.state === 'sending') return transferView.live.get(row.id)?.refused ? 'attention' : 'sending';
+  if (row.state === 'sending') return transferLive(row)?.refused ? 'attention' : 'sending';
   return row.site?.status === 'failed' ? 'attention' : 'sent';
 }
 /** 已经确认收下的字节占多少。分块传的那一段只算一半，整段确认了才算满；没确认的一个字节都不算。 */
 export function transferPercent(row) {
   if (row.state === 'sent') return 100;
   if (row.state !== 'sending' || !(row.bytes > 0)) return 0;
-  const live = transferView.live.get(row.id);
+  const live = transferLive(row);
   if (!live) return 0;
   const done = row.bytes - Math.min(row.bytes, live.left) + Math.min(live.staged || 0, live.size || 0) / 2;
   return Math.max(0, Math.min(99, Math.floor(100 * done / row.bytes)));
@@ -87,7 +94,7 @@ export function transferStoredFile(slot, id, parts) {
   const bytes = parts.reduce((sum, part) => sum + (part.blob?.size || 0), 0), last = parts.at(-1);
   transferView.live.set(id, { left: bytes, staged: 0, size: 0 });
   transferChange(rows => [...rows.filter(row => row.id !== id), { id, owner: reading.owner, name: reading.name, key: reading.key, bytes,
-    parts: parts.length, durationMs: last ? last.startMs + last.durationMs : 0, at: Date.now(), state: 'sending' }]);
+    parts: parts.length, durationMs: last ? last.startMs + last.durationMs : 0, at: Date.now(), state: 'sending', left: bytes }]);
 }
 /** 这个文件没读成（格式不对、太大、空间不够）：留一格说明原因，没法重试，只能换个文件再选。 */
 export function transferFailedFile(slot, problem) {
@@ -96,11 +103,17 @@ export function transferFailedFile(slot, problem) {
   if (!reading) return;
   transferChange(rows => [...rows, { ...reading, id: 'failed:' + reading.at + ':' + Math.random().toString(36).slice(2), state: 'failed', problem }]);
 }
-/** 这台设备待传队列里现在有什么（读成功了才叫）。没剩段的就是传完了；带着导入标记却没有格子的补一格。 */
+/** 拿这台设备的待传队列核对一遍。outboxRows 必须是整份队列（没按身份滤过、没读失败），别人的行这里自己跳过。
+ *  三样都成立才核对，否则一格都不改、返回假：现在这个人网站核实过；整份队列读出来了；读完还是同一个人（后两样由录音库那边把关）。
+ *  身份没核实时，本人的段在录音库那边是被滤掉的，那种空名单不是「都传完了」——原声还在这台设备上。
+ *  核对的结果：本人没剩段的才算传完；本人还有段、却被记成「已上传」的改回「正在上传」；本人确认不要（记了待删）的不再留；
+ *  带着导入标记却没有格子的补一格。每格顺手存下还剩多少、网站不收的原因，页面重开后先照这份画。 */
 export function transferOutbox(owner, outboxRows) {
-  const groups = new Map();
+  if (!transferSure(owner) || !Array.isArray(outboxRows)) return false;
+  const groups = new Map(), dropped = new Set();
   for (const row of outboxRows) {
-    if (row.owner !== owner || row.drop) continue;
+    if (row.owner !== owner) continue;
+    if (row.drop) { dropped.add(row.recordingId); continue; }
     const group = groups.get(row.recordingId) || { left: 0, parts: 0, refused: '', finish: false, first: row };
     if (row.finish) group.finish = true;
     else {
@@ -110,20 +123,39 @@ export function transferOutbox(owner, outboxRows) {
     }
     groups.set(row.recordingId, group);
   }
+  for (const id of dropped) { groups.delete(id); transferView.live.delete(id); }
   const stored = transferStored(), known = new Set(stored.map(row => row.id));
-  const added = [], sent = new Set();
+  const added = [];
   for (const [id, group] of groups) {
     const live = transferView.live.get(id) || { staged: 0, size: 0 };
     transferView.live.set(id, { ...live, left: group.left, refused: group.refused });
     if (known.has(id) || !group.first.imported || !group.parts) continue;
     added.push({ id, owner, name: group.first.fileName || group.first.title || '导入的录音', key: '', bytes: group.first.fileBytes || group.left,
-      parts: group.first.fileParts || group.parts, durationMs: 0, at: Date.now(), state: 'sending' });
+      parts: group.first.fileParts || group.parts, durationMs: 0, at: Date.now(), state: 'sending', left: group.left, refused: group.refused });
   }
-  for (const row of stored) if (row.owner === owner && row.state === 'sending' && !(groups.get(row.id)?.parts)) sent.add(row.id);
-  for (const id of sent) transferView.live.delete(id);
-  if (added.length || sent.size) transferChange(rows => [...rows.map(row => sent.has(row.id) && row.state === 'sending'
-    ? { ...row, state: 'sent', sentAt: Date.now() } : row), ...added.filter(one => !rows.some(row => row.id === one.id))]);
+  // 每格该怎么改：null 是拿掉这一格。只动本人的、状态是「正在上传 / 已上传」的；没读成的文件（failed）那几格不碰。
+  const fix = row => {
+    if (row.owner !== owner || !['sending', 'sent'].includes(row.state)) return row;
+    if (dropped.has(row.id)) return null;
+    const group = groups.get(row.id);
+    if (!group?.parts) return row.state === 'sent' ? row : { ...row, state: 'sent', sentAt: Date.now(), left: 0, refused: '' };
+    if (row.state === 'sent') { // 还有段没传，却记成了已上传：改回来，网站那边的状态等真传完再认
+      const { sentAt, site, ...rest } = row;
+      return { ...rest, state: 'sending', left: group.left, refused: group.refused };
+    }
+    return row.left === group.left && (row.refused || '') === group.refused ? row : { ...row, left: group.left, refused: group.refused };
+  };
+  for (const row of stored) if (row.owner === owner && row.state === 'sending' && !groups.get(row.id)?.parts) transferView.live.delete(row.id);
+  if (added.length || stored.some(row => fix(row) !== row)) transferChange(rows => [...rows.map(fix).filter(Boolean),
+    ...added.filter(one => !rows.some(row => row.id === one.id))]);
   else transferPaintSoon();
+  return true;
+}
+/** 网站确认收下一整段、或明确不收：把还剩多少、为什么不收存进这一格（见 transferLive）。 */
+function transferKeep(id) {
+  const live = transferView.live.get(id), before = transferStored().find(row => row.id === id);
+  if (!live || before?.state !== 'sending' || before.left === live.left && (before.refused || '') === (live.refused || '')) return;
+  transferChange(rows => rows.map(row => row.id === id && row.state === 'sending' ? { ...row, left: live.left, refused: live.refused || '' } : row));
 }
 /** 新的一轮补传开始：上一轮「稍后重试」的说法先收起来，这一轮再没成会重新写上。retry 是人点了「重试」的那一条。 */
 export function transferRound(retry = '') {
@@ -148,6 +180,7 @@ export function transferSegmentDone(id, size) {
   const live = transferView.live.get(id);
   if (!live) return;
   Object.assign(live, { left: Math.max(0, live.left - size), staged: 0, size: 0, active: false });
+  transferKeep(id);
   transferPaintSoon();
 }
 /** 这一段这回没传成。temporary：过一会儿自己会再试；不是的话网站明确不收，要人来看。 */
@@ -158,6 +191,7 @@ export function transferMissed(id, error, temporary) {
   if (!temporary) live.refused = error?.message || '网站没收';
   else live.waiting = error?.status === 401 ? '登录过期了，重新登录后自动接着传' : error?.status === 429 ? '网站让等一会儿，到点自动接着传'
     : error?.code === 'AUDIO_CACHE_FULL' ? '网站的临时音频库快满了，腾出来以后自动接着传' : '连接中断，稍后自动重试';
+  transferKeep(id);
   transferPaintSoon();
 }
 /** 网站说这条现在什么状态（收尾的回执、录音列表、窗口开着时自己问的）。 */
@@ -202,7 +236,7 @@ function transferStage(row) {
   return ['wait', '已上传 · ' + (site.label && !/上传|录音/.test(site.label) ? site.label : '正在转文字')];
 }
 function transferCard(row) {
-  const live = transferView.live.get(row.id), tab = transferTabOf(row), id = transferEsc(row.id), percent = transferPercent(row);
+  const live = transferLive(row), tab = transferTabOf(row), id = transferEsc(row.id), percent = transferPercent(row);
   const info = [row.bytes ? transferSize(row.bytes) : '', row.durationMs ? transferClock(row.durationMs) : ''].filter(Boolean).join(' · ');
   const button = (action, label, kind = 'text') => `<button type="button" class="btn ${kind}" data-rl-action="${action}" data-id="${id}">${label}</button>`;
   // meta 是纯文字（下面统一转义），extra 才是放在它后面的钮。
@@ -214,8 +248,8 @@ function transferCard(row) {
     meta = '网站没收：' + (live?.refused || '原因不明') + (percent ? ' · 传好的 ' + percent + '% 不用重传，重试只传剩下的' : ' · 原声还在这台设备上，可以重试');
     tone = 'bad';
   } else if (row.state === 'sending') {
-    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    const waiting = offline ? '现在没有网络，联网后自动接着传' : !live?.active && live?.waiting || '';
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false, unsure = !transferSure(row.owner);
+    const waiting = offline ? '现在没有网络，联网后自动接着传' : unsure ? '还没核对上登录身份，先不传' : !live?.active && live?.waiting || '';
     const queued = !waiting && !live?.active && !percent;
     // 几段都确认收下了，只差网站把这一条收尾：不再摆着 99% 让人以为卡住。
     const closing = !waiting && Boolean(live) && live.left === 0 && !live.active;
@@ -224,7 +258,7 @@ function transferCard(row) {
     meta = waiting ? waiting + (percent ? ' · 传好的 ' + percent + '% 不用重传' : ' · 原声还在这台设备上')
       : queued ? '等待上传' : closing ? '原声已全部传上去，等网站确认收下'
       : '已上传 ' + transferSize(row.bytes * percent / 100) + ' / ' + transferSize(row.bytes);
-    if (waiting && !offline) extra = button('transfer-retry', '现在重试');
+    if (waiting && !offline && !unsure) extra = button('transfer-retry', '现在重试');
     tone = waiting ? 'wait' : '';
   } else {
     const [kind, text] = transferStage(row);
@@ -249,8 +283,8 @@ function transferTotalHtml(summary) {
   const { by, total, done, percent, reading } = summary;
   if (!by.sending.length) return `<div class="rl-tf-total"><p>${by.attention.length ? `有 ${by.attention.length} 个文件需要处理` : by.sent.length
     ? '没有正在上传的文件' : '还没有导入过文件。点「导入录音」从这台设备选。'}</p></div>`;
-  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-  return `<div class="rl-tf-total"><p><b>${offline ? '已暂停' : '正在上传'} ${by.sending.length} 个文件</b>${total
+  const paused = typeof navigator !== 'undefined' && navigator.onLine === false || !transferSure(transferOwner());
+  return `<div class="rl-tf-total"><p><b>${paused ? '已暂停' : '正在上传'} ${by.sending.length} 个文件</b>${total
     ? ` · ${transferSize(done)} / ${transferSize(total)} · ${percent}%` : ''}${reading ? ` · ${reading} 个还在读取` : ''}</p>
     ${total ? `<div class="rl-progress"><i data-rl-pct="${percent}"></i></div>` : ''}</div>`;
 }
@@ -379,7 +413,7 @@ export function transferAction(action, target) {
   else return false;
   return true;
 }
-/** hooks：owner() 现在是谁；shown() 人还在录音库吗；read(id) 问网站这一条；retry(id)、view(id)、again(files)；resume() 回到页面接着传；
+/** hooks：owner() 现在是谁；verified(owner) 这个人网站核实过没有；shown() 人还在录音库吗；read(id) 问网站这一条；retry(id)、view(id)、again(files)；resume() 回到页面接着传；
  *  organizing(id) 这一页正在整理它吗；metrics(root) 把进度条画上。 */
 export function installTransfers(hooks) {
   transferView.hooks = hooks;

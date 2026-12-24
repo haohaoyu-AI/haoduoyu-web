@@ -3178,7 +3178,9 @@ async function outboxDelete(id, source) {
 }
 /** 手机里存的（只看本人的），连「待删」标记一起。 */
 async function outboxRows() {
-  const rows = await loginOutboxRows();
+  return outboxMine(await loginOutboxRows());
+}
+function outboxMine(rows) {
   // 整条录音必须属于同一人、同一个库。碰到冲突保留原件，不拼段、不上传。
   const current = new Set(rows.filter(row => !row[legacyQueue]).map(row => row.recordingId));
   const blocked = new Set(rows.filter(row => !voiceCanSend(row.owner) || row[legacyQueue] && current.has(row.recordingId)).map(row => row.recordingId));
@@ -3186,7 +3188,9 @@ async function outboxRows() {
 }
 /** 补传、找回、列表用的：记了「待删」的那条整条不算，只等着再删，不会交给网站。 */
 async function outboxAll() {
-  const rows = await outboxRows();
+  return outboxKept(await outboxRows());
+}
+function outboxKept(rows) {
   const dropping = new Set(rows.filter(row => row.drop).map(row => row.recordingId));
   return dropping.size ? rows.filter(row => !dropping.has(row.recordingId)) : rows;
 }
@@ -3393,9 +3397,18 @@ function showProgress(id) {
     if (libraryRoot() && !libraryRoot().hidden) paintList();
   } catch { /* 画进度出了错也不能挡住上传 */ }
 }
+/** 拿整份待传队列和导入进度核对一遍。三样都成立才核对：读之前这个人网站核实过（before）、整份队列读出来了（raw 没滤过）、
+ *  读完还是同一个人而且仍然核实着。身份没核实时本人的段会被 outboxMine 滤掉，那种空名单不能当成「都传完了」。 */
+function tellTransfers(before, raw) {
+  const owner = voiceOwner();
+  if (!before || before !== owner || !voiceCanSend(owner)) return false;
+  const saved = new Set(raw.map(row => row.id));
+  return transferOutbox(owner, [...raw, ...[...heldRows.values()].filter(row => !saved.has(row.id))]); // 只在内存里的段也算没传完
+}
 async function localCards() {
   // 读成功了才告诉进度窗口：没读出来不能当成「都传完了」。
-  const stored = await outboxAll().then(rows => { transferOutbox(voiceOwner(), rows); return rows; }).catch(() => []);
+  const sure = voiceCanSend(voiceOwner()) ? voiceOwner() : '';
+  const stored = await loginOutboxRows().then(raw => { tellTransfers(sure, raw); return outboxKept(outboxMine(raw)); }).catch(() => []);
   const rows = [...stored.filter(row => !heldRows.has(row.id)), ...heldRows.values()];
   const byId = new Map();
   for (const row of rows) {
@@ -3914,7 +3927,8 @@ export function install() {
   if (installed || typeof document === 'undefined') return;
   installed = true;
   installTransfers({
-    owner: () => state.me?.login ? voiceOwner() : '', organizing: id => Boolean(organizeRunning(id)), metrics: applyRecordingMetrics,
+    owner: () => state.me?.login ? voiceOwner() : '', verified: owner => owner === voiceOwner() && voiceCanSend(owner),
+    organizing: id => Boolean(organizeRunning(id)), metrics: applyRecordingMetrics,
     read: id => apiNetwork('/recordings/' + encodeURIComponent(id), { headers: authHeaders(), silent: true }),
     retry: id => { void flushOutbox(id).then(() => refresh(false)).catch(() => {}); },
     resume: () => { void flushOutbox().then(sent => { if (sent) void refresh(false); }).catch(() => {}); },

@@ -15656,16 +15656,19 @@ function transferRows() {
     ...transferStored().filter((row) => row.owner === owner3).sort((a3, b) => b.at - a3.at)
   ];
 }
+function transferLive(row) {
+  return transferView.live.get(row.id) || (Number.isFinite(row.left) ? { left: row.left, staged: 0, size: 0, refused: row.refused || "" } : null);
+}
 function transferTabOf(row) {
   if (row.state === "reading") return "sending";
   if (row.state === "failed") return "attention";
-  if (row.state === "sending") return transferView.live.get(row.id)?.refused ? "attention" : "sending";
+  if (row.state === "sending") return transferLive(row)?.refused ? "attention" : "sending";
   return row.site?.status === "failed" ? "attention" : "sent";
 }
 function transferPercent(row) {
   if (row.state === "sent") return 100;
   if (row.state !== "sending" || !(row.bytes > 0)) return 0;
-  const live4 = transferView.live.get(row.id);
+  const live4 = transferLive(row);
   if (!live4) return 0;
   const done3 = row.bytes - Math.min(row.bytes, live4.left) + Math.min(live4.staged || 0, live4.size || 0) / 2;
   return Math.max(0, Math.min(99, Math.floor(100 * done3 / row.bytes)));
@@ -15706,7 +15709,8 @@ function transferStoredFile(slot, id2, parts2) {
     parts: parts2.length,
     durationMs: last2 ? last2.startMs + last2.durationMs : 0,
     at: Date.now(),
-    state: "sending"
+    state: "sending",
+    left: bytes
   }]);
 }
 function transferFailedFile(slot, problem2) {
@@ -15716,9 +15720,14 @@ function transferFailedFile(slot, problem2) {
   transferChange((rows2) => [...rows2, { ...reading, id: "failed:" + reading.at + ":" + Math.random().toString(36).slice(2), state: "failed", problem: problem2 }]);
 }
 function transferOutbox(owner3, outboxRows2) {
-  const groups = /* @__PURE__ */ new Map();
+  if (!transferSure(owner3) || !Array.isArray(outboxRows2)) return false;
+  const groups = /* @__PURE__ */ new Map(), dropped = /* @__PURE__ */ new Set();
   for (const row of outboxRows2) {
-    if (row.owner !== owner3 || row.drop) continue;
+    if (row.owner !== owner3) continue;
+    if (row.drop) {
+      dropped.add(row.recordingId);
+      continue;
+    }
     const group = groups.get(row.recordingId) || { left: 0, parts: 0, refused: "", finish: false, first: row };
     if (row.finish) group.finish = true;
     else {
@@ -15729,8 +15738,12 @@ function transferOutbox(owner3, outboxRows2) {
     }
     groups.set(row.recordingId, group);
   }
+  for (const id2 of dropped) {
+    groups.delete(id2);
+    transferView.live.delete(id2);
+  }
   const stored = transferStored(), known3 = new Set(stored.map((row) => row.id));
-  const added = [], sent = /* @__PURE__ */ new Set();
+  const added = [];
   for (const [id2, group] of groups) {
     const live4 = transferView.live.get(id2) || { staged: 0, size: 0 };
     transferView.live.set(id2, { ...live4, left: group.left, refused: group.refused });
@@ -15744,13 +15757,34 @@ function transferOutbox(owner3, outboxRows2) {
       parts: group.first.fileParts || group.parts,
       durationMs: 0,
       at: Date.now(),
-      state: "sending"
+      state: "sending",
+      left: group.left,
+      refused: group.refused
     });
   }
-  for (const row of stored) if (row.owner === owner3 && row.state === "sending" && !groups.get(row.id)?.parts) sent.add(row.id);
-  for (const id2 of sent) transferView.live.delete(id2);
-  if (added.length || sent.size) transferChange((rows2) => [...rows2.map((row) => sent.has(row.id) && row.state === "sending" ? { ...row, state: "sent", sentAt: Date.now() } : row), ...added.filter((one) => !rows2.some((row) => row.id === one.id))]);
+  const fix = (row) => {
+    if (row.owner !== owner3 || !["sending", "sent"].includes(row.state)) return row;
+    if (dropped.has(row.id)) return null;
+    const group = groups.get(row.id);
+    if (!group?.parts) return row.state === "sent" ? row : { ...row, state: "sent", sentAt: Date.now(), left: 0, refused: "" };
+    if (row.state === "sent") {
+      const { sentAt, site, ...rest } = row;
+      return { ...rest, state: "sending", left: group.left, refused: group.refused };
+    }
+    return row.left === group.left && (row.refused || "") === group.refused ? row : { ...row, left: group.left, refused: group.refused };
+  };
+  for (const row of stored) if (row.owner === owner3 && row.state === "sending" && !groups.get(row.id)?.parts) transferView.live.delete(row.id);
+  if (added.length || stored.some((row) => fix(row) !== row)) transferChange((rows2) => [
+    ...rows2.map(fix).filter(Boolean),
+    ...added.filter((one) => !rows2.some((row) => row.id === one.id))
+  ]);
   else transferPaintSoon();
+  return true;
+}
+function transferKeep(id2) {
+  const live4 = transferView.live.get(id2), before = transferStored().find((row) => row.id === id2);
+  if (!live4 || before?.state !== "sending" || before.left === live4.left && (before.refused || "") === (live4.refused || "")) return;
+  transferChange((rows2) => rows2.map((row) => row.id === id2 && row.state === "sending" ? { ...row, left: live4.left, refused: live4.refused || "" } : row));
 }
 function transferRound(retry = "") {
   for (const [id2, live4] of transferView.live) {
@@ -15775,6 +15809,7 @@ function transferSegmentDone(id2, size) {
   const live4 = transferView.live.get(id2);
   if (!live4) return;
   Object.assign(live4, { left: Math.max(0, live4.left - size), staged: 0, size: 0, active: false });
+  transferKeep(id2);
   transferPaintSoon();
 }
 function transferMissed(id2, error2, temporary) {
@@ -15783,6 +15818,7 @@ function transferMissed(id2, error2, temporary) {
   Object.assign(live4, { staged: 0, size: 0, active: false });
   if (!temporary) live4.refused = error2?.message || "网站没收";
   else live4.waiting = error2?.status === 401 ? "登录过期了，重新登录后自动接着传" : error2?.status === 429 ? "网站让等一会儿，到点自动接着传" : error2?.code === "AUDIO_CACHE_FULL" ? "网站的临时音频库快满了，腾出来以后自动接着传" : "连接中断，稍后自动重试";
+  transferKeep(id2);
   transferPaintSoon();
 }
 function transferSite(id2, item) {
@@ -15821,7 +15857,7 @@ function transferStage(row) {
   return ["wait", "已上传 · " + (site.label && !/上传|录音/.test(site.label) ? site.label : "正在转文字")];
 }
 function transferCard(row) {
-  const live4 = transferView.live.get(row.id), tab = transferTabOf(row), id2 = transferEsc(row.id), percent3 = transferPercent(row);
+  const live4 = transferLive(row), tab = transferTabOf(row), id2 = transferEsc(row.id), percent3 = transferPercent(row);
   const info = [row.bytes ? transferSize(row.bytes) : "", row.durationMs ? transferClock(row.durationMs) : ""].filter(Boolean).join(" · ");
   const button3 = (action, label, kind = "text") => `<button type="button" class="btn ${kind}" data-rl-action="${action}" data-id="${id2}">${label}</button>`;
   let side = "", bar = "", meta = "", extra = "", tone = "";
@@ -15838,14 +15874,14 @@ function transferCard(row) {
     meta = "网站没收：" + (live4?.refused || "原因不明") + (percent3 ? " · 传好的 " + percent3 + "% 不用重传，重试只传剩下的" : " · 原声还在这台设备上，可以重试");
     tone = "bad";
   } else if (row.state === "sending") {
-    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-    const waiting2 = offline ? "现在没有网络，联网后自动接着传" : !live4?.active && live4?.waiting || "";
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false, unsure = !transferSure(row.owner);
+    const waiting2 = offline ? "现在没有网络，联网后自动接着传" : unsure ? "还没核对上登录身份，先不传" : !live4?.active && live4?.waiting || "";
     const queued = !waiting2 && !live4?.active && !percent3;
     const closing = !waiting2 && Boolean(live4) && live4.left === 0 && !live4.active;
     side = `<span class="rl-tf-pct${waiting2 ? " is-wait" : ""}">${queued ? "排队中" : closing ? "收尾中" : percent3 + "%"}</span>`;
     bar = `<div class="rl-progress"><i data-rl-pct="${closing ? 100 : percent3}"></i></div>`;
     meta = waiting2 ? waiting2 + (percent3 ? " · 传好的 " + percent3 + "% 不用重传" : " · 原声还在这台设备上") : queued ? "等待上传" : closing ? "原声已全部传上去，等网站确认收下" : "已上传 " + transferSize(row.bytes * percent3 / 100) + " / " + transferSize(row.bytes);
-    if (waiting2 && !offline) extra = button3("transfer-retry", "现在重试");
+    if (waiting2 && !offline && !unsure) extra = button3("transfer-retry", "现在重试");
     tone = waiting2 ? "wait" : "";
   } else {
     const [kind, text] = transferStage(row);
@@ -15870,8 +15906,8 @@ function transferAskHtml() {
 function transferTotalHtml(summary3) {
   const { by, total, done: done3, percent: percent3, reading } = summary3;
   if (!by.sending.length) return `<div class="rl-tf-total"><p>${by.attention.length ? `有 ${by.attention.length} 个文件需要处理` : by.sent.length ? "没有正在上传的文件" : "还没有导入过文件。点「导入录音」从这台设备选。"}</p></div>`;
-  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-  return `<div class="rl-tf-total"><p><b>${offline ? "已暂停" : "正在上传"} ${by.sending.length} 个文件</b>${total ? ` · ${transferSize(done3)} / ${transferSize(total)} · ${percent3}%` : ""}${reading ? ` · ${reading} 个还在读取` : ""}</p>
+  const paused = typeof navigator !== "undefined" && navigator.onLine === false || !transferSure(transferOwner());
+  return `<div class="rl-tf-total"><p><b>${paused ? "已暂停" : "正在上传"} ${by.sending.length} 个文件</b>${total ? ` · ${transferSize(done3)} / ${transferSize(total)} · ${percent3}%` : ""}${reading ? ` · ${reading} 个还在读取` : ""}</p>
     ${total ? `<div class="rl-progress"><i data-rl-pct="${percent3}"></i></div>` : ""}</div>`;
 }
 function transferHtml() {
@@ -16037,7 +16073,7 @@ function transferBrief() {
   const { by, percent: percent3, total } = transferSummary();
   return { sending: by.sending.length, sent: by.sent.length, attention: by.attention.length, percent: total ? percent3 : 0 };
 }
-var TRANSFER_KEY, TRANSFER_KEEP_MS, TRANSFER_MAX, TRANSFER_POLL_MS, TRANSFER_ASK_MS, TRANSFER_TABS, TRANSFER_ICONS, transferView, transferEsc, transferIcon, transferFileKey, transferOwner, transferNameOf, transferIsOpen;
+var TRANSFER_KEY, TRANSFER_KEEP_MS, TRANSFER_MAX, TRANSFER_POLL_MS, TRANSFER_ASK_MS, TRANSFER_TABS, TRANSFER_ICONS, transferView, transferEsc, transferIcon, transferFileKey, transferOwner, transferSure, transferNameOf, transferIsOpen;
 var init_recording_transfers = __esm({
   "web/recording-transfers.mjs"() {
     TRANSFER_KEY = "hdy-import-transfers", TRANSFER_KEEP_MS = 7 * 864e5, TRANSFER_MAX = 60, TRANSFER_POLL_MS = 3e4;
@@ -16054,6 +16090,7 @@ var init_recording_transfers = __esm({
     transferIcon = (name, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TRANSFER_ICONS[name]}</svg>`;
     transferFileKey = (file) => [String(file?.name || ""), Number(file?.size) || 0, Number(file?.lastModified) || 0].join("|");
     transferOwner = () => transferView.hooks?.owner() || "";
+    transferSure = (owner3) => Boolean(owner3 && transferView.hooks?.verified?.(owner3));
     transferNameOf = (file) => String(file?.name || "").replace(/\.[^.]+$/, "").trim() || "导入的录音";
     transferIsOpen = () => transferView.open;
   }
@@ -19719,13 +19756,17 @@ async function outboxDelete(id2, source) {
   }
 }
 async function outboxRows() {
-  const rows2 = await loginOutboxRows();
+  return outboxMine(await loginOutboxRows());
+}
+function outboxMine(rows2) {
   const current4 = new Set(rows2.filter((row) => !row[legacyQueue]).map((row) => row.recordingId));
   const blocked2 = new Set(rows2.filter((row) => !voiceCanSend(row.owner) || row[legacyQueue] && current4.has(row.recordingId)).map((row) => row.recordingId));
   return rows2.filter((row) => !blocked2.has(row.recordingId));
 }
 async function outboxAll() {
-  const rows2 = await outboxRows();
+  return outboxKept(await outboxRows());
+}
+function outboxKept(rows2) {
   const dropping = new Set(rows2.filter((row) => row.drop).map((row) => row.recordingId));
   return dropping.size ? rows2.filter((row) => !dropping.has(row.recordingId)) : rows2;
 }
@@ -19937,10 +19978,17 @@ function showProgress(id2) {
   } catch {
   }
 }
+function tellTransfers(before, raw) {
+  const owner3 = voiceOwner();
+  if (!before || before !== owner3 || !voiceCanSend(owner3)) return false;
+  const saved = new Set(raw.map((row) => row.id));
+  return transferOutbox(owner3, [...raw, ...[...heldRows.values()].filter((row) => !saved.has(row.id))]);
+}
 async function localCards() {
-  const stored = await outboxAll().then((rows3) => {
-    transferOutbox(voiceOwner(), rows3);
-    return rows3;
+  const sure = voiceCanSend(voiceOwner()) ? voiceOwner() : "";
+  const stored = await loginOutboxRows().then((raw) => {
+    tellTransfers(sure, raw);
+    return outboxKept(outboxMine(raw));
   }).catch(() => []);
   const rows2 = [...stored.filter((row) => !heldRows.has(row.id)), ...heldRows.values()];
   const byId = /* @__PURE__ */ new Map();
@@ -20638,6 +20686,7 @@ function install() {
   installed = true;
   installTransfers({
     owner: () => state.me?.login ? voiceOwner() : "",
+    verified: (owner3) => owner3 === voiceOwner() && voiceCanSend(owner3),
     organizing: (id2) => Boolean(organizeRunning(id2)),
     metrics: applyRecordingMetrics,
     read: (id2) => apiNetwork("/recordings/" + encodeURIComponent(id2), { headers: authHeaders(), silent: true }),

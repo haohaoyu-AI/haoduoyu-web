@@ -15,8 +15,11 @@ async function setup(site=accepted) {
   app.run(`state.me=${me};shared.files=[];refresh=async()=>{};shared.kept=new Map();
     localStorage={getItem:key=>shared.kept.get(key)??null,setItem:(key,value)=>{shared.kept.set(key,String(value));},removeItem:key=>{shared.kept.delete(key);}};`);
   app.pick=async(files,more='')=>{app.shared.files=files;app.run(`shared.job=importFiles(shared.files${more})`);await app.shared.job;await app.run('flushing');await app.settle();};
-  // 录音库读列表时顺手做的那一步：拿待传队列对一遍，没剩段的就是传完了。
-  app.check=async()=>{await app.run('outboxAll().then(rows=>transferOutbox(voiceOwner(),rows))');return plain(app.run('transferSummary()'));};
+  // 录音库读列表时顺手做的那一步（走真的那条路）：拿待传队列对一遍，本人核实过、整份读出来、没剩段的才是传完了。
+  app.check=async()=>{await app.run('localCards()');return plain(app.run('transferSummary()'));};
+  // 页面关了再开：这一页量到的进度没了，小本子和待传队列还在。
+  app.reopen=(identity=me)=>app.run(`transferView.live.clear();uploadProgress.clear();state.me=${identity};`);
+  app.waiting=()=>[...app.rows.values()].filter(row=>!row.finish&&!row.drop);
   app.act=async(action,id='')=>{app.run(`transferAction(${JSON.stringify(action)},{dataset:{id:${JSON.stringify(id)}}})`);
     await app.settle();await app.run('flushing');await app.settle();};
   app.cards=()=>app.run("transferSummary().rows.map(transferCard).join('')");
@@ -203,4 +206,115 @@ test('Windows 原生录音库拿到的那一份：每条带来源、标签、能
   const guest=plain(await app.run('recordingIndex()'));
   assert.deepEqual([guest.labels,guest.import,guest.transfers],['none',false,null]);
   await assert.rejects(app.run("recordingLabels({id:'two',add:'会议'})"),/请先登录/);
+});
+
+// —— 独审查出的阻断（2026-12-24）：身份还没核实时，本人的待传段被滤成空名单，进度窗口把「正在上传」永久改成了「已上传」。
+const cached=`{...${me},offlineIdentity:true}`,other=`{id:'other',csrfToken:'y',login:true,recordingScope:'${'b'.repeat(64)}'}`;
+const state3=summary=>[summary.by.sending.length,summary.by.sent.length,summary.by.attention.length];
+
+test('传到一半断网、重开时身份还没核实：原声还在这台设备上就不说「已上传」，进度数字还在；核实后只传剩下的，传完才算已上传',async()=>{
+  let broken=true;
+  const app=await setup();
+  app.shared.put=async url=>{if(broken&&/\/segments\/2$/.test(url))throw new TypeError('断线');return Response.json({data:{status:'done'}});};
+  await app.pick([mp3('周会.mp3',25)]);
+  const [{id}]=app.saved();
+  const before=await app.check();
+  assert.deepEqual(state3(before),[1,0,0]);assert.ok(before.percent>=33&&before.percent<67,String(before.percent));
+  const puts=app.shared.puts.length;
+  // 重开，网站还没答（没有身份）：什么都不画、什么都不改
+  app.reopen('null');
+  assert.deepEqual(state3(await app.check()),[0,0,0]);assert.equal(app.saved()[0].state,'sending');
+  // 重开，用的是缓存的身份（离线，或网站 10 秒没答）：本人的段这时在录音库那边是被滤掉的
+  app.reopen(cached);
+  for(let round=0;round<3;round++){
+    const summary=await app.check();
+    assert.deepEqual(state3(summary),[1,0,0],'不能因为名单被滤空就说已上传');
+    assert.equal(summary.percent,before.percent,'网站确认过的进度还在');
+  }
+  assert.deepEqual([app.saved()[0].state,app.saved()[0].sentAt],['sending',undefined]);
+  assert.equal(app.waiting().length,1,'没传的那一段原声还在这台设备上');
+  assert.match(app.cards(),/还没核对上登录身份，先不传 · 传好的 \d+% 不用重传/);
+  assert.doesNotMatch(app.cards(),/查看录音|已上传 ·|现在重试/);
+  assert.match(app.run('transferTotalHtml(transferSummary())'),/已暂停 1 个文件/);
+  assert.match(app.run('transferButtonHtml()'),/正在上传 1 个/);assert.match(app.run('transferButtonHtml()'),new RegExp('>'+before.percent+'%<'));
+  assert.deepEqual(plain(app.run('recordingTransfers()')),{sending:1,sent:0,attention:0,percent:before.percent},'Windows 顶栏的数字也还在');
+  await app.run('flushOutbox()');await app.settle();
+  assert.equal(app.shared.puts.length,puts,'身份没核实时一个字节都不传');
+  // 网站核实了身份：还是正在上传，接着只传剩下的那一段
+  app.reopen();
+  const back=await app.check();
+  assert.deepEqual([...state3(back),back.percent],[1,0,0,before.percent]);assert.doesNotMatch(app.cards(),/还没核对上登录身份/);
+  broken=false;await app.act('transfer-retry',id);
+  assert.deepEqual(app.whole().sort(),[1,2,2,3],'只有没传成的那一段传了第二次');assert.equal(app.posts().length,1,'不重新登记');
+  assert.equal(app.waiting().length,0);
+  assert.deepEqual(state3(await app.check()),[0,1,0]);
+  assert.deepEqual([app.saved()[0].state,app.saved()[0].left],['sent',0]);
+  assert.match(app.cards(),/已上传 · /);assert.doesNotMatch(app.cards(),/文字稿已完成/,'传完和转好分开说');
+});
+
+test('以前被错记成「已上传」的：本人核实后队列里还有段就改回「正在上传」，进度照实；网站明确不收的一直留在「需处理」',async()=>{
+  let broken=true;
+  const app=await setup();
+  app.shared.put=async url=>{if(broken&&/\/segments\/2$/.test(url))throw new TypeError('断线');return Response.json({data:{status:'done'}});};
+  await app.pick([mp3('周会.mp3',25)]);
+  const real=(await app.check()).percent,[{id}]=app.saved();
+  // 小本子上是错的那种：已上传、带着网站状态，没有存进度（旧写法）
+  const wrong=rows=>app.shared.kept.set('hdy-import-transfers',JSON.stringify(rows.map(({left,refused,...row})=>
+    ({...row,state:'sent',sentAt:app.shared.t,site:{status:'transcribing',label:'',organized:false}}))));
+  wrong(app.saved());app.reopen(cached);
+  assert.deepEqual(state3(await app.check()),[0,1,0],'身份没核实时不知道对错，一格都不改');
+  app.reopen();
+  const fixed=await app.check();
+  assert.deepEqual([...state3(fixed),fixed.percent],[1,0,0,real],'本人还有段没传：改回正在上传，数字是真的');
+  assert.deepEqual([app.saved()[0].state,app.saved()[0].sentAt,app.saved()[0].site],['sending',undefined,undefined]);
+  assert.doesNotMatch(app.cards(),/查看录音/);
+  broken=false;await app.act('transfer-retry',id);
+  assert.deepEqual(app.whole().sort(),[1,2,2,3]);assert.equal(app.posts().length,1);
+  assert.deepEqual(state3(await app.check()),[0,1,0],'补完才算已上传');
+  // 网站明确不收的
+  app.shared.put=async()=>Response.json({error:{code:'SEGMENT_CONFLICT',message:'同一分段已经保存了另一份音频'}},{status:409});
+  await app.pick([mp3('访谈.mp3',2)]);
+  assert.deepEqual(state3(await app.check()),[0,1,1]);
+  app.reopen(cached);
+  assert.deepEqual(state3(await app.check()),[0,1,1],'重开、身份没核实：还在「需处理」');
+  assert.match(app.cards(),/网站没收：同一分段已经保存了另一份音频/);
+  wrong(app.saved());app.reopen();
+  assert.deepEqual(state3(await app.check()),[0,1,1],'错记成已上传的改回来，还是「需处理」');
+  assert.match(app.cards(),/网站没收：同一分段已经保存了另一份音频.*原声还在这台设备上，可以重试/s);
+  const count=app.shared.puts.length;await app.run('flushOutbox()');await app.settle();
+  assert.equal(app.shared.puts.length,count,'不收的不自己重发');
+});
+
+test('不串号、不拿过期或没读成的结果当数：别人的格子不动；读到一半换了人这一次不算；队列读不出来不改；确认不要的不留成「已上传」',async()=>{
+  const app=await setup(async()=>{throw gone();});
+  await app.pick([mp3('甲.mp3',2)]);
+  const mine=app.saved()[0].id;
+  app.run(`state.me=${other}`);
+  await app.pick([mp3('乙.mp3',2)]);
+  const theirs=app.saved().find(row=>row.id!==mine).id,of=id=>app.saved().find(row=>row.id===id)?.state;
+  assert.deepEqual(state3(await app.check()),[1,0,0]);assert.deepEqual([of(mine),of(theirs)],['sending','sending']);
+  assert.equal(app.waiting().length,2,'两个人的原声都还在这台设备上');
+  // 两格都被错记成已上传；读队列读到一半换了人：这一次的结果不算，谁的都不改
+  const wrong=()=>app.shared.kept.set('hdy-import-transfers',JSON.stringify(app.saved().map(({left,...row})=>({...row,state:'sent',sentAt:app.shared.t}))));
+  wrong();
+  app.run(`shared.reading=localCards();state.me=${me}`);await app.shared.reading;await app.settle();
+  assert.deepEqual([of(mine),of(theirs)],['sent','sent'],'读之前和读完不是同一个人');
+  // 现在这个人自己读一遍：只改自己的那一格
+  assert.deepEqual(state3(await app.check()),[1,0,0]);assert.deepEqual([of(mine),of(theirs)],['sending','sent']);
+  app.run(`state.me=${other}`);
+  assert.deepEqual(state3(await app.check()),[1,0,0]);assert.deepEqual([of(mine),of(theirs)],['sending','sending']);
+  // 队列读不出来：不改
+  app.run(`state.me=${me}`);wrong();
+  const open=app.store.indexedDB.open;
+  app.store.indexedDB.open=()=>{const request={};queueMicrotask(()=>request.onerror?.());return request;};
+  assert.deepEqual(plain(await app.run('localCards()')),[]);assert.equal(of(mine),'sent','没读成，不知道，不改');
+  app.store.indexedDB.open=open;
+  assert.deepEqual(state3(await app.check()),[1,0,0]);
+  // 本人确认不要、还没删完的：进度里不再留，更不会变成「已上传」
+  await app.run(`markDrop(${JSON.stringify(mine)},voiceOwner())`);
+  assert.deepEqual(state3(await app.check()),[0,0,0]);assert.equal(of(mine),undefined);assert.equal(of(theirs),'sent','别人的那一格没动');
+  app.run(`state.me=${other}`);
+  assert.deepEqual(state3(await app.check()),[1,0,0]);assert.equal(of(theirs),'sending','等那个人自己核实了再改');
+  assert.equal(app.waiting().length,2,'原声一段没少（确认不要的那条等着删）');
+  assert.equal(app.shared.puts.length,0,'断着网，一个字节原声都没传出去');
 });
