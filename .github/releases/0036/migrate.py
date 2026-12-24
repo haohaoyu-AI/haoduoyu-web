@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import datetime
 
 REPO = "haohaoyu-AI/haoduoyu-web"
 FLOW = ".github/workflows/once-0036.yml"
@@ -16,13 +17,15 @@ BASE = "c371d1f74b3a30dd709beb8cce331794aa52124c"
 HEAD = "1722d53cce8e3f5929944e95ed2e1709450d867e"
 TREE = "24884bcd5f19571f85a99bd17c32e0c6f7b4343c"
 DDL = "63f0ad1b7d14b19f5ec539c8f12f0b2ea059a531206a338c416b5cc79b3a28f2"
-SCHEMA = "b6acb82c52f37fc51210396f953c755e8d6eaba54896b3dd060f0f5077f3352f"
 NAME = "0036_buddy_chat.sql"
 TABLE = "matrix_buddy_chat"
 DIR = Path(__file__).resolve().parent
-CATALOG = ("SELECT type,name,tbl_name,sql FROM sqlite_master "
-           "WHERE tbl_name NOT IN ('_cf_KV','sqlite_sequence','sqlite_stat1','sqlite_stat4') ORDER BY name")
+CATALOG = ("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE "
+           "lower(tbl_name) IN ('matrix_buddy_chat','d1_migrations','__drizzle_migrations','schema_migrations','migrations') OR "
+           "lower(name) IN ('matrix_buddy_chat','matrix_buddy_chat_thread','matrix_buddy_chat_open',"
+           "'sqlite_autoindex_matrix_buddy_chat_1','d1_migrations','sqlite_autoindex_d1_migrations_1') ORDER BY name")
 LEDGER = "SELECT id,name FROM d1_migrations ORDER BY id"
+SEQUENCE = "SELECT seq FROM sqlite_sequence WHERE name='d1_migrations'"
 REGISTER = "INSERT INTO d1_migrations(name) VALUES ('0036_buddy_chat.sql');"
 EMPTY = "SELECT count(*) AS n FROM matrix_buddy_chat"
 UUID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
@@ -41,33 +44,59 @@ def digest(value):
     return sha(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
 
 
-def check_lock(pin, now):
-    require(set(pin) == {"merge", "ci", "version", "target", "backup", "snapshot", "issued", "ledger", "run"})
+def check_lock(pin):
+    require(set(pin) == {"merge", "ci", "version", "target", "ledger", "run"})
     require(re.fullmatch("[a-f0-9]{40}", pin["merge"]) and re.fullmatch(UUID, pin["version"]))
-    for key in ("target", "backup", "snapshot"):
-        require(re.fullmatch("[a-f0-9]{64}", pin[key]) and len(set(pin[key])) > 1)
-    require(len({pin[k] for k in ("target", "backup", "snapshot")}) == 3)
-    require(type(pin["ledger"]) is bool and pin["run"] == 1)
-    for key in ("issued", "ci", "run"):
-        require(type(pin[key]) is int and pin[key] > 0)
-    require(0 <= now - pin["issued"] <= 7200)
+    require(re.fullmatch("[a-f0-9]{64}", pin["target"]))
+    require(type(pin["ledger"]) is bool and type(pin["run"]) is int and pin["run"] in (1, 2))
+    require(type(pin["ci"]) is int and pin["ci"] > 0)
+
+
+def checkpoint(cf, root, log=print):
+    utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = cf(root + "/time_travel/bookmark?timestamp=" + utc)
+    # Never expose the response, bookmark, database ID or provider diagnostics.
+    require(isinstance(result.get("bookmark"), str) and result["bookmark"].strip())
+    log("0036 pre-migration UTC " + utc, flush=True)
 
 
 def context(env, inputs, pin):
-    check_lock(pin, time.time())
+    check_lock(pin)
     expected = dict(GITHUB_REPOSITORY=REPO, GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
                     GITHUB_WORKFLOW_REF=f"{REPO}/{FLOW}@refs/heads/main", GITHUB_WORKFLOW_SHA=env["GITHUB_SHA"],
                     GITHUB_RUN_ATTEMPT="1", GITHUB_RUN_NUMBER=str(pin["run"]), GITHUB_JOB="migrate",
                     GITHUB_ACTOR="haohaoyu-AI", GITHUB_TRIGGERING_ACTOR="haohaoyu-AI",
                     CLOUDFLARE_WORKER_NAME="haoduoyu-prod")
     require(all(env.get(k) == v for k, v in expected.items()))
-    require(inputs == {"approved": "true"} and re.fullmatch("[a-f0-9]{40}", env["GITHUB_SHA"]))
+    require(inputs == {"approved": "true"} and re.fullmatch("[0-9a-f]{40}", env["GITHUB_SHA"]))
+    require(re.fullmatch("[1-9][0-9]{0,15}", env["GITHUB_RUN_ID"]))
     require(re.fullmatch("[a-f0-9]{32}", env["CLOUDFLARE_ACCOUNT_ID"]))
-    require(env["CLOUDFLARE_API_TOKEN"] and env["GH_READ"] and env.get("RUNNER_DEBUG") != "1")
+    require(env["GH_READ"] and env.get("RUNNER_DEBUG") != "1")
 
 
 def git(*args):
     return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"}).decode().strip()
+
+
+def previous_skipped(pin, main, previous, get, local):
+    # One reviewed re-registration only, with no permission to retry a job
+    # that even entered the mutation step (including timeout / cancellation).
+    lock = "migrations/0036-release.json"
+    require(local("diff", "--name-only", previous, main) == lock)
+    require(json.loads(local("show", previous + ":" + lock)) == pin | {"run": 1})
+    parent = local("show", "-s", "--format=%P", previous).split()
+    require(len(parent) == 2 and parent[0] == pin["merge"])
+    result = get(f"actions/workflows/once-0036.yml/runs?event=workflow_dispatch&head_sha={previous}&per_page=2")
+    require(result["total_count"] == 1)
+    [run] = result["workflow_runs"]
+    require(run["repository"]["full_name"] == REPO and run["head_sha"] == previous and run["path"] == FLOW)
+    require(run["event"] == "workflow_dispatch" and run["head_branch"] == "main" and run["status"] == "completed")
+    require(run["run_number"] == 1 and run["run_attempt"] == 1 and type(run["id"]) is int)
+    [job] = get(f"actions/runs/{run['id']}/jobs")["jobs"]
+    require(job["name"] == "migrate" and job["status"] == "completed")
+    if job["conclusion"] != "skipped":
+        [step] = [s for s in job["steps"] if s["name"] == "Apply only 0036"]
+        require(step["conclusion"] == "skipped" and step["status"] == "completed")
 
 
 def source(main, pin, get, local=git):
@@ -79,9 +108,13 @@ def source(main, pin, get, local=git):
     require(local("rev-parse", "HEAD") == main)
     require(local("show", "-s", "--format=%P %T", merge) == f"{BASE} {HEAD} {TREE}")
     parents = local("show", "-s", "--format=%P", main).split()
-    require(len(parents) == 2 and parents[0] == merge)
+    require(len(parents) == 2)
+    if pin["run"] == 1:
+        require(parents[0] == merge)
+    else:
+        previous_skipped(pin, main, parents[0], get, local)
     allowed = {FLOW, "tests/cloudflare-once-0036.test.mjs", "docs/once-0036.md", "migrations/0036-release.json"}
-    allowed.update(".github/releases/0036/" + n for n in ("migrate.py", "restore.py", "test.py", "site.mjs", "post.py"))
+    allowed.update(".github/releases/0036/" + n for n in ("migrate.py", "test.py", "site.mjs", "post.py"))
     allowed.update({"migrations/0036-site.json", ".github/workflows/cloudflare-manual-release.yml",
                     ".github/scripts/cloudflare-publish.mjs", ".github/scripts/release-policy.mjs"})
     require(set(local("diff", "--name-only", merge, main).splitlines()) == allowed)
@@ -104,28 +137,29 @@ def ledger_names():
 
 def schema(query, ledger, added=(), registered=False):
     rows = query(CATALOG)
-    old = [row for row in rows if row[2] not in ("d1_migrations", TABLE)]
-    require(digest(old) == SCHEMA)
+    require(all(row[2] in ("d1_migrations", TABLE) for row in rows))
     require([r for r in rows if r[2] == TABLE] == list(added))
     objects = [r for r in rows if r[2] == "d1_migrations"]
     if ledger:
         # Only the known Wrangler layout and a full, contiguous filename history.
         require(len(objects) == 2 and objects[1] == ("index", "sqlite_autoindex_d1_migrations_1", "d1_migrations", None))
         require(objects[0][:3] == ("table", "d1_migrations", "d1_migrations"))
-        require(" ".join(objects[0][3].split()) ==
-                "CREATE TABLE d1_migrations ( id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, "
-                "applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL )")
+        require(re.fullmatch(r'CREATE TABLE (?:"d1_migrations"|d1_migrations) ?\( id INTEGER PRIMARY KEY AUTOINCREMENT, '
+                             r'name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL \)',
+                             " ".join(objects[0][3].split())))
         names = ledger_names() + ([NAME] if registered else [])
         require(query(LEDGER) == list(enumerate(names, 1)))
+        require(query(SEQUENCE) == [(len(names),)])
     else:
         require(not objects)
-    return [r[1] for r in old if r[0] == "table"]
 
 
 def reviewed(data):
     require(sha(data) == DDL)
     statements = [s.strip() for s in data.decode().split("--> statement-breakpoint")]
     require(len(statements) == 3)
+    # Fail on an intervening create, even if its definition happens to match.
+    statements = [sql.replace(" IF NOT EXISTS", "", 1) for sql in statements]
     with sqlite3.connect(":memory:") as db:
         for statement in statements:
             db.execute(statement)
@@ -156,11 +190,16 @@ def target(cf, account, pin, commit=BASE, candidate=""):
 
 def migrate(pin, data, query, recheck):
     statements, added = reviewed(data)
-    schema(query, pin["ledger"])
     recheck()
+    schema(query, pin["ledger"])
     # No retry, including on timeout. An incomplete run requires independent inspection.
-    for statement in statements:
-        query(statement)
+    for i, sql in enumerate(statements):
+        query(sql)
+        if i < 2:
+            # Do not continue a partial or racing migration.
+            pending = {TABLE + "_open"} if i else {TABLE + "_open", TABLE + "_thread"}
+            schema(query, pin["ledger"], [r for r in added if r[1] not in pending])
+            require(query(EMPTY) == [(0,)])
     schema(query, pin["ledger"], added)
     require(query(EMPTY) == [(0,)])
     if pin["ledger"]:
@@ -197,43 +236,60 @@ def client(env):
 
 def connection(cf, root, writes=False):
     def query(sql):
-        require(writes or sql in (CATALOG, LEDGER, EMPTY))
+        require(writes or sql in (CATALOG, LEDGER, EMPTY, SEQUENCE))
         [result] = cf(root + "/query", sql)
         require(result["success"] is True and not result.get("error"))
-        columns = {CATALOG: ("type", "name", "tbl_name", "sql"), LEDGER: ("id", "name"), EMPTY: ("n",)}
+        columns = {CATALOG: ("type", "name", "tbl_name", "sql"), LEDGER: ("id", "name"), EMPTY: ("n",), SEQUENCE: ("seq",)}
         return [tuple(row[k] for k in columns[sql]) for row in result["results"]]
 
     return query
 
 
-def main(env):
-    require(len(sys.argv) == 1)
+def main(env, before_write=lambda: None):
+    require(sys.argv[1:] in ([], ["--preflight"]))
     pin = json.loads(Path("migrations/0036-release.json").read_text())
-    context(env, json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())["inputs"], pin)
+    inputs = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())["inputs"]
+    context(env, inputs, pin)
     account = env["CLOUDFLARE_ACCOUNT_ID"]
 
     def get(path):
         return api("api.github.com", f"/repos/{REPO}/{path}", env["GH_READ"])
 
-    cf = client(env)
     source(env["GITHUB_SHA"], pin, get)
+    run = get("actions/runs/" + env["GITHUB_RUN_ID"])
+    require(run["head_sha"] == env["GITHUB_SHA"] and run["run_number"] == pin["run"] and run["run_attempt"] == 1)
+    require(run["event"] == "workflow_dispatch" and run["path"] == FLOW and run["head_branch"] == "main")
+    started = datetime.datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")).timestamp()
+    require(0 <= time.time() - started <= 1800)
+    if sys.argv[1:]:
+        return
+    require(env["CLOUDFLARE_API_TOKEN"])
+    cf = client(env)
     database = target(cf, account, pin)
     root = "/d1/database/" + database
 
     def recheck():
         require(get("git/ref/heads/main")["object"]["sha"] == env["GITHUB_SHA"])
         require(target(cf, account, pin) == database)
-        bookmark = cf(root + "/time_travel/bookmark")["bookmark"]
-        require(isinstance(bookmark, str) and bookmark)
-        check_lock(pin, time.time())
-        require(digest([pin["target"], bookmark, pin["backup"], pin["issued"], pin["ledger"]]) == pin["snapshot"])
+        require(0 <= time.time() - started <= 1800)
+        checkpoint(cf, root)
 
-    migrate(pin, (Path("drizzle") / NAME).read_bytes(), connection(cf, root, writes=True), recheck)
+    connect = connection(cf, root, writes=True)
+
+    def execute(sql):
+        if not sql.startswith("SELECT "):
+            before_write()
+        return connect(sql)
+
+    migrate(pin, (Path("drizzle") / NAME).read_bytes(), execute, recheck)
 
 
 if __name__ == "__main__":
+    state = {"started": False}
     try:
-        main(os.environ)
+        main(os.environ, lambda: state.update(started=True))
     except Exception:
-        sys.exit("0036 blocked or uncertain. Do not retry. Inspect privately.")
-    print("0036 verified. No release performed.")
+        if state["started"]:
+            sys.exit("0036 write outcome unknown or partial. Do not retry. Inspect privately.")
+        sys.exit("0036 blocked before any write request. No automatic retry.")
+    print("0036 preflight only." if sys.argv[1:] else "0036 verified. No release performed.")

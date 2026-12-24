@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       approved:
-        description: Private restore verified, writers stopped, approve 0036 only
+        description: Approve 0036 only, no other concurrent schema changes
         type: boolean
         required: true
         default: false
@@ -27,7 +27,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/gitleaks
-      - name: Check locked source and first dispatch before accessing D1
+      - name: Check exact approved dispatch without D1 access
+        env:
+          GH_READ: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+        run: python3 -IB .github/releases/0036/migrate.py --preflight
+      - name: Apply only 0036
         env:
           GH_READ: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

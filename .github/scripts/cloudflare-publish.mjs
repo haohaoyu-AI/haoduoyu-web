@@ -1,3 +1,4 @@
+import {scoped,forward,rollback,verifyBytes,beforePublish} from '../releases/0036/site.mjs';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
@@ -425,10 +426,79 @@ export async function read314(api,previousRead,after=false) {
   return result;
 }
 
+// Only the checked 0036 entry point supplies a client. Keep 276 active during
+// both uploads. The newest upload stays 277 even after an emergency switch.
+export async function pairStage(api,release,workers,{GITHUB_RUN_ID,GITHUB_SHA}) {
+  const {site,commit,baseline,uploadedVersion}=release;
+  const {pair}=site;
+  const upload=pair?.upload??Number(GITHUB_RUN_ID);
+  const ids=[site.baseline],commits=['c371d1f74b3a30dd709beb8cce331794aa52124c',rollback,forward];
+  if(pair)ids.push(pair.reserve,pair.candidate);
+  check(scoped(commit)&&baseline===(commit===forward?site.baseline:pair?.candidate)&&
+    uploadedVersion===(pair?(commit===forward?pair.candidate:pair.reserve):''),'ONCE_STAGE_MISMATCH');
+
+  async function inspect(active) {
+    const [raw,peers,subdomain]=await Promise.all([readState(api,site.baseline),
+      Promise.all(ids.slice(1).map(id=>api('/versions/'+id))),api('/subdomain')]);
+    const snapshot=stateSnapshot(raw,site.baseline);
+    check(subdomain?.previews_enabled===false,'VERSION_URLS_NOT_DISABLED');
+    check(snapshot.active.versionId===active&&snapshot.latest===ids.at(-1),'ONCE_VERSION_CHANGED');
+    check(!snapshot.version.bindings.some(b=>['BUDDY_CHAT_DESK_PUBLIC','BUDDY_CHAT_APPROVER_PUBLIC'].includes(b.name)),
+      'ONCE_CHAT_NOT_CLOSED');
+    const versions=[raw.version,...peers].map((v,i)=>{
+      check(Number.isSafeInteger(v.number)&&v.number>0&&v.number===raw.version.number+i&&
+        v.annotations?.['workers/commit_sha']===commits[i],'ONCE_VERSION_CHANGED');
+      if(i)same(versionSnapshot(v,ids[i]),snapshot.version);
+      return [ids[i],v.number,commits[i],v.resources.script.etag];
+    });
+    return {...snapshot,versions};
+  }
+  function identity({version,combined,settings,versions},origin){
+    return createHash('sha256').update(canonical([upload,origin,version,combined,settings,versions])).digest('hex');
+  }
+  let stage;
+  try {
+    const before=await inspect(baseline);
+    if(!pair){
+      check(commit===forward,'ONCE_UPLOAD_FORBIDDEN');
+      let state=before;
+      for(const source of [rollback,forward]){
+        const form=uploadForm(workers[source],before.version,before.combined,source);
+        same(await inspect(baseline),state);
+        stage='upload';
+        const result=await api('/versions?bindings_inherit=strict',{method:'POST',body:form});
+        check(identifier(result?.id)&&!ids.includes(result.id),'API_RESPONSE_INVALID');
+        ids.push(result.id);
+        const next=await inspect(baseline);
+        confirmBeforeWrite(next,before,result.id);
+        same(next.versions.slice(0,-1),state.versions);
+        state=next;
+      }
+      const origin=before.active.id;
+      return {status:'awaiting_preview',code:'UPLOAD_VERIFIED',pair:{origin,reserve:ids[1],candidate:ids[2],
+        upload,uploadedAt:GITHUB_SHA,identity:identity(state,origin)}};
+    }
+    if(commit===forward)check(before.active.id===pair.origin,'ACTIVE_VERSION_CHANGED');
+    check(identity(before,pair.origin)===pair.identity,'ONCE_UPLOAD_CHANGED');
+    same(await inspect(baseline),before);
+    stage='deploy';
+    const deployed=await api('/deployments',{method:'POST',body:JSON.stringify({strategy:'percentage',
+      versions:[{version_id:uploadedVersion,percentage:100}]})});
+    check(identifier(deployed?.id)&&deployed.id!==before.active.id,'DEPLOYMENT_RESPONSE_MISMATCH');
+    same(await inspect(uploadedVersion),{...before,active:{id:deployed.id,versionId:uploadedVersion}});
+    return {status:'deployed',code:'DEPLOYMENT_CONFIRMED',deployment_id:deployed.id};
+  }catch(error){
+    const report={status:stage?'uncertain':'blocked',code:error instanceof PublishFailure?error.code:'ONCE_FAILED'};
+    if(stage){report.write_stage=stage;await reconcile(api,report);}
+    return report;
+  }
+}
+
 export async function publishExistingWorker(config,{request=fetch,timeoutMs=30000}={}) {
   const report={status:'blocked',code:'PREFLIGHT_FAILED'};let api,stage='preflight';
   try {
     validateConfig(config);
+    check(!scoped(config.targetCommit),'ONCE_RECEIPT_REQUIRED');
     check(Number.isSafeInteger(timeoutMs)&&timeoutMs>0&&timeoutMs<=60000,'INVALID_TIMEOUT');
     Object.assign(report,{worker_sha256:config.expectedWorkerSha256,target_commit:config.targetCommit,
       expected_version_id:config.expectedCurrentVersion});
@@ -505,11 +575,21 @@ export async function main(env=process.env,{request=fetch,read=readFile,output=c
     }else {
       // No release gate is relaxed. Inspection cannot enter the write path.
       const release=validateRequest(env);
-      if(release.site)(await import('../releases/0036/site.mjs')).beforePublish(env,release);
       requireReceipt314(env);
       check(env.WORKER_PATH==='source/dist/server/index.js','INVALID_WORKER_PATH');
       const workerBytes=await read(env.WORKER_PATH);verifyWorker(workerBytes,env.TARGET_COMMIT);
-      report=await publishExistingWorker({...target,workerBytes,
+      if(release.site){
+        validateConfig({...target,workerBytes,targetCommit:release.commit,
+          expectedWorkerSha256:env.EXPECTED_WORKER_SHA256,expectedWorkerBytes:Number(env.EXPECTED_WORKER_BYTES),
+          ...(env.UPLOADED_VERSION?{uploadedVersionId:env.UPLOADED_VERSION}:{})});
+        const workers={[release.commit]:workerBytes};
+        if(release.commit===forward){
+          workers[rollback]=await read(env.RUNNER_TEMP+'/reserve/dist/server/index.js');
+          verifyBytes(rollback,workers[rollback]);
+        }
+        beforePublish(env,release);
+        report=await pairStage(client(target,request,30000),release,workers,env);
+      }else report=await publishExistingWorker({...target,workerBytes,
         approval:env.TARGET_COMMIT===privateReadsRelease.commit?approved314:undefined,
         preparePreviewOnly:env.PREPARE_PREVIEW_ONLY==='true',
         expectedWorkerSha256:env.EXPECTED_WORKER_SHA256,expectedWorkerBytes:Number(env.EXPECTED_WORKER_BYTES),

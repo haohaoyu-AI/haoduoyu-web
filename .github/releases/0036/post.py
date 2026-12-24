@@ -1,6 +1,7 @@
 """Only read metadata and the 0036 count in the existing protected publish step."""
 import json
 import os
+import datetime
 from pathlib import Path
 import sys
 
@@ -9,14 +10,20 @@ from migrate import BASE, EMPTY, HEAD, NAME, REPO, api, client, connection, requ
 
 
 def post(env, pin, site, cf):
-    require(site["commit"] == env["TARGET_COMMIT"] and env["GITHUB_JOB"] == "release")
-    require(site["commit"] in (HEAD, "139d5edff2da8c0c2b04402a1a67a01983703466"))
-    live = BASE if site["commit"] == HEAD else HEAD
-    database = target(cf, env["CLOUDFLARE_ACCOUNT_ID"], pin | {"version": site["baseline"]}, live, site["candidate"])
+    require(env["GITHUB_JOB"] == "release")
+    require(env["TARGET_COMMIT"] in (HEAD, "139d5edff2da8c0c2b04402a1a67a01983703466"))
+    live = BASE if env["TARGET_COMMIT"] == HEAD else HEAD
+    latest = site["pair"]["candidate"] if site["pair"] else pin["version"]
+    baseline = pin["version"] if live == BASE else latest
+    database = target(cf, env["CLOUDFLARE_ACCOUNT_ID"], pin | {"version": baseline}, live, latest)
     query = connection(cf, "/d1/database/" + database)
     _, added = reviewed((Path("drizzle") / NAME).read_bytes())
     schema(query, pin["ledger"], added, registered=True)
     require(query(EMPTY) == [(0,)])
+    run = api("api.github.com", f"/repos/{REPO}/actions/runs/{env['GITHUB_RUN_ID']}", env["GH_0036"])
+    created = datetime.datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+    require(0 <= (datetime.datetime.now(datetime.timezone.utc) - created).total_seconds() <= 1800)
+    require(run["head_sha"] == env["GITHUB_SHA"] and run["run_number"] == site["run"] + int(live == HEAD) and run["run_attempt"] == 1)
     main = api("api.github.com", f"/repos/{REPO}/git/ref/heads/main", env["GH_0036"])
     require(main["object"]["sha"] == env["GITHUB_SHA"])
 

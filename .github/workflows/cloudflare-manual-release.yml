@@ -8,9 +8,9 @@ on:
         type: choice
         default: 5044ed66af80f9593879453d23c88c3851a06f12
         options:
+          # Exact source and Worker bytes verified before registration.
           - 1722d53cce8e3f5929944e95ed2e1709450d867e
           - 139d5edff2da8c0c2b04402a1a67a01983703466
-          # Exact source and Worker bytes verified before registration.
           - 0a2e60a0f73be1ad6729390d4c63667a5efe67eb
           - 716a5765fbb67f365702e63ddd661026d7e48343
           - b7a27aaecfb2e07686616c7de024eed9eba8723c
@@ -148,6 +148,11 @@ on:
         description: Exact already-uploaded version registered for this release; leaves upload disabled
         required: false
         type: string
+      recovery_reason:
+        description: Only 279 during closed-chat acceptance of 277
+        type: choice
+        default: none
+        options: [none, login, diary, recordings, notes, assignment, status, widespread-5xx]
 permissions:
   contents: read
   actions: read
@@ -164,6 +169,7 @@ jobs:
     container: mcr.microsoft.com/playwright:v1.56.0-noble@sha256:35246d87a7c88ea9b771c65d33171b2611b02a8253b4b12ce6f94376c55f99f2
     outputs:
       required: ${{ steps.touch.outputs.required }}
+      receipt0036: ${{ steps.isolated.outputs.receipt0036 }}
       receipt314: ${{ steps.isolated.outputs.receipt314 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -176,7 +182,6 @@ jobs:
         shell: bash
         env:
           TARGET_COMMIT: ${{ inputs.target_commit }}
-          STOPPED: ${{ inputs.local_upload_stopped }}
           EXPECTED_BASE: ${{ inputs.expected_current_version }}
           CANDIDATE: ${{ inputs.uploaded_version }}
         run: |
@@ -185,7 +190,8 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git cat-file -e "$TARGET_COMMIT^{commit}"
           if [[ "$TARGET_COMMIT" == 1722d53cce8e3f5929944e95ed2e1709450d867e || "$TARGET_COMMIT" == 139d5edff2da8c0c2b04402a1a67a01983703466 ]]; then
-            EXPECTED_CURRENT_VERSION="$EXPECTED_BASE" UPLOADED_VERSION="$CANDIDATE" LOCAL_UPLOAD_STOPPED="$STOPPED" node .github/releases/0036/site.mjs
+            echo "isolated=true" >> "$GITHUB_OUTPUT"
+            echo "once=true" >> "$GITHUB_OUTPUT"
             echo "required=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -220,7 +226,7 @@ jobs:
         if: steps.touch.outputs.isolated == 'true'
         with:
           node-version: '24'
-      - name: Build and verify the isolated 314 candidate
+      - name: Build and verify the isolated candidate
         if: steps.touch.outputs.isolated == 'true'
         id: isolated
         shell: bash
@@ -229,6 +235,7 @@ jobs:
           EXPECTED_CURRENT_VERSION: ${{ inputs.expected_current_version }}
           UPLOADED_VERSION: ${{ inputs.uploaded_version }}
           LOCAL_UPLOAD_STOPPED: ${{ inputs.local_upload_stopped }}
+          RECOVERY_REASON: ${{ inputs.recovery_reason }}
           RUN_REGRESSION_TESTS: ${{ inputs.run_regression_tests }}
         run: |
           test "$GITHUB_RUN_ATTEMPT" = 1
@@ -240,7 +247,20 @@ jobs:
           npm run build
           npm run check:artifacts
           npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
-          NODE_PATH="$PWD/tests/pwa-browser/node_modules" node "$GITHUB_WORKSPACE/.github/scripts/preview-314.mjs"
+          if [[ "$TARGET_COMMIT" == 1722d53cce8e3f5929944e95ed2e1709450d867e ]]; then
+            git worktree add --detach "$RUNNER_TEMP/reserve" 139d5edff2da8c0c2b04402a1a67a01983703466
+            cd "$RUNNER_TEMP/reserve"
+            npm ci --ignore-scripts --no-audit --no-fund
+            node scripts/frontend-build.mjs --check
+            npm run build
+            npm run check:artifacts
+            cd "$RUNNER_TEMP/source"
+          fi
+          if [[ "${{ steps.touch.outputs.once }}" == true ]]; then
+            NODE_PATH="$PWD/tests/pwa-browser/node_modules" node "$GITHUB_WORKSPACE/.github/releases/0036/site.mjs"
+          else
+            NODE_PATH="$PWD/tests/pwa-browser/node_modules" node "$GITHUB_WORKSPACE/.github/scripts/preview-314.mjs"
+          fi
       - name: Check preview configuration
         if: steps.touch.outputs.required == 'true' && steps.touch.outputs.isolated != 'true'
         shell: bash
@@ -270,7 +290,9 @@ jobs:
     timeout-minutes: 10
     environment: cloudflare-production
     env:
+      RECOVERY_REASON: ${{ inputs.recovery_reason }}
       PREVIEW_REQUIRED: ${{ needs.preview.outputs.required }}
+      PREVIEW_0036_RECEIPT: ${{ needs.preview.outputs.receipt0036 }}
       PREVIEW_314_RECEIPT: ${{ needs.preview.outputs.receipt314 }}
       RUN_REGRESSION_TESTS: ${{ inputs.run_regression_tests }}
       TARGET_COMMIT: ${{ inputs.target_commit }}
@@ -370,6 +392,15 @@ jobs:
       - name: Verify production release guards
         if: inputs.run_regression_tests
         run: node --test tests/cloudflare-production-restore.test.mjs tests/cloudflare-publish.test.mjs tests/cloudflare-data-trends-release.test.mjs tests/cloudflare-claude-robots-release.test.mjs tests/cloudflare-claude-trends-release.test.mjs tests/cloudflare-claude-notes-drafts-release.test.mjs tests/cloudflare-review-rules-release.test.mjs
+      - name: Build the exact emergency reserve before 277
+        if: inputs.target_commit == '1722d53cce8e3f5929944e95ed2e1709450d867e'
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/reserve" 139d5edff2da8c0c2b04402a1a67a01983703466
+          cd "$RUNNER_TEMP/reserve"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/frontend-build.mjs --check
+          npm run build
+          npm run check:artifacts
       - name: Verify accepted Worker bytes
         run: node .github/scripts/release-policy.mjs artifact
       - name: Publish existing Worker with inherited bindings
