@@ -20314,10 +20314,10 @@ async function viewImported(id2) {
   await openLibrary();
   const root2 = libraryRoot();
   if (root2 && root2.dataset.rlReady === "1") {
-    const select2 = root2.querySelector("select.rl-source");
-    if (select2) {
-      select2.innerHTML = sourceOptions();
-      select2.classList.toggle("is-on", ui.source !== "all");
+    const select = root2.querySelector("select.rl-source");
+    if (select) {
+      select.innerHTML = sourceOptions();
+      select.classList.toggle("is-on", ui.source !== "all");
     }
     paintList();
   }
@@ -20325,10 +20325,10 @@ async function viewImported(id2) {
   const found = findItem(id2);
   if (found && ui.source === "import" && recordingOrigin(found) !== "import") {
     ui.source = "all";
-    const select2 = libraryRoot()?.querySelector("select.rl-source");
-    if (select2) {
-      select2.value = "all";
-      select2.classList.remove("is-on");
+    const select = libraryRoot()?.querySelector("select.rl-source");
+    if (select) {
+      select.value = "all";
+      select.classList.remove("is-on");
     }
     paintList();
   }
@@ -20834,10 +20834,10 @@ async function recordingIndex() {
 async function recordingLabels({ id: id2, add = "", remove = "" } = {}) {
   const scope = catalogScope(), owner3 = recordingOwner();
   if (!state.me?.login || typeof id2 !== "string" || !id2) throw new Error("请先登录");
-  const labels6 = await changeLabels(id2, { add: String(add).slice(0, LABEL_MAX + 8), remove: String(remove) }, owner3, authHeaders());
+  const labels5 = await changeLabels(id2, { add: String(add).slice(0, LABEL_MAX + 8), remove: String(remove) }, owner3, authHeaders());
   if (scope !== catalogScope()) throw new Error("身份已变化");
   if (libraryRoot() && !libraryRoot().hidden) paintLabels();
-  return { id: id2, labels: labels6, choices: labelChoices().slice(0, 24) };
+  return { id: id2, labels: labels5, choices: labelChoices().slice(0, 24) };
 }
 function recordingTransfers() {
   catalogScope();
@@ -28025,12 +28025,12 @@ function dcBackupCard(assessed) {
   const factRows = facts.map(([name, value]) => `<div><dt>${e(name)}</dt><dd>${e(value)}</dd></div>`).join("");
   const factList = factRows ? `<dl class="dc-facts">${factRows}</dl>` : "";
   const rows2 = history2.map((row) => `<tr><td>${e(row.at)}</td><td>${dcBadge(row.state, row.ok ? "备份成功" : "备份失败")}</td><td>${e(row.place)}</td><td>${e(row.size)}</td><td>${e(row.verified)}</td></tr>`).join("");
-  const table3 = history2.length ? `<details class="dc-history"${history2.length <= 5 ? " open" : ""}><summary>历史记录（最近 ${history2.length} 次）</summary><div class="dc-table-wrap"><table><thead><tr><th>时间</th><th>结果</th><th>放在哪</th><th>大小</th><th>核验</th></tr></thead><tbody>${rows2}</tbody></table></div></details>` : `<p class="dc-row-detail">历史记录：还没有。备份程序报了回执以后，这里才会有。</p>`;
+  const table2 = history2.length ? `<details class="dc-history"${history2.length <= 5 ? " open" : ""}><summary>历史记录（最近 ${history2.length} 次）</summary><div class="dc-table-wrap"><table><thead><tr><th>时间</th><th>结果</th><th>放在哪</th><th>大小</th><th>核验</th></tr></thead><tbody>${rows2}</tbody></table></div></details>` : `<p class="dc-row-detail">历史记录：还没有。备份程序报了回执以后，这里才会有。</p>`;
   return dcCard(
     "backup",
     "备份管理",
     "只认备份程序自己报回来的回执。计划到点跑了、程序来连过网站，都不算备份成功。",
-    `<ul class="dc-rows">${dcRow(item)}</ul>${factList}${facts.length ? `<p class="dc-row-detail">${e(visited)}</p>` : ""}${table3}`
+    `<ul class="dc-rows">${dcRow(item)}</ul>${factList}${facts.length ? `<p class="dc-row-detail">${e(visited)}</p>` : ""}${table2}`
   );
 }
 function dcPage() {
