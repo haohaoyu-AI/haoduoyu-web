@@ -1340,6 +1340,11 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
     .mobile-bar .mobile-build-info[data-short] { font-size:0; white-space:nowrap; }
     .mobile-bar .mobile-build-info[data-short]::before { content:attr(data-short); font-size:12px; }
   }
+  /* 返回箭头旁只剩 48～52px 时，三位网站号用小一号字，不挤两边按钮。 */
+  @container (width < 53px) {
+    .mobile-bar:has(.site-back:not([hidden])) .mobile-build-info[data-short] { letter-spacing:0; }
+    .mobile-bar:has(.site-back:not([hidden])) .mobile-build-info[data-short]::before { font-size:11px; }
+  }
   @container (max-width:47px) {
     .mobile-bar .mobile-build-info[data-short] { display:none; }
   }

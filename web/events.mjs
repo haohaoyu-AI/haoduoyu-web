@@ -32,12 +32,15 @@ import {backToResults, returningToResults, searchKey} from "./site-search.mjs";
 import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
 // 安卓返回键、Windows 侧键和页面上的返回箭头都走这里：先关盖在上面的，再回这一页的主界面，再回打开它的那一页，
 // 最后回首页。已经在首页就返回 false，由 App 自己决定离开。
+// 写手排行榜点开的明细：返回先收它，榜单、筛选和位置都不动。
+const writerDetail = () => $('dialog.writer-detail[open]');
 function workbenchBack() {
   const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
   const collapse = $('#rl-rec-layer [data-rl-action="collapse"]');
   if (cancel) cancel.click();
   else if (runtime.activePopover) closePopover();
   else if ($("#overlay")?.firstChild) requestCloseModal();
+  else if (writerDetail()) writerDetail().close();
   else if (collapse) collapse.click();
   else if ($('#rl-sheet-layer')) return true;
   else if ($(".shell.menu-open")) setMenu(false);
@@ -226,8 +229,8 @@ function handlePopstate() {
   if (settleRoute()) { syncBackButtons(); return; }
   // 弹窗、小菜单开着时，浏览器的返回只关它，页面不换。
   const modal = $("#overlay")?.firstChild;
-  if ((modal || runtime.activePopover) && undoRouteStep()) {
-    if (runtime.activePopover) closePopover(); else requestCloseModal();
+  if ((modal || runtime.activePopover || writerDetail()) && undoRouteStep()) {
+    if (runtime.activePopover) closePopover(); else if (modal) requestCloseModal(); else writerDetail().close();
     return;
   }
   const results = returningToResults();
