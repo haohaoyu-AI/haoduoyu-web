@@ -140,7 +140,9 @@ test('多设备清单一次读取批准和申请说明，不逐台发查询',asy
   assert.equal(s.plans.length,2);
   const plan=s.plans.flat().join(' / ');
   t.diagnostic('清单 '+plan);
-  assert.match(plan,/SEARCH e USING INDEX matrix_audit_entity_time/);
+  assert.match(plan,/SEARCH e USING INDEX matrix_audit_entity_time .*entity_id=/);
+  assert.match(plan,/SEARCH matrix_audit USING (?:COVERING )?INDEX matrix_audit_entity_time .*entity_id=.*created_at>/);
+  assert.doesNotMatch(plan,/SCAN (?:e|matrix_audit)\b/);
   assert.match(plan,/SEARCH a USING INDEX .*\(id=\?\)/);
   s.plans.length=0;
   assert.equal((await s.result(requests[0])).active,true);
@@ -148,7 +150,8 @@ test('多设备清单一次读取批准和申请说明，不逐台发查询',asy
   t.diagnostic('回执 '+history);
   assert.doesNotMatch(history,/SCAN matrix_audit/);
   assert.match(history,/SEARCH matrix_audit USING INDEX .*\(id=\?\)/);
-  assert.match(history,/matrix_audit_entity_time .*created_at>.*created_at</);
+  // 后继事件按提交顺序查，不能用 created_at 排除时间倒序的行。两次查询均限定到对应账本。
+  assert.equal(s.plans.flat().filter(step=>/SEARCH matrix_audit USING INDEX matrix_audit_entity_time .*entity_id=/.test(step)).length,2);
 });
 
 test('登录自然截止后原回执有效，但不能恢复会话；换批准身份、换范围或换申请摘要均不认',async t=>{
@@ -200,4 +203,78 @@ test('自然到期后重新批准只启用新申请，查询旧回执不延长�
   assert.equal((await s.result(fresh)).active,true);
   assert.equal((await me.read()).status,200);
   assert.equal((await me.list()).devices.length,1);
+});
+
+for(const offset of [0,-1,-30000,-3*MIN])test('撤销后提交、时钟相差 '+offset+' 毫秒，换申请和到期边界都不恢复原批准',async t=>{
+  const s=setup(t),me=s.device(),start=Date.now(),ask=await me.apply(),approvedAt=start+2*MIN;
+  const move=ms=>t.mock.timers.setTime(ms);
+  move(approvedAt);
+  const receipt=await ask.approve(),end=Date.parse(receipt.allowed_until);
+  assert.equal((await me.read()).status,200);
+  move(approvedAt+offset);
+  assert.equal((await me.revoke(ask.device_id)).revoked,true);
+  const check=async state=>{
+    const list=await me.list();
+    assert.equal(list.state,state);assert.deepEqual(list.devices,[]);assert.ok(!('grant' in list));
+    assert.equal((await me.state()).state,state);assert.ok(!(await s.allowed()).has(ask.device_id));
+    await assert.rejects(me.read(),{status:403,code:'CHAT_DEVICE'});
+    const old=await s.result(ask);
+    assert.deepEqual([old.outcome,old.final,old.active,old.reason],['approved',true,false,'revoked']);
+    assert.ok(JSON.stringify(old.receipt)===JSON.stringify(receipt));
+  };
+  move(approvedAt+1000);await check('none');
+  move(start+250*DAY);await me.renew();
+  // 先查未换申请的情况，防止新申请碰巧遮住已掉出移动窗口的撤销。
+  move(end-1);await check('none');
+  const fresh=await me.apply();await check('waiting');
+  assert.equal((await s.result(fresh)).outcome,'pending');
+  move(end);await check('waiting');
+  await fresh.approve();assert.equal((await me.read()).status,200);
+  assert.equal((await s.result(fresh)).active,true);assert.equal((await s.result(ask)).reason,'revoked');
+});
+
+test('倒序撤销不能在原批准截止前一毫秒从清单和实际访问检查中消失',async t=>{
+  const s=setup(t),me=s.device(),ask=await me.apply();
+  t.mock.timers.tick(2*MIN);const receipt=await ask.approve();
+  t.mock.timers.setTime(Date.now()-1);await me.revoke(ask.device_id);
+  t.mock.timers.tick(250*DAY);await me.renew();
+  t.mock.timers.setTime(Date.parse(receipt.allowed_until)-1);
+  const list=await me.list(),status=await me.read().then(r=>r.status,e=>e.status),r=await s.result(ask);
+  t.diagnostic(JSON.stringify({state:list.state,labels:list.devices.length,chat:status,active:r.active,reason:r.reason}));
+  assert.deepEqual([list.state,list.devices.length,status,r.active,r.reason],['none',0,403,false,'revoked']);
+});
+
+test('重批的时间更早，重批先到期也不能让原批准重新生效',async t=>{
+  const s=setup(t),me=s.device(),first=await me.apply(),at=Date.now()+2*MIN;
+  t.mock.timers.setTime(at);const original=await first.approve();
+  t.mock.timers.setTime(at-MIN);await me.revoke(first.device_id);
+  const second=await me.apply();
+  t.mock.timers.setTime(at-MIN-1000);const newer=await second.approve();
+  assert.equal((await s.result(first)).reason,'revoked');
+  assert.equal((await s.result(second)).active,true);
+  t.mock.timers.setTime(at+250*DAY);await me.renew();
+  t.mock.timers.setTime(Date.parse(newer.allowed_until)-1);
+  assert.equal((await me.list()).devices[0].allowed_at,newer.allowed_at);
+  assert.equal((await me.read()).status,200);
+  for(const when of [Date.parse(newer.allowed_until),Date.parse(original.allowed_until)-1]){
+    t.mock.timers.setTime(when);
+    assert.equal((await me.list()).state,'none');assert.equal((await s.allowed()).size,0);
+    await assert.rejects(me.read(),{status:403,code:'CHAT_DEVICE'});
+    assert.equal((await s.result(first)).reason,'revoked');
+    assert.equal((await s.result(second)).reason,'ended');
+  }
+});
+
+test('旧批准自然到期后才重申，重申的撤销即使倒序也只属于新申请',async t=>{
+  const s=setup(t),me=s.device(),first=await me.apply(),receipt=await first.approve();
+  t.mock.timers.tick(250*DAY);await me.renew();
+  const end=Date.parse(receipt.allowed_until);
+  t.mock.timers.setTime(end+1000);
+  assert.equal((await s.result(first)).reason,'ended');
+  const fresh=await me.apply();
+  t.mock.timers.setTime(end-1000);await me.revoke(fresh.device_id);
+  t.mock.timers.setTime(end+2000);
+  assert.equal((await s.result(first)).reason,'ended');
+  assert.equal((await s.result(fresh)).reason,'revoked');
+  await assert.rejects(me.read(),{status:403,code:'CHAT_DEVICE'});
 });

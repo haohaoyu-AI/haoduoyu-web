@@ -32,20 +32,31 @@ async function liveSessions(store,owner) {
   const rows=await store.all('SELECT token_hash FROM sessions WHERE user_id=? AND expires_at>?',owner,new Date().toISOString());
   return new Map(rows.map(row=>[deviceOf(row.token_hash),row.token_hash]));
 }
-/** 当前设备按提交顺序取最后状态。聊天批准的说明按申请主键一起取，原申请可能已在当前窗口之外。 */
+// 400 天只用来找可能仍有效的最早提交。之后同账本的行都要参与裁定，即使撤销端的钟更慢。
+// 两次索引读取均限定聊天账本，不按行号扫其他业务。清单额外按原申请主键取说明。
+async function chatLedgerRows(store,since,labels) {
+  const window=`WHERE e.entity_id=? AND e.rowid>=(
+    SELECT MIN(rowid) FROM audit INDEXED BY matrix_audit_entity_time WHERE entity_id=? AND created_at>?
+  ) ORDER BY e.rowid`;
+  const columns='e.id,e.rowid AS seq,e.action,e.detail_json,e.created_at';
+  const args=[CHAT_LEDGER,CHAT_LEDGER,since];
+  if(!labels)return store.all(`SELECT ${columns} FROM audit e INDEXED BY matrix_audit_entity_time ${window}`,...args);
+  return store.all(`SELECT ${columns},json_extract(a.detail_json,'$.label') AS applied_label
+    FROM audit e INDEXED BY matrix_audit_entity_time LEFT JOIN audit a ON e.action=? AND a.id=json_extract(e.detail_json,'$.apply')
+      AND a.entity_id=e.entity_id AND a.action=? AND json_extract(a.detail_json,'$.device')=json_extract(e.detail_json,'$.device')
+    ${window}`,ALLOW,APPLY,...args);
+}
 async function ledger(store,owner,book=LEDGER,{labels=false}={}) {
   const since=new Date(Date.now()-(book===CHAT_LEDGER?CHAT_GRANT_DAYS:400)*DAY).toISOString();
-  const rows=labels&&book===CHAT_LEDGER?await store.all(`SELECT e.id,e.rowid AS seq,e.action,e.detail_json,e.created_at,
-      json_extract(a.detail_json,'$.label') AS applied_label
-    FROM audit e LEFT JOIN audit a ON e.action=? AND a.id=json_extract(e.detail_json,'$.apply')
-      AND a.entity_id=e.entity_id AND a.action=? AND json_extract(a.detail_json,'$.device')=json_extract(e.detail_json,'$.device')
-    WHERE e.entity_id=? AND e.created_at>? ORDER BY e.rowid`,ALLOW,APPLY,book,since):
+  const rows=book===CHAT_LEDGER?await chatLedgerRows(store,since,labels):
     await store.all('SELECT id,rowid AS seq,action,detail_json,created_at FROM audit WHERE entity_id=? AND created_at>? ORDER BY rowid',
       book,since);
   const live=await liveSessions(store,owner),devices=new Map();
   for(const row of rows) {
     const {device,...detail}=JSON.parse(row.detail_json);
     if(!live.has(device))continue;
+    // 窗口外的后续提交只会使先前状态失效，不能成为当前申请或批准。
+    if(book===CHAT_LEDGER&&row.created_at<=since){devices.delete(device);continue;}
     // 聊天只借用申请的说明，期限和授权代次绝不从同设备的旧记录继承。
     const before=book===LEDGER?devices.get(device):row.action===ALLOW?{label:row.applied_label}:null;
     devices.set(device,{...before,...detail,id:device,grant:row.id,seq:row.seq,session:live.get(device),state:row.action,at:row.created_at});
@@ -136,11 +147,11 @@ async function chatResult(store,owner,origin,generation,{apply_id,challenge}) {
     apply_id,CHAT_LEDGER,APPLY);
   const asked=applied&&JSON.parse(applied.detail_json);
   if(!asked||asked.generation!==generation)throw missing();
-  // 从指定申请（再从其批准）向后各取同设备的第一次变化，同毫秒仍按提交顺序。
-  // 每段最多查这一行在设备账本中可被操作的期间，不从今天倒推。期限外的新申请不改写旧的到期结论。
+  // 先按提交顺序定位同一设备紧随其后的事件。不能用时间戳预筛，否则会跳过倒序撤销，
+  // 甚至把下一次申请的撤销算在这一份上。只读聊天账本的索引，最多取一行。
   const nextEvent=row=>store.get(`SELECT rowid AS seq,action,detail_json,created_at FROM audit INDEXED BY matrix_audit_entity_time
-    WHERE entity_id=? AND created_at BETWEEN ? AND ? AND rowid>? AND json_extract(detail_json,'$.device')=? ORDER BY rowid LIMIT 1`,
-    CHAT_LEDGER,row.created_at,new Date(Date.parse(row.created_at)+CHAT_GRANT_DAYS*DAY).toISOString(),row.seq,asked.device);
+    WHERE entity_id=? AND rowid>? AND json_extract(detail_json,'$.device')=? ORDER BY rowid LIMIT 1`,
+    CHAT_LEDGER,row.seq,asked.device);
   const next=await nextEvent(applied),live=(await liveSessions(store,owner)).has(asked.device);
   const base={scope:'buddy-chat',apply_id,challenge,now:new Date().toISOString()};
   if(next?.action===ALLOW) {
@@ -155,7 +166,9 @@ async function chatResult(store,owner,origin,generation,{apply_id,challenge}) {
   if(chatStatement(origin,owner,{...asked,id:asked.device,grant:apply_id,at:applied.created_at}).challenge!==challenge)throw missing();
   // 没批成。到期用数据库的钟判断，和批准写入时的检查是同一个条件，说了「过期」就不会再批成。
   const over=(await store.get("SELECT julianday(?)>julianday('now') AS open",asked.expires_at)).open!==1;
-  const reason=next?.action===APPLY?'replaced':next?.action===REVOKE?'revoked':!live?'signed_out':over?'expired':null;
+  // 原申请已退出设备账本后才发起的新申请，不再改变原来的到期结论。
+  const replaced=next?.action===APPLY&&Date.parse(next.created_at)<=Date.parse(applied.created_at)+CHAT_GRANT_DAYS*DAY;
+  const reason=replaced?'replaced':next?.action===REVOKE?'revoked':!live?'signed_out':over?'expired':null;
   return reply({...base,outcome:reason?'not_approved':'pending',final:Boolean(reason),active:false,reason});
 }
 const receiptOf=({label,country,at,grant},challenge,allowed_at,allowed_until)=>
