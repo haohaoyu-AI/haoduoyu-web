@@ -40,7 +40,7 @@ async function readingText(response, alive) {
     text += decoder.decode(value, { stream: true });
   }
 }
-async function apiTransport(path, opts, alive, rejectAuthHeaders) {
+async function apiTransport(path, opts, alive) {
   let response;
   try {
     response = await fetch(`/api/v1${path}`, opts);
@@ -49,11 +49,6 @@ async function apiTransport(path, opts, alive, rejectAuthHeaders) {
     throw Object.assign(new Error("暂时无法连接网站，请检查网络后重试。"), {code: "NETWORK_UNAVAILABLE"});
   }
   alive?.();
-  // 只有主动要求即时收起受保护视图的请求走这里。正文可能断流，甚至永远收不完。
-  if (rejectAuthHeaders && (response.status === 401 || response.status === 403)) {
-    void response.body?.cancel?.().catch(() => {});
-    throw Object.assign(new Error("当前请求未获授权。"), {status: response.status, code: "AUTH_DENIED"});
-  }
   // 全局搜索用 POST 只是不想把字放进地址，什么都没改，手上读好的照旧用。
   if (response.ok && path !== "/search" && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
     if (["/auth/login", "/auth/logout", "/auth/password", "/auth/setup", "/auth/sign-out", "/auth/sign-out-everywhere"].includes(path))
@@ -135,7 +130,7 @@ function sendToSite(path, options = {}) {
 async function readNetwork(path, options = {}) {
   const epoch = runtime.sessionEpoch, identity = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
-  const { envelope = false, context, suppressAuthRedirect = false, stocked, patient, silent, rejectAuthHeaders, ...requestOptions } = options;
+  const { envelope = false, context, suppressAuthRedirect = false, stocked, patient, silent, ...requestOptions } = options;
   const opts = apiOptions(requestOptions), method = (opts.method || "GET").toUpperCase();
   if (state.me?.login && diaryRequest(path) && path !== '/recordings/enabled')
     opts.headers['X-Diary-Owner'] = state.me.recordingScope || 'unverified';
@@ -145,9 +140,9 @@ async function readNetwork(path, options = {}) {
     { ...opts, stocked: Boolean(stocked) },
     envelope,
     scope,
-    (signal) => withinTime((stop, alive) => apiTransport(path, { ...opts, signal: stop }, alive, rejectAuthHeaders),
+    (signal) => withinTime((stop, alive) => apiTransport(path, { ...opts, signal: stop }, alive),
       stocked ? QUIET_READ_MS : PATIENT_READ_MS, signal, {stocked, patient: PATIENT_READ_MS})
-  ) : await apiTransport(path, opts, undefined, rejectAuthHeaders);
+  ) : await apiTransport(path, opts);
   if (scope) assertRequestActive(scope, opts.signal);
   let payload;
   try {

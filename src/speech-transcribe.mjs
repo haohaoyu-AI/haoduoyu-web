@@ -98,7 +98,6 @@ async function fetchWithTimeout(fetchFn, url, options, timeoutMs = REQUEST_TIMEO
   try {
     return await fetchFn(url, { ...options, redirect: 'manual', signal: controller.signal });
   } catch (error) {
-    if (Number.isInteger(error?.status)) throw error;
     if (error?.name === 'AbortError') {
       throw fail(504, 'SPEECH_TIMEOUT', '语音识别超时，请重试');
     }
@@ -176,7 +175,7 @@ async function readAudioBytes(request, limit) {
 }
 
 /** Handles POST /api/v1/speech/transcribe for the owner session, or anyone when the site runs in public (no-login) mode. */
-export async function handleSpeechTranscribe(db, request, env, origin, checkChat) {
+export async function handleSpeechTranscribe(db, request, env, origin) {
   if (request.method !== 'POST') throw fail(404, 'NOT_FOUND', '接口不存在');
   if (new URL(request.url).search) throw fail(400, 'VALIDATION_ERROR', '不接受查询参数');
 
@@ -190,43 +189,23 @@ export async function handleSpeechTranscribe(db, request, env, origin, checkChat
   }
 
   const audioBytes = await readAudioBytes(request, contentType === 'audio/mp4' ? 12 * 1024 * 1024 : MAX_AUDIO_BYTES);
-  if (checkChat) await checkChat();
-  const send = typeof env?.SPEECH_FETCH === 'function' ? env.SPEECH_FETCH : fetch;
-  // 聊天在读完音频、每次上游请求前后复核原授权，取消时中止上游，也不自动重传。
-  const fetchFn = checkChat ? async (url, options) => {
-    await checkChat();
-    let response;
-    try {
-      response = await send(url, { ...options, signal: options.signal ? AbortSignal.any([options.signal, request.signal]) : request.signal });
-    } catch (error) {
-      await checkChat();
-      throw error;
-    }
-    try {
-      await checkChat();
-    } catch (error) {
-      await response?.body?.cancel?.().catch(() => {});
-      throw error;
-    }
-    return response;
-  } : send;
+  const fetchFn = typeof env?.SPEECH_FETCH === 'function' ? env.SPEECH_FETCH : fetch;
   // The App reports the recording's duration (native m4a, and its web recording since 2026-12-08); Google's synchronous
   // recognition stops at one minute, so longer ones go to file transcription. Legacy clients keep their existing provider.
   const duration = request.headers.get('X-Audio-Duration-Ms');
   if (LONG_AUDIO_FILES[contentType] && duration !== null && !(Number(duration) > 0 && Number(duration) <= 55000)) {
-    const data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn,undefined,
-      {seconds:Number(duration)/1000,...(checkChat?{maxAttempts:1,singleAttempt:true}:{})});
+    const data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn,undefined,{seconds:Number(duration)/1000});
     await countTranscribed(db,duration);
     return Response.json({data},{headers:{'Cache-Control':'no-store'}});
   }
   const startedAt=Date.now();
   let data;
   try {
-    const {text,model,location}=await recognizeGoogleAudio(audioBytes,env,fetchFn,{words:await speechWords(db,env),retry:!checkChat});
+    const {text,model,location}=await recognizeGoogleAudio(audioBytes,env,fetchFn,{words:await speechWords(db,env)});
     data={text,model,location};
   } catch(error) {
     // Google 没转成：同一份原声用主人自己的钥匙再转一次；这条路也不通时，照旧报 Google 的原因。
-    if(checkChat||!Object.hasOwn(audioFiles,contentType))throw error;
+    if(!Object.hasOwn(audioFiles,contentType))throw error;
     const timeoutMs=Math.max(15000,TOTAL_BUDGET_MS-(Date.now()-startedAt));
     data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn,undefined,{maxAttempts:1,timeoutMs,
       seconds:Number(duration)/1000}).catch(()=>{throw error;});
@@ -237,7 +216,7 @@ export async function handleSpeechTranscribe(db, request, env, origin, checkChat
   return Response.json({data},{headers:{'Cache-Control':'no-store'}});
 }
 
-export async function recognizeGoogleAudio(audioBytes,env,fetchFn,{wordTimes=false,words=[],retry=true}={}) {
+export async function recognizeGoogleAudio(audioBytes,env,fetchFn,{wordTimes=false,words=[]}={}) {
   const sa = parseServiceAccount(env?.GCP_SPEECH_SERVICE_ACCOUNT);
   if (!sa) throw fail(503, 'SPEECH_NOT_CONFIGURED', '语音转文字服务尚未配置密钥');
 
@@ -271,7 +250,7 @@ export async function recognizeGoogleAudio(audioBytes,env,fetchFn,{wordTimes=fal
   // chirp_3 按提示词参考常用词。万一它不收，去掉常用词照常识别。
   const adaptation = model === DEFAULT_MODEL && words.length ? { phraseSets: [{ inlinePhraseSet: { phrases: words.map(value => ({ value })) } }] } : null;
   let upstream = await send(adaptation);
-  if (retry && adaptation && upstream.status === 400) {
+  if (adaptation && upstream.status === 400) {
     await upstream.body?.cancel?.().catch(() => {});
     upstream = await send(null);
   }

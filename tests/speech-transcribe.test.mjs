@@ -449,3 +449,20 @@ test('insertVoiceText handles cursor, ASCII spacing, todo trailing period, maxle
   const mime = pickVoiceMimeType({ isTypeSupported: t => t === 'audio/mp4' || t === 'audio/ogg;codecs=opus' });
   assert.equal(mime, 'audio/mp4');
 });
+
+test('网站回退后，旧窗口的聊天语音不能进入普通转写', async t => {
+  const { db, owner, sessionToken, csrfToken } = createDb(t);
+  const origin = 'http://localhost';
+  let requests = 0;
+  const env = { DB: db, SITE_ORIGIN: origin, DAILY_NOTES_OWNER_ID: owner,
+    GCP_SPEECH_SERVICE_ACCOUNT: createRuntimeServiceAccount().serviceAccountJson,
+    SPEECH_FETCH: async () => { requests++; return new Response('{}', {status: 500}); } };
+  const result = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe', {
+    method: 'POST', body: new Uint8Array(4000),
+    headers: { Origin: origin, Cookie: 'matrix_session=' + sessionToken, 'X-CSRF-Token': csrfToken,
+      'X-Public-Business': '1', 'Content-Type': 'audio/webm', 'X-Audio-Duration-Ms': '2000', 'X-Buddy-Chat': '1' },
+  }), env);
+  assert.equal(requests, 0);
+  assert.equal(result.status, 403);
+  assert.equal((await result.json()).error.code, 'CHAT_DEVICE');
+});
