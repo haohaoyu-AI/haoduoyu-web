@@ -201,7 +201,7 @@ export function uploadOwner(page,readers=uploadReaders){
 
 // 绑定时从配置的根向下走。客户端只能确认最后的目录编号，不能指定查询目标或 URL。
 // 同名、分页、快捷方式和额外文件均留给人工核对。只看元数据，播放时另行逐块复核。
-async function uploadFolder(env,path,send) {
+export async function verifyDiaryUpload(env,path,folderId,expected,send=fetch) {
   const config=audioConfigs(env).get('haoduoyu');
   if(!config)throw unavailable();
   const authorization=await readToken(env,config,send);
@@ -213,6 +213,7 @@ async function uploadFolder(env,path,send) {
   // 对根、各级目录和每个文件使用相同规则。只读身份必须能列出完整权限。
   const fields='nextPageToken,permissions(id,type,role,deleted,pendingOwner,expirationTime)';
   const acl=async id=>uploadOwner(await ask(fileUrl(id)+'/permissions?pageSize=100&fields='+fields));
+  if(expected.length>25)throw unavailable();
   const root=await ask(fileUrl(config.haoduoyu)+'?fields=name,mimeType,trashed');
   const owner=await acl(config.haoduoyu);
   const parts=path.split('/');
@@ -235,46 +236,19 @@ async function uploadFolder(env,path,send) {
     parent=matches[0].id;
     folders.unshift(parent);
   }
-  // 各层目录和目录里每个文件的主人都得是根目录那一位，名单里只许再有登记过的只读身份。
-  const sameOwner=async files=>{
-    const targets=[...folders,...files.map(f=>f.id)];
-    for(let i=0;i<targets.length;i+=4){
-      const owners=await Promise.all(targets.slice(i,i+4).map(acl));
-      if(owners.some(id=>id!==owner))throw missing();
-    }
-  };
-  return {folder:parent,folders,files:await children(parent),sameOwner};
-}
-const textTypes=['text/markdown','text/plain','application/octet-stream'];
-const matched=(files,part,folders)=>{
-  const file=files.find(f=>f.name===part.name);
-  if(!file||file.capabilities?.canDownload!==true||file.sha256Checksum!==part.sha256||
-     Number(file.size)!==part.bytes||!/^[a-f0-9]{32}$/.test(file.md5Checksum)||
-     (part.seq?!compatibleAudio(file.mimeType,audioType(file)):!textTypes.includes(file.mimeType)))throw missing();
-  return {id:file.id,name:file.name,md5:file.md5Checksum,folders};
-};
-
-export async function verifyDiaryUpload(env,path,folderId,expected,send=fetch) {
-  if(!audioConfigs(env).has('haoduoyu')||expected.length>25)throw unavailable();
-  const {folder,folders,files,sameOwner}=await uploadFolder(env,path,send);
-  if(folder!==folderId)throw missing();
+  if(parent!==folderId)throw missing();
+  const files=await children(parent);
   if(files.length!==expected.length||new Set(files.map(file=>file.id)).size!==files.length)throw missing();
-  await sameOwner(files);
-  return expected.map(part=>matched(files,part,folders));
-}
-
-// 归档服务搬进 Drive 的普通目录：除了原声，还有它自己写的文字和说明（摘要网站算不出来）。
-// 目录只按网站自己记的归档路径从根往下找，调用方给不了编号、路径或地址。原声每一段的名字、大小、SHA-256
-// 都要等于网站收声时记下的；多出来的只许是下面三种文字文件，各最多一份。子目录、快捷方式、重名和别的文件都留给人工。
-const archiveTexts=new Set(['语音转文字.md','AI整理.md','本条说明.md']);
-export async function verifyArchivedDiary(env,path,parts,send=fetch) {
-  if(!audioConfigs(env).has('haoduoyu')||!parts.length||parts.length>22)throw unavailable();
-  const {folder,folders,files,sameOwner}=await uploadFolder(env,path,send);
-  const texts=files.filter(file=>archiveTexts.has(file.name));
-  if(files.length!==parts.length+texts.length||new Set(files.map(file=>file.id)).size!==files.length||
-     new Set(files.map(file=>file.name)).size!==files.length||
-     texts.some(file=>!textTypes.includes(file.mimeType)||!/^[a-f0-9]{32}$/.test(file.md5Checksum)))throw missing();
-  await sameOwner(files);
-  const audio=parts.map(part=>matched(files,part,folders));
-  return {folder,audio,files:files.map(file=>({id:file.id,name:file.name,md5:file.md5Checksum}))};
+  const targets=[...folders,...files.map(f=>f.id)];
+  for(let i=0;i<targets.length;i+=4){
+    const owners=await Promise.all(targets.slice(i,i+4).map(acl));
+    if(owners.some(id=>id!==owner))throw missing();
+  }
+  return expected.map(part=>{
+    const file=files.find(f=>f.name===part.name);
+    if(!file||file.capabilities?.canDownload!==true||file.sha256Checksum!==part.sha256||
+       Number(file.size)!==part.bytes||!/^[a-f0-9]{32}$/.test(file.md5Checksum)||
+       (part.seq?!compatibleAudio(file.mimeType,audioType(file)):!['text/markdown','text/plain','application/octet-stream'].includes(file.mimeType)))throw missing();
+    return {id:file.id,name:file.name,md5:file.md5Checksum,folders};
+  });
 }
