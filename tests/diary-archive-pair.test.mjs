@@ -11,7 +11,7 @@ import {audioStoreFor} from '../src/recording-audio.mjs';
 import {ensureRecordingSchema} from '../src/recording-schema.mjs';
 import {digest} from '../src/security.mjs';
 import {inspectArchivedDiary} from '../src/drive-archive-audio.mjs';
-import {pairMessage,pairTarget} from '../src/diary-pair-once.mjs';
+import {pairMessage,pairTarget,commitment,onePairHandler} from '../src/diary-pair-once.mjs';
 
 const sha=value=>createHash('sha256').update(value);
 const folderType='application/vnd.google-apps.folder';
@@ -63,7 +63,7 @@ function fakeDrive() {
     const key=u.pathname.split('/').at(-1);
     if(key==='permissions') {
       const target=u.pathname.split('/').at(-2);
-      return Response.json({permissions:[{type:'user',role:'owner',id:state.foreign===target?'other':'owner'},
+      return Response.json({permissions:[{type:'user',role:'owner',deleted:false,pendingOwner:false,id:state.foreign===target?'other':'owner'},
         ...(state.anyone?[{type:'anyone',role:'reader',id:'all'}]:[])]});
     }
     if(key==='files') {
@@ -680,30 +680,36 @@ async function oneTime(t){
   });
   const records=await inspect();
   const webDenied=u=>u.pathname.endsWith('/permissions')?
-    Response.json({error:{errors:[{reason:'insufficientFilePermissions'}]}},{status:403}):null;
+    Response.json({error:{code:403,errors:[{domain:'global',reason:'insufficientFilePermissions'}]}},{status:403}):null;
   drive.state.answer=webDenied;
   const authority=({pages=records,changes={}}={})=>{
     const {publicKey,privateKey}=generateKeyPairSync('ed25519');
     const grant={id:item.id,version:1,from:Date.now()-1000,until:Date.now()+180000,
       key:publicKey.export({type:'spki',format:'der'}).subarray(-32).toString('base64url'),
-      target:pairTarget('root',item.dir,parts,pages),...changes};
-    const config={...env,SITE_ORIGIN:origin,DIARY_PAIR_ONCE:JSON.stringify(grant)};
+      target:pairTarget('root',item.dir,parts),...changes};
+    const config={...env,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1'},pin=commitment(origin,grant);
+    const handler=onePairHandler(pin);
     function signed(payload,site=origin){
       return {...payload,signature:sign(null,Buffer.from(pairMessage(site,grant,payload)),privateKey).toString('base64url')};
     }
-    function send(body,{settings=config,headers={},target=url}={}){
+    function send(body,{settings=config,headers={},target=url,original=false}={}){
+      const message=body.action?.startsWith('diary-pair-')?{grant,...body}:body;
       const request=new Request(target,{method:'POST',headers:{Authorization:'Bearer '+env.DRIVE_ARCHIVE_SYNC_TOKEN,
-        'content-type':'application/json','X-Archive-Audio-Version':'2',...headers},body:JSON.stringify(body)});
-      return worker.fetch(request,settings).then(app.reply);
+        'content-type':'application/json','X-Archive-Audio-Version':'2',...headers},body:JSON.stringify(message)});
+      if(original||!message.grant)return worker.fetch(request,settings).then(app.reply);
+      return handler(settings.DB,request,settings,message)
+        .catch(e=>Response.json({code:e.code},{status:e.status||500})).then(app.reply);
     }
-    const challenge=signed({action:'diary-pair-challenge'});
+    const challenge=signed({action:'diary-pair-challenge',records:pages});
+    const revoke=()=>send({action:'diary-pair-revoke'});
     async function issue(){
       const opened=await send(challenge);
       assert.equal(opened.status,200,opened.text);
-      assert.deepEqual(Object.keys(opened.data).sort(),['end','nonce']);
-      return signed({action:'diary-pair-confirm',...opened.data,records:pages});
+      const {end,nonce,request,denied}=opened.data;
+      assert.equal(request,digest(challenge.signature));assert.ok(denied>0);
+      return signed({action:'diary-pair-confirm',end,nonce,records:pages});
     }
-    return {grant,config,signed,send,challenge,issue};
+    return {grant,pin,revoke,config,signed,send,challenge,issue};
   };
   const none=async()=>assert.deepEqual(await app.rows(),{archive:0,receipts:0});
   return {app,drive,raw,authority,item,folder,files,records,webDenied,inspect,none};
@@ -715,7 +721,7 @@ test('一次核验只接批准的一条。网站逐项复查，原自动与 Muse
   assert.equal(records.length,9);
   const read=()=>app.tool(muse.token,'read_diary_audio',item.base);
   assert.equal((await read()).linked,false);
-  const settings={...app.env,DIARY_PAIR_ONCE:a.config.DIARY_PAIR_ONCE};
+  const settings={...app.env,DIARY_PAIR_ONCE:JSON.stringify(a.grant)};
   drive.state.calls=0;
   assert.ok((await app.tool(muse.token,'link_diary_audio',{...item.base,folder_id:folder},settings)).error);
   assert.equal(drive.state.calls,2,'助理仍在根权限 403 处停止');
@@ -751,7 +757,8 @@ test('一次核验只接批准的一条。网站逐项复查，原自动与 Muse
 test('一次核验默认关闭，缺同步核准或签名、站点不符、过期、越权字段、篡改、跨挑战及并发重用均拒绝',async t=>{
   const {app,authority,none}=await oneTime(t),a=authority(),b=authority();
   const auth=async(body,options)=>assert.notEqual((await a.send(body,options)).status,200);
-  for(const change of [{DIARY_PAIR_ONCE:undefined},{DIARY_PAIR_ONCE:'{}'},{LOGIN_REQUIRED:'0'},
+  await auth(a.challenge,{original:true,settings:{...a.config,DIARY_PAIR_ONCE:JSON.stringify(a.grant)}});
+  for(const change of [{LOGIN_REQUIRED:'0'},
     {RECORDING_LIBRARY:'0'},{DAILY_NOTES_OWNER_ID:randomUUID()},{DRIVE_ARCHIVE_PRIVATE_READ:'0'}])
     await auth(a.challenge,{settings:{...a.config,...change}});
   for(const headers of [{Authorization:''},{Authorization:'Bearer '+(await app.key()).token},
@@ -761,7 +768,7 @@ test('一次核验默认关闭，缺同步核准或签名、站点不符、过�
   }
   await auth({action:'diary-pair-challenge'});
   await auth(b.challenge);
-  await auth(a.signed({action:'diary-pair-challenge'},'https://another.invalid'));
+  await auth(a.signed({action:'diary-pair-challenge',records:a.challenge.records},'https://another.invalid'));
   await auth(a.signed({action:'diary-pair-challenge',dir:'/other'}));
   const proof=await a.issue(),other=await b.issue();
   await auth({...proof,records:[]});
@@ -785,16 +792,18 @@ test('独立核验和网站都拒绝越权或不完整的名单，名单没有�
     const pages=structuredClone(records);
     Object.assign(pages.at(-1).permissions[0],bad);
     const a=authority({pages});
-    assert.notEqual((await a.send(await a.issue())).status,200);
+    assert.notEqual((await a.send(a.challenge)).status,200);
   }
   for(const change of [p=>p.pop(),p=>p.push(p[0]),p=>p[3].permissions.push(p[3].permissions[0]),
     p=>p[3].permissions.push({...p[3].permissions[0],role:'reader',id:digest('stranger')}),
     p=>delete p[0].permissions[0].pendingOwner,p=>p[0].permissions[0].id=digest('other'),p=>p[1].hash=digest('wrong')]){
     const pages=structuredClone(records);change(pages);
     const a=authority({pages});
-    assert.notEqual((await a.send(await a.issue())).status,200);
+    assert.notEqual((await a.send(a.challenge)).status,200);
   }
   for(const response of [()=>new Response(null,{status:403}),
+    ()=>new Response('{"error":{"code":429,"code":403,"errors":[{"domain":"global","reason":"insufficientFilePermissions"}]}}',
+      {status:403,headers:{'content-type':'application/json'}}),
     ()=>Response.json({error:{errors:[{reason:'rateLimitExceeded'}]}},{status:403}),
     ()=>Response.json({error:{errors:[{reason:'domainPolicy'}]}},{status:403}),
     ()=>Response.json({permissions:[{type:'user',role:'owner',id:'owner'}],nextPageToken:'more'}),
@@ -802,7 +811,7 @@ test('独立核验和网站都拒绝越权或不完整的名单，名单没有�
     drive.state.answer=u=>webDenied(u)?response():null;
     await assert.rejects(inspect);
     const a=authority();
-    assert.notEqual((await a.send(await a.issue())).status,200);
+    assert.notEqual((await a.send(a.challenge)).status,200);
   }
   await none();
 });
@@ -811,14 +820,14 @@ test('一次核验在授权被撤、版本或父级变化、清单变化时整�
   const {drive,authority,raw,item,files,folder,none,webDenied}=await oneTime(t);
   const misbound=authority({changes:{target:digest('different')}});
   drive.state.calls=0;
-  assert.equal((await misbound.send(await misbound.issue())).status,403);
+  assert.equal((await misbound.send(misbound.challenge)).status,403);
   assert.equal(drive.state.calls,0);
-  const mid=authority();
+  const mid=authority(),issued=await mid.issue();
   drive.state.answer=u=>{
     if(u.pathname.endsWith('/'+files[0].id+'/permissions'))files[0].version='20';
     return webDenied(u);
   };
-  assert.notEqual((await mid.send(await mid.issue())).status,200,'第一遍清单核对后换版');
+  assert.notEqual((await mid.send(issued)).status,200,'第一遍清单核对后换版');
   assert.equal(files[0].version,'20');
   drive.state.answer=webDenied;files[0].version='17';
   await none();
@@ -834,11 +843,78 @@ test('一次核验在授权被撤、版本或父级变化、清单变化时整�
     await none();
   }
   const a=authority(),proof=await a.issue();
-  drive.state.hook=()=>raw.prepare("UPDATE matrix_login_attempts SET attempts=3 WHERE bucket GLOB 'pair-once:*'").run();
+  drive.state.hook=()=>a.revoke();
   assert.notEqual((await a.send(proof)).status,200);
   await none();
-  const b=authority();
+  drive.state.hook=null;
+  const b=authority(),latest=await b.issue();
   drive.state.hook=()=>raw.prepare('UPDATE matrix_recordings SET version=version+1 WHERE id=?').bind(item.id).run();
-  assert.notEqual((await b.send(await b.issue())).status,200);
+  assert.notEqual((await b.send(latest)).status,200);
   await none();
+});
+
+test('单条就绪只读，严格区分完整拒读、限流、部分响应和缺失权限字段',async t=>{
+  const {drive,authority,none,webDenied,inspect,raw}=await oneTime(t);
+  const a=authority();
+  drive.state.calls=0;
+  assert.deepEqual((await a.send({action:'diary-pair-state'})).data,{state:'pending'});
+  assert.equal(drive.state.calls,0);
+  const reason={domain:'global',reason:'insufficientFilePermissions'};
+  for(const extra of [{status:'RESOURCE_EXHAUSTED'},{code:401},{details:[{reason:'RATE_LIMIT_EXCEEDED'}]},
+    {errors:[reason,reason]},{errors:[{...reason,domain:'other'}]},{status:null},{errors:[reason,{reason:'unknown'}]}]){
+    drive.state.answer=u=>webDenied(u)?Response.json({error:{code:403,errors:[reason],...extra}},{status:403}):null;
+    assert.notEqual((await a.send(a.challenge)).status,200);
+  }
+  const owner={id:'owner',type:'user',role:'owner'};
+  for(const [flags,status] of [[{},200],[{pendingOwner:false},200],[{deleted:false},200],
+    [{deleted:null,pendingOwner:false},200],[{deleted:false,pendingOwner:null},200],
+    [{deleted:false,pendingOwner:false,expirationTime:null},200],[{deleted:false,pendingOwner:false},206]]){
+    drive.state.answer=u=>webDenied(u)?Response.json({permissions:[{...owner,...flags}]},{status}):null;
+    assert.notEqual((await a.send(a.challenge)).status,200);
+    if(status===200)await assert.rejects(inspect);
+  }
+  drive.state.answer=null;
+  assert.deepEqual((await a.send(a.challenge)).data,{state:'direct'});
+  assert.equal((await raw.prepare("SELECT count(*) n FROM matrix_idempotency WHERE actor='diary-pair-once'").first()).n,0);
+  await none();
+});
+
+test('撤销覆盖领用前后与最后提交，清理登录记录不能解封，冲突不重试，确认回包丢失只读对账',async t=>{
+  const {app,raw,drive,authority,none}=await oneTime(t);
+  const reset=()=>raw.prepare('DELETE FROM matrix_login_attempts').run();
+  for(const stage of ['before','issued','commit','conflict','abort','lost']){
+    const a=authority();
+    if(stage==='before'){
+      assert.equal((await a.revoke()).data.closed,true);await reset();
+      assert.equal((await a.send(a.challenge)).status,403);continue;
+    }
+    const proof=await a.issue();
+    if(stage==='issued'){await a.revoke();await reset();}
+    let commits=0;
+    const original=a.config.DB;
+    a.config.DB=new Proxy(original,{get(db,k){
+      if(k!=='batch')return db[k];
+      return async list=>{
+        commits++;
+        if(stage==='commit')await a.revoke();
+        if(stage==='conflict')await raw.prepare('UPDATE matrix_control SET revision=revision+1 WHERE id=1').run();
+        if(stage==='abort')return db.batch([...list,raw.prepare('UPDATE matrix_control SET auth_guard=0 WHERE id=1')]);
+        const result=await db.batch(list);
+        if(stage==='lost')throw Error('synthetic response lost');
+        return result;
+      };
+    }});
+    app.count.sql=0;drive.state.calls=0;
+    assert.notEqual((await a.send(proof)).status,200);
+    assert.ok(app.count.sql<=45);assert.ok(drive.state.calls<=19);
+    assert.equal(commits,stage==='issued'?0:1);
+    a.config.DB=original;
+    await reset();
+    assert.equal((await a.send(proof)).status,403);
+    assert.equal((await a.send(a.challenge)).status,403);
+    if(stage==='lost'){
+      assert.deepEqual((await a.send({action:'diary-pair-state'})).data,{state:'linked'});
+      assert.deepEqual(await app.rows(),{archive:1,receipts:2});
+    }else await none();
+  }
 });

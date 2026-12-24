@@ -3,7 +3,7 @@
 // 目录只认网站在归档回执时记下的路径，由网站用只读身份从根目录一层层找；原声逐段比对网站收声时记下的大小和 SHA-256。
 // 调用方传不进路径、文件编号或摘要。任何一项对不上就不写，留给人工。
 import {digest,fail} from './security.mjs';
-import {consistentRead,mutate,storeFor} from './storage.mjs';
+import {commit,consistentRead,isRevisionConflict,mutate,revision,storeFor} from './storage.mjs';
 import {syncItem} from './recordings.mjs';
 import {insertDiaryPair,pairingOn,unboundRecording,visibleRecordingFolders} from './recording-links.mjs';
 import {audioConfigs,verifyArchivedDiary} from './drive-archive-audio.mjs';
@@ -48,7 +48,7 @@ export async function archivedDiary(store,row,env){
   return {row,dir,parts:diaryParts(row,segments,22).parts,unlinked:true};
 }
 
-async function pairSnapshot(store,env,owner,id,version){
+export async function pairSnapshot(store,env,owner,id,version){
   const row=await store.get(`SELECT * FROM matrix_recordings WHERE id=? AND user_id=? AND mode='diary'
     AND status='done' AND deleted_at IS NULL`,id,owner);
   transferCheck(row&&(version===undefined||row.version===version)&&validDate(row.business_day)&&row.transcript?.trim());
@@ -63,15 +63,17 @@ async function pairSnapshot(store,env,owner,id,version){
 export async function pairArchivedDiary(db,env,owner,{id,version,folder,actor=null,onVerify,probe,once}){
   const snapshot=store=>pairSnapshot(store,env,owner,id,version);
   probe?.at('select');
-  const before=await consistentRead(db,snapshot);
+  // 单次核验不复用失败的读集，也不重试提交。并发改动由同一个版本条件拦下。
+  const expected=once?await revision(db):null;
+  const before=once?await snapshot(storeFor(db)):await consistentRead(db,snapshot);
   once?.check(before);
   if(before.folder){transferCheck(folder===undefined||before.folder===folder);return {folder:before.folder,replayed:true};}
   onVerify?.();
-  const found=await verifyArchivedDiary(env,before.dir,before.parts,undefined,probe,once?.evidence);
+  const found=await verifyArchivedDiary(env,before.dir,before.parts,undefined,probe,once?.scope);
   probe?.at('check');
   transferCheck(driveId.test(found.folder)&&(folder===undefined||found.folder===folder));
   probe?.at('write');
-  const result=await mutate(db,async store=>{
+  const write=async store=>{
     const now=await snapshot(store);
     once?.check(now);
     if(now.folder){transferCheck(now.folder===found.folder);return {replayed:true};}
@@ -93,7 +95,15 @@ export async function pairArchivedDiary(db,env,owner,{id,version,folder,actor=nu
     await insertDiaryPair(store,row,found.folder,true);
     if(once)await once.finish(store);
     return {actor};
-  });
+  };
+  if(once){
+    const store=storeFor(db);
+    await write(store);
+    try{await commit(db,expected,store);}
+    catch(error){if(isRevisionConflict(error))throw fail(409,'PAIR_CONFLICT','核验期间有更新，已停止');throw error;}
+    return {folder:found.folder,replayed:false};
+  }
+  const result=await mutate(db,write);
   return {folder:found.folder,replayed:Boolean(result.replayed)};
 }
 

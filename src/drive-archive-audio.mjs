@@ -218,8 +218,11 @@ function objectHash(node,root){
 }
 function checkedPermissions(page){
   uploadOwner(page);
+  // 仅用于独立核验。两项布尔值必须显式为 false。有效期是可选时间戳，携带此字段一律拒绝。
+  if(Object.hasOwn(page,'nextPageToken')||page.permissions.some(p=>
+    p.deleted!==false||p.pendingOwner!==false||Object.hasOwn(p,'expirationTime')))throw missing();
   return page.permissions.map(p=>({id:permissionTag(p.id),type:p.type,role:p.role,
-    deleted:p.deleted??false,pendingOwner:p.pendingOwner??false,expirationTime:p.expirationTime??null}))
+    deleted:p.deleted,pendingOwner:p.pendingOwner,expirationTime:null}))
     .sort((a,b)=>a.id.localeCompare(b.id,'en'));
 }
 function verifyPermissions(node,permissions){
@@ -232,10 +235,55 @@ function verifyPermissions(node,permissions){
   return owner;
 }
 
+// 只接受 Drive 标准的单一权限拒读。未知扩展、details、混合原因和部分内容不能作为例外。
+const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const known=(object,keys)=>plain(object)&&Object.keys(object).every(key=>keys.includes(key));
+function explicitDenial(body){
+  const error=body?.error,reason=error?.errors?.[0];
+  return known(body,['error'])&&known(error,['code','errors','message','status'])&&error.code===403&&
+    (!Object.hasOwn(error,'status')||error.status==='PERMISSION_DENIED')&&
+    (!Object.hasOwn(error,'message')||typeof error.message==='string')&&
+    Array.isArray(error.errors)&&error.errors.length===1&&known(reason,['domain','reason','message'])&&
+    (!Object.hasOwn(reason,'message')||typeof reason.message==='string')&&
+    reason.domain==='global'&&reason.reason==='insufficientFilePermissions';
+}
+// JSON.parse 遇到同名字段会保留最后一份。原始对象成员数必须与解析结果相同。
+async function strictJSON(response){
+  try{
+    const raw=new TextDecoder('utf-8',{fatal:true}).decode(await response.arrayBuffer());
+    if(raw.length>262144)throw unavailable();
+    const parsed=JSON.parse(raw);
+    let count=0;
+    for(const match of raw.matchAll(/"(?:\\.|[^"\\])*"|:/g))if(match[0]===':')count++;
+    const fields=value=>!value||typeof value!=='object'?0:
+      (Array.isArray(value)?0:Object.keys(value).length)+Object.values(value).reduce((n,v)=>n+fields(v),0);
+    if(fields(parsed)!==count)throw unavailable();
+    return parsed;
+  }catch{throw unavailable();}
+}
+export async function completeDrivePage(response){
+  if(response.status!==200||response.redirected||response.headers.has('content-range')||
+     !/^application\/json(?:;|$)/i.test(response.headers.get('content-type')||''))throw unavailable();
+  const value=await strictJSON(response);
+  if(!plain(value)||['error','errors','code','status','details'].some(k=>Object.hasOwn(value,k)))throw unavailable();
+  return value;
+}
+function strictReader(send,scope){
+  return async(url,init)=>{
+    scope.signal.throwIfAborted();
+    if(++scope.calls>21)throw unavailable();
+    const response=await send(url,{...init,redirect:'error',signal:AbortSignal.any([scope.signal,init.signal])});
+    if(response.redirected||response.headers.has('content-range')||
+        (response.status!==200&&response.status!==403))throw unavailable();
+    return response;
+  };
+}
+
 // 绑定时从配置的根向下走。客户端只能确认最后的目录编号，不能指定查询目标或 URL。
 // 同名、分页、快捷方式和额外文件均留给人工核对。只看元数据，播放时另行逐块复核。
 // probe 是可选的诊断记录本（见 diary-pair-probe.mjs），只告诉它走到哪一步和 Google 回的数字状态，不参与任何判断。
-async function uploadFolder(env,path,send,probe,evidence) {
+async function uploadFolder(env,path,send,probe,scope) {
+  if(scope)send=strictReader(send,scope);
   const config=audioConfigs(env).get('haoduoyu');
   if(!config)throw unavailable();
   const authorization=await readToken(env,config,send,probe);
@@ -244,14 +292,16 @@ async function uploadFolder(env,path,send,probe,evidence) {
     probe?.seen(response.status);
     if(allowDenied&&response.status===403){
       // 配额、域策略、未知原因的 403 都停。只接纳明确缺少文件权限的拒读，不记录 Google 错误原文。
-      const errors=(await response.json().catch(()=>null))?.error?.errors;
-      if(!Array.isArray(errors)||!errors.length||errors.some(e=>e?.reason!=='insufficientFilePermissions'))throw unavailable();
+      if(!/^application\/json(?:;|$)/i.test(response.headers.get('content-type')||'')||
+        !explicitDenial(await strictJSON(response).catch(()=>null)))throw fail(503,'PAIR_ACL_UNKNOWN','权限拒读原因不唯一或不明确');
+      scope.denied++;
       return deniedList;
     }
+    if(scope)return completeDrivePage(response);
     if(!response.ok)throw unavailable();
     return response.json();
   };
-  return walkFolder(config.haoduoyu,path,ask,probe,evidence);
+  return walkFolder(config.haoduoyu,path,ask,probe,scope?.evidence);
 }
 const deniedList=Symbol('denied');
 async function walkFolder(rootId,path,ask,probe,evidence,collect) {
@@ -285,6 +335,7 @@ async function walkFolder(rootId,path,ask,probe,evidence,collect) {
     const q="'"+parent+"' in parents and trashed = false"+(name?" and name = '"+name.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'":'');
     const fields='nextPageToken,incompleteSearch,files(id,name,parents,mimeType,trashed,size,sha256Checksum,md5Checksum,capabilities(canDownload)'+extra+')';
     const result=await ask('https://www.googleapis.com/drive/v3/files?'+new URLSearchParams({q,fields,pageSize:'100',spaces:'drive'}));
+    if(extra&&(Object.hasOwn(result,'nextPageToken')||Object.hasOwn(result,'incompleteSearch')&&result.incompleteSearch!==false))throw missing();
     if(result.nextPageToken||result.incompleteSearch||!Array.isArray(result.files)||result.files.some(file=>
       typeof file.id!=='string'||!driveId.test(file.id)||file.trashed!==false||file.parents?.length!==1||file.parents[0]!==parent))throw missing();
     return result.files;
@@ -343,11 +394,17 @@ export async function verifyDiaryUpload(env,path,folderId,expected,send=fetch) {
 // 目录只按网站自己记的归档路径从根往下找，调用方给不了编号、路径或地址。原声每一段的名字、大小、SHA-256
 // 都要等于网站收声时记下的；多出来的只许是下面三种文字文件，各最多一份。子目录、快捷方式、重名和别的文件都留给人工。
 const archiveTexts=new Set(['语音转文字.md','AI整理.md','本条说明.md']);
-export async function verifyArchivedDiary(env,path,parts,send=fetch,probe,evidence) {
+export async function verifyArchivedDiary(env,path,parts,send=fetch,probe,scope) {
   if(!audioConfigs(env).has('haoduoyu')||!parts.length||parts.length>22)throw unavailable();
-  const result=await checkArchive(await uploadFolder(env,path,send,probe,evidence),parts,probe);
-  if(evidence?.size)throw missing();
-  return result;
+  if(!scope)return checkArchive(await uploadFolder(env,path,send,probe),parts,probe);
+  const cancel=new AbortController();
+  scope.signal=AbortSignal.any([scope.signal,cancel.signal]);
+  try{
+    const result=await checkArchive(await uploadFolder(env,path,send,probe,scope),parts,probe);
+    if(scope.evidence.size)throw missing();
+    scope.signal.throwIfAborted();
+    return result;
+  }finally{cancel.abort();}
 }
 
 // 供隔离核验端复用。ask 只提供 Google 的只读元数据，不能传入「核对通过」的结论。

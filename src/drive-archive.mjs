@@ -175,7 +175,7 @@ async function sync(db,request,token,params,includeReflections,env) {
     throw fail(409,'AUDIO_SYNC_UPGRADE','请统一升级归档同步工具');
   const body=await bodyFor(request);
   const {items,action,id}=body;
-  if(action==='diary-pair-challenge'||action==='diary-pair-confirm')return pairOnce(db,request,env,body);
+  if(['diary-pair-state','diary-pair-verify','diary-pair-challenge','diary-pair-confirm','diary-pair-revoke'].includes(action))return pairOnce(db,request,env,body);
   const mediaAction=['audio-approve','audio-revoke','audio-reauthorize'].includes(action);
   if(Array.isArray(items)&&items.some(item=>item?.kind==='recording'&&
     Array.isArray(item.audio)&&item.audio.some(f=>!validMd5(f?.md5))))

@@ -1,90 +1,140 @@
-// 独立核验端签名证明它刚刚用完整权限清单核对过，不是 Google 签名。
-// 网站端只认预先单独批准的一条、一个版本、一份对象清单和一把临时公钥。同步方无权登记或更新它们。
+// 仅发布时经独审固定一个不可反推的承诺。没有输入配置、环境变量或同步方登记入口。
 import {digest,equalSecret,fail,originFor} from './security.mjs';
-import {pairArchivedDiary} from './diary-archive-pair.mjs';
+import {pairArchivedDiary,pairSnapshot} from './diary-archive-pair.mjs';
 import {pairingOn} from './recording-links.mjs';
 import {transferEnabled} from './mcp-transfer-tools.mjs';
-import {audioConfigs} from './drive-archive-audio.mjs';
+import {audioConfigs,verifyArchivedDiary} from './drive-archive-audio.mjs';
 import {internalRequests} from './lib/internal-requests.mjs';
 import {diaryOwner} from './site-login.mjs';
+import {storeFor,revision} from './storage.mjs';
 
+const reviewedCommitment='';
+const actor='diary-pair-once';
 const denied=()=>fail(403,'PAIR_PROOF_DENIED','本次录音核验未获准或已失效');
 const requireProof=ok=>{if(!ok)throw denied();};
 const hex=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
 const only=(value,keys)=>value&&Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k));
 const json=data=>Response.json({data},{headers:{'Cache-Control':'no-store'}});
-const encode=value=>JSON.stringify(value);
 const sqlNow="unixepoch('subsec')*1000";
-const endpoint='/api/v1/drive-archive/sync/v2';
+export const endpoint='/api/v1/drive-archive/sync/v2';
 
-export function pairTarget(root,dir,parts,records){
-  return digest(encode([root,dir,parts.map(p=>[p.seq,p.name,p.bytes,p.sha256]),records]));
+export function pairTarget(root,dir,parts){
+  return digest(JSON.stringify([root,dir,parts.map(p=>[p.seq,p.name,p.bytes,p.sha256])]));
 }
 export function pairMessage(origin,grant,payload){
   const {key,id,version,from,until,target}=grant;
-  return encode(['diary-pair-once-v1','POST',origin+endpoint,[key,id,version,from,until,target],payload]);
+  return JSON.stringify(['diary-pair-once-v2','POST',origin+endpoint,[key,id,version,from,until,target],payload]);
 }
-async function verified(request,env,body){
-  const origin=originFor(env);
-  requireProof(pairingOn(env)&&transferEnabled(env)&&request.url===origin+endpoint&&origin.startsWith('https://')&&
-    !internalRequests.has(request)&&!request.headers.has('Origin')&&!request.headers.has('Cookie')&&
-    !request.headers.has('X-Diary-Delivery')&&request.method==='POST'&&
-    equalSecret(request.headers.get('authorization'),'Bearer '+env.DRIVE_ARCHIVE_SYNC_TOKEN));
-  let grant;
-  try{grant=JSON.parse(env.DIARY_PAIR_ONCE);}catch{throw denied();}
-  requireProof(only(grant,['key','id','version','from','until','target']));
+export const commitment=(origin,grant)=>digest(pairMessage(origin,grant,null));
+export function checkGrant(origin,grant,pin){
+  requireProof(hex(pin)&&new URL(origin).origin===origin&&origin.startsWith('https://')&&
+    only(grant,['key','id','version','from','until','target']));
   const {key,id,version,from,until,target}=grant;
   requireProof(uuid(id)&&Number.isSafeInteger(version)&&version>0&&hex(target)&&
-    Number.isSafeInteger(from)&&Number.isSafeInteger(until)&&from<=Date.now()&&Date.now()<until&&until-from<=300000&&
-    typeof key==='string'&&/^[A-Za-z0-9_-]{43}$/.test(key));
-  const {signature,...payload}=body;
+    Number.isSafeInteger(from)&&Number.isSafeInteger(until)&&from<until&&until-from<=300000&&
+    typeof key==='string'&&/^[A-Za-z0-9_-]{43}$/.test(key)&&Buffer.from(key,'base64url').toString('base64url')===key&&
+    equalSecret(pin,commitment(origin,grant)));
+}
+export async function checkPairSignature(origin,grant,payload,signature){
   requireProof(typeof signature==='string'&&/^[A-Za-z0-9_-]{86}$/.test(signature));
   try{
-    const pub=await crypto.subtle.importKey('raw',Buffer.from(key,'base64url'),{name:'Ed25519'},false,['verify']);
+    const pub=await crypto.subtle.importKey('raw',Buffer.from(grant.key,'base64url'),{name:'Ed25519'},false,['verify']);
     requireProof(await crypto.subtle.verify('Ed25519',pub,Buffer.from(signature,'base64url'),
       new TextEncoder().encode(pairMessage(origin,grant,payload))));
   }catch{throw denied();}
-  return {grant,payload,origin};
+}
+function evidenceFor(records,end){
+  requireProof(Array.isArray(records)&&records.length>=7&&records.length<=10&&
+    records.every(r=>only(r,['hash','permissions'])&&hex(r.hash)&&Array.isArray(r.permissions)&&r.permissions.length<=3));
+  const evidence=new Map(records.map(r=>[r.hash,r.permissions]));
+  requireProof(evidence.size===records.length&&end>Date.now());
+  return {evidence,calls:0,denied:0,signal:AbortSignal.timeout(Math.max(0,end-Date.now()))};
 }
 
-// 复用签名搬运的短期防重放表。0 等待回签，1 已使用，2 已提交。外部核对失败也不退回 0。
-// 同一授权最多发一个挑战。提交事务再验一次到期、消耗状态和撤销，拿不到这行就整批回滚。
-export async function pairOnce(db,request,env,body){
-  const {grant,payload,origin}=await verified(request,env,body);
-  const owner=await diaryOwner(db,env),root=audioConfigs(env).get('haoduoyu')?.haoduoyu;
-  requireProof(root);
-  const prefix='pair-once:'+digest(pairMessage(origin,grant,null))+':';
-  const bucket=(nonce,end)=>prefix+digest(encode([owner,root,nonce,end,digest(env.DRIVE_ARCHIVE_SYNC_TOKEN)]));
-  if(payload.action==='diary-pair-challenge'){
-    requireProof(only(payload,['action']));
-    const nonce=crypto.randomUUID(),end=Math.min(Date.now()+60000,grant.until);
-    const issued=await db.prepare(`INSERT INTO matrix_login_attempts(bucket,attempts,window_start)
-      SELECT ?,0,? WHERE ?>${sqlNow} AND NOT EXISTS(SELECT 1 FROM matrix_login_attempts WHERE bucket GLOB ?)`)
-      .bind(bucket(nonce,end),end,end,prefix+'*').run();
-    requireProof(issued.meta?.changes===1);
-    return json({nonce,end});
-  }
-  const {nonce,end,records}=payload;
-  requireProof(payload.action==='diary-pair-confirm'&&only(payload,['action','nonce','end','records'])&&
-    uuid(nonce)&&Number.isSafeInteger(end)&&end<=grant.until&&Date.now()<end&&
-    Array.isArray(records)&&records.length>=5&&records.length<=29&&
-    records.every(r=>only(r,['hash','permissions'])&&hex(r.hash)&&Array.isArray(r.permissions)));
-  const evidence=new Map(records.map(r=>[r.hash,r.permissions]));
-  requireProof(evidence.size===records.length);
-  const key=bucket(nonce,end);
-  const used=await db.prepare(`UPDATE matrix_login_attempts SET attempts=1 WHERE bucket=? AND attempts=0
-    AND window_start=? AND window_start>${sqlNow}`).bind(key,end).run();
-  requireProof(used.meta?.changes===1);
-  const once={evidence,check(snapshot){
-    requireProof(!snapshot.folder&&pairTarget(root,snapshot.dir,snapshot.parts,records)===grant.target);
-  },async finish(store){
-    requireProof(Date.now()<end&&owner===await diaryOwner(db,env));
-    store.queue(`UPDATE matrix_control SET auth_guard=CASE WHEN EXISTS(SELECT 1 FROM matrix_login_attempts
-      WHERE bucket=? AND attempts=1 AND window_start=? AND window_start>${sqlNow}) THEN 1 ELSE 0 END WHERE id=1`,key,end);
-    store.queue('UPDATE matrix_login_attempts SET attempts=2 WHERE bucket=? AND attempts=1',key);
-    store.expectChange();
-  }};
-  await pairArchivedDiary(db,env,owner,{id:grant.id,version:grant.version,once});
-  return json({written:1});
+// 状态只保存承诺、挑战摘要、时间和状态码。无记录可领，202 已领，102 已消耗，200 已提交，410 已撤销。
+// 撤销与首次领取竞争同一主键，撤销时没有前置状态也写入终态。保留终态，不靠清理登录限速表过期。
+export function onePairHandler(pin){
+  return async function pairOnce(db,request,env,body){
+    const origin=originFor(env);
+    requireProof(pairingOn(env)&&transferEnabled(env)&&request.url===origin+endpoint&&request.method==='POST'&&
+      request.headers.get('X-Archive-Audio-Version')==='2'&&!internalRequests.has(request)&&
+      !['Origin','Cookie','X-Diary-Delivery'].some(header=>request.headers.has(header))&&
+      equalSecret(request.headers.get('authorization'),'Bearer '+env.DRIVE_ARCHIVE_SYNC_TOKEN));
+    const {grant,signature,...payload}=body;
+    checkGrant(origin,grant,pin);
+    const {action,nonce,end,records}=payload;
+    const stamp=new Date().toISOString();
+    // 原核准方只能主动关闭这份承诺，不能选一把公钥或自行激活。到期后仍可关闭。
+    if(action==='diary-pair-revoke'){
+      requireProof(only(body,['grant','action']));
+      const result=await db.prepare(`INSERT INTO matrix_idempotency(actor,key,request_hash,response_json,status,created_at)
+        VALUES(?,?,?,'null',410,?) ON CONFLICT(actor,key) DO UPDATE SET status=410,request_hash=excluded.request_hash
+        WHERE status IN (202,102)`).bind(actor,pin,pin,stamp).run();
+      return json({closed:result.meta?.changes===1});
+    }
+    const active=()=>requireProof(grant.from<=Date.now()&&Date.now()<grant.until);
+    active();
+    const owner=await diaryOwner(db,env),root=audioConfigs(env).get('haoduoyu')?.haoduoyu;
+    requireProof(root);
+    const check=snapshot=>requireProof(!snapshot.folder&&snapshot.parts.length===3&&
+      pairTarget(root,snapshot.dir,snapshot.parts)===grant.target);
+    const current=async()=>{
+      const before=await revision(db);
+      const snapshot=await pairSnapshot(storeFor(db),env,owner,grant.id,grant.version);
+      requireProof(await revision(db)===before);
+      if(!snapshot.folder)check(snapshot);
+      return snapshot;
+    };
+    const marker=()=>db.prepare('SELECT status FROM matrix_idempotency WHERE actor=? AND key=?').bind(actor,pin).first();
+    if(action==='diary-pair-state'){
+      requireProof(only(body,['grant','action']));
+      const snapshot=await current(),row=await marker();
+      return json({state:snapshot.folder?'linked':row?'closed':'pending'});
+    }
+    const hash=(value,deadline)=>digest(JSON.stringify([owner,root,value,deadline,digest(env.DRIVE_ARCHIVE_SYNC_TOKEN),records]));
+    // 通过原核准通道回查刚才的挑战。已有签名只对完整的开场请求有效，不允许更换对象或名单。
+    if(action==='diary-pair-verify'){
+      requireProof(only(payload,['action','nonce','end','records'])&&uuid(nonce)&&Number.isSafeInteger(end)&&
+        end<=grant.until&&Date.now()<end);
+      await checkPairSignature(origin,grant,{action:'diary-pair-challenge',records},signature);
+      requireProof(await db.prepare(`SELECT 1 FROM matrix_idempotency WHERE actor=? AND key=? AND status=202
+        AND request_hash=? AND ?>${sqlNow}`).bind(actor,pin,hash(nonce,end),end).first());
+      return json({verified:digest(JSON.stringify([signature,nonce,end]))});
+    }
+    await checkPairSignature(origin,grant,payload,signature);
+    if(action==='diary-pair-challenge'){
+      requireProof(only(payload,['action','records'])&&!await marker());
+      const snapshot=await current();
+      check(snapshot);
+      // 先只读就绪核对。签名核验端和本站的实际视图必须逐项吻合，全通时交给原途径。
+      const scope=evidenceFor(records,Math.min(grant.until,Date.now()+30000));
+      await verifyArchivedDiary(env,snapshot.dir,snapshot.parts,undefined,undefined,scope);
+      active();
+      if(!scope.denied)return json({state:'direct'});
+      const nonce=crypto.randomUUID(),end=Math.min(Date.now()+60000,grant.until);
+      const issued=await db.prepare(`INSERT INTO matrix_idempotency(actor,key,request_hash,response_json,status,created_at)
+        SELECT ?,?,?,'null',202,? WHERE ?>${sqlNow} ON CONFLICT(actor,key) DO NOTHING`)
+        .bind(actor,pin,hash(nonce,end),stamp,end).run();
+      requireProof(issued.meta?.changes===1);
+      return json({nonce,end,request:digest(signature),denied:scope.denied});
+    }
+    requireProof(action==='diary-pair-confirm'&&only(payload,['action','nonce','end','records'])&&
+      uuid(nonce)&&Number.isSafeInteger(end)&&end<=grant.until&&Date.now()<end);
+    const scope=evidenceFor(records,end),claim=hash(nonce,end);
+    const match='actor=? AND key=? AND request_hash=?';
+    const used=await db.prepare(`UPDATE matrix_idempotency SET status=102 WHERE ${match} AND status=202 AND ?>${sqlNow}`)
+      .bind(actor,pin,claim,end).run();
+    requireProof(used.meta?.changes===1);
+    const once={scope,check,async finish(store){
+      requireProof(Date.now()<end&&owner===await diaryOwner(db,env));
+      store.queue(`UPDATE matrix_control SET auth_guard=CASE WHEN EXISTS(SELECT 1 FROM matrix_idempotency
+        WHERE ${match} AND status=102 AND ?>${sqlNow}) THEN 1 ELSE 0 END WHERE id=1`,actor,pin,claim,end);
+      store.queue(`UPDATE matrix_idempotency SET status=200 WHERE ${match} AND status=102`,actor,pin,claim);
+      store.expectChange();
+    }};
+    await pairArchivedDiary(db,env,owner,{id:grant.id,version:grant.version,once});
+    return json({written:1});
+  };
 }
+export const pairOnce=onePairHandler(reviewedCommitment);
