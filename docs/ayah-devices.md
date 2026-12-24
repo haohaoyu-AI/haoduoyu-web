@@ -28,8 +28,42 @@
 聊天不会调用旧交办的整理器，也不会因此读取碎碎念。要用原交办流程，请从原入口单独操作。
 
 聊天默认关闭。网站必须另配本人独立批准端的公钥 `BUDDY_CHAT_APPROVER_PUBLIC`，不得借用旧交办或接单台的签名。
-每次申请的六位码只用于定位。批准端签名请求 `show`，核对设备、申请时间、范围和到期时间后，由本人确认，再签名提交带本次 `challenge` 的 `approve`。
-摘要绑定站点、账户、设备、当前申请、密钥和到期时间。重新申请、撤销或更换公钥后旧批准失效。两把公钥缺一时聊天不能申请或批准。
+每次申请的六位码只用于定位。批准端先签名请求 `show`，核对后由本人确认，再签名提交带本次 `challenge` 的 `approve`。
+重新申请、撤销、到期或更换公钥后，旧的批准请求失效。两把公钥缺一时聊天不能申请或批准。
+
+### 聊天批准端的接口
+
+三个动作都是 `POST /api/v1/auth/ayah-devices/approver`，请求头 `X-Ayah-Signature: t=<毫秒时间>,sig=<Base64>`。
+签名是聊天批准私钥对下面四行（换行符连接）的 Ed25519 签名，时间与服务器相差不能超过 60 秒：`POST`、完整网址、同一个毫秒时间、请求正文原文。
+正文的字段必须正好是下面这些，多一个少一个都不收。
+
+| 动作 | 正文字段 | 作用 |
+| --- | --- | --- |
+| `show` | `action, code, scope` | 用六位码找到申请，返回确认书 `statement` 和它的摘要 `challenge`，不改任何东西 |
+| `approve` | `action, challenge, code, scope` | 批准看过的那一份。成功返回回执 |
+| `result` | `action, apply_id, challenge, scope` | 回执没收到时查那一份申请的结果。只读，不收六位码 |
+
+`scope` 都写 `buddy-chat`。`statement` 是一段 JSON 文字，写明站点、账户代号、两把公钥的摘要、申请编号、设备编号、设备说明、地区、申请和到期时间、范围、最长天数和条款。
+`challenge` 就是 `statement` 原文（UTF-8）的 SHA-256。批准端必须：
+
+1. 自己对收到的 `statement` 原文算 SHA-256，和 `challenge` 一致才继续。不要重新排版后再算。
+2. 核对 `purpose`、`version`、`origin`、`account`、`keys` 和 `scope` 与自己登记的一致，遇到不认识的版本或字段就停下。
+3. 屏幕上只显示从 `statement` 里读出来的内容，条款全文照显，本人确认并通过本机验证后，才对这个 `challenge` 签名。
+4. 用回包里的 `now` 估算两边时钟差，不要因为本机慢几秒就把刚提交的申请当成未来时间。
+
+批准回执有 `label, country, applied_at, allowed, scope, apply_id, challenge, allowed_at, allowed_until`。`allowed_until` 是写死在这次批准里的截止时间，过了就停用。
+
+没收到回执，或者批准时收到 404、409、5xx（中间可能有人替你重发过），都不要再发 `approve`，拿看过的 `apply_id` 和 `challenge` 查 `result`：
+
+| `outcome` | `final` | 含义 |
+| --- | --- | --- |
+| `approved` | 是 | 这一份批成了，`receipt` 和原回执相同。`active` 说现在还能不能用，停用时 `reason` 是 `revoked`、`signed_out` 或 `ended` |
+| `not_approved` | 是 | 这一份没批成，以后也批不成。`reason` 是 `replaced`（重新申请过）、`revoked`、`signed_out` 或 `expired` |
+| `pending` | 否 | 还没批。原来那次请求可能还在路上，隔几秒再查，最晚到申请的到期时间就有定论 |
+
+`result` 返回 404 是编号或摘要对不上、换过公钥，或条款在这期间改过，得不出结论，要到网站的设备清单里核实。401 是签名或时间不对，也不是结论。
+
+网站能证明的是「有这把私钥的一端签了这份确认书」，证明不了真人在场，也证明不了那一端真的把内容显示了出来。
 真实批准端还需要本人通过独立渠道核对公钥、验证每次签名都要本人在场。在此之前不配置、不启用，助手的聊天记录不能代替本人确认。
 
 ## 什么时候留证明
@@ -45,3 +79,4 @@
 ## 测试
 
 `tests/ayah-devices.test.mjs`，全部合成数据：未批准、越权、签名、过期、重放、改写、撤销、多端。
+`tests/buddy-chat-approval.test.mjs`：聊天确认书与签名的绑定、并发和写入那一刻的检查、回执丢失后的查询、撤销和换申请。
