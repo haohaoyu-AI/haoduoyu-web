@@ -68,20 +68,20 @@ async function approverBody(request,env,origin) {
     valid=await crypto.subtle.verify('Ed25519',key,bytes(match[2]),new TextEncoder().encode(['POST',origin+'/api/v1'+AYAH_APPROVER,match[1],raw].join('\n')));
   } catch {valid=false;}
   if(!valid)throw fail(401,'UNAUTHORIZED','批准签名无效');
-  if(Object.keys(body).sort().join()!=='action,code'||!['show','approve'].includes(body.action)||!/^\d{6}$/.test(body.code))
-    throw fail(400,'VALIDATION_ERROR','请提供 6 位码');
+  // scope 不写就是原来的「交办给阿雅」。聊天要明说：主人那句话里得带上「聊天」两个字，批准的一方才会带上这个范围。
+  if(!['action,code','action,code,scope'].includes(Object.keys(body).sort().join())||!['show','approve'].includes(body.action)||!/^\d{6}$/.test(body.code)||
+    body.scope!==undefined&&!Object.values(SCOPES).includes(body.scope))throw fail(400,'VALIDATION_ERROR','请提供 6 位码');
   return body;
 }
 /** 只认私钥签名。show 只看是哪台设备；approve 批准。码用过、过期、重新申请过、撤销过，都不能再用。 */
 export async function approveDevice(db,request,env,origin,ownerOf) {
-  const {action,code}=await approverBody(request,env,origin),owner=await ownerOf(db,env);
+  const {action,code,scope='ayah'}=await approverBody(request,env,origin),owner=await ownerOf(db,env);
   return (await mutate(db,async store=>{
-    // 两个范围的申请一起找：码在两本账里不会重，所以对得上的只会是一台设备的一个范围。
-    const found=[];
-    for(const book of [LEDGER,CHAT_LEDGER])
-      for(const row of (await ledger(store,owner,book)).devices.values())if(waiting(row)&&row.code_hash===codeHash(row.id,code))found.push({...row,book});
+    // 只在说明的那个范围里找：交办的码开不了聊天，聊天的码也开不了交办。没说范围的（原来的说法）只算交办。
+    const book=Object.keys(SCOPES).find(key=>SCOPES[key]===scope),found=[];
+    for(const row of (await ledger(store,owner,book)).devices.values())if(waiting(row)&&row.code_hash===codeHash(row.id,code))found.push(row);
     if(found.length!==1)throw fail(404,'NOT_FOUND','没有等着核对的设备用这个码，可能已过期或用过，请在设备上重新申请');
-    const [{id,label,country,at,book}]=found,response=reply({label,country,applied_at:at,allowed:action==='approve',scope:SCOPES[book]});
+    const [{id,label,country,at}]=found,response=reply({label,country,applied_at:at,allowed:action==='approve',scope});
     if(action==='show')return {replayed:true,response};
     store.audit('ayah-approver',ALLOW,book,{device:id});
     return {response};
@@ -92,6 +92,10 @@ export async function approveDevice(db,request,env,origin,ownerOf) {
 export async function chatDeviceState(store,owner,sessionHash) {
   const id=deviceOf(sessionHash),here=(await ledger(store,owner,CHAT_LEDGER)).devices.get(id);
   return {id,state:here?.state===ALLOW?'allowed':waiting(here)?'waiting':'none'};
+}
+/** 现在还开通着「交办给阿雅」的设备编号。聊天里说「整理碎碎念」时，接单台要它来确认这台设备本来就能交办。 */
+export async function ayahDevicesAllowed(store,owner) {
+  return new Set([...(await ledger(store,owner)).devices.values()].filter(row=>row.state===ALLOW).map(row=>row.id));
 }
 /** 现在还开通着聊天的设备编号（登录还在、没撤销、没满 400 天）。接单台来取话时再核一遍用。 */
 export async function chatDevicesAllowed(store,owner) {

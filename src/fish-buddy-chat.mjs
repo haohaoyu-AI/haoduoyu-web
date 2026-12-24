@@ -7,7 +7,7 @@
 //   三、和接单台对接。接单台不用登录 cookie（它和二哈的浏览器共用一份登录），只认它自己那把私钥的签名；网站只有公钥。
 //       公钥放在 Worker 变量 BUDDY_CHAT_DESK_PUBLIC 里，没设就是整个关着。
 // 回信只当文字存、当文字显示，从不当成主人的话再送出去。谁的回信归谁，由库里那句话自己的 who 决定，接单台改不了。
-import {chatDeviceState,chatDevicesAllowed} from './ayah-devices.mjs';
+import {ayahDevicesAllowed,chatDeviceState,chatDevicesAllowed} from './ayah-devices.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {bodyFor,fail,requireOrigin} from './security.mjs';
 import {storeFor} from './storage.mjs';
@@ -24,6 +24,7 @@ export const CHAT_LIMITS=Object.freeze({
   page:80,older:40, // 一次带出多少条
   stale:30*60000,   // 存下后这么久还没被接单台取走就作废，免得突然回一句旧话
   late:6*3600000,   // 一句话办完、没办成之后，迟到的回信还收多久
+  hung:8*3600000,   // 取走以后这么久一点动静都没有（接单台停用了、退回旧版了）：不再算「在办」，照实显示丢了，也不挡着发新话、开新对话
   desk:3*60000,     // 接单台这么久没来过就算联系不上
   quiet:45000,      // 接单台的在线记号最密多久写一次
   skew:60000,       // 签名里的时间最多差多少
@@ -32,7 +33,9 @@ const STAGES=['accepted','queued','sent','working','hold-quota','hold-approval']
 // 接单台报每一位现在开到哪一步：off 没开；tasks 只办已有的两类交办（二哈选题、阿雅整理碎碎念）；all 另外还能自由聊天、别的交办。
 const MODES=['off','tasks','all'];
 // 接单台说「没办成」只能用这几个代号，页面按代号说人话；不收任何自由文字。
-const WHYS=['stale','revoked','lost','closed','unverified','toolong','offline','unsent','unsure','timeout','ended','crashed','unclear','quota','approval','withdrawn','stopped'];
+const WHYS=['stale','revoked','lost','closed','unverified','toolong','offline','unsent','unsure','timeout','ended','crashed','unclear','quota','approval','withdrawn','stopped',
+  // 原来那两类交办自己的原因（和碎碎念里的回执是同一批）：
+  'scope','nodate','baddate','toomany','oversize','diary','open','unread','tired','unfit','malformed','cutoff'];
 const SIGNED=/^t=(\d{13}),sig=([A-Za-z0-9+/]{86}==)$/,KEY=/^[A-Za-z0-9+/]{43}=$/;
 // 能放心存、放心显示的文字：成形的 Unicode，没有控制字符，没有会把文字方向翻过来的隐藏字符。换行和制表符可以有。
 const clean=text=>typeof text==='string'&&text.isWellFormed()&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(text);
@@ -73,16 +76,18 @@ const meta=row=>{try {return JSON.parse(row.meta_json)||{};} catch {return {};}}
 function shown(row,now) {
   const m=meta(row),out={id:row.id,role:row.role,epoch:row.epoch,text:row.text,at:row.created_at};
   if(row.role==='me') {
-    const stale=row.state==='queued'&&now-Date.parse(row.created_at)>CHAT_LIMITS.stale;
-    Object.assign(out,{state:stale?'failed':row.state,kind:m.kind==='stop'?'stop':'say'});
-    if(stale)out.why='stale';else if(row.state==='failed'&&WHYS.includes(m.why))out.why=m.why;
-    if(row.state==='taken'&&STAGES.includes(m.stage))out.stage=m.stage;
+    const stale=row.state==='queued'&&now-Date.parse(row.created_at)>CHAT_LIMITS.stale,hung=row.state==='taken'&&now-Date.parse(row.updated_at)>CHAT_LIMITS.hung;
+    Object.assign(out,{state:stale||hung?'failed':row.state,kind:m.kind==='stop'?'stop':'say'});
+    if(stale)out.why='stale';else if(hung)out.why='lost';else if(row.state==='failed'&&WHYS.includes(m.why))out.why=m.why;
+    if(row.state==='taken'&&!hung&&STAGES.includes(m.stage))out.stage=m.stage;
     if(m.kind==='stop'&&typeof m.target==='string')out.target=m.target;
   }
   if(row.role==='buddy')Object.assign(out,{to:m.to,tag:TAGS.includes(m.tag)?m.tag:'said'});
   return out;
 }
 const COLUMNS='id,who,epoch,role,state,text,meta_json,created_at,updated_at';
+/** 这个时间以后还有动静的才算「没办完」（存下还没取走的话最多半小时，取走的最多 8 小时）。 */
+const alive=now=>new Date(now-CHAT_LIMITS.hung).toISOString();
 const epochOf=id=>`COALESCE((SELECT epoch FROM matrix_buddy_chat WHERE id=?${id}),0)`;
 const sinceOf=id=>`COALESCE((SELECT json_extract(meta_json,'$.since') FROM matrix_buddy_chat WHERE id=?${id}),'')`;
 
@@ -147,7 +152,7 @@ async function say(db,request,owner,who,device) {
   const one=id=>db.prepare(`SELECT ${COLUMNS},user_id FROM matrix_buddy_chat WHERE id=?`).bind(id);
   const [had,desk,signal,open,recent,state,target]=await db.batch([one(input.id),one(deskId(owner)),
     db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(SIGNAL_ROW),
-    db.prepare("SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE state IN ('queued','taken') AND user_id=? AND who=?").bind(owner,who),
+    db.prepare("SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE state IN ('queued','taken') AND user_id=? AND who=? AND updated_at>?").bind(owner,who,alive(now)),
     db.prepare("SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE user_id=? AND who=? AND created_at>? AND role='me'").bind(owner,who,hour),
     one(stateId(owner,who)),one(input.target||'')]);
   const same=row=>row.user_id===owner&&row.who===who&&row.role==='me'&&row.text===input.text&&(meta(row).kind||'say')===input.kind&&
@@ -187,7 +192,7 @@ async function reset(db,request,owner,who) {
   const input=await bodyFor(request);
   if(Object.keys(input).join()!=='epoch'||!Number.isInteger(input.epoch)||input.epoch<0)throw fail(400,'VALIDATION_ERROR','对话编号不对');
   const id=stateId(owner,who),[state,open]=await db.batch([db.prepare('SELECT epoch FROM matrix_buddy_chat WHERE id=?').bind(id),
-    db.prepare("SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE state IN ('queued','taken') AND user_id=? AND who=?").bind(owner,who)]);
+    db.prepare("SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE state IN ('queued','taken') AND user_id=? AND who=? AND updated_at>?").bind(owner,who,alive(Date.now()))]);
   const epoch=state.results[0]?.epoch||0;
   // 页面手里的编号已经旧了（连点两下、另一台设备刚开过）：不再开第二次。
   if(input.epoch!==epoch)return reply({epoch,started:false});
@@ -220,8 +225,9 @@ async function deskBody(request,env,origin) {
   return body;
 }
 const exact=(input,...keys)=>Object.keys(input).sort().join()===['op',...keys].sort().join();
-const handed=row=>{const m=meta(row);return {id:row.id,who:row.who,epoch:row.epoch,kind:m.kind==='stop'?'stop':'say',text:row.text,created_at:row.created_at,
-  ...(m.kind==='stop'?{target:m.target}:{})};};
+// ayah：发这句的设备现在是不是还开通着「交办给阿雅」那个范围。阿雅整理碎碎念要读碎碎念，只有那个范围也开通了才办，聊天的开通不顶替它。
+const handed=(row,ayah)=>{const m=meta(row);return {id:row.id,who:row.who,epoch:row.epoch,kind:m.kind==='stop'?'stop':'say',text:row.text,created_at:row.created_at,
+  ayah:ayah.has(m.device),...(m.kind==='stop'?{target:m.target}:{})};};
 /** 这句话现在还能不能交给接单台：发它的设备还开通着、存下还没太久。不能就当场作废，返回原因。 */
 function expired(row,allowed,now) {
   if(!allowed.has(meta(row).device))return 'revoked';
@@ -242,10 +248,11 @@ async function deskPull(db,owner,input) {
       ON CONFLICT(id) DO UPDATE SET meta_json=excluded.meta_json,updated_at=excluded.updated_at`).bind(deskId(owner),owner,on,at,at).run();
   const rows=open.results,queued=rows.filter(row=>row.state==='queued');
   const allowed=queued.length?await chatDevicesAllowed(storeFor(db),owner):new Set(),items=[],dead=[];
+  const ayah=queued.length?await ayahDevicesAllowed(storeFor(db),owner):new Set();
   for(const row of rows) {
     if(row.state==='taken') {items.push({id:row.id,who:row.who,state:'taken',turn:meta(row).turn||null});continue;}
     const why=expired(row,allowed,now);
-    if(why)dead.push(failRow(db,row.id,why,at,'queued'));else items.push({...handed(row),state:'queued'});
+    if(why)dead.push(failRow(db,row.id,why,at,'queued'));else items.push({...handed(row,ayah),state:'queued'});
   }
   if(dead.length)await db.batch(dead);
   return reply({now:at,items});
@@ -264,7 +271,7 @@ async function deskClaim(db,owner,input) {
   }
   // 同一个轮次编号再来认领（上次没收到回话）：照样给。别的轮次已经认领的、撤回的、作废的：不给。
   if(row.state!=='taken'||meta(row).turn!==input.turn)throw fail(409,'CHAT_GONE','这句已经被取走或者撤回了');
-  return reply(handed(row));
+  return reply(handed(row,await ayahDevicesAllowed(storeFor(db),owner)));
 }
 /** 找到接单台认领过的那句：编号对、轮次对。对不上就是别的轮次或伪造的，不动。 */
 async function mine(db,owner,input) {
@@ -307,6 +314,14 @@ async function deskFail(db,owner,input) {
       .bind(input.why,at,input.id,owner).run();
   return reply({saved:Boolean(done.meta.changes)});
 }
+/** 「请求停止」这一句办完了（已经转达、或者已经停下）。只对请求停止的那种话有用，普通的话要有回信或原因才算完。 */
+async function deskSettle(db,owner,input) {
+  if(!exact(input,'id','turn')||!UUID.test(input.id)||!UUID.test(input.turn))throw fail(400,'VALIDATION_ERROR','格式不对');
+  const row=await mine(db,owner,input);
+  if(meta(row).kind!=='stop')throw fail(409,'CHAT_GONE','这句不是请求停止');
+  const done=await db.prepare(`UPDATE matrix_buddy_chat SET state='done',updated_at=? WHERE id=? AND state='taken'`).bind(new Date().toISOString(),row.id).run();
+  return reply({saved:Boolean(done.meta.changes)});
+}
 /** bot 那边的专用对话被 Orca 收起来了、要新开一个时，把同一个对话里最近几句带过去接上。只给同一位、同一个对话编号里的。 */
 async function deskHistory(db,owner,input) {
   if(!exact(input,'who','epoch','before')||!WHO.includes(input.who)||!Number.isInteger(input.epoch)||input.epoch<0||!UUID.test(input.before))
@@ -317,7 +332,7 @@ async function deskHistory(db,owner,input) {
     ORDER BY created_at DESC,rowid DESC LIMIT 12`).bind(owner,input.who,input.epoch,at).all()).results;
   return reply({messages:rows.reverse().filter(row=>row.role==='buddy'||row.state==='done').map(row=>({role:row.role,text:row.text.slice(0,1200)}))});
 }
-const DESK_OPS={pull:deskPull,claim:deskClaim,stage:deskStage,reply:deskReply,fail:deskFail,history:deskHistory};
+const DESK_OPS={pull:deskPull,claim:deskClaim,stage:deskStage,reply:deskReply,fail:deskFail,settle:deskSettle,history:deskHistory};
 
 export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   if(!chatEnabled(env))throw fail(404,'BUDDY_CHAT_CLOSED','鱼搭子的聊天还没有打开');
