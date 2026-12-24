@@ -29571,7 +29571,7 @@ function buddyChatDevices() {
   const view4 = buddyChatView;
   if (view4.device !== "allowed" || !view4.devices.length) return "";
   const rows2 = view4.devices.map((row) => `<li><span>${e(row.label)}${row.current ? "（这台）" : ""}</span><button type="button" class="btn small danger" data-action="buddy-chat-revoke" data-id="${e(row.id)}"${view4.acting.has(row.id) ? " disabled" : ""}>撤销</button></li>`).join("");
-  return `<details class="buddy-chat-devices"${view4.devicesOpen ? " open" : ""}><summary>开通了聊天的设备（${view4.devices.length}）</summary><p class="buddy-hint">撤销后那台设备马上不能发话、也看不到聊天记录；未提交投递的话会作废，已提交的可能已经送到，无法撤回。这里只管聊天，不影响「交办给阿雅」的开通。</p><ul>${rows2}</ul></details>`;
+  return `<details class="buddy-chat-devices"${view4.devicesOpen ? " open" : ""}><summary>开通了聊天的设备（上次查到 ${view4.devices.length} 台）</summary><p class="buddy-hint">撤销后那台设备马上不能发话、也看不到聊天记录；未提交投递的话会作废，已提交的可能已经送到，无法撤回。这里只管聊天，不影响「交办给阿雅」的开通。</p><ul>${rows2}</ul></details>`;
 }
 function renderBuddyChat() {
   buddyChatRecall();
@@ -30405,7 +30405,7 @@ var init_fish_buddy_chat2 = __esm({
         view4.problem[who2] = result.started ? "" : "对话已经变化，请核对后再操作。";
       } catch (error2) {
         if (buddyChatDenied(error2) || error2?.status !== 409) throw error2;
-        view4.problem[who2] = error2.message;
+        view4.problem[who2] = error2.code === "CHAT_BUSY" ? "上次开新对话时还有话在办，未切换。办完或撤回后可以再试。" : error2.message;
       }
       await loadBuddyChat();
       buddyChatPaint({ bottom: true });

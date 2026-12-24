@@ -73,7 +73,7 @@ async function page(t) {
     assert.equal(mic.disabled,true);assert.equal(send.disabled,true);
     assert.equal(field.value,draft);
   };
-  return {chat,form,field,data,snapshot,list,log,devices,calls,once,hold,open,locked,type,tracks};
+  return {chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,devices,calls,once,hold,open,locked,type,tracks};
 }
 
 test('未开通先返回，后发的读取仍在途或断网，都不能保留旧记录和开麦',async t=>{
@@ -261,4 +261,28 @@ test('正常回执和回执不明都不提示未获授权，回执不明只提�
     else p.type('下一句');
   }
   assert.equal(p.calls.filter(c=>c.path==='aya').length,2);
+});
+
+test('设备数说明是上次读取的结果，展开时再查另一端的变动',async t=>{
+  const p=await page(t);
+  assert.match(p.devices.innerHTML,/上次查到 2 台/);
+  p.data.other=false;p.open();await tick();
+  assert.match(p.devices.innerHTML,/上次查到 1 台/);
+  assert.doesNotMatch(p.devices.innerHTML,/其他设备/);
+});
+
+test('在办时重开被拒只说明那次未切换，原任务办完后仍可重试，其他拒绝保留原提示',async t=>{
+  const p=await page(t);
+  const refuse=(code,message)=>p.once('reset',Response.json({error:{code,message}},{status:409}));
+  refuse('CHAT_BUSY','还有话在办。等它回了再开新对话。');
+  await p.chat.buddyChatNew();
+  assert.match(p.problem.textContent,/上次.*在办.*未切换/);
+  p.once('chat',ok({device:'allowed',grant:'one',chats:{aya:{epoch:1,messages:[row('t','已收尾','done')]},erha:{epoch:0,messages:[]}}}));
+  await p.chat.loadBuddyChat();await tick();
+  assert.match(p.log.innerHTML,/已收尾/);
+  assert.doesNotMatch(p.problem.textContent,/^还有话在办/);
+  assert.equal(p.field.value,'本人草稿');
+  p.type('接着聊');assert.equal(p.problem.textContent,'');
+  refuse('CHAT_NO_SPARE','没有备用对话');await p.chat.buddyChatNew();
+  assert.equal(p.problem.textContent,'没有备用对话');
 });

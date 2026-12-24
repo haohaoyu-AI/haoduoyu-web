@@ -201,7 +201,7 @@ function buddyChatDevices() {
   if (view.device !== "allowed" || !view.devices.length) return "";
   const rows = view.devices.map(row => `<li><span>${e(row.label)}${row.current ? "（这台）" : ""}</span><button type="button" class="btn small danger" ` +
     `data-action="buddy-chat-revoke" data-id="${e(row.id)}"${view.acting.has(row.id) ? " disabled" : ""}>撤销</button></li>`).join("");
-  return `<details class="buddy-chat-devices"${view.devicesOpen ? " open" : ""}><summary>开通了聊天的设备（${view.devices.length}）</summary>` +
+  return `<details class="buddy-chat-devices"${view.devicesOpen ? " open" : ""}><summary>开通了聊天的设备（上次查到 ${view.devices.length} 台）</summary>` +
     `<p class="buddy-hint">撤销后那台设备马上不能发话、` +
     `也看不到聊天记录；未提交投递的话会作废，已提交的可能已经送到，无法撤回。这里只管聊天，不影响「交办给阿雅」的开通。</p><ul>${rows}</ul></details>`;
 }
@@ -607,7 +607,7 @@ export const buddyChatNew = () => buddyChatActing("new", async () => {
     view.problem[who] = result.started ? "" : "对话已经变化，请核对后再操作。";
   } catch (error) {
     if (buddyChatDenied(error) || error?.status !== 409) throw error;
-    view.problem[who] = error.message;
+    view.problem[who] = error.code === "CHAT_BUSY" ? "上次开新对话时还有话在办，未切换。办完或撤回后可以再试。" : error.message;
   }
   await loadBuddyChat();
   buddyChatPaint({bottom: true});
