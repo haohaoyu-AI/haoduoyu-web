@@ -6,6 +6,7 @@ import {requireAudioStore} from './recording-audio.mjs';
 import {insertDiaryPair,visibleRecordingFolders} from './recording-links.mjs';
 import {audioState,handleDriveArchive} from './drive-archive.mjs';
 import {verifyDiaryUpload} from './drive-archive-audio.mjs';
+import {pairProbe} from './diary-pair-probe.mjs';
 import {driveId,validDate,weekday} from '../shared/drive-archive.mjs';
 import {createHmac} from 'node:crypto';
 import {diaryOwner} from './site-login.mjs';
@@ -57,7 +58,12 @@ async function link(db,env,grant,body){
   if(snapshot.unlinked){
     // 不用上传，也不信传进来的目录：网站按自己记的归档路径去找、逐段比对，folder_id 只用来确认找到的就是这一个。
     limitNoteWrites(grant.userId,'diary-link');
-    const paired=await pairArchivedDiary(db,env,grant.userId,{id,version,folder,actor:diaryActor(grant)});
+    // 诊断：这一次停在哪一步写进固定行（只有阶段和数字，见 diary-pair-probe.mjs）；回给助理的话和以前一字不差。
+    const probe=pairProbe('manual');
+    let paired;
+    try{paired=await pairArchivedDiary(db,env,grant.userId,{id,version,folder,actor:diaryActor(grant),probe});}
+    catch(error){await probe.save(db,error);throw error;}
+    if(!paired.replayed)await probe.save(db,'paired');
     return {id,version,linked:true,replayed:paired.replayed};
   }
   const {dir,sidecar,parts}=snapshot;

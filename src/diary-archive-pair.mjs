@@ -3,7 +3,7 @@
 // 目录只认网站在归档回执时记下的路径，由网站用只读身份从根目录一层层找；原声逐段比对网站收声时记下的大小和 SHA-256。
 // 调用方传不进路径、文件编号或摘要。任何一项对不上就不写，留给人工。
 import {digest,fail} from './security.mjs';
-import {consistentRead,mutate,storeFor} from './storage.mjs';
+import {commit,consistentRead,isRevisionConflict,mutate,revision,storeFor} from './storage.mjs';
 import {syncItem} from './recordings.mjs';
 import {insertDiaryPair,pairingOn,unboundRecording,visibleRecordingFolders} from './recording-links.mjs';
 import {audioConfigs,verifyArchivedDiary} from './drive-archive-audio.mjs';
@@ -11,6 +11,7 @@ import {driveId,inputRisks,recordingFolder,roots,sensitiveTypes,validDate,weekda
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {transferEnabled} from './mcp-transfer-tools.mjs';
 import {beijingDay,shift} from './lib/time.mjs';
+import {pairProbe} from './diary-pair-probe.mjs';
 
 export const transferCheck=value=>{if(!value)throw fail(409,'DIARY_TRANSFER_CONFLICT','记录、原声或来源未通过核对，请重新读取，不要覆盖原件');};
 export function ordinaryDiary(...parts){
@@ -47,7 +48,7 @@ export async function archivedDiary(store,row,env){
   return {row,dir,parts:diaryParts(row,segments,22).parts,unlinked:true};
 }
 
-async function pairSnapshot(store,env,owner,id,version){
+export async function pairSnapshot(store,env,owner,id,version){
   const row=await store.get(`SELECT * FROM matrix_recordings WHERE id=? AND user_id=? AND mode='diary'
     AND status='done' AND deleted_at IS NULL`,id,owner);
   transferCheck(row&&(version===undefined||row.version===version)&&validDate(row.business_day)&&row.transcript?.trim());
@@ -59,15 +60,22 @@ async function pairSnapshot(store,env,owner,id,version){
 }
 
 /** 核对 Drive 上的普通归档目录，全过才写归档行、双向回执和播放许可。folder 是助理用来确认的目录编号，只比对，不拿去查找。 */
-export async function pairArchivedDiary(db,env,owner,{id,version,folder,actor=null,onVerify}){
+export async function pairArchivedDiary(db,env,owner,{id,version,folder,actor=null,onVerify,probe,once}){
   const snapshot=store=>pairSnapshot(store,env,owner,id,version);
-  const before=await consistentRead(db,snapshot);
+  probe?.at('select');
+  // 单次核验不复用失败的读集，也不重试提交。并发改动由同一个版本条件拦下。
+  const expected=once?await revision(db):null;
+  const before=once?await snapshot(storeFor(db)):await consistentRead(db,snapshot);
+  once?.check(before);
   if(before.folder){transferCheck(folder===undefined||before.folder===folder);return {folder:before.folder,replayed:true};}
   onVerify?.();
-  const found=await verifyArchivedDiary(env,before.dir,before.parts);
+  const found=await verifyArchivedDiary(env,before.dir,before.parts,undefined,probe,once?.scope);
+  probe?.at('check');
   transferCheck(driveId.test(found.folder)&&(folder===undefined||found.folder===folder));
-  const result=await mutate(db,async store=>{
+  probe?.at('write');
+  const write=async store=>{
     const now=await snapshot(store);
+    once?.check(now);
     if(now.folder){transferCheck(now.folder===found.folder);return {replayed:true};}
     transferCheck(now.row.version===before.row.version&&now.dir===before.dir&&JSON.stringify(now.parts)===JSON.stringify(before.parts));
     // 这个目录、这条路径、这些文件，只要有一样已经登记在别的归档行上（包括撤下、隐藏的），就不是首次绑定。
@@ -85,8 +93,17 @@ export async function pairArchivedDiary(db,env,owner,{id,version,folder,actor=nu
       VALUES(?,'recording','haoduoyu',?,?,?,'01-语音速记',?,?,?,?)`,
       found.folder,row.business_day,weekday(row.business_day),row.title||'日记',row.duration_ms,now.dir,JSON.stringify(audio),fingerprint);
     await insertDiaryPair(store,row,found.folder,true);
+    if(once)await once.finish(store);
     return {actor};
-  });
+  };
+  if(once){
+    const store=storeFor(db);
+    await write(store);
+    try{await commit(db,expected,store);}
+    catch(error){if(isRevisionConflict(error))throw fail(409,'PAIR_CONFLICT','核验期间有更新，已停止');throw error;}
+    return {folder:found.folder,replayed:false};
+  }
+  const result=await mutate(db,write);
   return {folder:found.folder,replayed:Boolean(result.replayed)};
 }
 
@@ -96,11 +113,11 @@ async function unpairedDiaries(db,env,owner){
   const rows=await store.all(`SELECT id,user_id,mode,source,status,drive_state,audio_store,version,deleted_at FROM matrix_recordings
     WHERE user_id=? AND mode='diary' AND deleted_at IS NULL AND status='done' AND drive_state='done' AND audio_store='drive'
     AND business_day>=? ORDER BY business_day DESC,started_at DESC LIMIT 200`,owner,shift(beijingDay(Date.now()),-30));
-  if(!rows.length)return [];
+  if(!rows.length)return {ids:[],start:0};
   const paired=await visibleRecordingFolders(store,owner,rows,env);
   const open=rows.filter(row=>!paired.has(row.id)).map(row=>row.id);
   const start=open.length?Math.floor(Date.now()/3600000)%open.length:0;
-  return [...open.slice(start),...open.slice(0,start)];
+  return {ids:[...open.slice(start),...open.slice(0,start)],start};
 }
 
 /** 自动接回。归档服务刚回执的那一条马上试；它每小时来取待搬清单时，再从没配上的里试一条（上次没成的、以前落下的都靠这一步）。
@@ -114,11 +131,17 @@ export async function autoPairArchived(db,env,route,method){
     if(!archived&&!(method==='GET'&&route==='/recording-sync/pending'))return null;
     // 刚回执时 Drive 的目录清单可能还差一两秒才列得全。只在能放到回话以后做的时候等。
     if(archived&&env.aiDefer)await new Promise(resolve=>setTimeout(resolve,1500));
-    const ids=archived?[archived[1]]:await unpairedDiaries(db,env,owner);
+    const {ids,start}=archived?{ids:[archived[1]],start:0}:await unpairedDiaries(db,env,owner);
     let asked=false;
-    for(const id of ids.slice(0,2)){
-      try{return {id,...await pairArchivedDiary(db,env,owner,{id,onVerify:()=>{asked=true;}})};}
-      catch{if(asked)return null;}
+    for(const [index,id] of ids.slice(0,2).entries()){
+      // 诊断：每试一条，把停在哪一步写进固定行（只有阶段和数字，见 diary-pair-probe.mjs）。写不成不影响下面的事。
+      const probe=archived?pairProbe('receipt'):pairProbe('hourly',{open:ids.length,pick:(start+index)%ids.length});
+      let paired;
+      try{paired=await pairArchivedDiary(db,env,owner,{id,onVerify:()=>{asked=true;},probe});}
+      // 归档回执每种录音都会来（长录音也走这里），库里就挡下的不写：不让它盖掉上一条日记真正停在 Drive 哪一步。
+      catch(error){if(!archived||asked)await probe.save(db,error);if(asked)return null;continue;}
+      if(!paired.replayed)await probe.save(db,'paired'); // 早就接上的（重发的回执）没有新情况，不写
+      return {id,...paired};
     }
   }catch{/* 下一轮再试 */}
   return null;
