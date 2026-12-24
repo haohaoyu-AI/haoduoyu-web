@@ -19,19 +19,25 @@ const json=data=>Response.json({data},{headers:{'Cache-Control':'no-store'}});
 const sqlNow="unixepoch('subsec')*1000";
 export const endpoint='/api/v1/drive-archive/sync/v2';
 
-export function pairTarget(root,dir,parts){
-  return digest(JSON.stringify([root,dir,parts.map(p=>[p.seq,p.name,p.bytes,p.sha256])]));
+// 预核逐项锁定根、整条目录链、文件及其完整权限，不接受签名时重新选择目标。
+export function pairScope(records){
+  requireProof(Array.isArray(records)&&records.length>=7&&records.length<=10);
+  return digest(JSON.stringify(records));
+}
+export function pairTarget(root,dir,parts,scope){
+  requireProof(hex(scope));
+  return digest(JSON.stringify([root,dir,parts.map(p=>[p.seq,p.name,p.bytes,p.sha256]),scope]));
 }
 export function pairMessage(origin,grant,payload){
-  const {key,id,version,from,until,target}=grant;
-  return JSON.stringify(['diary-pair-once-v2','POST',origin+endpoint,[key,id,version,from,until,target],payload]);
+  const {key,id,version,from,until,target,scope}=grant;
+  return JSON.stringify(['diary-pair-once-v3','POST',origin+endpoint,[key,id,version,from,until,target,scope],payload]);
 }
 export const commitment=(origin,grant)=>digest(pairMessage(origin,grant,null));
 export function checkGrant(origin,grant,pin){
   requireProof(hex(pin)&&new URL(origin).origin===origin&&origin.startsWith('https://')&&
-    only(grant,['key','id','version','from','until','target']));
-  const {key,id,version,from,until,target}=grant;
-  requireProof(uuid(id)&&Number.isSafeInteger(version)&&version>0&&hex(target)&&
+    only(grant,['key','id','version','from','until','target','scope']));
+  const {key,id,version,from,until,target,scope}=grant;
+  requireProof(uuid(id)&&Number.isSafeInteger(version)&&version>0&&hex(target)&&hex(scope)&&
     Number.isSafeInteger(from)&&Number.isSafeInteger(until)&&from<until&&until-from<=300000&&
     typeof key==='string'&&/^[A-Za-z0-9_-]{43}$/.test(key)&&Buffer.from(key,'base64url').toString('base64url')===key&&
     equalSecret(pin,commitment(origin,grant)));
@@ -52,7 +58,7 @@ function evidenceFor(records,end){
   return {evidence,calls:0,denied:0,signal:AbortSignal.timeout(Math.max(0,end-Date.now()))};
 }
 
-// 状态只保存承诺、挑战摘要、时间和状态码。无记录可领，202 已领，102 已消耗，200 已提交，410 已撤销。
+// 状态只保存承诺、挑战摘要、时间和状态码。无记录可领，100 已开场，202 已领，102 已消耗，200 已提交，410 已撤销。
 // 撤销与首次领取竞争同一主键，撤销时没有前置状态也写入终态。保留终态，不靠清理登录限速表过期。
 export function onePairHandler(pin){
   return async function pairOnce(db,request,env,body){
@@ -70,7 +76,7 @@ export function onePairHandler(pin){
       requireProof(only(body,['grant','action']));
       const result=await db.prepare(`INSERT INTO matrix_idempotency(actor,key,request_hash,response_json,status,created_at)
         VALUES(?,?,?,'null',410,?) ON CONFLICT(actor,key) DO UPDATE SET status=410,request_hash=excluded.request_hash
-        WHERE status IN (202,102)`).bind(actor,pin,pin,stamp).run();
+        WHERE status IN (100,202,102)`).bind(actor,pin,pin,stamp).run();
       return json({closed:result.meta?.changes===1});
     }
     const active=()=>requireProof(grant.from<=Date.now()&&Date.now()<grant.until);
@@ -78,7 +84,7 @@ export function onePairHandler(pin){
     const owner=await diaryOwner(db,env),root=audioConfigs(env).get('haoduoyu')?.haoduoyu;
     requireProof(root);
     const check=snapshot=>requireProof(!snapshot.folder&&snapshot.parts.length===3&&
-      pairTarget(root,snapshot.dir,snapshot.parts)===grant.target);
+      pairTarget(root,snapshot.dir,snapshot.parts,grant.scope)===grant.target);
     const current=async()=>{
       const before=await revision(db);
       const snapshot=await pairSnapshot(storeFor(db),env,owner,grant.id,grant.version);
@@ -92,6 +98,7 @@ export function onePairHandler(pin){
       const snapshot=await current(),row=await marker();
       return json({state:snapshot.folder?'linked':row?'closed':'pending'});
     }
+    requireProof(pairScope(records)===grant.scope);
     const hash=(value,deadline)=>digest(JSON.stringify([owner,root,value,deadline,digest(env.DRIVE_ARCHIVE_SYNC_TOKEN),records]));
     // 通过原核准通道回查刚才的挑战。已有签名只对完整的开场请求有效，不允许更换对象或名单。
     if(action==='diary-pair-verify'){
@@ -107,15 +114,19 @@ export function onePairHandler(pin){
       requireProof(only(payload,['action','records'])&&!await marker());
       const snapshot=await current();
       check(snapshot);
-      // 先只读就绪核对。签名核验端和本站的实际视图必须逐项吻合，全通时交给原途径。
+      // 只读预核与 state 已结束。已验证的签名开场只能使用一次，包括全通、未知、失败和回包丢失。
       const scope=evidenceFor(records,Math.min(grant.until,Date.now()+30000));
+      const reserved=await db.prepare(`INSERT INTO matrix_idempotency(actor,key,request_hash,response_json,status,created_at)
+        SELECT ?,?,?,'null',100,? WHERE ?>${sqlNow} ON CONFLICT(actor,key) DO NOTHING`)
+        .bind(actor,pin,pin,stamp,grant.until).run();
+      requireProof(reserved.meta?.changes===1);
       await verifyArchivedDiary(env,snapshot.dir,snapshot.parts,undefined,undefined,scope);
       active();
       if(!scope.denied)return json({state:'direct'});
       const nonce=crypto.randomUUID(),end=Math.min(Date.now()+60000,grant.until);
-      const issued=await db.prepare(`INSERT INTO matrix_idempotency(actor,key,request_hash,response_json,status,created_at)
-        SELECT ?,?,?,'null',202,? WHERE ?>${sqlNow} ON CONFLICT(actor,key) DO NOTHING`)
-        .bind(actor,pin,hash(nonce,end),stamp,end).run();
+      const issued=await db.prepare(`UPDATE matrix_idempotency SET status=202,request_hash=?
+        WHERE actor=? AND key=? AND status=100 AND ?>${sqlNow}`)
+        .bind(hash(nonce,end),actor,pin,end).run();
       requireProof(issued.meta?.changes===1);
       return json({nonce,end,request:digest(signature),denied:scope.denied});
     }
@@ -133,7 +144,8 @@ export function onePairHandler(pin){
       store.queue(`UPDATE matrix_idempotency SET status=200 WHERE ${match} AND status=102`,actor,pin,claim);
       store.expectChange();
     }};
-    await pairArchivedDiary(db,env,owner,{id:grant.id,version:grant.version,once});
+    const result=await pairArchivedDiary(db,env,owner,{id:grant.id,version:grant.version,once});
+    requireProof(result.replayed===false);
     return json({written:1});
   };
 }

@@ -78,7 +78,7 @@ async function serviceGrant({client_email,private_key,private_key_id}) {
 
 // 短令牌一小时有效，只留在内存里，省得每一块都重新签名换令牌。换了配置就重新换，被拒就作废。不落库，不写日志。
 let held=null;
-async function readToken(env,config,send,probe) {
+async function readToken(env,config,send,probe,strict=false) {
   probe?.at('token');
   const raw=env.DRIVE_ARCHIVE_AUDIO;
   if(held?.raw===raw&&held.send===send&&held.until>Date.now())return held.value;
@@ -89,7 +89,7 @@ async function readToken(env,config,send,probe) {
     body:new URLSearchParams(grant).toString(),signal:AbortSignal.timeout(patience),
   }).catch(error=>{probe?.lost(error);throw error;});
   if(!response.ok){probe?.seen(response.status);await response.body?.cancel();throw unavailable();}
-  const token=await response.json();
+  const token=strict?await completeDrivePage(response):await response.json();
   if(!credential(token.access_token))throw unavailable();
   const value='Bearer '+token.access_token;
   held=token.expires_in>600?{raw,send,value,until:Date.now()+(Math.min(token.expires_in,3600)-300)*1000}:null;
@@ -272,7 +272,12 @@ function strictReader(send,scope){
   return async(url,init)=>{
     scope.signal.throwIfAborted();
     if(++scope.calls>21)throw unavailable();
-    const response=await send(url,{...init,redirect:'error',signal:AbortSignal.any([scope.signal,init.signal])});
+    const response=await send(url,{...init,redirect:'manual',signal:AbortSignal.any([scope.signal,init.signal])});
+    // workerd 只接受 manual / follow。在 googleRequest 判断跳转之前拦下所有 3xx，令牌也一样。
+    if(response.status>=300&&response.status<400){
+      await response.body?.cancel();
+      throw unavailable();
+    }
     if(response.redirected||response.headers.has('content-range')||
         (response.status!==200&&response.status!==403))throw unavailable();
     return response;
@@ -286,7 +291,7 @@ async function uploadFolder(env,path,send,probe,scope) {
   if(scope)send=strictReader(send,scope);
   const config=audioConfigs(env).get('haoduoyu');
   if(!config)throw unavailable();
-  const authorization=await readToken(env,config,send,probe);
+  const authorization=await readToken(env,config,send,probe,Boolean(scope));
   const ask=async (url,allowDenied=false)=>{
     const response=await googleRequest(send,url,{headers:{authorization},signal:AbortSignal.timeout(patience)},false,probe);
     probe?.seen(response.status);
@@ -409,10 +414,13 @@ export async function verifyArchivedDiary(env,path,parts,send=fetch,probe,scope)
 
 // 供隔离核验端复用。ask 只提供 Google 的只读元数据，不能传入「核对通过」的结论。
 export async function inspectArchivedDiary(rootId,path,parts,ask){
+  return (await inspectArchiveEvidence(rootId,path,parts,ask)).records;
+}
+export async function inspectArchiveEvidence(rootId,path,parts,ask){
   if(!validRoot(rootId)||!parts.length||parts.length>22)throw missing();
   const records=[];
-  await checkArchive(await walkFolder(rootId,path,ask,null,null,records),parts);
-  return records.sort((a,b)=>a.hash.localeCompare(b.hash,'en'));
+  const {folder}=await checkArchive(await walkFolder(rootId,path,ask,null,null,records),parts);
+  return {folder,records:records.sort((a,b)=>a.hash.localeCompare(b.hash,'en'))};
 }
 async function checkArchive({folder,folders,files,sameOwner},parts,probe){
   probe?.at('check');

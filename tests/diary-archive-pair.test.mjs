@@ -11,7 +11,7 @@ import {audioStoreFor} from '../src/recording-audio.mjs';
 import {ensureRecordingSchema} from '../src/recording-schema.mjs';
 import {digest} from '../src/security.mjs';
 import {inspectArchivedDiary} from '../src/drive-archive-audio.mjs';
-import {pairMessage,pairTarget,commitment,onePairHandler} from '../src/diary-pair-once.mjs';
+import {pairMessage,pairTarget,pairScope,commitment,onePairHandler} from '../src/diary-pair-once.mjs';
 
 const sha=value=>createHash('sha256').update(value);
 const folderType='application/vnd.google-apps.folder';
@@ -686,7 +686,7 @@ async function oneTime(t){
     const {publicKey,privateKey}=generateKeyPairSync('ed25519');
     const grant={id:item.id,version:1,from:Date.now()-1000,until:Date.now()+180000,
       key:publicKey.export({type:'spki',format:'der'}).subarray(-32).toString('base64url'),
-      target:pairTarget('root',item.dir,parts),...changes};
+      scope:pairScope(records),target:pairTarget('root',item.dir,parts,pairScope(records)),...changes};
     const config={...env,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1'},pin=commitment(origin,grant);
     const handler=onePairHandler(pin);
     function signed(payload,site=origin){
@@ -859,23 +859,36 @@ test('单条就绪只读，严格区分完整拒读、限流、部分响应和�
   drive.state.calls=0;
   assert.deepEqual((await a.send({action:'diary-pair-state'})).data,{state:'pending'});
   assert.equal(drive.state.calls,0);
+  assert.equal((await raw.prepare("SELECT count(*) n FROM matrix_idempotency WHERE actor='diary-pair-once'").first()).n,0);
+  const refuse=async()=>{
+    const b=authority();
+    assert.notEqual((await b.send(b.challenge)).status,200);
+    drive.state.answer=webDenied;
+    assert.equal((await b.send(b.challenge)).status,403);
+  };
   const reason={domain:'global',reason:'insufficientFilePermissions'};
   for(const extra of [{status:'RESOURCE_EXHAUSTED'},{code:401},{details:[{reason:'RATE_LIMIT_EXCEEDED'}]},
     {errors:[reason,reason]},{errors:[{...reason,domain:'other'}]},{status:null},{errors:[reason,{reason:'unknown'}]}]){
     drive.state.answer=u=>webDenied(u)?Response.json({error:{code:403,errors:[reason],...extra}},{status:403}):null;
-    assert.notEqual((await a.send(a.challenge)).status,200);
+    await refuse();
   }
   const owner={id:'owner',type:'user',role:'owner'};
   for(const [flags,status] of [[{},200],[{pendingOwner:false},200],[{deleted:false},200],
     [{deleted:null,pendingOwner:false},200],[{deleted:false,pendingOwner:null},200],
     [{deleted:false,pendingOwner:false,expirationTime:null},200],[{deleted:false,pendingOwner:false},206]]){
     drive.state.answer=u=>webDenied(u)?Response.json({permissions:[{...owner,...flags}]},{status}):null;
-    assert.notEqual((await a.send(a.challenge)).status,200);
     if(status===200)await assert.rejects(inspect);
+    await refuse();
   }
   drive.state.answer=null;
   assert.deepEqual((await a.send(a.challenge)).data,{state:'direct'});
-  assert.equal((await raw.prepare("SELECT count(*) n FROM matrix_idempotency WHERE actor='diary-pair-once'").first()).n,0);
+  drive.state.answer=webDenied;
+  assert.equal((await a.send(a.challenge)).status,403);
+  const b=authority();
+  drive.state.hook=()=>b.revoke();
+  assert.equal((await b.send(b.challenge)).status,403);
+  drive.state.hook=null;
+  assert.equal((await b.send(b.challenge)).status,403);
   await none();
 });
 
@@ -917,4 +930,53 @@ test('撤销覆盖领用前后与最后提交，清理登录记录不能解封�
       assert.deepEqual(await app.rows(),{archive:1,receipts:2});
     }else await none();
   }
+});
+
+test('预核时的全链和权限固定，整套换成另一位主人或另一个版本即使重新签名也拒绝',async t=>{
+  const c=await oneTime(t);
+  const changed=async()=>{
+    const a=c.authority();
+    const pages=await c.inspect();
+    assert.notEqual(pairScope(pages),a.grant.scope);
+    c.drive.state.answer=c.webDenied;c.drive.state.calls=0;
+    assert.equal((await a.send(a.signed({action:'diary-pair-challenge',records:pages}))).status,403);
+    assert.equal(c.drive.state.calls,0);
+    assert.notEqual((await a.send(a.challenge)).status,200);
+    await c.none();
+  };
+  for(const node of c.drive.nodes.values()){
+    c.drive.state.answer=null;node.version='18';await changed();node.version='17';
+  }
+  for(const node of c.drive.nodes.values()){node.owners=[{permissionId:'other'}];node.permissionIds=['other'];}
+  c.drive.state.answer=u=>u.pathname.endsWith('/permissions')?Response.json({
+    permissions:[{type:'user',role:'owner',deleted:false,pendingOwner:false,id:'other'}]}):null;
+  await changed();
+});
+
+test('workerd 单次核验实走令牌与元数据，任何 3xx 都不得跟随',async t=>{
+  const c=await oneTime(t);
+  const {build}=await import('esbuild'),{Miniflare}=await import('miniflare');
+  const {readFile}=await import('node:fs/promises'),{fileURLToPath}=await import('node:url');
+  const rt=JSON.parse(await readFile(new URL('../runtime.json',import.meta.url)));
+  const {outputFiles}=await build({bundle:true,write:false,external:['node:*'],format:'esm',target:'es2022',platform:'neutral',
+    stdin:{resolveDir:fileURLToPath(new URL('../',import.meta.url)),contents:`
+      import {verifyArchivedDiary} from './src/drive-archive-audio.mjs';
+      export default {async fetch(request,env){
+        const {dir,parts,records}=await request.json();
+        const s={evidence:new Map(records.map(r=>[r.hash,r.permissions])),calls:0,denied:0,signal:AbortSignal.timeout(30000)};
+        try{await verifyArchivedDiary(env,dir,parts,fetch,undefined,s);return Response.json({ok:true,calls:s.calls,denied:s.denied});}
+        catch{return Response.json({ok:false,calls:s.calls});}
+      }}`}});
+  let out=0,redirectAt,status;
+  const mf=new Miniflare({modules:true,cf:false,script:outputFiles[0].text,compatibilityDate:rt.compatibility_date,
+    compatibilityFlags:rt.compatibility_flags,host:'127.0.0.1',bindings:{DRIVE_ARCHIVE_AUDIO:c.app.env.DRIVE_ARCHIVE_AUDIO},
+    outboundService:r=>++out===redirectAt?new Response(null,{status,headers:{Location:r.url}}):c.drive.fetch(r.url,{})});
+  try{
+    const send=async()=>{out=0;return (await mf.dispatchFetch('http://localhost/',{method:'POST',
+      body:JSON.stringify({dir:c.item.dir,parts:c.item.parts.map(({seq,name,sha256,bytes})=>({seq,name,sha256,bytes:bytes.length})),records:c.records})})).json();};
+    assert.deepEqual(await send(),{ok:true,calls:20,denied:9});assert.equal(out,20);
+    for(redirectAt of [1,2,3])for(status of [300,301,302,303,304,307,308,399]){
+      assert.deepEqual(await send(),{ok:false,calls:redirectAt});assert.equal(out,redirectAt);
+    }
+  }finally{await mf.dispose();}
 });
