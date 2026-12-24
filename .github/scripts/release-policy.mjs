@@ -1,3 +1,4 @@
+import {scoped,registered,dispatch,verifySite} from '../releases/0036/site.mjs';
 import {createHash} from 'node:crypto';
 import {readFile,appendFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
@@ -861,7 +862,7 @@ export const privateReadsRelease=Object.freeze({
   uploadedVersion:'1918ef86-02df-47e0-a91b-1432d09f58fd',
   bytes:4585173,sha256:'10e2ce694f97ff42b2c5b80cc6c50e605273d5b42b4d7e92a7e4abe2e9e8b6f6',
   label:'production-private-reads-427'});
-const acceptedRelease=commit=>commit===privateReadsRelease.commit?privateReadsRelease:
+const acceptedRelease=commit=>scoped(commit)?registered(commit):commit===privateReadsRelease.commit?privateReadsRelease:
   commit===recordingLibraryRelease.commit?recordingLibraryRelease:
   commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
@@ -989,6 +990,7 @@ export function validateRequest(env) {
   if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(env.EXPECTED_CURRENT_VERSION||''))
     deny('An explicitly verified current production version UUID is required.');
   const release=acceptedRelease(env.TARGET_COMMIT);
+  if(scoped(env.TARGET_COMMIT))dispatch(env,release);
   if(!release)deny('Target commit is not an explicitly approved release or rollback.');
   requirePinnedSource(release);
   if(release.tree&&!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(release.baseline||''))
@@ -1056,6 +1058,7 @@ async function main() {
   const env=process.env,release=validateRequest(env);
   if(process.argv[2]==='verify') {
     requireReceipt314(env);
+    if(scoped(env.TARGET_COMMIT))await verifySite(env,release);
     await verifyEligibility(env.TARGET_COMMIT,{token:env.GITHUB_TOKEN});
     if(!env.GITHUB_OUTPUT)deny('GitHub output path is required.');
     await appendFile(env.GITHUB_OUTPUT,`target_commit=${env.TARGET_COMMIT}\nworker_sha256=${release.sha256}\nworker_bytes=${release.bytes}\n`);

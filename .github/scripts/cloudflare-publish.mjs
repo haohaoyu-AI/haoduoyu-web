@@ -504,7 +504,8 @@ export async function main(env=process.env,{request=fetch,read=readFile,output=c
         ...(env.EXPECTED_SOURCE_COMMIT?{expectedSourceCommit:env.EXPECTED_SOURCE_COMMIT}:{})},{request});
     }else {
       // No release gate is relaxed. Inspection cannot enter the write path.
-      validateRequest(env);
+      const release=validateRequest(env);
+      if(release.site)(await import('../releases/0036/site.mjs')).beforePublish(env,release);
       requireReceipt314(env);
       check(env.WORKER_PATH==='source/dist/server/index.js','INVALID_WORKER_PATH');
       const workerBytes=await read(env.WORKER_PATH);verifyWorker(workerBytes,env.TARGET_COMMIT);
