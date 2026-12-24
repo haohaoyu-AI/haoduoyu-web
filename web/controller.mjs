@@ -15,7 +15,7 @@ import { renderDailyNotes, notesTabs } from "./pages/daily-notes.mjs";
 import { forgetOfflineLogin, getOfflineRuntime, useSavedOfflineIdentity } from "./offline/runtime.mjs";
 import { refreshFutureTodos } from "./pages/unscheduled-todos.mjs";
 import { hasFloatingNoteDraft, loadDailyNotes, notesSyncBusy, paintDailyNotesPage } from "./daily-notes-controller.mjs";
-import { diaryShell, diarySessionReady, mountDiary, refreshDiary } from "./diary-controller.mjs";
+import { diaryShell, diarySessionReady, forgetDiaryPlace, mountDiary, refreshDiary } from "./diary-controller.mjs";
 import { restoreMeta } from "./diary-meta.mjs";
 import { allowBook, forgetBook } from "./diary-book.mjs";
 import { localCopies, withinTime } from "./core/local-first.mjs";
@@ -39,6 +39,7 @@ import {renderAiReports} from "./pages/ai-reports.mjs";
 import {loadAiReports} from "./ai-reports-controller.mjs";
 import {loadIdeas, renderIdeas} from "./pages/ideas.mjs";
 import {buddyAvailable, BUDDY_THUMB, loadBuddy, renderBuddy} from "./pages/fish-buddy.mjs";
+import {forgetDataCenter, paintDataCenterAlert} from "./pages/data-center.mjs";
 import {renderContentReview} from "./pages/content-review.mjs";
 const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {loadContentReview, paintContentReviewPage, prefetchContentReview, syncReviewAccountLinks} from "./review-controller.mjs";
@@ -78,10 +79,11 @@ function renderPageHeader() {
 <p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
 }
 function availableSettingsTabs() {
-  const {appearance, todo, recording, ai, security, about} = settingsTabs;
-  // 网站要登录以后（/auth/me 带 login）：「账号安全」里是退出和改密码，已连接的 AI 助理在「API 管理」里。
-  if (state.me?.publicBusiness) return {appearance, todo, recording, ai, ...(state.me.login === true ? {security} : {}), about};
-  return settingsTabs;
+  const {appearance, todo, recording, ai, data, security, about, log} = settingsTabs;
+  // 网站要登录以后（/auth/me 带 login）：「账号安全」里是退出和改密码，已连接的 AI 助理在「API 管理」里；
+  // 「数据管理中心」挨着「API 管理」，只给登录着的主人。
+  if (state.me?.publicBusiness) return {appearance, todo, recording, ai, ...(state.me.login === true ? {data, security} : {}), about};
+  return {appearance, todo, recording, ai, security, about, log};
 }
 function mainContent() {
   const tab = state.page === "settings" ? state.settingsTab : "";
@@ -145,6 +147,7 @@ aria-label="设置">${icon("settings", 20)}</a></header>\
 tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
   paintSyncStatus();
+  paintDataCenterAlert();
   syncMenu();
   setupSidebarResize();
   setupMobileViewport();
@@ -262,6 +265,7 @@ async function renderPage({foreground = false, signal} = {}) {
         break;
       case "settings":
         paintSettingsBadge();
+        paintDataCenterAlert();
         // 断着网打开的设置什么也没读到：记成还没核对，网站重新答应了自动同步会重读一遍。
         if (!foreground && getOfflineRuntime()?.state.online === false) markPageBehind(true);
         html = await renderSettingsTab(context);
@@ -548,6 +552,8 @@ function savedViews() {
 // 日记还没存上的分数和小标题也留着（diary-meta.mjs）。页面画过内容的，告诉别的标签页一起退，再整页重新打开，内存里的也不留。
 async function siteLoginForgetLocal() {
   forgetSession();
+  forgetDiaryPlace();
+  forgetDataCenter();
   await forgetBook().catch(() => {});
   await forgetOfflineLogin().catch(() => {});
 }

@@ -15,7 +15,7 @@ const nav = [
   { id: "ai-reports", label: "AI 日报", icon: "calendar" },
   { id: "settings", label: "设置", icon: "settings" }
 ];
-const settingsTabs = { appearance: "通用", todo: "待办与挂件", recording: "录音", ai: "API 管理", security: "账号安全", about: "关于与更新", log: "操作日志" };
+const settingsTabs = { appearance: "通用", todo: "待办与挂件", recording: "录音", ai: "API 管理", data: "数据管理中心", security: "账号安全", about: "关于与更新", log: "操作日志" };
 // 名字、图标、时长、录完怎么处理：录音库和设置里的「录音」共用这一份。
 export const recordingKinds = {
   note: ["随手记", "mic", "最长 10 分钟", "转成文字，存进今天的碎碎念"],
