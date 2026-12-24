@@ -165,7 +165,8 @@ function v13Accounts(data) {
 const REVIEW_BOOK_SECTIONS = ['rules','prompts'];
 const reviewWaitBody = vm => vm.stale ? empty('没读到') : '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取…</p>';
 function sectionBody(selected,data,vm,rows) {
-  if(selected==='writers')return '<div class="writer-report">正在读取写手排行榜…</div>';
+  if(selected==='writers')return `<div class="writer-report" data-writer-account="${e(vm.account)}"><p class="review-status hdy-wait" role="status" ` +
+    `aria-live="polite">正在读取 ${e(vm.account)} 的写手排行榜…</p></div>`;
   if (vm.waiting && REVIEW_BOOK_SECTIONS.includes(selected)) return reviewWaitBody(vm);
   if (selected === 'articles') return articleListPanel(rows,vm,data);
   if (selected === 'benchmarks') return v13Accounts(data);
@@ -433,7 +434,8 @@ function scopedReviewData(data,account) {
 export function renderContentReviewContent(data,vm) {
   data = scopedReviewData(data,vm.account);
   const archive = '';
-  const tabs = activeSection(vm) === "writers" ? "" : reviewAccountTabs(vm.account);
+  // 写手排行榜和别的栏一样带着账号条：选哪个号就只看哪个号（以前这一栏单独把账号条藏了，两个号合在一张榜上）。
+  const tabs = reviewAccountTabs(vm.account);
   if (vm.loading) return tabs + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取完整数据…</p>';
   if (vm.error) return tabs + `<div class="review-empty" role="alert"><strong>内容复盘读取失败</strong><p>${e(vm.error)}</p><button class="btn" type="button" ` +
     `data-review-action="refresh">重新读取</button></div>`;
