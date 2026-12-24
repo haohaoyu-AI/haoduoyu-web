@@ -15470,7 +15470,7 @@ function readImported() {
     return [];
   }
 }
-async function importRecordings(files, { keep, kept, say: say2 }) {
+async function importRecordings(files, { keep, kept, say: say2, track }) {
   if (importing) {
     say2("上一批还在处理，稍等一下再导入", true);
     return;
@@ -15485,11 +15485,14 @@ async function importRecordings(files, { keep, kept, say: say2 }) {
     }
     say2(files.length > 1 ? `正在处理 ${files.length} 个文件…` : "正在处理录音…");
     for (const file of files) {
+      const slot = track?.begin(file);
       try {
-        const id2 = await keep(await splitAudio(file), nameOf(file));
+        const parts2 = await splitAudio(file), id2 = await keep(parts2, nameOf(file), file);
         writeImported([...readImported(), { id: id2, owner: voiceOwner(), at: Date.now() }]);
+        track?.stored(slot, id2, parts2);
         done3++;
       } catch (error2) {
+        track?.failed(slot, error2?.message || "没能导入");
         failed.push(nameOf(file) + "：" + (error2?.message || "没能导入"));
       }
     }
@@ -15520,7 +15523,7 @@ async function organizeImported(owner3, items, { read: read3, organize }) {
     tidying = false;
   }
 }
-var KEY, KEEP_MS, MAX_FILES, writeImported, nameOf, importing, importBusy, tidying;
+var KEY, KEEP_MS, MAX_FILES, writeImported, nameOf, importing, importBusy, importedBefore, tidying;
 var init_recording_import = __esm({
   "web/recording-import.mjs"() {
     init_audio_split();
@@ -15535,11 +15538,15 @@ var init_recording_import = __esm({
     nameOf = (file) => String(file.name || "").replace(/\.[^.]+$/, "").trim() || "导入的录音";
     importing = false;
     importBusy = () => importing;
+    importedBefore = (id2) => readImported().some((row) => row.id === id2);
     tidying = false;
   }
 });
 
 // web/recording-labels.mjs
+function noteImportedRecording(id2) {
+  if (id2) labelOriginsNoted.add(id2);
+}
 function labelChoices() {
   const used = /* @__PURE__ */ new Map();
   for (const names of labels2.values()) for (const name of names) used.set(name, (used.get(name) || 0) + 1);
@@ -15547,13 +15554,28 @@ function labelChoices() {
 }
 function forgetLabels() {
   labels2 = /* @__PURE__ */ new Map();
+  labelOrigins = /* @__PURE__ */ new Map();
+  labelOriginsNoted = /* @__PURE__ */ new Set();
   loadedFor = "";
+  labelsReadAt = 0;
+  labelsFailedFor = "";
 }
 async function loadLabels(owner3, headers3) {
-  const before = saves, { items } = await api("/recordings/labels", { headers: headers3, cache: "no-store", silent: true });
+  const before = saves;
+  let data2;
+  try {
+    data2 = await api("/recordings/labels", { headers: headers3, cache: "no-store", silent: true });
+  } catch (error2) {
+    labelsFailedFor = owner3;
+    throw error2;
+  }
+  labelsFailedFor = "";
   if (before !== saves && loadedFor === owner3) return;
-  labels2 = new Map(Object.entries(items || {}));
+  const fresh = Object.entries(data2?.items || {}).filter(([, names]) => Array.isArray(names) && names.length);
+  labels2 = new Map(fresh);
+  labelOrigins = new Map(Object.entries(data2?.origins || {}));
   loadedFor = owner3;
+  labelsReadAt = Date.now();
 }
 async function saveLabels(id2, names, headers3) {
   const saved = await apiNetwork("/recordings/labels", { method: "PUT", headers: headers3, body: { id: id2, labels: names } });
@@ -15563,15 +15585,469 @@ async function saveLabels(id2, names, headers3) {
   else labels2.delete(id2);
   return saved.labels;
 }
-var COMMON, LABEL_MAX, LABELS_PER_RECORDING, labels2, loadedFor, saves, labelsOf2, labelsReady;
+async function changeLabels(id2, { add = "", remove = "" }, owner3, headers3) {
+  if (loadedFor !== owner3 || labelsFailedFor === owner3 || Date.now() - labelsReadAt > LABEL_FRESH_MS) {
+    try {
+      await loadLabels(owner3, headers3);
+    } catch {
+      throw new Error("标签没读出来，先不改，免得盖掉别处刚贴的。请再试一次");
+    }
+  }
+  const own3 = labelsOf2(id2), name = String(add || "").trim();
+  const next = remove ? own3.filter((item) => item !== remove) : name && !own3.includes(name) ? [...own3, name] : own3;
+  if (next.length > LABELS_PER_RECORDING) throw new Error("一条录音最多 " + LABELS_PER_RECORDING + " 个标签");
+  if (next.length === own3.length && next.every((item, at2) => item === own3[at2])) return own3;
+  return saveLabels(id2, next, headers3);
+}
+var COMMON, LABEL_MAX, LABELS_PER_RECORDING, LABEL_FRESH_MS, labels2, labelOrigins, loadedFor, saves, labelsReadAt, labelsFailedFor, labelOriginsNoted, labelsOf2, importedRecording, labelsReady, labelsFailed;
 var init_recording_labels = __esm({
   "web/recording-labels.mjs"() {
     init_api();
     COMMON = ["会议", "上课", "采访", "电话", "灵感"];
     LABEL_MAX = 12, LABELS_PER_RECORDING = 6;
-    labels2 = /* @__PURE__ */ new Map(), loadedFor = "", saves = 0;
+    LABEL_FRESH_MS = 5e3;
+    labels2 = /* @__PURE__ */ new Map(), labelOrigins = /* @__PURE__ */ new Map(), loadedFor = "", saves = 0, labelsReadAt = 0, labelsFailedFor = "";
+    labelOriginsNoted = /* @__PURE__ */ new Set();
     labelsOf2 = (id2) => labels2.get(id2) || [];
+    importedRecording = (id2) => labelOrigins.get(id2) === "import" || labelOriginsNoted.has(id2);
     labelsReady = (owner3) => loadedFor === owner3;
+    labelsFailed = (owner3) => labelsFailedFor === owner3;
+  }
+});
+
+// web/recording-transfers.mjs
+function transferSize(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : (n ? Math.max(1, Math.round(n / 1024)) : 0) + " KB";
+}
+function transferClock(ms) {
+  const seconds = Math.max(0, Math.round((Number(ms) || 0) / 1e3)), h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(seconds % 60).padStart(2, "0");
+}
+function transferStored() {
+  try {
+    const rows2 = JSON.parse(localStorage.getItem(TRANSFER_KEY));
+    return Array.isArray(rows2) ? rows2.filter((row) => row?.id && row.owner && Date.now() - row.at < TRANSFER_KEEP_MS) : [];
+  } catch {
+    return [];
+  }
+}
+function transferChange(change3) {
+  const rows2 = transferStored(), next = change3(rows2) || rows2;
+  try {
+    localStorage.setItem(TRANSFER_KEY, JSON.stringify(next.slice(-TRANSFER_MAX)));
+  } catch {
+  }
+  transferPaintSoon();
+  return next;
+}
+function transferRows() {
+  const owner3 = transferOwner();
+  if (!owner3) return [];
+  return [
+    ...[...transferView.reading.values()].filter((row) => row.owner === owner3),
+    ...transferStored().filter((row) => row.owner === owner3).sort((a3, b) => b.at - a3.at)
+  ];
+}
+function transferTabOf(row) {
+  if (row.state === "reading") return "sending";
+  if (row.state === "failed") return "attention";
+  if (row.state === "sending") return transferView.live.get(row.id)?.refused ? "attention" : "sending";
+  return row.site?.status === "failed" ? "attention" : "sent";
+}
+function transferPercent(row) {
+  if (row.state === "sent") return 100;
+  if (row.state !== "sending" || !(row.bytes > 0)) return 0;
+  const live4 = transferView.live.get(row.id);
+  if (!live4) return 0;
+  const done3 = row.bytes - Math.min(row.bytes, live4.left) + Math.min(live4.staged || 0, live4.size || 0) / 2;
+  return Math.max(0, Math.min(99, Math.floor(100 * done3 / row.bytes)));
+}
+function transferSummary() {
+  const rows2 = transferRows(), by = { sending: [], sent: [], attention: [] };
+  for (const row of rows2) by[transferTabOf(row)].push(row);
+  const sized = by.sending.filter((row) => row.state === "sending" && row.bytes > 0);
+  const total = sized.reduce((sum, row) => sum + row.bytes, 0);
+  const done3 = sized.reduce((sum, row) => sum + row.bytes * transferPercent(row) / 100, 0);
+  return {
+    rows: rows2,
+    by,
+    total,
+    done: done3,
+    percent: total ? Math.floor(100 * done3 / total) : 0,
+    reading: by.sending.filter((row) => row.state === "reading").length
+  };
+}
+function transferBegin(owner3, file, name) {
+  const slot = "reading:" + Math.random().toString(36).slice(2);
+  transferView.reading.set(slot, { id: slot, owner: owner3, name, key: transferFileKey(file), bytes: Number(file?.size) || 0, at: Date.now(), state: "reading" });
+  transferPaintSoon();
+  return slot;
+}
+function transferStoredFile(slot, id2, parts2) {
+  const reading = transferView.reading.get(slot);
+  transferView.reading.delete(slot);
+  if (!reading) return;
+  const bytes = parts2.reduce((sum, part) => sum + (part.blob?.size || 0), 0), last2 = parts2.at(-1);
+  transferView.live.set(id2, { left: bytes, staged: 0, size: 0 });
+  transferChange((rows2) => [...rows2.filter((row) => row.id !== id2), {
+    id: id2,
+    owner: reading.owner,
+    name: reading.name,
+    key: reading.key,
+    bytes,
+    parts: parts2.length,
+    durationMs: last2 ? last2.startMs + last2.durationMs : 0,
+    at: Date.now(),
+    state: "sending"
+  }]);
+}
+function transferFailedFile(slot, problem2) {
+  const reading = transferView.reading.get(slot);
+  transferView.reading.delete(slot);
+  if (!reading) return;
+  transferChange((rows2) => [...rows2, { ...reading, id: "failed:" + reading.at + ":" + Math.random().toString(36).slice(2), state: "failed", problem: problem2 }]);
+}
+function transferOutbox(owner3, outboxRows2) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const row of outboxRows2) {
+    if (row.owner !== owner3 || row.drop) continue;
+    const group = groups.get(row.recordingId) || { left: 0, parts: 0, refused: "", finish: false, first: row };
+    if (row.finish) group.finish = true;
+    else {
+      group.left += row.blob?.size || 0;
+      group.parts++;
+      if (row.refused) group.refused = row.refused.message || "网站没收";
+      if (!group.first.fileBytes && row.fileBytes) group.first = row;
+    }
+    groups.set(row.recordingId, group);
+  }
+  const stored = transferStored(), known3 = new Set(stored.map((row) => row.id));
+  const added = [], sent = /* @__PURE__ */ new Set();
+  for (const [id2, group] of groups) {
+    const live4 = transferView.live.get(id2) || { staged: 0, size: 0 };
+    transferView.live.set(id2, { ...live4, left: group.left, refused: group.refused });
+    if (known3.has(id2) || !group.first.imported || !group.parts) continue;
+    added.push({
+      id: id2,
+      owner: owner3,
+      name: group.first.fileName || group.first.title || "导入的录音",
+      key: "",
+      bytes: group.first.fileBytes || group.left,
+      parts: group.first.fileParts || group.parts,
+      durationMs: 0,
+      at: Date.now(),
+      state: "sending"
+    });
+  }
+  for (const row of stored) if (row.owner === owner3 && row.state === "sending" && !groups.get(row.id)?.parts) sent.add(row.id);
+  for (const id2 of sent) transferView.live.delete(id2);
+  if (added.length || sent.size) transferChange((rows2) => [...rows2.map((row) => sent.has(row.id) && row.state === "sending" ? { ...row, state: "sent", sentAt: Date.now() } : row), ...added.filter((one) => !rows2.some((row) => row.id === one.id))]);
+  else transferPaintSoon();
+}
+function transferRound(retry = "") {
+  for (const [id2, live4] of transferView.live) {
+    live4.waiting = "";
+    if (id2 === retry) live4.refused = "";
+  }
+  transferPaintSoon();
+}
+function transferSegment(id2, size) {
+  const live4 = transferView.live.get(id2);
+  if (!live4) return;
+  Object.assign(live4, { staged: 0, size, active: true });
+  transferPaintSoon();
+}
+function transferPart(id2, bytes) {
+  const live4 = transferView.live.get(id2);
+  if (!live4) return;
+  live4.staged = bytes;
+  transferPaintSoon();
+}
+function transferSegmentDone(id2, size) {
+  const live4 = transferView.live.get(id2);
+  if (!live4) return;
+  Object.assign(live4, { left: Math.max(0, live4.left - size), staged: 0, size: 0, active: false });
+  transferPaintSoon();
+}
+function transferMissed(id2, error2, temporary) {
+  const live4 = transferView.live.get(id2);
+  if (!live4) return;
+  Object.assign(live4, { staged: 0, size: 0, active: false });
+  if (!temporary) live4.refused = error2?.message || "网站没收";
+  else live4.waiting = error2?.status === 401 ? "登录过期了，重新登录后自动接着传" : error2?.status === 429 ? "网站让等一会儿，到点自动接着传" : error2?.code === "AUDIO_CACHE_FULL" ? "网站的临时音频库快满了，腾出来以后自动接着传" : "连接中断，稍后自动重试";
+  transferPaintSoon();
+}
+function transferSite(id2, item) {
+  if (!item || typeof item.status !== "string") return;
+  const site = { status: item.status, label: String(item.status_label || ""), organized: Boolean(item.organized || item.markdown) };
+  const before = transferStored().find((row) => row.id === id2);
+  if (!before || before.site?.status === site.status && before.site.label === site.label && before.site.organized === site.organized) return;
+  transferChange((rows2) => rows2.map((row) => row.id === id2 ? { ...row, site } : row));
+}
+function transferForget(id2) {
+  transferView.live.delete(id2);
+  if (transferStored().some((row) => row.id === id2)) transferChange((rows2) => rows2.filter((row) => row.id !== id2));
+}
+function transferDuplicates(owner3, files) {
+  const rows2 = [...[...transferView.reading.values()], ...transferStored()].filter((row) => row.owner === owner3 && row.key && row.state !== "failed");
+  const fresh = [], busy3 = [], again = [];
+  for (const file of files) {
+    const found = rows2.find((row) => row.key === transferFileKey(file));
+    if (!found) fresh.push(file);
+    else if (found.state === "sent") again.push(file);
+    else busy3.push(file);
+  }
+  return { fresh, busy: busy3, again };
+}
+function transferAsk(files) {
+  transferView.asking = files.length ? { owner: transferOwner(), files } : null;
+  transferPaintSoon();
+}
+function transferStage(row) {
+  const site = row.site, id2 = row.id;
+  if (transferView.hooks?.organizing(id2)) return ["wait", "文字稿已完成 · 正在整理"];
+  if (!site) return ["wait", "已上传 · 等待转文字"];
+  if (site.status === "done") return ["ok", site.organized || /整理好/.test(site.label) ? "文字稿和整理稿都好了" : "文字稿已完成"];
+  if (site.status === "organizing") return ["wait", "文字稿已完成 · 正在整理"];
+  if (site.status === "failed") return ["bad", site.label || "没转成文字，点「查看录音」处理"];
+  return ["wait", "已上传 · " + (site.label && !/上传|录音/.test(site.label) ? site.label : "正在转文字")];
+}
+function transferCard(row) {
+  const live4 = transferView.live.get(row.id), tab = transferTabOf(row), id2 = transferEsc(row.id), percent3 = transferPercent(row);
+  const info = [row.bytes ? transferSize(row.bytes) : "", row.durationMs ? transferClock(row.durationMs) : ""].filter(Boolean).join(" · ");
+  const button3 = (action, label, kind = "text") => `<button type="button" class="btn ${kind}" data-rl-action="${action}" data-id="${id2}">${label}</button>`;
+  let side = "", bar = "", meta = "", extra = "", tone = "";
+  if (row.state === "reading") {
+    side = '<span class="rl-tf-pct">读取中</span>';
+    meta = "正在读取文件、切成小段。这一步请先别关页面。";
+    tone = "wait";
+  } else if (row.state === "failed") {
+    side = button3("transfer-dismiss", "知道了");
+    meta = row.problem || "没能导入";
+    tone = "bad";
+  } else if (tab === "attention" && row.state === "sending") {
+    side = button3("transfer-retry", "重试", "");
+    meta = "网站没收：" + (live4?.refused || "原因不明") + (percent3 ? " · 传好的 " + percent3 + "% 不用重传，重试只传剩下的" : " · 原声还在这台设备上，可以重试");
+    tone = "bad";
+  } else if (row.state === "sending") {
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const waiting2 = offline ? "现在没有网络，联网后自动接着传" : !live4?.active && live4?.waiting || "";
+    const queued = !waiting2 && !live4?.active && !percent3;
+    const closing = !waiting2 && Boolean(live4) && live4.left === 0 && !live4.active;
+    side = `<span class="rl-tf-pct${waiting2 ? " is-wait" : ""}">${queued ? "排队中" : closing ? "收尾中" : percent3 + "%"}</span>`;
+    bar = `<div class="rl-progress"><i data-rl-pct="${closing ? 100 : percent3}"></i></div>`;
+    meta = waiting2 ? waiting2 + (percent3 ? " · 传好的 " + percent3 + "% 不用重传" : " · 原声还在这台设备上") : queued ? "等待上传" : closing ? "原声已全部传上去，等网站确认收下" : "已上传 " + transferSize(row.bytes * percent3 / 100) + " / " + transferSize(row.bytes);
+    if (waiting2 && !offline) extra = button3("transfer-retry", "现在重试");
+    tone = waiting2 ? "wait" : "";
+  } else {
+    const [kind, text] = transferStage(row);
+    side = button3("transfer-view", "查看录音");
+    meta = text;
+    tone = kind;
+  }
+  return `<article class="rl-tf-card" data-id="${id2}">
+    <div class="rl-tf-row"><span class="rl-tf-wave">${transferIcon("wave", 20)}</span>
+      <div class="rl-tf-name"><b>${transferEsc(row.name)}</b>${info ? `<small>${transferEsc(info)}</small>` : ""}</div>${side}</div>
+    ${bar}<div class="rl-tf-meta${tone ? " " + tone : ""}"${tone ? ' role="status"' : ""}>${transferEsc(meta)}${extra}</div>
+  </article>`;
+}
+function transferAskHtml() {
+  const ask2 = transferView.asking;
+  if (!ask2 || ask2.owner !== transferOwner()) return "";
+  const names = ask2.files.map((file) => "「" + transferNameOf(file) + "」").join("、");
+  return `<div class="rl-tf-ask" role="alert"><p>${transferEsc(names)}已经导入过。再导入会再转写、再整理一次，也就再算一次钱。</p>
+    <div class="rl-actions"><button type="button" class="btn" data-rl-action="transfer-dup-skip">不重复导入</button>
+    <button type="button" class="btn text" data-rl-action="transfer-dup-again">仍要再导入一次</button></div></div>`;
+}
+function transferTotalHtml(summary3) {
+  const { by, total, done: done3, percent: percent3, reading } = summary3;
+  if (!by.sending.length) return `<div class="rl-tf-total"><p>${by.attention.length ? `有 ${by.attention.length} 个文件需要处理` : by.sent.length ? "没有正在上传的文件" : "还没有导入过文件。点「导入录音」从这台设备选。"}</p></div>`;
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  return `<div class="rl-tf-total"><p><b>${offline ? "已暂停" : "正在上传"} ${by.sending.length} 个文件</b>${total ? ` · ${transferSize(done3)} / ${transferSize(total)} · ${percent3}%` : ""}${reading ? ` · ${reading} 个还在读取` : ""}</p>
+    ${total ? `<div class="rl-progress"><i data-rl-pct="${percent3}"></i></div>` : ""}</div>`;
+}
+function transferHtml() {
+  const summary3 = transferSummary(), { by } = summary3;
+  if (!by[transferView.tab].length) transferView.tab = TRANSFER_TABS.map(([tab]) => tab).find((tab) => by[tab].length) || transferView.tab;
+  const tabs = TRANSFER_TABS.map(([tab, label]) => `<button type="button" data-rl-action="transfer-tab" data-tab="${tab}"
+    aria-pressed="${tab === transferView.tab}">${label}<i>${by[tab].length}</i></button>`).join("");
+  const cards = by[transferView.tab].map(transferCard).join("") || '<p class="rl-note">这里暂时没有文件。</p>';
+  const settled2 = by.sent.some((row) => row.site?.status === "done");
+  return `<header class="rl-tf-head"><h3 id="rl-tf-title">导入进度</h3><div class="rl-tf-head-actions">
+      <button type="button" class="btn primary rl-tf-pick" data-rl-action="import">${transferIcon("plus", 16)}导入录音</button>
+      <button type="button" class="rl-tf-close" data-rl-action="transfer-close" aria-label="收起进度窗口" title="收起，回到录音库">${transferIcon("x", 20)}</button>
+    </div></header>
+    ${transferTotalHtml(summary3)}${transferAskHtml()}
+    <div class="rl-tf-tabs" role="group" aria-label="导入的文件">${tabs}</div>
+    <div class="rl-tf-list">${cards}</div>
+    <footer class="rl-tf-foot"><p>上传只是第一步：传完以后网站再转文字、整理，在「已上传」里看。</p>
+      <p>收起这个窗口、切到别的页面都不会中断上传。关掉好多鱼，或手机切到后台、锁屏时会先暂停，回来自动接着传，传完的部分不重传。</p>
+      <div class="rl-actions">${settled2 ? '<button type="button" class="btn text" data-rl-action="transfer-clear">清掉已完成的记录</button>' : ""}
+        <button type="button" class="btn text" data-rl-action="transfer-close">回到录音库</button></div></footer>`;
+}
+function transferLayer() {
+  try {
+    return document.getElementById("rl-transfer-layer");
+  } catch {
+    return null;
+  }
+}
+function transferPaint() {
+  transferView.painting = 0;
+  try {
+    transferPaintButton();
+    const layer = transferLayer();
+    if (transferView.open && transferView.hooks && !transferView.hooks.shown()) {
+      transferClose();
+      return;
+    }
+    if (!transferView.open || !layer) return;
+    const panel2 = layer.querySelector(".rl-transfer"), list2 = panel2.querySelector(".rl-tf-list"), top = list2?.scrollTop || 0;
+    const focused = document.activeElement?.closest?.(".rl-transfer") ? document.activeElement.dataset : null;
+    const html = transferHtml();
+    if (panel2.dataset.html === html) return;
+    panel2.innerHTML = html;
+    panel2.dataset.html = html;
+    transferView.hooks?.metrics(panel2);
+    const next = panel2.querySelector(".rl-tf-list");
+    if (next) next.scrollTop = top;
+    if (focused?.rlAction) [...panel2.querySelectorAll("[data-rl-action]")].find((node4) => node4.dataset.rlAction === focused.rlAction && (node4.dataset.id || "") === (focused.id || "") && (node4.dataset.tab || "") === (focused.tab || ""))?.focus?.();
+  } catch {
+  }
+}
+function transferPaintSoon() {
+  if (transferView.painting) return;
+  try {
+    transferView.painting = setTimeout(transferPaint, 120);
+  } catch {
+    transferView.painting = 0;
+  }
+}
+function transferButtonHtml() {
+  const { by, percent: percent3, total } = transferSummary();
+  const badge = by.attention.length ? `<i class="rl-tf-badge bad">${by.attention.length}</i>` : by.sending.length ? `<i class="rl-tf-badge">${total ? percent3 + "%" : by.sending.length}</i>` : "";
+  const label = by.attention.length ? `导入进度，${by.attention.length} 个需要处理` : by.sending.length ? `导入进度，正在上传 ${by.sending.length} 个` : "导入进度";
+  return `<button type="button" class="btn text rl-tf-open" data-rl-action="transfer-open" aria-label="${label}">${transferIcon("up", 16)}导入进度${badge}</button>`;
+}
+function transferPaintButton() {
+  const button3 = document.querySelector?.("#notes-recordings .rl-tf-open");
+  if (!button3) return;
+  const next = transferButtonHtml();
+  if (button3.dataset.html === next) return;
+  button3.outerHTML = next;
+  const fresh = document.querySelector("#notes-recordings .rl-tf-open");
+  if (fresh) fresh.dataset.html = next;
+}
+async function transferPoll() {
+  const hooks3 = transferView.hooks;
+  if (transferView.open && hooks3 && !hooks3.shown()) transferClose();
+  if (!transferView.open || !hooks3 || document.hidden || navigator.onLine === false) return;
+  const waiting2 = transferRows().filter((row) => row.state === "sent" && !["done", "failed"].includes(row.site?.status)).slice(0, 3);
+  for (const row of waiting2) {
+    try {
+      const item = await hooks3.read(row.id);
+      if (item?.deleted_at) transferForget(row.id);
+      else transferSite(row.id, item);
+    } catch (error2) {
+      if (error2?.status === 404) transferForget(row.id);
+    }
+  }
+}
+function transferOpen(tab = "") {
+  if (!transferView.hooks || !transferOwner() || typeof document === "undefined" || !document.body) return false;
+  let layer = transferLayer();
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.id = "rl-transfer-layer";
+    layer.innerHTML = '<div class="rl-backdrop" data-rl-action="transfer-close"></div><section class="rl-transfer" role="dialog" aria-modal="true" aria-labelledby="rl-tf-title" tabindex="-1"></section>';
+    document.body.append(layer);
+  }
+  transferView.open = true;
+  if (tab) transferView.tab = tab;
+  delete layer.querySelector(".rl-transfer").dataset.html;
+  transferPaint();
+  layer.querySelector(".rl-tf-close")?.focus?.();
+  clearInterval(transferView.timer);
+  transferView.timer = setInterval(() => {
+    void transferPoll();
+  }, TRANSFER_POLL_MS);
+  void transferPoll();
+  return true;
+}
+function transferClose() {
+  if (!transferView.open) return;
+  transferView.open = false;
+  clearInterval(transferView.timer);
+  transferLayer()?.remove();
+  try {
+    document.querySelector("#notes-recordings .rl-tf-open")?.focus?.();
+  } catch {
+  }
+}
+function transferAction(action, target) {
+  const hooks3 = transferView.hooks, id2 = target?.dataset?.id || "";
+  if (!hooks3 || !action?.startsWith("transfer-")) return false;
+  if (action === "transfer-open") transferOpen();
+  else if (action === "transfer-close") transferClose();
+  else if (action === "transfer-tab") {
+    transferView.tab = TRANSFER_TABS.some(([tab]) => tab === target.dataset.tab) ? target.dataset.tab : "sending";
+    transferPaint();
+  } else if (action === "transfer-retry") {
+    const live4 = transferView.live.get(id2);
+    if (live4) live4.waiting = "";
+    hooks3.retry(id2);
+    transferPaintSoon();
+  } else if (action === "transfer-view") {
+    transferClose();
+    hooks3.view(id2);
+  } else if (action === "transfer-dismiss") transferChange((rows2) => rows2.filter((row) => row.id !== id2));
+  else if (action === "transfer-clear") transferChange((rows2) => rows2.filter((row) => !(row.owner === transferOwner() && row.state === "sent" && row.site?.status === "done")));
+  else if (action === "transfer-dup-skip") transferAsk([]);
+  else if (action === "transfer-dup-again") {
+    const files = transferView.asking?.files || [];
+    transferAsk([]);
+    if (files.length) hooks3.again(files);
+  } else return false;
+  return true;
+}
+function installTransfers(hooks3) {
+  transferView.hooks = hooks3;
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  for (const name of ["online", "offline"]) window.addEventListener?.(name, transferPaintSoon);
+  window.addEventListener?.("storage", (event) => {
+    if (event.key === TRANSFER_KEY) transferPaintSoon();
+  });
+  window.addEventListener?.("popstate", transferPaintSoon);
+  document.addEventListener?.("keydown", (event) => {
+    if (event.key === "Escape" && transferView.open && !event.defaultPrevented) transferClose();
+  });
+  document.addEventListener?.("visibilitychange", () => {
+    if (!document.hidden && transferRows().some((row) => row.state === "sending")) hooks3.resume();
+  });
+}
+function transferBrief() {
+  const { by, percent: percent3, total } = transferSummary();
+  return { sending: by.sending.length, sent: by.sent.length, attention: by.attention.length, percent: total ? percent3 : 0 };
+}
+var TRANSFER_KEY, TRANSFER_KEEP_MS, TRANSFER_MAX, TRANSFER_POLL_MS, TRANSFER_TABS, TRANSFER_ICONS, transferView, transferEsc, transferIcon, transferFileKey, transferOwner, transferNameOf, transferIsOpen;
+var init_recording_transfers = __esm({
+  "web/recording-transfers.mjs"() {
+    TRANSFER_KEY = "hdy-import-transfers", TRANSFER_KEEP_MS = 7 * 864e5, TRANSFER_MAX = 60, TRANSFER_POLL_MS = 2e4;
+    TRANSFER_TABS = [["sending", "正在上传"], ["sent", "已上传"], ["attention", "需处理"]];
+    TRANSFER_ICONS = {
+      wave: '<path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/>',
+      plus: '<path d="M12 5v14M5 12h14"/>',
+      x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+      up: '<path d="M12 16V4m-5 5 5-5 5 5M4.5 15v3.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V15"/>'
+    };
+    transferView = { open: false, tab: "sending", reading: /* @__PURE__ */ new Map(), live: /* @__PURE__ */ new Map(), asking: null, timer: 0, painting: 0, hooks: null };
+    transferEsc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+    transferIcon = (name, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TRANSFER_ICONS[name]}</svg>`;
+    transferFileKey = (file) => [String(file?.name || ""), Number(file?.size) || 0, Number(file?.lastModified) || 0].join("|");
+    transferOwner = () => transferView.hooks?.owner() || "";
+    transferNameOf = (file) => String(file?.name || "").replace(/\.[^.]+$/, "").trim() || "导入的录音";
+    transferIsOpen = () => transferView.open;
   }
 });
 
@@ -15967,7 +16443,9 @@ __export(recording_library_exports, {
   install: () => install,
   openRecording: () => openRecording,
   openRecordingTools: () => openRecordingTools,
-  recordingIndex: () => recordingIndex
+  recordingIndex: () => recordingIndex,
+  recordingLabels: () => recordingLabels,
+  recordingTransfers: () => recordingTransfers
 });
 function checkLibraryOwner() {
   const owner3 = recordingOwner();
@@ -15977,7 +16455,22 @@ function checkLibraryOwner() {
     clearSelection();
     if (pendingDelete) closeDialog();
     forgetLabels();
-    Object.assign(ui, { days: [], archive: [], label: "", labelEdit: "", archiveError: false, query: "", deleted: false, loaded: false, more: false, before: "", failed: 0 });
+    transferClose();
+    Object.assign(ui, {
+      days: [],
+      archive: [],
+      label: "",
+      labelEdit: "",
+      labelAt: "",
+      source: "all",
+      archiveError: false,
+      query: "",
+      deleted: false,
+      loaded: false,
+      more: false,
+      before: "",
+      failed: 0
+    });
     const root2 = libraryRoot();
     if (root2) {
       delete root2.dataset.rlReady;
@@ -16339,6 +16832,7 @@ function paintLectureEntry(section) {
 }
 function clearHeader() {
   detailController?.abort();
+  transferClose();
   if (libraryRoot()?.hidden) {
     audioNode()?.pause();
     releaseLocalPlayer();
@@ -16346,11 +16840,14 @@ function clearHeader() {
   document.querySelector("#page-header")?.removeAttribute("data-rl-detail");
   libraryRoot()?.classList.remove("is-detail");
 }
+function sourceOptions() {
+  if (ui.source === "import" && !state.me?.login || ui.source === "dedao" && !state.diaryPage) ui.source = "all";
+  return [["all", "全部来源"], ["haoduoyu", "好多鱼"], ...state.diaryPage ? [["dedao", "得到大脑"]] : [], ...state.me?.login ? [["import", "导入"]] : []].map(([value, label]) => `<option value="${value}"${value === ui.source ? " selected" : ""}>${label}</option>`).join("");
+}
 function archiveTools() {
-  const options3 = [["all", "全部来源"], ["haoduoyu", "好多鱼"], ["dedao", "得到大脑"]].map(([value, label]) => `<option value="${value}"${value === ui.source ? " selected" : ""}>${label}</option>`).join("");
   return `<div class="dj-tools"><label class="dj-search">${icon2("search")}
     <input type="search" class="rl-search" maxlength="40" placeholder="搜标题和录音里说的话" aria-label="搜标题和录音里说的话" value="${esc(ui.query)}">
-    </label><select class="dj-btn" aria-label="录音来源">${options3}</select></div>
+    </label><select class="dj-btn rl-source${ui.source === "all" ? "" : " is-on"}" aria-label="录音来源">${sourceOptions()}</select></div>
     <div class="rl-toolbar">${kindFilters()}${importButton()}</div>`;
 }
 function paintShell(section) {
@@ -16360,8 +16857,10 @@ function paintShell(section) {
     <div class="rl-toolbar">
       ${kindFilters()}${importButton()}
       <input class="input rl-search" placeholder="搜标题和原文" aria-label="搜标题和原文" value="${esc(ui.query)}">
+      ${state.me?.login ? `<select class="input rl-source" aria-label="录音来源">${sourceOptions()}</select>` : ""}
     </div>`}
     <div class="rl-label-filter" role="group" aria-label="按标签筛选" hidden></div>
+    <div class="rl-label-problem" role="status" hidden></div>
     <div class="rl-lecture-slot"></div>
     <div class="rl-body"><div class="rl-list"></div><div class="rl-pane"></div></div>
     <p class="rl-foot"></p>
@@ -16370,6 +16869,8 @@ function paintShell(section) {
   section.querySelector("select")?.addEventListener("change", (event) => {
     ui.source = event.target.value;
     event.target.classList.toggle("is-on", ui.source !== "all");
+    ui.label = "";
+    ui.labelEdit = "";
     clearSelection();
     paintList();
   });
@@ -16507,13 +17008,13 @@ function clearSelection() {
 function visibleGroups(label = ui.label) {
   const days2 = libraryDays();
   if (ui.deleted) return days2;
-  const groups = state.diaryPage ? recordingGroups(days2, ui.archive, ui.source, ui.filter) : days2;
+  const groups = state.diaryPage ? recordingGroups(days2, ui.archive, ui.source === "import" ? "haoduoyu" : ui.source, ui.filter) : days2;
   return groups.map((group) => ({ ...group, items: group.items.filter(
-    (item) => !item.pendingKind && ["diary", "long"].includes(item.mode) && (ui.filter === "all" || item.mode === ui.filter) && (!label || labelsOf2(item.id).includes(label))
+    (item) => !item.pendingKind && ["diary", "long"].includes(item.mode) && (ui.filter === "all" || item.mode === ui.filter) && (ui.source === "all" || recordingOrigin(item) === ui.source) && (!label || labelsOf2(item.id).includes(label))
   ) })).filter((group) => group.items.length);
 }
 function recoveryCards(items, desktop, open) {
-  if (ui.deleted || ui.query || ui.source === "dedao") return "";
+  if (ui.deleted || ui.query || !["all", "haoduoyu"].includes(ui.source)) return "";
   const pending = items.filter((item) => item.pendingKind || item.mode === "note" && (item.localOnly || item.localPending || item.confirmation === "save-note" || item.status === "failed"));
   if (!pending.length) return "";
   return `<details class="rl-recovery" ${open ? "open" : ""}><summary>需要处理的录音 · ${pending.length}</summary>
@@ -16542,24 +17043,30 @@ function paintList(withDetail = true) {
   const desktop = wide();
   paintLabelFilter(root2);
   const groups = visibleGroups();
+  let html;
   if (!ui.loaded && !phoneRows.length) {
-    list2.innerHTML = '<p class="rl-note hdy-wait" role="status">正在读取录音库…</p>';
+    html = '<p class="rl-note hdy-wait" role="status">正在读取录音库…</p>';
   } else if (ui.deleted && ui.readError) {
-    list2.innerHTML = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
+    html = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
   } else if (state.diaryPage && !ui.deleted) {
-    list2.innerHTML = groupHtml(groups, desktop) + recovery || '<p class="rl-note">没有找到这样的录音。</p>';
-    if (ui.archiveError) list2.innerHTML += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
-    applyRecordingMetrics(list2);
+    html = groupHtml(groups, desktop) + recovery || '<p class="rl-note">没有找到这样的录音。</p>';
+    if (ui.archiveError) html += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
   } else if (!groups.length && !recovery) {
-    list2.innerHTML = `<p class="rl-note">${ui.deleted ? "最近删除里是空的。" : ui.query ? "没有找到这样的录音。" : "还没有录音。"}</p>`;
+    html = `<p class="rl-note">${ui.deleted ? "最近删除里是空的。" : ui.query ? "没有找到这样的录音。" : "还没有录音。"}</p>`;
   } else {
-    list2.innerHTML = groups.map((day11) => {
+    html = groups.map((day11) => {
       const visible3 = day11.items || [];
       if (!visible3.length) return "";
       return `<div class="rl-day">${esc(day11.label || day11.day)}</div>` + visible3.map((item) => cardHtml(item, desktop)).join("");
     }).join("") + recovery;
+  }
+  if (!list2.querySelector?.(".rl-label-new") || recordingListHtml !== html) {
+    keepLabelTyping(list2, () => {
+      list2.innerHTML = html;
+    });
     applyRecordingMetrics(list2);
   }
+  recordingListHtml = html;
   const foot = root2.querySelector(".rl-foot");
   if (foot) {
     if (state.diaryPage) foot.innerHTML = ui.more && ui.source !== "dedao" && !ui.deleted ? '<button type="button" class="btn text" data-rl-action="more">更早的网站录音</button>' : "";
@@ -16576,7 +17083,7 @@ function listMeta(item) {
   return [
     item.started_at ? clock2(item.started_at) : "",
     item.duration_ms == null ? "" : formatDuration2(item.duration_ms),
-    item.category ? sourceOf(item) : sourceLabel(item.source)
+    recordingOrigin(item) === "import" ? "导入" : item.category ? sourceOf(item) : sourceLabel(item.source)
   ].filter(Boolean).join(" · ");
 }
 function paintLabelFilter(root2) {
@@ -16586,17 +17093,41 @@ function paintLabelFilter(root2) {
   const here = new Set(ui.deleted || ui.filter === "diary" ? [] : visibleGroups("").flatMap((day11) => day11.items).flatMap((item) => labelsOf2(item.id)));
   const names = labelChoices().filter((name) => here.has(name) || name === ui.label);
   row.hidden = !names.length;
-  row.innerHTML = names.map((name) => `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
-    aria-pressed="${name === ui.label}">${esc(name)}</button>`).join("");
+  row.innerHTML = names.length ? [["", "全部标签"], ...names.map((name) => [name, name])].map(([name, text]) => `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
+    aria-pressed="${name === ui.label}">${esc(text)}</button>`).join("") : "";
+  const problem2 = root2.querySelector(".rl-label-problem"), failed = Boolean(state.me?.login) && !ui.deleted && labelsFailed(recordingOwner());
+  if (!problem2 || problem2.hidden === !failed && (!failed || problem2.innerHTML)) return;
+  problem2.hidden = !failed;
+  problem2.innerHTML = failed ? `<span>标签和「导入」来源没读出来，现在看到的可能不全。</span>
+    <button type="button" class="btn text" data-rl-action="labels-reload">重试</button>` : "";
 }
-function labelEditor(detail) {
-  if (!state.me?.login || detail.mode !== "long" || detail.deleted_at || detail.pendingKind || detail.phone || onDevice(detail) || !labelsReady(recordingOwner())) return "";
-  const own3 = labelsOf2(detail.id), open = ui.labelEdit === detail.id, off = ui.labelBusy ? " disabled" : "", id2 = esc(detail.id);
+function labelEditor(detail, at2 = "detail") {
+  if (!canLabel(detail)) return "";
+  const owner3 = recordingOwner(), id2 = esc(detail.id);
+  if (!labelsReady(owner3)) return at2 === "detail" && labelsFailed(owner3) ? '<button type="button" class="btn text" data-rl-action="labels-reload">标签没读出来，点这里重试</button>' : "";
+  const own3 = labelsOf2(detail.id), open = ui.labelEdit === detail.id && ui.labelAt === at2, off = ui.labelBusy ? " disabled" : "";
   const chips2 = (open ? [.../* @__PURE__ */ new Set([...own3, ...labelChoices()])] : own3).map((name) => open ? `<button type="button" class="rl-chip" data-rl-action="label-toggle" data-id="${id2}" data-label="${esc(name)}"
       aria-pressed="${own3.includes(name)}"${off}>${own3.includes(name) ? icon2("check", 13, 3) : ""}${esc(name)}</button>` : `<span class="rl-label-chip">${esc(name)}</span>`).join("");
-  return `${chips2}<button type="button" class="btn text" data-rl-action="label-edit" data-id="${id2}">${open ? "完成" : own3.length ? "改标签" : "贴标签"}</button>
-    ${open ? `<form class="rl-label-new" data-id="${id2}"><input class="input" maxlength="${LABEL_MAX}" placeholder="新标签"
-      aria-label="新标签"${off}><button class="btn" type="submit"${off}>加上</button></form>` : ""}`;
+  return `${chips2}<button type="button" class="btn text rl-label-edit" data-rl-action="label-edit" data-id="${id2}" data-at="${at2}"
+    aria-expanded="${open}">${open ? "完成" : icon2("tag", 14) + (own3.length ? "改标签" : "添加标签")}</button>
+    ${open ? `<form class="rl-label-new" data-id="${id2}"><input class="input" maxlength="${LABEL_MAX}" placeholder="输入新标签"
+      aria-label="新标签"${off}><button class="btn" type="submit" data-rl-action="label-add" data-id="${id2}"${off}>加上</button></form>` : ""}`;
+}
+function recordingCardLabels(item) {
+  if (item.mode !== "long") return "";
+  const html = canLabel(item) ? labelEditor(item, "list") : "";
+  if (html) return `<div class="rl-card-labels" data-rl-action="label-box">${html}</div>`;
+  const chips2 = labelChips(item);
+  return chips2 ? `<div class="rl-card-labels">${chips2}</div>` : "";
+}
+function keepLabelTyping(root2, paint4) {
+  const old = root2?.querySelector?.(".rl-label-new input"), typed = old?.value || "", writing = Boolean(old) && document.activeElement === old;
+  const id2 = old?.closest(".rl-label-new")?.dataset.id;
+  paint4();
+  const input = root2?.querySelector?.(".rl-label-new input");
+  if (!input || !old || input === old || input.closest(".rl-label-new").dataset.id !== id2) return;
+  if (typed && !labelsOf2(id2).includes(typed.trim())) input.value = typed;
+  if (writing) input.focus();
 }
 function paintLabels() {
   paintList(false);
@@ -16605,24 +17136,17 @@ function paintLabels() {
   const next = document.createElement("div");
   next.innerHTML = labelEditor(ui.detail);
   if (next.innerHTML === slot.innerHTML) return;
-  const old = slot.querySelector(".rl-label-new input"), typed = old?.value || "", writing = old && document.activeElement === old;
-  slot.innerHTML = next.innerHTML;
-  const input = slot.querySelector(".rl-label-new input");
-  if (!input || !typed || labelsOf2(ui.detail.id).includes(typed.trim())) return;
-  input.value = typed;
-  if (writing) input.focus();
+  keepLabelTyping(slot, () => {
+    slot.innerHTML = next.innerHTML;
+  });
 }
-async function setLabels(id2, names) {
-  if (ui.labelBusy) return;
-  if (names.length > LABELS_PER_RECORDING) {
-    toast2("一条录音最多 " + LABELS_PER_RECORDING + " 个标签", true);
-    return;
-  }
+async function changeLabel(id2, change3) {
+  if (ui.labelBusy || !id2) return;
   const owner3 = recordingOwner();
   ui.labelBusy = true;
   paintLabels();
   try {
-    await saveLabels(id2, names, authHeaders());
+    await changeLabels(id2, change3, owner3, authHeaders());
   } catch (error2) {
     if (owner3 === recordingOwner()) toast2(error2?.message || "标签没存上，请再试一次", true);
   }
@@ -16632,38 +17156,71 @@ async function setLabels(id2, names) {
 function labelAction(action, target, id2) {
   if (action === "filter-label") {
     ui.label = ui.label === target.dataset.label ? "" : target.dataset.label;
+    ui.labelEdit = "";
     clearSelection();
     paintList();
   } else if (action === "label-edit") {
-    const open = ui.labelEdit === id2, own3 = labelsOf2(id2);
-    const typed = open && libraryRoot()?.querySelector(".rl-label-new input")?.value.trim();
+    const at2 = target.dataset.at === "list" ? "list" : "detail", open = ui.labelEdit === id2 && ui.labelAt === at2;
+    const typed = open && target.parentElement?.querySelector(".rl-label-new input")?.value.trim();
     ui.labelEdit = open ? "" : id2;
-    if (typed && !own3.includes(typed)) void setLabels(id2, [...own3, typed]);
+    ui.labelAt = open ? "" : at2;
+    if (typed) void changeLabel(id2, { add: typed });
     paintLabels();
+    if (!open) libraryRoot()?.querySelector(at2 === "list" ? ".rl-list .rl-label-new input" : ".rl-labels .rl-label-new input")?.focus?.();
   } else if (action === "label-toggle") {
-    const own3 = labelsOf2(id2), name = target.dataset.label;
-    void setLabels(id2, own3.includes(name) ? own3.filter((item) => item !== name) : [...own3, name]);
-  } else return false;
+    const name = target.dataset.label;
+    void changeLabel(id2, labelsOf2(id2).includes(name) ? { remove: name } : { add: name });
+  } else if (action === "label-add") {
+    const input = target.closest(".rl-label-new")?.querySelector("input"), name = input?.value.trim();
+    if (name) {
+      input.value = "";
+      void changeLabel(id2, { add: name });
+    }
+  } else if (action === "labels-reload") void readLabels(recordingOwner(), true);
+  else if (action !== "label-box") return false;
   return true;
 }
 function onSubmit(event) {
   const form = event.target.closest?.("#notes-recordings .rl-label-new");
   if (!form) return;
   event.preventDefault();
-  const name = form.querySelector("input").value.trim(), own3 = labelsOf2(form.dataset.id);
-  if (name && !own3.includes(name)) void setLabels(form.dataset.id, [...own3, name]);
+  const input = form.querySelector("input"), name = input.value.trim();
+  if (name) {
+    input.value = "";
+    void changeLabel(form.dataset.id, { add: name });
+  }
 }
-async function importFiles(files) {
+async function importFiles(files, { again = false } = {}) {
   const owner3 = voiceOwner(), first = !importBusy();
+  if (first && state.me?.login && !again) {
+    const sorted = transferDuplicates(owner3, files);
+    if (sorted.busy.length) toast2(sorted.busy.map((file) => "「" + (file.name || "录音") + "」").join("、") + "正在导入，没有重复导入", true);
+    if (sorted.again.length) transferAsk(sorted.again);
+    if (sorted.busy.length || sorted.again.length) transferOpen(sorted.again.length ? "" : "sending");
+    files = sorted.fresh;
+    if (!files.length) return;
+  }
   if (first) lockTake("import");
+  const say2 = (message, bad) => {
+    if (bad || !transferIsOpen()) toast2(message, bad);
+  };
   try {
-    await importRecordings(files, { say: toast2, keep: async (parts2, title) => {
+    await importRecordings(files, { say: say2, track: {
+      begin: (file) => {
+        const slot = transferBegin(owner3, file, clip(String(file.name || "").replace(/\.[^.]+$/, "").trim() || "导入的录音", 40));
+        if (first) transferOpen("sending");
+        return slot;
+      },
+      stored: (slot, id2, parts2) => transferStoredFile(slot, id2, parts2),
+      failed: (slot, problem2) => transferFailedFile(slot, problem2)
+    }, keep: async (parts2, title) => {
       if (!voiceCanSend(owner3)) throw new Error("账号已切换，没有导入");
       const last2 = parts2.at(-1), id2 = crypto.randomUUID();
       const session = { id: id2, owner: owner3, mode: "long", title: clip(title, 40), startedAt: Date.now() - (last2.startMs + last2.durationMs), unregistered: true };
-      const rows2 = parts2.map((part, at2) => sliceRow(session, at2 + 1, part.blob, part.startMs, part.durationMs, void 0, false));
+      const mark = { imported: true, fileBytes: parts2.reduce((sum, part) => sum + (part.blob?.size || 0), 0), fileParts: parts2.length };
+      const rows2 = parts2.map((part, at2) => ({ ...sliceRow(session, at2 + 1, part.blob, part.startMs, part.durationMs, void 0, false), ...mark }));
       try {
-        await outboxPutAll([...rows2, { id: id2 + ":finish", recordingId: id2, finish: true, localOnly: false, owner: owner3 }]);
+        await outboxPutAll([...rows2, { id: id2 + ":finish", recordingId: id2, finish: true, localOnly: false, owner: owner3, imported: true }]);
       } catch {
         throw new Error("这台设备空间不够，没有导入");
       }
@@ -16680,7 +17237,7 @@ async function importFiles(files) {
 }
 function recordingMeta(item) {
   if (!item.category) return clock2(item.started_at) + " · " + sourceLabel(item.source);
-  return [monthDay(item.business_day), archiveCategory(item), sourceOf(item)].filter(Boolean).join(" · ");
+  return [monthDay(item.business_day), archiveCategory(item), recordingOrigin(item) === "import" ? "导入" : sourceOf(item)].filter(Boolean).join(" · ");
 }
 function protectedDelete(item) {
   return item?.deleted_at && (item.title == null || item.audio_store === "drive" || item.drive_state === "done" || item.source === "app" && item.mode === "long" || item.status === "done" && ["diary", "long"].includes(item.mode) && ["pending", "failed"].includes(item.drive_state));
@@ -16706,7 +17263,7 @@ function cardHtml(item, desktop) {
   return `<article class="rl-item${failed ? " is-failed" : ""}${selected ? " is-selected" : ""}"
     data-rl-action="open" data-id="${esc(item.id)}">
     <div class="rl-item-top">${modeChip(item.pendingKind ? "pending" : item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span></div>
-    <div class="rl-meta"><span>${esc(listMeta(item))}</span>${labelChips(item)}</div>
+    <div class="rl-meta"><span>${esc(listMeta(item))}</span></div>${recordingCardLabels(item)}
     ${item.preview && !desktop && !(state.diaryPage && item.mode === "diary" && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ""}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ""}
     ${statusRow(item)}
@@ -16749,7 +17306,7 @@ function paintPane() {
     <h2>${esc(itemTitle(detail))}</h2>
     <div class="rl-detail-meta">${esc(when)}
       ${durationSuffix(detail.duration_ms, " · ")}
-      ${detail.category ? "" : " · " + esc(sourceLabel(detail.source, true))}</div>
+      ${detail.category ? "" : " · " + esc(recordingOrigin(detail) === "import" ? "从" + sourceLabel(detail.source) + "导入的" : sourceLabel(detail.source, true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
     <div class="rl-labels">${labelEditor(detail)}</div>
     ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>' : audio ? playerHtml(detail) : draft3 ? "" : '<p class="rl-note">暂无原声</p>'}
@@ -17079,10 +17636,14 @@ async function refresh(append, active6) {
           found.status_label = progressLabel(local.id) || "还没传上去";
           found.localPending = true;
           found[legacyQueue] = local[legacyQueue];
+          if (local.imported) found.imported = true;
         }
       }
     }
     ui.days = append ? mergeDays(ui.days, incoming) : incoming;
+    if (!deleted2) {
+      for (const day11 of incoming) for (const item of day11.items) if (!item.localPending && !item.localOnly) transferSite(item.id, item);
+    }
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
@@ -17111,10 +17672,13 @@ async function refresh(append, active6) {
     if (!locals.length && libraryRoot() && !libraryRoot().hidden) toast2(error2?.message || "录音库没读出来", true);
   }
 }
-async function readLabels(owner3) {
+async function readLabels(owner3, byHand = false) {
   try {
     await loadLabels(owner3, authHeaders());
   } catch {
+    if (owner3 !== recordingOwner()) return;
+    paintLabels();
+    if (byHand) toast2("标签还是没读出来，请稍后再试", true);
     return;
   }
   if (owner3 === recordingOwner()) paintLabels();
@@ -17283,6 +17847,7 @@ async function removeItem(request2) {
     }
     if (owner3 !== recordingOwner()) return;
     desktopCache = null;
+    transferForget(item.id);
     removeFromView(item, version2);
     if (pendingDelete === request2) closeDialog();
     toast2(local ? "已从这台设备拿掉" : "已放进最近删除");
@@ -18813,6 +19378,7 @@ async function uploadSegment(id2, seq, blob, startMs2, durationMs, level, noSpee
         { method: "PUT", credentials: "same-origin", headers: headers3, body: blob.slice(at2, at2 + RECORDING_PART_BYTES) },
         "原声没传上去"
       );
+      transferPart(id2, Math.min(blob.size, at2 + RECORDING_PART_BYTES));
     }
   }
   const verified = await recordingHeaders(owner3);
@@ -19364,7 +19930,10 @@ function showProgress(id2) {
   }
 }
 async function localCards() {
-  const stored = await outboxAll().catch(() => []);
+  const stored = await outboxAll().then((rows3) => {
+    transferOutbox(voiceOwner(), rows3);
+    return rows3;
+  }).catch(() => []);
   const rows2 = [...stored.filter((row) => !heldRows.has(row.id)), ...heldRows.values()];
   const byId = /* @__PURE__ */ new Map();
   for (const row of rows2) {
@@ -19390,6 +19959,7 @@ async function localCards() {
       status: sending || row.pick ? "transcribing" : "failed",
       status_label: row.pick === "incomplete" ? "旧录音分段不完整，原声已保留，未归类" : unsafe ? "旧录音未能确认隔离，请关闭旧版、腾出空间后重试" : parked ? "待归类 · 原声在这台设备上" : row.pick ? "录好了，正在选种类" : sending ? progressLabel(row.recordingId) || "正在上传" : row.snapshot ? "只有中断前的部分原声，可点重试转文字" : heldRows.has(row.id) && row.textOnly ? "原声未完整存入本机，请腾出空间后重试" : row.refused ? "网站没收：" + (row.refused.message || "原因不明") + "。原声在这台设备上，可点重试" : row.waiting ? row.textOnly ? "文字存好就清掉这段临时原声" : "等碎碎念存好再归档" : waitText ? row.noSpeech ? "没听清，原声暂存在这台设备上" : "还没转成文字，原声暂存在这台设备上，可点重试" : "还没传上去",
       ...parked ? { pendingKind: true } : {},
+      ...row.imported ? { imported: true } : {},
       preview: row.text || "",
       audio_store: "none",
       audio_bytes: 0,
@@ -19510,13 +20080,38 @@ async function sendOutbox(retry = "") {
     for (const id2 of locked) unlockTake(id2);
   }
 }
+async function registerOutboxRow(row) {
+  const body4 = {
+    id: row.recordingId,
+    mode: row.mode || "note",
+    source: sourceNow(),
+    started_at: row.startedAt,
+    duration_ms: row.durationMs || 0,
+    title: row.title || null
+  };
+  if (row.text) body4.transcript = row.text;
+  if (row.noteId) body4.note_entry_id = row.noteId;
+  if (row.mode === "diary" && row.businessDay) {
+    body4.business_day = row.businessDay;
+    body4.day_basis = "manual";
+  }
+  const imported = body4.mode === "long" && Boolean(row.imported || importedBefore(row.recordingId));
+  await inTime(REGISTER_MS, (signal) => recordingPost(row.owner, "/recordings", {
+    body: body4,
+    signal,
+    ...imported ? { headers: { "X-Recording-Origin": "import" } } : {}
+  }));
+  if (imported) noteImportedRecording(row.recordingId);
+}
 async function sendRows(retry, rows2, locked) {
   let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
   const registered4 = /* @__PURE__ */ new Map();
+  transferRound(retry);
   const missed = async (error2, row) => {
     if (isRequestAbort(error2) || error2?.code === "RECORDING_OWNER_CHANGED") return;
     noteLimit(error2);
     if (row && error2?.code === "SEGMENT_BUSY") busySince.set(row.id, Date.now());
+    if (row) transferMissed(row.recordingId, error2, passing(error2));
     if (passing(error2)) {
       again = true;
       waitMs = Math.max(waitMs, error2?.retryAfterMs || 0);
@@ -19544,27 +20139,14 @@ async function sendRows(retry, rows2, locked) {
       }
       if (row.localOnly && registered4.has(row.recordingId) && !registered4.get(row.recordingId)) continue;
       if (row.localOnly && !registered4.get(row.recordingId)) {
-        const body4 = {
-          id: row.recordingId,
-          mode: row.mode || "note",
-          source: sourceNow(),
-          started_at: row.startedAt,
-          duration_ms: row.durationMs || 0,
-          title: row.title || null
-        };
-        if (row.text) body4.transcript = row.text;
-        if (row.noteId) body4.note_entry_id = row.noteId;
-        if (row.mode === "diary" && row.businessDay) {
-          body4.business_day = row.businessDay;
-          body4.day_basis = "manual";
-        }
         registered4.set(row.recordingId, false);
-        await inTime(REGISTER_MS, (signal) => recordingPost(row.owner, "/recordings", { body: body4, signal }));
+        await registerOutboxRow(row);
         registered4.set(row.recordingId, true);
       }
       row.localOnly = false;
       const level = row.level ?? (row.noteId ? void 0 : null);
       if (uploadProgress.has(row.recordingId)) showProgress(row.recordingId);
+      transferSegment(row.recordingId, row.blob?.size || 0);
       const saved = await uploadSegment(
         row.recordingId,
         row.seq,
@@ -19584,6 +20166,7 @@ async function sendRows(retry, rows2, locked) {
       } else await outboxDelete(row.id, row);
       busySince.delete(row.id);
       sent++;
+      transferSegmentDone(row.recordingId, row.blob?.size || 0);
       const step = uploadProgress.get(row.recordingId);
       if (step) {
         step.done++;
@@ -19605,6 +20188,7 @@ async function sendRows(retry, rows2, locked) {
     if (!row.finish || !voiceCanSend(row.owner) || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId, row.owner);
+      transferSite(row.recordingId, saved);
       const known3 = waitingFinish.has(row.recordingId);
       if (finished(saved)) {
         await outboxDelete(row.id, row);
@@ -19654,6 +20238,47 @@ function screenAction(action, target) {
   else return false;
   return true;
 }
+function pickImportFiles() {
+  if (importBusy()) {
+    toast2("上一批还在处理，稍等一下再导入", true);
+    return false;
+  }
+  const input = libraryRoot()?.querySelector(".rl-import-file");
+  if (!input) return false;
+  input.click();
+  return true;
+}
+async function viewImported(id2) {
+  clearSelection();
+  Object.assign(ui, { filter: "all", source: state.me?.login ? "import" : "all", label: "", labelEdit: "" });
+  if (ui.query || ui.deleted) {
+    Object.assign(ui, { query: "", deleted: false, before: "", days: [], loaded: false });
+    delete libraryRoot()?.dataset.rlReady;
+  }
+  await openLibrary();
+  const root2 = libraryRoot();
+  if (root2 && root2.dataset.rlReady === "1") {
+    const select2 = root2.querySelector("select.rl-source");
+    if (select2) {
+      select2.innerHTML = sourceOptions();
+      select2.classList.toggle("is-on", ui.source !== "all");
+    }
+    paintList();
+  }
+  if (!findItem(id2)) await refresh(false);
+  const found = findItem(id2);
+  if (found && ui.source === "import" && recordingOrigin(found) !== "import") {
+    ui.source = "all";
+    const select2 = libraryRoot()?.querySelector("select.rl-source");
+    if (select2) {
+      select2.value = "all";
+      select2.classList.remove("is-on");
+    }
+    paintList();
+  }
+  if (found) void openItem(id2);
+  else toast2("这条录音不在最近 30 天的列表里，可能已经删掉了", true);
+}
 function recordingSettings(event) {
   if (event.isTrusted && window.__haoduoyuRecordingSettings === true) window.chrome?.webview?.postMessage("recording-settings");
 }
@@ -19683,9 +20308,10 @@ function onClick(event) {
     return;
   }
   if (action === "import") {
-    libraryRoot()?.querySelector(".rl-import-file")?.click();
+    pickImportFiles();
     return;
   }
+  if (transferAction(action, target)) return;
   if (labelAction(action, target, id2)) return;
   if (action === "nav-record") {
     toggleNavRecording();
@@ -20002,6 +20628,29 @@ function install() {
   watchOrganizing(paintOrganizing, organizedDone, paintServerOrganizing);
   if (installed || typeof document === "undefined") return;
   installed = true;
+  installTransfers({
+    owner: () => state.me?.login ? voiceOwner() : "",
+    organizing: (id2) => Boolean(organizeRunning(id2)),
+    metrics: applyRecordingMetrics,
+    read: (id2) => apiNetwork("/recordings/" + encodeURIComponent(id2), { headers: authHeaders(), silent: true }),
+    retry: (id2) => {
+      void flushOutbox(id2).then(() => refresh(false)).catch(() => {
+      });
+    },
+    resume: () => {
+      void flushOutbox().then((sent) => {
+        if (sent) void refresh(false);
+      }).catch(() => {
+      });
+    },
+    view: (id2) => {
+      void viewImported(id2);
+    },
+    again: (files) => {
+      void importFiles(files, { again: true });
+    },
+    shown: () => Boolean(state.recordingLibrary && libraryRoot() && !libraryRoot().hidden && state.page === "notes")
+  });
   if (hasLectureBridge()) {
     observePhoneCaptions();
     window.__haoduoyuLecture = receiveLecture;
@@ -20095,28 +20744,61 @@ async function recordingIndex() {
   }
   const { rows: rows2, partial } = await desktopCache.job;
   if (scope !== catalogScope()) throw new Error("身份已变化");
-  return { partial, items: rows2.map((row) => ({
-    id: row.id,
-    source: row.source,
-    mode: row.pendingKind ? "pending" : row.mode,
-    title: itemTitle(row),
-    business_day: row.business_day,
-    created_at: row.created_at ?? row.started_at,
-    duration_ms: row.duration_ms,
-    status: row.status,
-    status_label: row.status_label || "",
-    preview: String(row.preview || "").slice(0, 180),
-    localOnly: Boolean(row.localOnly),
-    archive_id: row.archiveId || linkedFolder(row) || ""
-  })) };
+  const owner3 = recordingOwner(), login = Boolean(state.me?.login);
+  if (login && (!labelsReady(owner3) || labelsFailed(owner3))) await loadLabels(owner3, authHeaders()).catch(() => {
+  });
+  if (scope !== catalogScope()) throw new Error("身份已变化");
+  const labelled = login && labelsReady(owner3) && !labelsFailed(owner3);
+  return {
+    partial,
+    labels: labelled ? "ready" : login ? "failed" : "none",
+    label_choices: labelled ? labelChoices().slice(0, 24) : [],
+    import: login,
+    transfers: login ? transferBrief() : null,
+    items: rows2.map((row) => ({
+      id: row.id,
+      source: row.source,
+      mode: row.pendingKind ? "pending" : row.mode,
+      title: itemTitle(row),
+      business_day: row.business_day,
+      created_at: row.created_at ?? row.started_at,
+      duration_ms: row.duration_ms,
+      status: row.status,
+      status_label: row.status_label || "",
+      preview: String(row.preview || "").slice(0, 180),
+      localOnly: Boolean(row.localOnly),
+      archive_id: row.archiveId || linkedFolder(row) || "",
+      origin: recordingOrigin(row),
+      labels: labelled && row.mode === "long" ? labelsOf2(row.id) : [],
+      can_label: labelled && canLabel(row)
+    }))
+  };
 }
-async function openRecordingTools() {
+async function recordingLabels({ id: id2, add = "", remove = "" } = {}) {
+  const scope = catalogScope(), owner3 = recordingOwner();
+  if (!state.me?.login || typeof id2 !== "string" || !id2) throw new Error("请先登录");
+  const labels6 = await changeLabels(id2, { add: String(add).slice(0, LABEL_MAX + 8), remove: String(remove) }, owner3, authHeaders());
+  if (scope !== catalogScope()) throw new Error("身份已变化");
+  if (libraryRoot() && !libraryRoot().hidden) paintLabels();
+  return { id: id2, labels: labels6, choices: labelChoices().slice(0, 24) };
+}
+function recordingTransfers() {
+  catalogScope();
+  return state.me?.login ? transferBrief() : null;
+}
+async function openRecordingTools({ transfers = false, pick = false } = {}) {
   const scope = catalogScope();
   clearSelection();
-  Object.assign(ui, { filter: "all", source: "all", label: "", query: "", deleted: false });
+  Object.assign(ui, { filter: "all", source: "all", label: "", labelEdit: "", query: "", deleted: false });
   await openLibrary();
   if (scope !== catalogScope() || !libraryRoot() || libraryRoot().hidden) throw new Error("请重新打开录音库");
-  return { opened: true };
+  let shown2 = false, picker = false;
+  if ((transfers || pick) && state.me?.login) {
+    if (libraryRoot().dataset.rlReady !== "1") render(document.querySelector("#daily-notes"));
+    shown2 = transferOpen();
+    if (pick && !importBusy()) picker = pickImportFiles();
+  }
+  return { opened: true, transfers: shown2, picker };
 }
 async function openRecording({ id: id2 } = {}) {
   const scope = catalogScope();
@@ -20128,7 +20810,7 @@ async function openRecording({ id: id2 } = {}) {
   await openItem(id2, row);
   return { opened: ui.detail?.id === id2 && scope === catalogScope() };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, KIND_TABS, kindFilters, importButton, localPlayer, labelChips, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, KIND_TABS, kindFilters, importButton, localPlayer, recordingOrigin, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_caption_scroll();
@@ -20149,6 +20831,7 @@ var init_recording_library = __esm({
     init_recording_organizer();
     init_recording_import();
     init_recording_labels();
+    init_recording_transfers();
     init_workbench();
     init_note_suggest();
     init_recording_hooks();
@@ -20180,7 +20863,8 @@ var init_recording_library = __esm({
       pen: '<path d="M12 20h8"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
       wave: '<path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/>',
       hand: '<path d="M9 11.5V5.8a1.6 1.6 0 0 1 3.2 0v5.2m0-1.2a1.6 1.6 0 0 1 3.2 0V12m0-.6a1.6 1.6 0 0 1 3.2 0v3.4a6.2 6.2 0 0 1-6.2 6.2h-.8a6.2 6.2 0 0 1-5-2.6l-2.3-3.3a1.6 1.6 0 0 1 2.6-1.9L9 15"/>',
-      search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>'
+      search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+      tag: '<path d="M3.5 5v6.9l8.9 8.9 7.4-7.4-8.9-8.9H4.5a1 1 0 0 0-1 .5Z"/><circle cx="8" cy="8.6" r="1.1"/>'
     };
     MODES = {
       other: ["其他录音", "mic"],
@@ -20210,6 +20894,7 @@ var init_recording_library = __esm({
       organizeFresh: "",
       label: "",
       labelEdit: "",
+      labelAt: "",
       labelBusy: false
     };
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
@@ -20226,9 +20911,13 @@ var init_recording_library = __esm({
     fishSince = /* @__PURE__ */ new Map();
     KIND_TABS = [["all", "全部"], ["long", "长录音"], ["diary", "日记"]];
     kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${KIND_TABS.map(([mode, label]) => `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join("")}</div>`;
-    importButton = () => state.me?.login ? `<button type="button" class="btn rl-new" data-rl-action="import">${icon2("plus", 16)}导入录音</button>
-  <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden>` : "";
+    importButton = () => state.me?.login ? `<div class="rl-import-bar">${transferButtonHtml()}
+  <button type="button" class="btn primary rl-new" data-rl-action="import">${icon2("plus", 16)}导入录音</button>
+  <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : "";
+    recordingOrigin = (item) => item.source === "dedao" ? "dedao" : item.imported || importedRecording(item.id) ? "import" : "haoduoyu";
+    recordingListHtml = "";
     labelChips = (item) => item.mode === "long" ? labelsOf2(item.id).map((name) => `<span class="rl-label-chip">${esc(name)}</span>`).join("") : "";
+    canLabel = (item) => Boolean(state.me?.login) && item.mode === "long" && !item.deleted_at && !item.pendingKind && !item.phone && !onDevice(item);
     paneKeyOf = (detail) => [detail?.id || "", ui.tab, detail?.version || "", detail?.status || "", wide() ? "w" : "m"].join(":");
     findable = (detail) => Boolean(detail && (detail.readOnly || detail.status === "done") && !detail.deleted_at && !detail.pendingKind && [...String(detail.transcript || "").trim()].length >= 4 && noteReadingEnabled());
     todoKey = (detail) => "recording:" + detail.id;
@@ -42260,6 +42949,8 @@ function installDesktopBridge(page) {
     recordingIndex,
     openRecording,
     openRecordingTools,
+    recordingLabels,
+    recordingTransfers,
     async flushDrafts() {
       const resume = await beforeRefresh(page);
       await resume();
