@@ -695,6 +695,11 @@ async function buddyChatTranscribe(voice) {
         "X-Buddy-Chat": "1", "X-Buddy-Grant": voice.grant, "X-Recording-Owner": me.recordingScope || "unverified",
         ...(me.publicBusiness ? {"X-Public-Business": "1"} : {"X-CSRF-Token": me.csrfToken || ""})}});
     if (!buddyChatCurrent(voice)) return;
+    if (response.status === 401 || response.status === 403) {
+      buddyChatVoiceEnd("授权已变化，这段录音没有保留。");
+      void loadBuddyChat().catch(() => {});
+      return;
+    }
     if (!response.ok) { fail("没转成文字。"); return; }
     spoken = String((await response.json())?.data?.text || "").trim();
     if (!buddyChatCurrent(voice) || !await allowed() || !buddyChatCurrent(voice)) return;

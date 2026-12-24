@@ -619,3 +619,92 @@ test('语音读流中、上游返回前换批准都丢弃，失败不走第二�
   assert.ok((await speech('上游失败')).status>=400);
   assert.deepEqual(seen,['在途','新录音','上游失败']);
 });
+
+test('短语音取转写令牌期间撤权或重批按权限失效返回 403 且不上传旧音，不影响新授权与正常上游故障',async t=>{
+  const s=await chatSite(t),pc=await s.device({chat:true}),a=await s.device({chat:true});
+  const base='/auth/buddy-chat-devices',id=(await a.web('GET',base)).data.devices.find(d=>d.current).id;
+  const revoke=async()=>assert.equal((await pc.web('POST',base+'/revoke',{id})).status,200);
+  const renew=async()=>{const old=a.grant;await revoke();await a.open();assert.notEqual(a.grant,old);};
+  const rsa=generateKeyPairSync('rsa',{modulusLength:2048});
+  const pem=rsa.privateKey.export({type:'pkcs8',format:'pem'});
+  const makeSa=()=>JSON.stringify({client_email:'synthetic@example.invalid',project_id:'synthetic',private_key_id:randomUUID(),private_key:pem});
+  let mode='renewOnToken',voices=0,other=0,aborted=false,sa=makeSa();
+  const enter=Promise.withResolvers();
+  const makeEnv=()=>({...s.env,GCP_SPEECH_SERVICE_ACCOUNT:sa,OPENAI_API_KEY:'synthetic-fallback-stub',SPEECH_FETCH:async(url,init)=>{
+    if(url.endsWith('/token')){
+      if(mode==='renewOnToken')await renew();
+      if(mode==='revokeOnToken')await revoke();
+      if(mode==='tokenFail')return new Response(null,{status:500});
+      return Response.json({access_token:'synthetic-token',expires_in:3600});
+    }
+    if(!url.endsWith(':recognize')){other++;return new Response(null,{status:503});}
+    voices++;
+    if(mode==='renewOnResult')await renew();
+    if(mode==='abort'){enter.resolve();await new Promise(r=>init.signal.addEventListener('abort',()=>{aborted=true;r();},{once:true}));}
+    if(mode==='upstream503')return new Response(null,{status:503});
+    if(mode==='upstreamThrow')throw new TypeError('upstream connection reset');
+    return Response.json({results:[{alternatives:[{transcript:mode==='fresh'?'新授权短稿':'迟到短稿'}]}]});
+  }});
+  const speech=({signal,grant=a.grant}={})=>worker.fetch(new Request(s.origin+'/api/v1/speech/transcribe',{method:'POST',body:'synthetic-webm',signal,
+    headers:{Cookie:a.cookie,Origin:s.origin,'Content-Type':'audio/webm','X-Public-Business':'1','X-Buddy-Chat':'1',
+      'X-Buddy-Grant':grant,'X-Recording-Owner':digest('recording-owner:'+s.owner),'X-Audio-Duration-Ms':'55000'}}),makeEnv());
+
+  // 1. 取上游令牌期间撤权重批：不上传旧音，按权限失效返回 403 CHAT_DEVICE（不误报 502）。
+  const onTokenRenew=await speech();
+  assert.equal(voices,0);assert.equal(other,0);
+  assert.equal(onTokenRenew.status,403);
+  assert.equal((await onTokenRenew.json()).error?.code,'CHAT_DEVICE');
+
+  // 2. 取上游令牌期间仅撤权：同样不上传旧音，返回 403 CHAT_DEVICE。
+  sa=makeSa();mode='revokeOnToken';
+  const onTokenRevoke=await speech();
+  assert.equal(voices,0);assert.equal(other,0);
+  assert.equal(onTokenRevoke.status,403);
+  assert.equal((await onTokenRevoke.json()).error?.code,'CHAT_DEVICE');
+  await a.open();
+
+  // 3. 识别请求在途撤权重批：迟到结果丢弃，返回 403 CHAT_DEVICE。
+  sa=makeSa();mode='renewOnResult';
+  const onResultRenew=await speech();
+  assert.equal(voices,1);assert.equal(other,0);
+  assert.equal(onResultRenew.status,403);
+  const lateBody=await onResultRenew.text();
+  assert.doesNotMatch(lateBody,/迟到短稿/);
+  assert.equal(JSON.parse(lateBody).error?.code,'CHAT_DEVICE');
+
+  // 4. 新授权下新录音正常转写。
+  mode='fresh';
+  const fresh=await speech();
+  assert.equal(fresh.status,200);
+  assert.equal((await fresh.json()).data?.text,'新授权短稿');
+  assert.equal(voices,2);assert.equal(other,0);
+
+  // 5. 授权有效时的正常上游故障仍报 502，且不重传、不转交第二家供应商。
+  mode='upstream503';
+  const up503=await speech();
+  assert.equal(up503.status,502);
+  assert.equal((await up503.json()).error?.code,'SPEECH_UPSTREAM_ERROR');
+  assert.equal(voices,3);assert.equal(other,0);
+
+  mode='upstreamThrow';
+  const upThrow=await speech();
+  assert.equal(upThrow.status,502);
+  assert.equal((await upThrow.json()).error?.code,'SPEECH_UPSTREAM_ERROR');
+  assert.equal(voices,4);assert.equal(other,0);
+
+  sa=makeSa();mode='tokenFail';
+  const tokFail=await speech();
+  assert.equal(tokFail.status,502);
+  assert.equal((await tokFail.json()).error?.code,'SPEECH_AUTH_FAILED');
+  assert.equal(voices,4);assert.equal(other,0);
+
+  // 6. 客户端中途取消：上游收到中止信号，迟到文字不返回。
+  sa=makeSa();mode='abort';
+  const ac=new AbortController(),pending=speech({signal:ac.signal});
+  await Promise.race([enter.promise,pending.then(r=>assert.fail('过早返回 '+r.status))]);
+  ac.abort();
+  const cancelled=await pending;
+  assert.equal(aborted,true);assert.equal(cancelled.status,403);
+  assert.doesNotMatch(await cancelled.text(),/迟到短稿|新授权短稿/);
+  assert.equal(other,0);
+});

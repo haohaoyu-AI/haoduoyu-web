@@ -140,4 +140,38 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
   const pendingRow=posts.at(-1);assert.equal(pendingRow.grant,grant);
   grant=crypto.randomUUID();install('confirm',()=>true);await buddyChatRetry(pendingRow.row.id);await settle();
   assert.equal(posts.length,5);assert.ok(kept().outbox.aya.some(row=>row.id===pendingRow.row.id&&row.grant===pendingRow.grant));
+
+  // 转写接口因取令牌期间撤权重批返回 403 CHAT_DEVICE（早于 2 秒轮询）：按权限失效刷新授权，旧音不重传，新授权直接可用。
+  await loadBuddyChat();
+  field.value='保留草稿';events.input({target:field});
+  const uploadsBefore=uploads.length,postsBefore=posts.length,staleVoiceGrant=grant,nextVoiceGrant=crypto.randomUUID();
+  respond=()=>{
+    grant=nextVoiceGrant;
+    return Response.json({error:{code:'CHAT_DEVICE',message:'这台设备现在不能用聊天语音'}},{status:403});
+  };
+  await buddyChatMic();buddyChatVoiceDone();
+  await settle();await settle();
+  assert.equal(uploads.length,uploadsBefore+1);
+  assert.equal(uploads.at(-1).headers['X-Buddy-Grant'],staleVoiceGrant);
+  assert.equal(posts.length,postsBefore);
+  assert.equal(field.value,'保留草稿');
+  respond=()=>response('新授权口述');
+  await buddyChatMic();buddyChatVoiceDone();
+  await settle();await settle();
+  assert.equal(uploads.length,uploadsBefore+2);
+  assert.equal(uploads.at(-1).headers['X-Buddy-Grant'],nextVoiceGrant);
+  assert.equal(field.value,'保留草稿新授权口述');
+  assert.equal(posts.length,postsBefore);
+
+  // 转写接口因纯撤权返回 403 CHAT_DEVICE：页面立即切换到未开通态并保留本机草稿，不自动上传或发话。
+  respond=()=>{
+    allowed=false;
+    return Response.json({error:{code:'CHAT_DEVICE',message:'这台设备现在不能用聊天语音'}},{status:403});
+  };
+  await buddyChatMic();buddyChatVoiceDone();
+  await settle();await settle();
+  assert.equal(uploads.length,uploadsBefore+3);
+  assert.equal(posts.length,postsBefore);
+  assert.match(renderBuddyChat(),/还没开通鱼搭子聊天/);
+  assert.equal(kept().drafts.aya,'保留草稿新授权口述');
 });

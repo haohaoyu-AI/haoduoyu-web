@@ -244,7 +244,10 @@ export const unreachable=error=>Object.assign(error instanceof Object?error:new 
 export const lostContact=message=>unreachable(Object.assign(new Error(message),{status:504,code:'REVIEW_AI_TIMEOUT'}));
 export async function checkedFetch(fetcher,url,init) {
   let response;
-  try{response=await fetcher(url,{...init,redirect:'manual'});}catch(error){throw unreachable(error);}
+  try{response=await fetcher(url,{...init,redirect:'manual'});}catch(error){
+    if(Number.isInteger(error?.status)&&error.status<500)throw error;
+    throw unreachable(error);
+  }
   const failure=await keyFailure(response);
   if(failure){
     await response.body?.cancel().catch(()=>{});

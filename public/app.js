@@ -30154,6 +30154,12 @@ async function buddyChatTranscribe(voice) {
       }
     });
     if (!buddyChatCurrent(voice)) return;
+    if (response.status === 401 || response.status === 403) {
+      buddyChatVoiceEnd("授权已变化，这段录音没有保留。");
+      void loadBuddyChat().catch(() => {
+      });
+      return;
+    }
     if (!response.ok) {
       fail6("没转成文字。");
       return;

@@ -98,6 +98,7 @@ async function fetchWithTimeout(fetchFn, url, options, timeoutMs = REQUEST_TIMEO
   try {
     return await fetchFn(url, { ...options, redirect: 'manual', signal: controller.signal });
   } catch (error) {
+    if (Number.isInteger(error?.status)) throw error;
     if (error?.name === 'AbortError') {
       throw fail(504, 'SPEECH_TIMEOUT', '语音识别超时，请重试');
     }
@@ -191,10 +192,23 @@ export async function handleSpeechTranscribe(db, request, env, origin, checkChat
   const audioBytes = await readAudioBytes(request, contentType === 'audio/mp4' ? 12 * 1024 * 1024 : MAX_AUDIO_BYTES);
   if (checkChat) await checkChat();
   const send = typeof env?.SPEECH_FETCH === 'function' ? env.SPEECH_FETCH : fetch;
-  // 聊天在读完音频、每次上游请求前复核原授权，取消时中止上游，也不自动重传。
+  // 聊天在读完音频、每次上游请求前后复核原授权，取消时中止上游，也不自动重传。
   const fetchFn = checkChat ? async (url, options) => {
     await checkChat();
-    return send(url, { ...options, signal: options.signal ? AbortSignal.any([options.signal, request.signal]) : request.signal });
+    let response;
+    try {
+      response = await send(url, { ...options, signal: options.signal ? AbortSignal.any([options.signal, request.signal]) : request.signal });
+    } catch (error) {
+      await checkChat();
+      throw error;
+    }
+    try {
+      await checkChat();
+    } catch (error) {
+      await response?.body?.cancel?.().catch(() => {});
+      throw error;
+    }
+    return response;
   } : send;
   // The App reports the recording's duration (native m4a, and its web recording since 2026-12-08); Google's synchronous
   // recognition stops at one minute, so longer ones go to file transcription. Legacy clients keep their existing provider.
