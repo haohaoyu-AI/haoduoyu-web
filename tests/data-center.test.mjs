@@ -185,7 +185,7 @@ test('检查数得准：各模块条数、最近更新、录音和补记的状�
   const row=JSON.stringify(await s.rows('data-center:snapshot'));
   await s.db.prepare("INSERT INTO matrix_todos(user_id,id,date,text,completed,version,created_at,updated_at) VALUES(?,?,?,'刚加的',0,1,?,?)").bind(s.owner,randomUUID(),day(),iso(),iso()).run();
   const again=await owner.web('POST',CHECK,{});
-  assert.equal(again.data.saved,false);assert.ok(again.data.retry_after_seconds>0&&again.data.retry_after_seconds<=600);
+  assert.equal(again.data.saved,false);assert.equal(again.data.reason,'recent');assert.ok(again.data.retry_after_seconds>0&&again.data.retry_after_seconds<=600);
   assert.equal(again.data.snapshot.checked_at,snap.checked_at);
   assert.equal(JSON.stringify(await s.rows('data-center:snapshot')),row);
   // 过了十分钟（把存的时间往前拨）：重数，看得到刚加的那条待办。
@@ -194,12 +194,23 @@ test('检查数得准：各模块条数、最近更新、录音和补记的状�
   const third=await owner.web('POST',CHECK,{});
   assert.equal(third.data.saved,true);assert.equal(third.data.snapshot.modules.find(item=>item.id==='todo').parts.main.count,seeded.todos+1);
   assert.equal((await s.rows('data-center:snapshot')).length,1);
+  assert.deepEqual([third.data.snapshot.day,third.data.snapshot.checks_today],[new Date().toISOString().slice(0,10),2]);
+  // 一天最多数 24 遍：到数了就给上次的，等到 UTC 的第二天。
+  const full={...JSON.parse((await s.rows('data-center:snapshot'))[0].detail_json),checked_at:iso(-11*60000),checks_today:24};
+  await s.db.prepare("UPDATE matrix_audit SET detail_json=? WHERE id='data-center:snapshot'").bind(JSON.stringify(full)).run();
+  const capped=await owner.web('POST',CHECK,{});
+  assert.deepEqual([capped.data.saved,capped.data.reason],[false,'daily']);assert.ok(capped.data.retry_after_seconds>0&&capped.data.retry_after_seconds<=86400);
+  assert.equal(JSON.parse((await s.rows('data-center:snapshot'))[0].detail_json).checks_today,24);
+  // 换了一天：重新从 1 数。
+  await s.db.prepare("UPDATE matrix_audit SET detail_json=? WHERE id='data-center:snapshot'").bind(JSON.stringify({...full,day:'2026-01-01'})).run();
+  const nextDay=await owner.web('POST',CHECK,{});
+  assert.deepEqual([nextDay.data.saved,nextDay.data.snapshot.checks_today],[true,1]);
   // 打开页面：只读固定几行和钥匙，不数业务表。
   const page=await owner.web('GET',GET);
-  assert.equal(page.data.snapshot.checked_at,third.data.snapshot.checked_at);
+  assert.equal(page.data.snapshot.checked_at,nextDay.data.snapshot.checked_at);assert.equal(page.data.checks_per_day,24);
   assert.ok(page.data.page_rows_read<=12,'打开页面读了 '+page.data.page_rows_read+' 行');
   // 回给页面的东西里没有正文、标题、路径、钥匙名字。
-  for(const text of [page.text,third.text,checked.text])assert.ok(!/私密|合成钥匙|合成作者|token|hash|password|drive_path/i.test(text),text.slice(0,200));
+  for(const text of [page.text,third.text,checked.text,nextDay.text])assert.ok(!/私密|合成钥匙|合成作者|token|hash|password|drive_path/i.test(text),text.slice(0,200));
 });
 
 test('检查和看页面不动别的数据：全库只多（或只改）审计表里固定的两行，改动号不变',async t=>{
@@ -266,7 +277,7 @@ test('后台钥匙只按种类报「最近什么时候来过」，不带名字�
   await s.db.prepare(`INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES('fish-buddy:signal','fish-buddy','fish-buddy.signal','fish-buddy:signal',?,?)`)
     .bind(JSON.stringify({desk:'paused',aya:{on:true,busy:true,kind:'digest'},erha:{on:false,busy:false},at:iso(-30000)}),iso()).run();
   const shown=(await owner.web('GET',GET)).data;
-  assert.deepEqual(Object.keys(shown.keys).sort(),['archive','diary','legacy']);
+  assert.deepEqual(Object.keys(shown.keys).sort(),['archive','diary']);   // 老凭证、助理、机器人的钥匙不往页面带
   assert.equal(shown.keys.archive.count,2);assert.ok(Number.isFinite(Date.parse(shown.keys.archive.last_used_at)));
   assert.deepEqual(shown.keys.diary,{count:1,last_used_at:null});
   assert.deepEqual(Object.keys(shown.desk).sort(),['at','desk']);assert.equal(shown.desk.desk,'paused');
@@ -321,7 +332,7 @@ test('判状态：备份只认回执——没回执未核实，失败是异常�
   assert.equal(backup([{...base.backups[0],at:ago(40*H)}]).item.state,'warn');
   const failed=backup([{at:ago(H),ok:false,place:'server',bytes:0,verified:'none'},{...base.backups[0],at:ago(25*H)}]);
   assert.equal(failed.item.state,'bad');assert.equal(failed.facts[0][1],'12-23 11:00（25 小时前）');
-  assert.deepEqual(failed.history.map(row=>[row.ok,row.state]),[[false,'bad'],[true,'ok']]);
+  assert.deepEqual(failed.history.map(row=>[row.ok,row.state,row.size]),[[false,'bad','—'],[true,'ok','50 MB']]);
   assert.equal(backup([{at:ago(H),ok:false,place:'server',bytes:0,verified:'none'}]).facts[0][1],'未核实（回执里没有成功的）');
 });
 

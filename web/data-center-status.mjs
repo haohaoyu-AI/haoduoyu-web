@@ -117,7 +117,9 @@ export function dcBackup(data, now = Date.now()) {
   const key = data?.keys?.server, used = key?.last_used_at;
   const visited = used ? `备份程序最近一次来网站取数据是 ${dcWhen(used, now)}（${dcAgo(used, now)}），但来取过不等于备份成功` :
     key ? "备份程序的钥匙还没用过" : "没有找到备份程序的钥匙";
-  const history = list.map(item => ({at: dcWhen(item.at, now), ok: item.ok === true, place: DC_PLACES[item.place] || "其他位置", size: dcBytes(item.bytes),
+  // 没备份成的那次没有大小，写「—」。
+  const history = list.map(item => ({at: dcWhen(item.at, now), ok: item.ok === true, place: DC_PLACES[item.place] || "其他位置",
+    size: item.ok === true || item.bytes > 0 ? dcBytes(item.bytes) : "—",
     verified: DC_VERIFIED[item.verified] || "没核验", state: !item.ok || item.verified === "failed" ? "bad" : item.verified === "passed" ? "ok" : "unknown"}));
   if (!list.length) {
     return {item: dcItem("backup", "备份", "unknown", "未核实", "网站还没收到过备份回执。" + visited), facts: [], history, visited};

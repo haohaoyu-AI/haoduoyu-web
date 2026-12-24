@@ -133,7 +133,7 @@ var init_constants = __esm({
       { id: "ai-reports", label: "AI 日报", icon: "calendar" },
       { id: "settings", label: "设置", icon: "settings" }
     ];
-    settingsTabs = { appearance: "通用", todo: "待办与挂件", recording: "录音", ai: "API 管理", security: "账号安全", about: "关于与更新", log: "操作日志" };
+    settingsTabs = { appearance: "通用", todo: "待办与挂件", recording: "录音", ai: "API 管理", data: "数据管理中心", security: "账号安全", about: "关于与更新", log: "操作日志" };
     recordingKinds = {
       note: ["随手记", "mic", "最长 10 分钟", "转成文字，存进今天的碎碎念"],
       diary: ["日记", "diary", "最长 3 小时", "转成文字，第二天早上整理进那天的日记"],
@@ -14077,7 +14077,7 @@ function createEntryElement(item, editing) {
   node4.className = "note-entry " + (editing ? "note-entry-editing" : "note-entry-saved");
   node4.dataset.noteEntry = item.id;
   node4.dataset.category = item.category;
-  node4.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend class="sr-only">标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() : '<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多：编辑、放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button>');
+  node4.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend class="sr-only">标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() : `<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多：编辑、放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button><button class="icon-btn plain note-entry-bin" type="button" data-note-entry-action="delete" aria-label="删除这条碎碎念" title="删除" hidden>${icon("trash", 19)}</button><div class="note-entry-confirm note-entry-bin-confirm notes-confirm" role="group" aria-label="确认删除这条碎碎念" hidden><p>删除这条碎碎念？</p><span class="note-entry-bin-buttons"><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn note-entry-bin-ok" type="button" data-note-entry-action="confirm-delete">确认删除</button></span></div>`);
   return node4;
 }
 function paintEntrySummary(node4, item) {
@@ -14091,7 +14091,7 @@ function paintEntrySummary(node4, item) {
   message.textContent = item.error;
   message.hidden = !item.error;
 }
-function paintSavedEntry(node4, item) {
+function paintSavedEntry(node4, item, confirmId = "") {
   paintEntrySummary(node4, item);
   const sent = node4.querySelector(".note-entry-send-feedback");
   sent.textContent = item.manualSubmitted && !item.dirty && item.phase === "saved" ? "发送成功" : "";
@@ -14110,6 +14110,13 @@ function paintSavedEntry(node4, item) {
   more2.hidden = !ready;
   more2.disabled = Boolean(item.pending) || item.dirty;
   more2.dataset.inPool = inPool ? "1" : "";
+  const bin = node4.querySelector(".note-entry-bin"), ask2 = node4.querySelector(".note-entry-bin-confirm");
+  const busy3 = Boolean(item.pending) || ["conflict", "unknown"].includes(item.phase);
+  bin.hidden = !item.canEdit || item.deleted || draft3 || !(item.version > 0 || item.localVersion > 0);
+  bin.disabled = busy3 || item.dirty;
+  bin.setAttribute("aria-expanded", String(confirmId === item.id && !bin.hidden));
+  ask2.hidden = confirmId !== item.id || bin.hidden;
+  for (const button3 of ask2.querySelectorAll("button")) button3.disabled = busy3;
   paintNoteSuggestion(node4, item);
 }
 function paintEntryEditor(node4, item, confirmId, labels6, labelsVerified) {
@@ -14278,7 +14285,7 @@ function paintNoteEntries(root2, store, current4, legacy2, {
   for (const item of saved) {
     const node4 = nodes.get(item.id) || createEntryElement(item, false);
     (noteDraftNeedsAttention(item) ? unpublished2 : list2).append(node4);
-    paintSavedEntry(node4, item);
+    paintSavedEntry(node4, item, confirmId);
     node4.dataset.sortTime = item.createdAt || item.localCreatedAt || "";
   }
   paintActiveEditor(root2, store, active6, legacy2, confirmId, labels6, labelsVerified);
@@ -23089,8 +23096,11 @@ async function handleEntryAction(target, entries) {
   const id2 = target.closest("[data-note-entry]")?.dataset.noteEntry, item = entries.entry(id2);
   if (!item) return;
   const action = target.dataset.noteEntryAction;
-  if (action === "edit") openEditor(id2);
-  else if (action === "save") {
+  const onCard = Boolean(target.closest(".note-entry-saved"));
+  if (action === "edit") {
+    if (notesConfirmEntry === id2) notesConfirmEntry = "";
+    openEditor(id2);
+  } else if (action === "save") {
     const attempt = /* @__PURE__ */ Symbol("note-send");
     item.manualSubmitted = attempt;
     item.ayahSend = /^阿雅[，,]/.test(item.draft) ? attempt : null;
@@ -23110,9 +23120,11 @@ async function handleEntryAction(target, entries) {
   else if (action === "delete") {
     notesConfirmEntry = id2;
     paintDailyNotesPage();
+    if (onCard) focusNoteCard(id2, "cancel-delete");
   } else if (action === "cancel-delete") {
     notesConfirmEntry = "";
     paintDailyNotesPage();
+    if (onCard) focusNoteCard(id2, "delete");
   } else if (action === "confirm-delete") {
     const view4 = editorViews.page(item.category, item.date), revision2 = view4.revision;
     const saved = Boolean(item.version || item.localVersion);
@@ -23134,6 +23146,10 @@ async function handleEntryAction(target, entries) {
   } else if (action === "retry") await entries.retryPending(id2);
   else if (action === "use-server") entries.useServer(id2);
   else if (action === "use-draft") await entries.useDraft(id2);
+}
+function focusNoteCard(id2, action) {
+  const card4 = [...document.querySelectorAll("#daily-notes .note-entry-saved")].find((node4) => node4.dataset.noteEntry === id2);
+  card4?.querySelector('[data-note-entry-action="' + action + '"]')?.focus?.({ preventScroll: false });
 }
 function historyViewClick(root2, target) {
   const { historyOpen, historyBack, historyOrder, historyMode } = target.dataset;
@@ -23335,6 +23351,14 @@ function registerDailyNotesSurfaceEvents() {
     }
   });
   registerLongPress("#daily-notes :is([data-unlabel-id],[data-unlabel-ids])", openUnlabelMenu);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !notesConfirmEntry || !notesVisible()) return;
+    const card4 = event.target.closest?.("#daily-notes .note-entry-saved");
+    if (!card4 || card4.dataset.noteEntry !== notesConfirmEntry) return;
+    event.preventDefault();
+    event.stopPropagation();
+    card4.querySelector('[data-note-entry-action="cancel-delete"]')?.click();
+  });
   setNoteSuggestRepaint(() => paintDailyNotesPage());
   setLabelBackfillRepaint(() => paintDailyNotesPage());
   document.addEventListener("click", (event) => {
@@ -26925,6 +26949,512 @@ var init_settings = __esm({
   }
 });
 
+// web/data-center-status.mjs
+function dcWhen(value, now = Date.now()) {
+  const time3 = typeof value === "number" ? value : dcTime(value);
+  if (time3 == null) return "";
+  const at2 = new Date(time3 + 8 * DC_HOUR), today2 = new Date(now + 8 * DC_HOUR);
+  const day11 = `${dcPad(at2.getUTCMonth() + 1)}-${dcPad(at2.getUTCDate())}`, clock5 = `${dcPad(at2.getUTCHours())}:${dcPad(at2.getUTCMinutes())}`;
+  return (at2.getUTCFullYear() === today2.getUTCFullYear() ? "" : at2.getUTCFullYear() + "-") + day11 + " " + clock5;
+}
+function dcAgo(value, now = Date.now()) {
+  const time3 = typeof value === "number" ? value : dcTime(value);
+  if (time3 == null) return "";
+  const gap = Math.max(0, now - time3);
+  if (gap < 6e4) return "刚刚";
+  if (gap < DC_HOUR) return Math.floor(gap / 6e4) + " 分钟前";
+  if (gap < 2 * DC_DAY) return Math.floor(gap / DC_HOUR) + " 小时前";
+  return Math.floor(gap / DC_DAY) + " 天前";
+}
+function dcBytes(value) {
+  if (dcNumber(value) == null) return "";
+  if (value < 1024) return value + " B";
+  if (value < 1024 * 1024) return (value / 1024).toFixed(value < 10240 ? 1 : 0) + " KB";
+  if (value < 1024 ** 3) return (value / 1024 / 1024).toFixed(value < 10 * 1024 * 1024 ? 1 : 0) + " MB";
+  return (value / 1024 ** 3).toFixed(2) + " GB";
+}
+function dcModules(snapshot, now = Date.now()) {
+  const found = new Map((snapshot?.modules || []).map((item) => [item.id, item]));
+  return Object.entries(DC_MODULES).map(([id2, [name, unit, names]]) => {
+    const item = found.get(id2), parts2 = Object.entries(names).map(([key, label]) => ({ key, label, ...item?.parts?.[key] || {} })).filter((part) => dcNumber(part.count) != null);
+    if (!item?.known || !parts2.length) return { id: id2, name, unit, known: false, total: null, latest: "", parts: [] };
+    const total = parts2.reduce((sum, part) => sum + part.count, 0);
+    const stamps = parts2.filter((part) => part.latest_kind !== "date").map((part) => dcTime(part.latest)).filter((time3) => time3 != null);
+    const dates = parts2.filter((part) => part.latest_kind === "date" && typeof part.latest === "string").map((part) => part.latest).sort();
+    const latest2 = stamps.length ? "最近更新 " + dcWhen(Math.max(...stamps), now) : dates.length ? "最新一" + unit + " " + dates.at(-1) : total ? "更新时间未核实" : "还没有内容";
+    return { id: id2, name, unit, known: true, total, latest: latest2, parts: parts2.length > 1 ? parts2.map((part) => ({ label: part.label, count: part.count })) : [] };
+  });
+}
+function dcDatabase(data2, now) {
+  const snapshot = data2?.snapshot, db = snapshot?.database, quota = data2?.quota || {}, items = [];
+  if (!snapshot) {
+    return [
+      dcItem("db-link", "连接", "unknown", "还没检查过", "点「重新检查」看一次"),
+      dcItem("db-schema", "表结构版本", "unknown", "未核实"),
+      dcItem("db-size", "容量", "unknown", "未核实"),
+      dcUsage(quota, null, now)
+    ];
+  }
+  items.push(dcItem(
+    "db-link",
+    "连接",
+    db?.connected === true ? "ok" : "unknown",
+    db?.connected === true ? "检查时连得上" : "未核实",
+    "检查于 " + dcWhen(snapshot.checked_at, now) + (dcNumber(snapshot.took_ms) != null ? `，用了 ${snapshot.took_ms} 毫秒` : "")
+  ));
+  const schema = db?.schema || {}, expected = schema.expected || data2.schema_expected || "";
+  const tables = dcNumber(schema.tables) != null ? `，共 ${schema.tables} 张表` : "";
+  if (!schema.found) items.push(dcItem("db-schema", "表结构版本", "unknown", "未核实", "数据库里认不出表结构到了哪一步"));
+  else if (schema.found === expected) items.push(dcItem("db-schema", "表结构版本", "ok", schema.found, "和这版网站需要的一致" + tables));
+  else items.push(dcItem(
+    "db-schema",
+    "表结构版本",
+    schema.found < expected ? "bad" : "warn",
+    schema.found,
+    (schema.found < expected ? "比这版网站需要的旧，网站需要 " : "比这版网站需要的新，网站只认到 ") + expected + tables
+  ));
+  const size = dcNumber(db?.size_bytes), limit = dcNumber(quota.databaseBytes);
+  if (size == null || !limit) items.push(dcItem("db-size", "容量", "unknown", "未核实", "这次检查没拿到数据库大小"));
+  else {
+    const ratio = size / limit, state2 = ratio >= DC_RULES.sizeBad ? "bad" : ratio >= DC_RULES.sizeWarn ? "warn" : "ok";
+    items.push({ ...dcItem(
+      "db-size",
+      "容量",
+      state2,
+      `${dcBytes(size)} / ${dcBytes(limit)}`,
+      `用了 ${ratio < 1e-3 ? "不到 0.1" : (ratio * 100).toFixed(1)}%（免费版单个数据库上限 ${dcBytes(limit)}）`
+    ), meter: Math.min(1, ratio) });
+  }
+  items.push(dcUsage(quota, snapshot, now, data2.page_rows_read));
+  return items;
+}
+function dcUsage(quota, snapshot, now, pageRows) {
+  const read3 = dcNumber(quota.rowsReadPerDay), written = dcNumber(quota.rowsWrittenPerDay), hour = dcNumber(quota.resetUtcHour) ?? 0;
+  const next = new Date(now);
+  next.setUTCHours(hour, 0, 0, 0);
+  if (next.getTime() <= now) next.setUTCDate(next.getUTCDate() + 1);
+  const left = Math.max(1, Math.ceil((next.getTime() - now) / DC_HOUR));
+  const lines = [];
+  if (read3 && written) lines.push(`免费额度：每天读 ${dcCount(read3)} 行、写 ${dcCount(written)} 行`);
+  lines.push(`统计窗口：每天北京时间 ${dcPad((hour + 8) % 24)}:00 清零（Cloudflare 按 UTC 的一天算），离下次清零约 ${left} 小时`);
+  const rows2 = dcNumber(snapshot?.rows_read);
+  if (rows2 != null && read3) lines.push(`最近这次检查读了 ${dcCount(rows2)} 行，约占一天额度的 ${dcShare(rows2 / read3)}`);
+  if (dcNumber(pageRows) != null) lines.push(`打开这一页读了 ${dcCount(pageRows)} 行`);
+  return { ...dcItem("db-usage", "今天已用的读写量", "unknown", "未核实", "网站里拿不到 Cloudflare 的用量统计，要到 Cloudflare 后台看"), lines };
+}
+function dcBackup(data2, now = Date.now()) {
+  const list2 = Array.isArray(data2?.backups) ? data2.backups.filter((item) => dcTime(item?.at) != null) : [];
+  const key = data2?.keys?.server, used = key?.last_used_at;
+  const visited = used ? `备份程序最近一次来网站取数据是 ${dcWhen(used, now)}（${dcAgo(used, now)}），但来取过不等于备份成功` : key ? "备份程序的钥匙还没用过" : "没有找到备份程序的钥匙";
+  const history2 = list2.map((item) => ({
+    at: dcWhen(item.at, now),
+    ok: item.ok === true,
+    place: DC_PLACES[item.place] || "其他位置",
+    size: item.ok === true || item.bytes > 0 ? dcBytes(item.bytes) : "—",
+    verified: DC_VERIFIED[item.verified] || "没核验",
+    state: !item.ok || item.verified === "failed" ? "bad" : item.verified === "passed" ? "ok" : "unknown"
+  }));
+  if (!list2.length) {
+    return { item: dcItem("backup", "备份", "unknown", "未核实", "网站还没收到过备份回执。" + visited), facts: [], history: history2, visited };
+  }
+  const latest2 = list2[0], success = list2.find((item) => item.ok === true), age = now - dcTime(latest2.at);
+  const facts = success ? [
+    ["最近一次成功备份", dcWhen(success.at, now) + "（" + dcAgo(success.at, now) + "）"],
+    ["放在哪", DC_PLACES[success.place] || "其他位置"],
+    ["大小", dcBytes(success.bytes)],
+    ["核验结果", DC_VERIFIED[success.verified] || "没核验"]
+  ] : [["最近一次成功备份", "未核实（回执里没有成功的）"]];
+  let state2, text, detail = "";
+  if (!latest2.ok) {
+    state2 = "bad";
+    text = "最近一次备份失败";
+    detail = `${dcWhen(latest2.at, now)} 那次没备份成`;
+  } else if (latest2.verified === "failed") {
+    state2 = "bad";
+    text = "备份了，但核验没通过";
+    detail = `${dcWhen(latest2.at, now)} 那份备份核验失败`;
+  } else if (latest2.verified !== "passed") {
+    state2 = "unknown";
+    text = "未核实";
+    detail = `${dcWhen(latest2.at, now)} 备份了，但没有核验结果`;
+  } else if (age > DC_RULES.backupLate) {
+    state2 = "warn";
+    text = "备份有点旧";
+    detail = `最近一次核验通过的备份是 ${dcAgo(latest2.at, now)}`;
+  } else {
+    state2 = "ok";
+    text = "备份正常";
+    detail = `${dcWhen(latest2.at, now)} 备份成功并核验通过`;
+  }
+  return { item: dcItem("backup", "备份", state2, text, detail), facts, history: history2, visited };
+}
+function dcJob(id2, label, key, now) {
+  if (!key) return dcItem(id2, label, "unknown", "未核实", "没有找到这个程序的钥匙");
+  if (!key.last_used_at) return dcItem(id2, label, "unknown", "未核实", "这个程序还没来连过网站");
+  const age = now - dcTime(key.last_used_at), when = `${dcWhen(key.last_used_at, now)}（${dcAgo(key.last_used_at, now)}）`;
+  if (age > DC_RULES.dailyJobLate) return dcItem(id2, label, "warn", "好久没来了", `最近一次来连网站是 ${when}，这个程序本该每天来`);
+  return dcItem(id2, label, "unknown", "来过，结果未核实", `最近一次来连网站是 ${when}；它没报回执，办没办成网站不知道`);
+}
+function dcSync(data2, now, local) {
+  const snapshot = data2?.snapshot, items = [], checked3 = dcTime(snapshot?.checked_at);
+  const rec2 = snapshot?.recording;
+  if (!rec2?.known) {
+    items.push(dcItem("sync-drive", "录音原声进 Google Drive", "unknown", "未核实", "还没检查过"));
+    items.push(dcItem("sync-transcribe", "录音转文字", "unknown", "未核实", "还没检查过"));
+  } else {
+    const done3 = dcCount(rec2.drive_done), oldPending = dcTime(rec2.drive_pending_oldest), oldBusy = dcTime(rec2.transcribing_oldest);
+    if (rec2.drive_failed > 0) items.push(dcItem(
+      "sync-drive",
+      "录音原声进 Google Drive",
+      "bad",
+      `${rec2.drive_failed} 条没传成`,
+      `已进 Drive ${done3} 条，等着传 ${rec2.drive_pending} 条，失败 ${rec2.drive_failed} 条`
+    ));
+    else if (rec2.drive_pending > 0) {
+      const late = oldPending != null && checked3 != null && checked3 - oldPending > DC_RULES.pendingLate;
+      items.push(dcItem(
+        "sync-drive",
+        "录音原声进 Google Drive",
+        late || oldPending == null ? "warn" : "ok",
+        `${rec2.drive_pending} 条等着传`,
+        `已进 Drive ${done3} 条；等着的里面最早一条` + (oldPending == null ? "不知道等了多久" : late ? `从 ${dcWhen(oldPending, now)} 等到现在，超过两天了` : `是 ${dcWhen(oldPending, now)} 的，还在两天以内`)
+      ));
+    } else items.push(dcItem("sync-drive", "录音原声进 Google Drive", "ok", "没有等着传的", `已进 Drive ${done3} 条，失败 0 条`));
+    if (rec2.failed > 0) items.push(dcItem("sync-transcribe", "录音转文字", "bad", `${rec2.failed} 条没转成`, `还在转 ${rec2.transcribing} 条，失败 ${rec2.failed} 条`));
+    else if (rec2.transcribing > 0) {
+      const late = oldBusy == null || checked3 == null || checked3 - oldBusy > DC_RULES.transcribeLate;
+      items.push(dcItem(
+        "sync-transcribe",
+        "录音转文字",
+        late ? "warn" : "ok",
+        `${rec2.transcribing} 条还在转`,
+        oldBusy == null ? "不知道转了多久" : late ? `最早一条从 ${dcWhen(oldBusy, now)} 转到现在，超过一小时，可能卡住了` : `最早一条是 ${dcWhen(oldBusy, now)} 开始的`
+      ));
+    } else items.push(dcItem("sync-transcribe", "录音转文字", "ok", "都转完了", `网站里 ${dcCount(rec2.total)} 条录音，没有卡住和失败的`));
+  }
+  const diary = snapshot?.modules?.find((item) => item.id === "diary")?.parts?.main, today2 = dcBeijingDay(now);
+  if (!snapshot || dcNumber(diary?.count) == null) items.push(dcItem("sync-diary", "日记放上网站", "unknown", "未核实", "还没检查过"));
+  else if (!diary.latest) items.push(dcItem("sync-diary", "日记放上网站", "unknown", "未核实", "网站上还没有带日期的日记"));
+  else {
+    const gap = dcDayGap(diary.latest, today2);
+    items.push(dcItem(
+      "sync-diary",
+      "日记放上网站",
+      gap >= DC_RULES.diaryLateDays ? "warn" : "ok",
+      `最新一篇是 ${diary.latest}`,
+      gap >= DC_RULES.diaryLateDays ? `已经 ${gap} 天没有新日记上来：可能是这几天没写，也可能是没放上来` : `共 ${dcCount(diary.count)} 篇`
+    ));
+  }
+  const delivery = snapshot?.delivery, live4 = dcTime(delivery?.live_at);
+  if (!delivery?.known || live4 == null) items.push(dcItem("sync-delivery", "日记补记送进 Drive", "unknown", "未核实", snapshot ? "代存服务没有报到记录" : "还没检查过"));
+  else {
+    const fresh = checked3 != null && checked3 - live4 <= DC_RULES.deliveryFresh, waiting2 = dcNumber(delivery.waiting) ?? 0;
+    const queue = waiting2 ? `有 ${waiting2} 份补记排着队` + (dcTime(delivery.oldest) != null ? `，最早一份是 ${dcWhen(delivery.oldest, now)} 的` : "") : "没有排队的补记";
+    items.push(dcItem(
+      "sync-delivery",
+      "日记补记送进 Drive",
+      !fresh ? "warn" : waiting2 ? "warn" : "ok",
+      !fresh ? "代存服务没报到" : waiting2 ? `${waiting2} 份排着队` : "在线，没有排队的",
+      `检查时，代存服务最近一次报到是 ${dcWhen(live4, now)}` + (fresh ? "" : "，超过半小时了，这时候补记提交不了") + "；" + queue
+    ));
+  }
+  const desk = data2?.desk, deskAt = dcTime(desk?.at);
+  if (deskAt == null) items.push(dcItem("sync-desk", "东京接单台", "unknown", "未核实", "没有收到过状态信号"));
+  else if (now - deskAt > DC_RULES.deskFresh) items.push(dcItem(
+    "sync-desk",
+    "东京接单台",
+    "warn",
+    "好一会儿没报到",
+    `最近一次报到是 ${dcWhen(deskAt, now)}（${dcAgo(deskAt, now)}）`
+  ));
+  else items.push(dcItem(
+    "sync-desk",
+    "东京接单台",
+    desk.desk === "ok" ? "ok" : desk.desk === "paused" ? "warn" : "bad",
+    desk.desk === "ok" ? "在线" : desk.desk === "paused" ? "暂停着" : "报了故障",
+    `最近一次报到是 ${dcWhen(deskAt, now)}`
+  ));
+  const keys = data2?.keys || {};
+  items.push(dcJob("job-archive", "美国服务器每天往 Drive 抄", keys.archive, now));
+  items.push(dcJob("job-diary", "东京每天放日记", keys.diary, now));
+  items.push(dcJob("job-recording", "东京每天接录音", keys.recording, now));
+  if (local && typeof local === "object") {
+    const conflicts = dcNumber(local.conflicts) ?? 0, pending = dcNumber(local.pending) ?? 0;
+    items.push(dcItem(
+      "sync-local",
+      "这台设备",
+      conflicts ? "warn" : pending ? "warn" : "ok",
+      conflicts ? `${conflicts} 处要你拿主意` : pending ? `${pending} 处等着传` : "没有等着传的",
+      conflicts || pending ? "到「关于与更新」里的「本地待处理」看" : "这台设备上写的都已经传上网站"
+    ));
+  } else items.push(dcItem("sync-local", "这台设备", "unknown", "未核实", "这台设备没有本地暂存"));
+  return items;
+}
+function dcAssess(data2, { now = Date.now(), local = null } = {}) {
+  const snapshot = data2?.snapshot || null, checked3 = dcTime(snapshot?.checked_at);
+  const database = dcDatabase(data2, now), backup = dcBackup(data2, now), sync = dcSync(data2, now, local), modules = dcModules(snapshot, now);
+  const all = [...database, backup.item, ...sync];
+  const unknownModules = modules.filter((item) => !item.known);
+  if (snapshot && unknownModules.length) all.push(dcItem("modules", "数据概览", "unknown", "未核实", unknownModules.map((item) => item.name).join("、") + " 没数出来"));
+  const stale = checked3 != null && now - checked3 > DC_STALE_MS;
+  if (stale) all.push(dcItem("stale", "检查结果", "warn", "有点旧了", `这份结果是 ${dcAgo(checked3, now)} 查的，点「重新检查」更新`));
+  const alerts = all.filter((item) => item.state !== "ok").sort((a3, b) => DC_ORDER[a3.state] - DC_ORDER[b.state]);
+  const counts = { ok: 0, warn: 0, bad: 0, unknown: 0 };
+  for (const item of all) counts[item.state]++;
+  const overall = counts.bad ? "bad" : counts.warn ? "warn" : counts.unknown ? "unknown" : "ok";
+  const summary3 = counts.bad ? `${counts.bad} 项异常` + (counts.warn ? `，${counts.warn} 项要留意` : "") : counts.warn ? `${counts.warn} 项要留意` : counts.unknown ? `核实过的都正常，另有 ${counts.unknown} 项未核实` : "都正常";
+  return { checkedAt: checked3, stale, never: !snapshot, modules, database, backup, sync, alerts, counts, overall, summary: summary3 };
+}
+var DC_HOUR, DC_DAY, DC_STATES, DC_STALE_MS, DC_RULES, dcTime, dcNumber, dcPad, dcCount, dcItem, dcBeijingDay, dcDayGap, DC_MODULES, dcShare, DC_PLACES, DC_VERIFIED, DC_ORDER, dcAlertLevel;
+var init_data_center_status = __esm({
+  "web/data-center-status.mjs"() {
+    DC_HOUR = 36e5, DC_DAY = 24 * DC_HOUR;
+    DC_STATES = Object.freeze({ ok: "正常", warn: "留意", bad: "异常", unknown: "未核实" });
+    DC_STALE_MS = DC_DAY;
+    DC_RULES = {
+      dailyJobLate: 36 * DC_HOUR,
+      backupLate: 36 * DC_HOUR,
+      deskFresh: 5 * 6e4,
+      deliveryFresh: 30 * 6e4,
+      pendingLate: 48 * DC_HOUR,
+      transcribeLate: DC_HOUR,
+      diaryLateDays: 3,
+      sizeWarn: 0.7,
+      sizeBad: 0.9
+    };
+    dcTime = (value) => {
+      const time3 = typeof value === "string" ? Date.parse(value) : NaN;
+      return Number.isFinite(time3) ? time3 : null;
+    };
+    dcNumber = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
+    dcPad = (value) => String(value).padStart(2, "0");
+    dcCount = (value) => dcNumber(value) == null ? "" : value.toLocaleString("en-US");
+    dcItem = (id2, label, state2, text, detail = "") => ({ id: id2, label, state: state2, text, detail });
+    dcBeijingDay = (now) => new Date(now + 8 * DC_HOUR).toISOString().slice(0, 10);
+    dcDayGap = (from, to) => Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / DC_DAY);
+    DC_MODULES = {
+      diary: ["日记", "篇", { main: "" }],
+      recording: ["录音", "条", { main: "网站里", archive: "云盘归档" }],
+      note: ["碎碎念", "条", { main: "" }],
+      todo: ["待办", "条", { main: "按天的", unscheduled: "待安排" }],
+      article: ["文章", "篇", { main: "内容复盘", ledger: "发文记录" }],
+      heart: ["心灵交流", "篇", { main: "" }],
+      report: ["AI 日报", "篇", { main: "" }],
+      memo: ["备忘录", "条", { main: "" }]
+    };
+    dcShare = (ratio) => ratio < 1e-4 ? "不到 0.01%" : (ratio * 100).toFixed(ratio < 0.01 ? 2 : 1) + "%";
+    DC_PLACES = { server: "美国服务器", drive: "Google Drive", r2: "Cloudflare 存储", local: "本机", other: "其他位置" };
+    DC_VERIFIED = { passed: "核验通过", failed: "核验没通过", none: "没核验" };
+    DC_ORDER = { bad: 0, warn: 1, unknown: 2, ok: 3 };
+    dcAlertLevel = (assessed) => assessed?.counts?.bad ? "bad" : assessed?.counts?.warn ? "warn" : "";
+  }
+});
+
+// web/pages/data-center.mjs
+function dcRow(item) {
+  const meter = typeof item.meter === "number" ? `<progress class="dc-meter" data-state="${item.state}" max="1000" value="${Math.max(4, Math.round(item.meter * 1e3))}" aria-label="已用 ${(item.meter * 100).toFixed(1)}%"></progress>` : "";
+  const lines = Array.isArray(item.lines) ? `<ul class="dc-lines">${item.lines.map((line) => `<li>${e(line)}</li>`).join("")}</ul>` : "";
+  return `<li class="dc-row" data-state="${item.state}"><div class="dc-row-head"><b>${e(item.label)}</b>${dcBadge(item.state)}</div><p class="dc-row-text">${e(item.text)}</p>${meter}${item.detail ? `<p class="dc-row-detail">${e(item.detail)}</p>` : ""}${lines}</li>`;
+}
+function dcTop(assessed) {
+  const now = Date.now(), checking2 = dcView.checking;
+  const when = assessed.never ? "还没检查过" : `数据更新于 ${dcWhen(assessed.checkedAt, now)}（${dcAgo(assessed.checkedAt, now)}，北京时间）`;
+  const state2 = assessed.never ? "unknown" : assessed.overall;
+  return `<section class="card panel dc-top" data-state="${state2}"><div class="dc-top-main">${dcBadge(state2)}<p class="dc-summary">${e(assessed.never ? "还没有检查结果" : assessed.summary)}</p></div><div class="dc-top-side"><p class="dc-when" aria-live="polite">${e(checking2 ? "正在检查…" : when)}</p><button type="button" class="btn" data-action="dc-recheck"${checking2 ? " disabled" : ""}>${icon("refresh", 16)}${checking2 ? "正在检查" : "重新检查"}</button></div>` + (dcView.notice ? `<p class="dc-notice" role="status">${e(dcView.notice)}</p>` : "") + `</section>`;
+}
+function dcAlerts(assessed) {
+  if (assessed.never) return "";
+  const list2 = assessed.alerts;
+  if (!list2.length) return dcCard("alerts", "提醒", "", `<p class="dc-fine">${dcBadge("ok")}<span>核实过的都正常，没有要处理的。</span></p>`);
+  return dcCard(
+    "alerts",
+    "提醒",
+    "红的先看，黄的留意；灰的是拿不到可靠回执、没法核实的。",
+    `<ul class="dc-alerts">${list2.map((item) => `<li data-state="${item.state}">${dcBadge(item.state)}<span><b>${e(item.label)}</b>：${e(item.text)}${item.detail ? `<small>${e(item.detail)}</small>` : ""}</span></li>`).join("")}</ul>`
+  );
+}
+function dcOverview(assessed) {
+  const tiles2 = assessed.modules.map((item) => {
+    const split = item.parts.map((part) => `${e(part.label)} ${dcCount(part.count)}`).join(" · ");
+    const parts2 = split ? `<small class="dc-tile-parts">${split}</small>` : "";
+    return `<li class="dc-tile" data-known="${item.known}"><span class="dc-tile-name">${e(item.name)}</span>` + (item.known ? `<b class="dc-tile-value">${dcCount(item.total)}<small>${e(item.unit)}</small></b>${parts2}<small class="dc-tile-when">${e(item.latest)}</small>` : `<b class="dc-tile-value dc-unknown">未核实</b><small class="dc-tile-when">${assessed.never ? "还没检查过" : "这次没数出来"}</small>`) + `</li>`;
+  }).join("");
+  return dcCard("overview", "数据概览", "各个模块现在有多少条。数字是上面那个时间数出来的，不是实时的。", `<ul class="dc-tiles">${tiles2}</ul>`);
+}
+function dcBackupCard(assessed) {
+  const { item, facts, history: history2, visited } = assessed.backup;
+  const factRows = facts.map(([name, value]) => `<div><dt>${e(name)}</dt><dd>${e(value)}</dd></div>`).join("");
+  const factList = factRows ? `<dl class="dc-facts">${factRows}</dl>` : "";
+  const rows2 = history2.map((row) => `<tr><td>${e(row.at)}</td><td>${dcBadge(row.state, row.ok ? "备份成功" : "备份失败")}</td><td>${e(row.place)}</td><td>${e(row.size)}</td><td>${e(row.verified)}</td></tr>`).join("");
+  const table3 = history2.length ? `<details class="dc-history"${history2.length <= 5 ? " open" : ""}><summary>历史记录（最近 ${history2.length} 次）</summary><div class="dc-table-wrap"><table><thead><tr><th>时间</th><th>结果</th><th>放在哪</th><th>大小</th><th>核验</th></tr></thead><tbody>${rows2}</tbody></table></div></details>` : `<p class="dc-row-detail">历史记录：还没有。备份程序报了回执以后，这里才会有。</p>`;
+  return dcCard(
+    "backup",
+    "备份管理",
+    "只认备份程序自己报回来的回执。计划到点跑了、程序来连过网站，都不算备份成功。",
+    `<ul class="dc-rows">${dcRow(item)}</ul>${factList}${facts.length ? `<p class="dc-row-detail">${e(visited)}</p>` : ""}${table3}`
+  );
+}
+function dcPage() {
+  if (dcView.error && !dcView.data) {
+    return `<div id="data-center" class="dc"><section class="card panel dc-top" data-state="bad"><div class="dc-top-main">${dcBadge("bad")}<p class="dc-summary">没读到数据管理中心</p></div><div class="dc-top-side"><p class="dc-when">${e(dcView.error)}</p><button type="button" class="btn" data-action="dc-reload">${icon("refresh", 16)}再读一次</button></div><p class="dc-notice">没读到的时候，数据库、备份和同步的状态都算未核实。</p></section></div>`;
+  }
+  const assessed = dcAssessed();
+  const stale = dcView.error ? `<p class="dc-notice dc-notice-warn" role="status">刚才没读到最新的（${e(dcView.error)}），下面是上一次读到的。</p>` : "";
+  return `<div id="data-center" class="dc">${dcTop(assessed)}${stale}${dcAlerts(assessed)}${dcOverview(assessed)}` + dcCard("database", "数据库状态", "网站用的 Cloudflare D1 数据库。", `<ul class="dc-rows">${assessed.database.map(dcRow).join("")}</ul>`) + dcBackupCard(assessed) + dcCard(
+    "sync",
+    "同步状态",
+    "网站、服务器、Google Drive 之间已有的几条同步。只写真有回执和数字的；没回执的写未核实。",
+    `<ul class="dc-rows">${assessed.sync.map(dcRow).join("")}</ul>`
+  ) + `<p class="dc-foot">这一页只能看，不能改数据、删数据或恢复数据库，也不显示密钥、日记和录音的内容。</p></div>`;
+}
+function dcPaint() {
+  const root2 = dcRoot();
+  if (root2 && state.page === "settings" && state.settingsTab === "data") root2.outerHTML = dcPage();
+  dcRemember();
+}
+function dcStoredAlert() {
+  try {
+    const saved = JSON.parse(globalThis.localStorage?.getItem(DC_ALERT_KEY) || "null");
+    return saved && saved.scope === (state.me?.recordingScope || "") && ["bad", "warn", ""].includes(saved.level) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+function dcRemember() {
+  if (!dcView.data || !dataCenterAvailable()) return;
+  try {
+    globalThis.localStorage?.setItem(DC_ALERT_KEY, JSON.stringify({ level: dcAlertLevel(dcAssessed()), at: Date.now(), scope: state.me?.recordingScope || "" }));
+  } catch {
+  }
+  paintDataCenterAlert();
+}
+function forgetDataCenter() {
+  Object.assign(dcView, { data: null, error: "", checking: false, notice: "", autoFor: "", loadedAt: 0 });
+  try {
+    globalThis.localStorage?.removeItem(DC_ALERT_KEY);
+  } catch {
+  }
+  paintDataCenterAlert();
+}
+function paintDataCenterAlert() {
+  const doc = globalThis.document;
+  if (!doc?.querySelectorAll) return;
+  const level = dataCenterAvailable() ? dcStoredAlert()?.level || "" : "";
+  for (const node4 of doc.querySelectorAll('[data-nav="settings"], [data-action="settings-tab"][data-tab="data"]')) {
+    if (level) node4.setAttribute("data-dc-alert", level);
+    else node4.removeAttribute("data-dc-alert");
+    const tab = node4.getAttribute("data-tab") === "data", base = tab ? "数据管理中心" : "设置";
+    const label = level === "bad" ? base + "，数据管理中心有异常" : level === "warn" ? base + "，数据管理中心有要留意的" : "";
+    if (label) node4.setAttribute("aria-label", label);
+    else if (tab) node4.removeAttribute("aria-label");
+    else if (node4.hasAttribute("aria-label")) node4.setAttribute("aria-label", "设置");
+  }
+  dcWatch();
+}
+function dcWatch() {
+  if (dcWatched || dcWatchTimer || !dataCenterAvailable() || typeof setTimeout !== "function") return;
+  const saved = dcStoredAlert();
+  if (saved && Date.now() - saved.at < DC_WATCH_MS) {
+    dcWatched = true;
+    return;
+  }
+  dcWatchTimer = setTimeout(async () => {
+    dcWatchTimer = 0;
+    dcWatched = true;
+    if (!dataCenterAvailable() || globalThis.document?.hidden) return;
+    try {
+      dcView.data = await apiNetwork("/data-center", { silent: true });
+      dcView.loadedAt = Date.now();
+      dcRemember();
+    } catch {
+    }
+  }, DC_WATCH_DELAY);
+}
+async function dataCenterTab(context) {
+  if (!dataCenterAvailable()) {
+    return `<section class="card panel"><h2>数据管理中心</h2><p class="muted">数据管理中心只给登录着的网站主人看。</p></section>`;
+  }
+  try {
+    dcView.data = await api("/data-center", { ...context ? { context } : {}, silent: Boolean(context?.silent) });
+    dcView.error = "";
+    dcView.loadedAt = Date.now();
+  } catch (error2) {
+    if (isRequestAbort(error2) || error2.staleSession) throw error2;
+    dcView.error = error2?.status === 403 ? "只有登录着的主人能看。" : error2?.message || "没读出来，请稍后再试。";
+  }
+  const checked3 = Date.parse(dcView.data?.snapshot?.checked_at || ""), due = dcView.data && (!Number.isFinite(checked3) || Date.now() - checked3 > DC_STALE_MS);
+  const key = String(dcView.data?.snapshot?.checked_at || "never");
+  if (due && !dcView.checking && dcView.autoFor !== key && !context?.silent) {
+    dcView.autoFor = key;
+    setTimeout(() => {
+      if (dcRoot()) void dataCenterRecheck({ auto: true });
+    }, 0);
+  }
+  setTimeout(dcRemember, 0);
+  return dcPage();
+}
+async function dataCenterReload() {
+  if (!dataCenterAvailable()) return;
+  try {
+    dcView.data = await apiNetwork("/data-center");
+    dcView.error = "";
+    dcView.loadedAt = Date.now();
+  } catch (error2) {
+    if (isRequestAbort(error2) || error2.staleSession) return;
+    dcView.error = error2?.message || "没读出来，请稍后再试。";
+  }
+  dcPaint();
+}
+async function dataCenterRecheck({ auto = false } = {}) {
+  if (!dataCenterAvailable() || dcView.checking) return;
+  Object.assign(dcView, { checking: true, notice: "" });
+  dcPaint();
+  try {
+    const result = await apiNetwork("/data-center/check", { method: "POST", silent: auto });
+    if (result?.snapshot) dcView.data = { ...dcView.data || {}, snapshot: result.snapshot };
+    const wait = Math.max(1, Math.ceil((result?.retry_after_seconds || 60) / 60));
+    dcView.notice = result?.saved === false ? (result.reason === "daily" ? `今天已经查了很多次，为了省数据库的读量，约 ${Math.ceil(wait / 60)} 小时后才能再查；` : `刚查过，${wait} 分钟后才能再查；`) + "下面是上一次的结果。" : auto ? "" : "检查好了。";
+    dcView.error = "";
+    try {
+      const fresh = await apiNetwork("/data-center", { silent: true });
+      dcView.data = { ...fresh, snapshot: result?.snapshot || fresh.snapshot };
+    } catch {
+    }
+  } catch (error2) {
+    if (isRequestAbort(error2) || error2.staleSession) {
+      dcView.checking = false;
+      return;
+    }
+    dcView.notice = "这次没检查成：" + (error2?.message || "请稍后再试。") + " 下面还是上一次的结果。";
+  }
+  dcView.checking = false;
+  dcPaint();
+}
+var DC_ALERT_KEY, DC_WATCH_MS, DC_WATCH_DELAY, dcView, dcWatchTimer, dcWatched, dataCenterAvailable, dcRoot, dcLocal, dcAssessed, DC_MARKS, dcBadge, dcCard;
+var init_data_center = __esm({
+  "web/pages/data-center.mjs"() {
+    init_api();
+    init_dom();
+    init_requests();
+    init_state();
+    init_data_center_status();
+    init_runtime();
+    DC_ALERT_KEY = "haoduoyu.dataCenter.alert", DC_WATCH_MS = 6 * 36e5, DC_WATCH_DELAY = 12e3;
+    dcView = { data: null, error: "", checking: false, notice: "", autoFor: "", loadedAt: 0 };
+    dcWatchTimer = 0, dcWatched = false;
+    dataCenterAvailable = () => state.me?.publicBusiness === true && state.me.login === true;
+    dcRoot = () => globalThis.document?.getElementById?.("data-center") || null;
+    dcLocal = () => {
+      const local = getOfflineRuntime()?.state;
+      return local ? { pending: local.pending, conflicts: local.conflicts } : null;
+    };
+    dcAssessed = () => dcAssess(dcView.data, { now: Date.now(), local: dcLocal() });
+    DC_MARKS = { ok: "✓", warn: "!", bad: "✕", unknown: "?" };
+    dcBadge = (state2, text = DC_STATES[state2]) => `<span class="dc-badge" data-state="${state2}"><i aria-hidden="true">${DC_MARKS[state2]}</i>${e(text)}</span>`;
+    dcCard = (id2, title, about, body4) => `<section class="card panel dc-card" id="dc-${id2}" aria-labelledby="dc-${id2}-title"><h2 id="dc-${id2}-title">${title}</h2>${about ? `<p class="dc-about">${about}</p>` : ""}${body4}</section>`;
+  }
+});
+
 // web/pages/ayah-device.mjs
 function ayahWaitingHtml(data2) {
   const code = ayahCode && Date.parse(ayahCode.expires_at) > Date.now() ? ayahCode.code : "";
@@ -27261,6 +27791,7 @@ async function renderSettingsTab(context) {
   if (tab === "recording") return renderRecordingSettings();
   if (tab === "about") return "";
   if (tab === "ai") return aiTab(context);
+  if (tab === "data") return dataCenterTab(context);
   if (tab === "security") return state.me?.publicBusiness ? siteLoginAccountTab(context) : renderSecurity();
   if (tab === "log") {
     const [audit, keys] = await Promise.all([api("/audit", { context }), api("/api-keys", { context })]);
@@ -27288,6 +27819,7 @@ var init_workbench_settings = __esm({
     init_touch_feedback();
     init_runtime();
     init_settings();
+    init_data_center();
     init_site_login_account();
     init_todo_preferences();
     init_widget_tags();
@@ -31912,9 +32444,9 @@ function renderPageHeader() {
   return `<div class="heading-left">${backButton()}<div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions2}`;
 }
 function availableSettingsTabs() {
-  const { appearance, todo, recording, ai: ai2, security, about } = settingsTabs;
-  if (state.me?.publicBusiness) return { appearance, todo, recording, ai: ai2, ...state.me.login === true ? { security } : {}, about };
-  return settingsTabs;
+  const { appearance, todo, recording, ai: ai2, data: data2, security, about, log } = settingsTabs;
+  if (state.me?.publicBusiness) return { appearance, todo, recording, ai: ai2, ...state.me.login === true ? { data: data2, security } : {}, about };
+  return { appearance, todo, recording, ai: ai2, security, about, log };
 }
 function mainContent() {
   const tab = state.page === "settings" ? state.settingsTab : "";
@@ -31960,6 +32492,7 @@ function renderShell() {
   )}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
   paintSyncStatus();
+  paintDataCenterAlert();
   syncMenu();
   setupSidebarResize();
   setupMobileViewport();
@@ -32082,6 +32615,7 @@ async function renderPage({ foreground = false, signal } = {}) {
         break;
       case "settings":
         paintSettingsBadge();
+        paintDataCenterAlert();
         if (!foreground && getOfflineRuntime()?.state.online === false) markPageBehind(true);
         html = await renderSettingsTab(context);
         break;
@@ -32349,6 +32883,8 @@ function savedViews() {
 }
 async function siteLoginForgetLocal() {
   forgetSession();
+  forgetDiaryPlace();
+  forgetDataCenter();
   await forgetBook().catch(() => {
   });
   await forgetOfflineLogin().catch(() => {
@@ -32508,6 +33044,7 @@ var init_controller = __esm({
     init_ai_reports_controller();
     init_ideas();
     init_fish_buddy();
+    init_data_center();
     init_content_review();
     init_review_controller();
     init_focus_controller();
@@ -35442,12 +35979,91 @@ var init_diary_line = __esm({
   }
 });
 
+// web/diary-place.mjs
+function djPlaceKeep(scope, place2, now = Date.now()) {
+  const store = djPlaceStore();
+  if (!store || !Number.isSafeInteger(place2?.step) || !djPlaceMonth(place2.month)) return false;
+  const saved = {
+    scope: String(scope || ""),
+    step: place2.step,
+    at: now,
+    mode: place2.mode === "search" ? "search" : "list",
+    month: place2.month,
+    scroll: Math.max(0, Math.round(Number(place2.scroll) || 0)),
+    limit: Math.max(0, Math.round(Number(place2.limit) || 0)),
+    date: djPlaceDate(place2.date) ? place2.date : "",
+    id: typeof place2.id === "string" ? place2.id.slice(0, 80) : "",
+    jump: djPlaceDate(place2.jump) ? place2.jump : ""
+  };
+  try {
+    store.setItem(DJ_PLACE_KEY, JSON.stringify(saved));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function djPlaceReopened() {
+  try {
+    return ["reload", "back_forward"].includes(globalThis.performance?.getEntriesByType?.("navigation")?.[0]?.type);
+  } catch {
+    return false;
+  }
+}
+function djPlaceTake(scope, step, now = Date.now(), { opened = 0, reopened = true } = {}) {
+  const store = djPlaceStore();
+  if (!store || !Number.isSafeInteger(step)) return null;
+  let saved;
+  try {
+    saved = JSON.parse(store.getItem(DJ_PLACE_KEY) || "null");
+  } catch {
+    return null;
+  }
+  if (!saved || saved.step !== step || saved.scope !== String(scope || "") || !djPlaceMonth(saved.month)) return null;
+  if (!Number.isFinite(saved.at) || now - saved.at > DJ_PLACE_MS || saved.at - now > 6e4) return null;
+  if (saved.at < opened && !reopened) return null;
+  const searched2 = saved.mode === "search", date2 = djPlaceDate(saved.date) ? saved.date : "";
+  if (searched2 && !date2) return null;
+  return {
+    step,
+    mode: "list",
+    query: "",
+    month: searched2 ? date2.slice(0, 7) : saved.month,
+    scroll: searched2 ? null : Math.max(0, Number(saved.scroll) || 0),
+    limit: searched2 ? 0 : Math.max(0, Number(saved.limit) || 0),
+    date: date2,
+    id: typeof saved.id === "string" ? saved.id : "",
+    jump: searched2 ? date2 : djPlaceDate(saved.jump) ? saved.jump : ""
+  };
+}
+function djPlaceForget() {
+  try {
+    djPlaceStore()?.removeItem(DJ_PLACE_KEY);
+  } catch {
+  }
+}
+var DJ_PLACE_KEY, DJ_PLACE_MS, djPlaceMonth, djPlaceDate, djPlaceStore;
+var init_diary_place = __esm({
+  "web/diary-place.mjs"() {
+    DJ_PLACE_KEY = "haoduoyu.diary.place", DJ_PLACE_MS = 6 * 36e5;
+    djPlaceMonth = (value) => typeof value === "string" && /^(?:\d{4}-(?:0[1-9]|1[0-2])|all|none)$/.test(value);
+    djPlaceDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    djPlaceStore = () => {
+      try {
+        return globalThis.sessionStorage || null;
+      } catch {
+        return null;
+      }
+    };
+  }
+});
+
 // web/diary-controller.mjs
 var diary_controller_exports = {};
 __export(diary_controller_exports, {
   diaryBack: () => diaryBack,
   diarySessionReady: () => diarySessionReady,
   diaryShell: () => diaryShell,
+  forgetDiaryPlace: () => forgetDiaryPlace,
   mountDiary: () => mountDiary,
   openRecordedDiary: () => openRecordedDiary,
   refreshDiary: () => refreshDiary,
@@ -36027,23 +36643,46 @@ function openDiaryDay(view4, date2, id2 = "") {
     }
   }
   if (view4.trail) Object.assign(view4.trail, { date: date2, id: id2 });
+  keepPlace(view4);
   return showDay(view4, date2, id2);
+}
+function keepPlace(view4, live4 = false) {
+  const trail = view4.trail;
+  if (!trail || globalThis.history?.state?.diaryStep !== trail.step) return;
+  if (live4 && view4.mode !== "day") Object.assign(trail, { mode: view4.mode, scroll: window.scrollY, limit: view4.limit, query: view4.query });
+  djPlaceKeep(placeScope(), { ...trail, month: view4.month, jump: view4.jump });
+}
+function markList(view4) {
+  if (typeof history === "undefined" || !history.replaceState || view4.mode !== "list") return;
+  const route2 = history.state || {};
+  if (route2.detail) return;
+  const step = route2.diaryStep || ++diaryStep;
+  if (!route2.diaryStep) history.replaceState({ ...route2, diaryStep: step, detail: false }, "");
+  const { date: date2 = "", id: id2 = "" } = view4.trail?.step === step ? view4.trail : {};
+  view4.trail = { step, mode: "list", scroll: 0, limit: view4.keepLimit ? view4.limit : PAGE, query: "", date: date2, id: id2 };
+  keepPlace(view4);
 }
 function restoreDiaryStep() {
   const view4 = current3, trail = view4?.trail;
-  if (!trail || history.state?.diaryStep !== trail.step) return false;
-  if (!active5(view4)) {
-    if (history.state.detail && trail.date) pendingDay = { date: trail.date, id: trail.id, trail };
-    return false;
-  }
+  if (!trail || history.state?.diaryStep !== trail.step || !active5(view4)) return false;
   if (history.state.detail) {
     void showDay(view4, trail.date, trail.id);
-  } else {
-    Object.assign(view4, { mode: trail.mode, query: trail.query, date: "", id: "", limit: trail.limit, keepLimit: true, restore: trail.scroll });
-    if (trail.mode === "search") view4.field.value = trail.query;
-    void paint3(view4);
-  }
+  } else backToList(view4, trail);
   return true;
+}
+function backToList(view4, trail) {
+  Object.assign(view4, { mode: trail.mode, query: trail.query, date: "", id: "", limit: trail.limit || PAGE, keepLimit: true, restore: trail.scroll });
+  if (trail.mode === "search") view4.field.value = trail.query;
+  return paint3(view4);
+}
+function keptPlace(previous) {
+  const route2 = globalThis.history?.state, step = route2?.diaryStep;
+  if (!step) return null;
+  const trail = previous?.trail;
+  if (trail?.step === step && previous.epoch === runtime.sessionEpoch)
+    return { ...trail, month: previous.month, jump: previous.jump || "", detail: Boolean(route2.detail) };
+  const saved = djPlaceTake(placeScope(), step, Date.now(), { opened: globalThis.performance?.timeOrigin || 0, reopened: djPlaceReopened() });
+  return saved ? { ...saved, detail: Boolean(route2.detail) } : null;
 }
 function diaryBack() {
   const view4 = current3;
@@ -36062,7 +36701,7 @@ function showDay(view4, date2, id2 = "", options3) {
   Object.assign(view4, { date: date2, id: id2, mode: "day", today: today2 });
   return paint3(view4, options3);
 }
-function showList(view4, month, { restore = false } = {}) {
+function showList(view4, month, { restore = false, mark = Boolean(month) } = {}) {
   const today2 = dailyNotesToday();
   if (today2 !== view4.today) {
     view4.todayData = null;
@@ -36075,6 +36714,7 @@ function showList(view4, month, { restore = false } = {}) {
   view4.restore = restore ? view4.listScroll ?? null : null;
   view4.keepLimit = restore;
   Object.assign(view4, { mode: "list", date: "", id: "" });
+  if (mark) markList(view4);
   return paint3(view4);
 }
 function searchDiary(view4) {
@@ -36215,6 +36855,7 @@ function finishTitle(view4, save) {
 }
 function mountDiary(signal) {
   const lines = current3 && sameOwner(current3) ? current3.lines : /* @__PURE__ */ new Map();
+  const previous = current3;
   current3?.player?.dispose();
   current3?.request?.abort();
   const root2 = $("#diary"), today2 = dailyNotesToday();
@@ -36289,12 +36930,24 @@ function mountDiary(signal) {
     const name = target.dataset?.block;
     if (name && target.isConnected) view4.folded[target.open ? "delete" : "add"](name);
   }, { capture: true, signal });
-  const { date: date2, id: id2 = "", wait = false, trail } = pendingDay || {}, wanted = pendingSearch;
+  const remember = () => {
+    if (active5(view4)) keepPlace(view4, true);
+  };
+  window.addEventListener("pagehide", remember, { signal });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") remember();
+  }, { signal });
+  const { date: date2, id: id2 = "", wait = false } = pendingDay || {}, wanted = pendingSearch;
+  const place2 = pendingDay || wanted ? null : keptPlace(previous);
   pendingDay = null;
   pendingSearch = "";
-  if (trail) view4.trail = trail;
   view4.field.value = wanted;
-  if (wanted) searchDiary(view4);
+  if (place2) {
+    const { detail, month, jump, ...trail } = place2;
+    Object.assign(view4, { month, jump, jumped: false, trail });
+    if (detail && (trail.date || trail.id)) void showDay(view4, trail.date, trail.id);
+    else void backToList(view4, trail);
+  } else if (wanted) searchDiary(view4);
   else void (date2 ? showDay(view4, date2, id2, { wait }) : showList(view4));
   return view4.shown;
 }
@@ -36411,7 +37064,7 @@ function calendarAction(view4, value) {
     if (canReadHeart(view4) && !rowsOfDay(value).length && value !== view4.today && !hasVoiceDay(value)) return openDiaryDay(view4, value);
     view4.jump = value;
     view4.jumped = false;
-    return showList(view4);
+    return showList(view4, null, { mark: true });
   } else if (value && Number(value) >= 1 && Number(value) <= 12) {
     c.month = c.month.slice(0, 5) + value.padStart(2, "0");
     c.year = false;
@@ -36823,7 +37476,7 @@ function playDiary(view4, button3, event) {
   const start = audioPosition(item, from);
   play(start.index, start.offset);
 }
-var current3, pendingDay, pendingSearch, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, canReadHeart, canReadDayHeart, heartDates, allDated, previews2, byDate, djWeekEnd, onlyParts, diaryStep, driveHref, readOnlyActions;
+var current3, pendingDay, pendingSearch, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, canReadHeart, canReadDayHeart, heartDates, allDated, previews2, byDate, djWeekEnd, onlyParts, diaryStep, placeScope, forgetDiaryPlace, driveHref, readOnlyActions;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
     init_diary_calendar();
@@ -36851,6 +37504,7 @@ var init_diary_controller = __esm({
     init_diary_weekly();
     init_diary_heart();
     init_diary_line();
+    init_diary_place();
     init_diary();
     pendingSearch = "";
     todayKey = () => "diary/today/" + state.me?.recordingScope, PAGE = 50, offlineText = "没连上网站，先看手机里存的", FIRST_YEAR = 2016, ROW = 44;
@@ -36868,6 +37522,8 @@ var init_diary_controller = __esm({
     };
     onlyParts = (view4, data2) => view4.mode === "day" && Boolean(view4.data?.parts) && dayRest(view4, data2).join("\n") === dayRest(view4, view4.data).join("\n");
     diaryStep = Date.now();
+    placeScope = () => state.me?.recordingScope || "";
+    forgetDiaryPlace = djPlaceForget;
     driveHref = (id2) => "https://drive.google.com/file/d/" + encodeURIComponent(id2) + "/view";
     readOnlyActions = [
       "today",
@@ -38251,6 +38907,7 @@ init_todos();
 init_todo_templates();
 init_ideas();
 init_fish_buddy();
+init_data_center();
 init_todo_actions();
 init_components();
 init_menu();
@@ -38337,6 +38994,8 @@ var actions = {
   "buddy-preset": ({ target }) => buddyUsePreset(target.dataset.index),
   "buddy-row": ({ target }) => buddyToggleRow(target.dataset.id),
   "buddy-reload": () => reloadBuddy(),
+  "dc-recheck": () => dataCenterRecheck(),
+  "dc-reload": () => dataCenterReload(),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),
   "todo-restore": ({ target }) => restoreTodo(target.dataset),
   "todo-make-template": ({ target }) => changeTodoTemplate(target.dataset),

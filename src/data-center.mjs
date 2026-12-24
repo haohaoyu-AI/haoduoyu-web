@@ -11,7 +11,9 @@ import {bodyFor,fail,requireOrigin} from './security.mjs';
 
 const BASE='/data-center',CHECK=BASE+'/check',RECEIPT=BASE+'/receipts/backup';
 const SNAPSHOT='data-center:snapshot',RECEIPTS='data-center:backup-receipts',SIGNAL='fish-buddy:signal';
-const CHECK_GAP_MS=10*60000,KEEP_RECEIPTS=30,DAY=86400000;
+const CHECK_GAP_MS=10*60000,CHECKS_PER_DAY=24,KEEP_RECEIPTS=30,DAY=86400000;
+// 页面用得上的只有这四类每天跑的后台程序；别的钥匙（助理、机器人、老凭证）不往页面带。
+const JOB_KINDS=['server','archive','diary','recording'];
 /** 这版网站需要的最新一项表结构。加了新迁移要跟着改（tests/data-center.test.mjs 会对着 drizzle 的清单核）。 */
 export const DATA_CENTER_SCHEMA='0035_audit_bootstrap_index';
 // 没有迁移登记表时，靠这几样东西在不在来认表结构到了哪一步（从新到旧）。
@@ -93,7 +95,7 @@ function keyKinds(rows) {
     const first=Array.isArray(permissions)&&typeof permissions[0]==='string'?permissions[0]:'';
     const kind=first.startsWith('service:assistant:')?'assistant':first.startsWith('service:')?first.slice(8):first==='mcp'?'mcp':
       first==='read'||first==='write'?'legacy':'';
-    if(!/^[a-z]{2,20}$/.test(kind))continue;
+    if(!JOB_KINDS.includes(kind))continue;
     const used=stamp(row.last_used_at),entry=kinds[kind]??={count:0,last_used_at:null};
     entry.count++;
     if(used&&(!entry.last_used_at||used>entry.last_used_at))entry.last_used_at=used;
@@ -108,7 +110,7 @@ async function overview(db) {
   const rows=[snapshot,receipts,signal,keys].reduce((sum,result)=>sum+(count(result.meta?.rows_read)??0),0);
   return reply({now:new Date(now).toISOString(),snapshot:savedSnapshot(snapshot.results[0]),backups:savedReceipts(receipts.results[0],now),
     desk:fishSignal(signal.results[0]),keys:keyKinds(keys.results),quota:D1_FREE,schema_expected:DATA_CENTER_SCHEMA,
-    check_gap_seconds:CHECK_GAP_MS/1000,page_rows_read:rows});
+    check_gap_seconds:CHECK_GAP_MS/1000,checks_per_day:CHECKS_PER_DAY,page_rows_read:rows});
 }
 
 // 每个模块一句只数数的查询：有多少条、最近一次改动（或最新一篇的日期）。不取任何正文列。
@@ -138,7 +140,11 @@ async function check(db,request,owner,origin) {
   const started=Date.now(),before=savedSnapshot(await readRow(db,SNAPSHOT).first());
   const waited=before?started-Date.parse(before.checked_at):Infinity;
   // 十分钟内查过：直接给上次的，不再数一遍。
-  if(waited>=0&&waited<CHECK_GAP_MS)return reply({snapshot:before,saved:false,retry_after_seconds:Math.ceil((CHECK_GAP_MS-waited)/1000)});
+  if(waited>=0&&waited<CHECK_GAP_MS)return reply({snapshot:before,saved:false,reason:'recent',retry_after_seconds:Math.ceil((CHECK_GAP_MS-waited)/1000)});
+  // 一天（按 Cloudflare 的统计窗口，UTC 的一天）最多数 24 遍：就算一直点，花掉的读量也有个头。
+  const today=new Date(started).toISOString().slice(0,10),doneToday=before?.day===today?count(before.checks_today)??0:0;
+  if(doneToday>=CHECKS_PER_DAY)return reply({snapshot:before,saved:false,reason:'daily',
+    retry_after_seconds:Math.ceil((Date.parse(today+'T00:00:00Z')+DAY-started)/1000)});
   let rowsRead=0,size=null;
   const seen=result=>{rowsRead+=count(result.meta?.rows_read)??0;size=count(result.meta?.size_after)??size;return result;};
   const master=seen(await db.prepare("SELECT type,name FROM sqlite_master WHERE type IN ('table','index') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").all());
@@ -183,7 +189,7 @@ async function check(db,request,owner,origin) {
     found:typeof ledger==='string'&&/^[0-9]{4}_[a-z0-9_]{1,60}(?:\.sql)?$/.test(ledger)?ledger.replace(/\.sql$/,''):marker?.[0]||null,
     source:typeof ledger==='string'?'ledger':marker?'marker':'none',tables:master.results.filter(row=>row.type==='table'&&row.name.startsWith('matrix_')).length};
   const checked_at=new Date().toISOString();
-  const snapshot={checked_at,took_ms:Date.now()-started,rows_read:rowsRead,database:{connected:true,size_bytes:size,schema},modules,recording,delivery};
+  const snapshot={checked_at,day:today,checks_today:doneToday+1,took_ms:Date.now()-started,rows_read:rowsRead,database:{connected:true,size_bytes:size,schema},modules,recording,delivery};
   const written=seen(await saveRow(db,SNAPSHOT,'data-center.check',snapshot,checked_at).run());
   // 存检查结果这一下写了几行，也如实带回去（不再回头改库里那份）。
   return reply({snapshot:{...snapshot,rows_written:count(written.meta?.rows_written)},saved:true});

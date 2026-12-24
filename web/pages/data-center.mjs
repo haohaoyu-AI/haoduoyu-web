@@ -181,7 +181,9 @@ export async function dataCenterRecheck({auto = false} = {}) {
   try {
     const result = await apiNetwork("/data-center/check", {method: "POST", silent: auto});
     if (result?.snapshot) dcView.data = {...(dcView.data || {}), snapshot: result.snapshot};
-    dcView.notice = result?.saved === false ? `刚查过，${Math.max(1, Math.ceil((result.retry_after_seconds || 60) / 60))} 分钟后才能再查；下面是上一次的结果。` :
+    const wait = Math.max(1, Math.ceil((result?.retry_after_seconds || 60) / 60));
+    dcView.notice = result?.saved === false ? (result.reason === "daily" ? `今天已经查了很多次，为了省数据库的读量，约 ${Math.ceil(wait / 60)} 小时后才能再查；` :
+      `刚查过，${wait} 分钟后才能再查；`) + "下面是上一次的结果。" :
       auto ? "" : "检查好了。";
     dcView.error = "";
     // 备份回执、后台程序最近来没来这些是实时的，顺手再读一眼。
