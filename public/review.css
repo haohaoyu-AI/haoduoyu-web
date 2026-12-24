@@ -1679,6 +1679,10 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .writer-section > summary small { font-weight:400; }
 .writer-section[open] > summary { margin-bottom:var(--space-12); }
 .content-review .writer-notes { margin:0; color:var(--color-text-secondary); font-size:14px; line-height:1.7; }
+.writer-read-error { position:sticky; top:0; z-index:2; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--space-8); padding:var(--space-12); background:var(--skin-warning-bg, #fff4d6); color:var(--skin-warning, #8a5a00); border-radius:var(--radius-12); }
+.writer-read-error strong { flex:1 1 260px; }
+.writer-detail-head:has(.writer-read-error) { flex-wrap:wrap; }
+.writer-detail .writer-read-error { position:static; width:100%; }
 .writer-proof { display:grid; gap:var(--space-12); }
 .content-review .writer-proof .review-note { margin:0; }
 .writer-proof > .btn { justify-self:start; }

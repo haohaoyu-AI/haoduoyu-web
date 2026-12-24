@@ -27,7 +27,11 @@ export function writerView(state,account,now) {
   state.views??=new Map();
   if(state.account!==account) {
     const previous=state.views.get(state.account);
-    if(previous){previous.detail=null;previous.form=null;previous.proof=null;}
+    if(previous){
+      previous.detail=null;previous.form=null;previous.proof=null;
+      if(previous.saved==='updated')previous.saved=null;
+      if(!previous.submitting?.apply)previous.submitting=null;
+    }
     state.account=account;
   }
   if(!state.views.has(account))state.views.set(account,{
@@ -38,19 +42,22 @@ export function writerView(state,account,now) {
 /** 读这个账号的榜单。回来得晚、这时已经换了号：只把结果记在它自己的账号下，返回 null，不许画到屏幕上。 */
 export async function loadWriterRows(state,request,account) {
   const view=writerView(state,account);
-  const ticket=view.request??={promise:request('/review/writers?account='+encodeURIComponent(account))};
+  const ticket=view.request??={};
+  view.readFailed=false;
   let rows;
   try {
+    ticket.promise??=request('/review/writers?account='+encodeURIComponent(account));
     const result=await ticket.promise;
     // 回话里点了名的账号不对，或者夹着别的号的行：一律不要。
-    if(result?.account!==undefined&&result.account!==account)throw new Error('writer account mismatch');
+    if(!Array.isArray(result?.rows)||(result.account!==undefined&&result.account!==account))throw new Error('invalid writer response');
     rows=ticket.rows??=accountRows(result?.rows,account);
   } catch {
-    if(view.request===ticket)view.request=null;
-    return state.account===account&&view.request===null?{failed:true}:null;
+    if(view.request===ticket){view.request=null;view.readFailed=ticket;}
+    return state.account===account&&view.readFailed===ticket?{failed:true}:null;
   }
   if(view.request!==ticket)return null;
   view.rows=rows;
+  if(view.saved==='pending')view.saved='updated';
   return state.account===account?{rows}:null;
 }
 
@@ -148,6 +155,19 @@ const writerNotes = `<p class="writer-notes">交稿按交稿日（缺时用存�
   万读含十万读。正文按去标题、样本、备选、套路、图片和排版后的连续三字片段重复计数交集 ÷ 初稿片段，90% 起轻改，60% 起中改。
   审稿按交稿、正文按实发看覆盖，疑点和错误率分母为已审稿。风险按选中交稿或实发并集，一稿每类一次。— 表示待补或分母为零。
   有效不足 10 篇、主笔待核实的不排名次；阅读是 0 也算有效，不当成缺。</p>`;
+// 保存回执与读取状态分别记录。即使下次 GET 失败，也不能再让用户确认同一笔补充。
+function writerReceipt(account,view) {
+  if(!view.saved)return '';
+  const saved=account+' 的补充已保存。';
+  if(view.readFailed)return saved+'榜单未刷新，无需重复提交。';
+  return saved+(view.saved==='updated'?'榜单已更新。':'正在刷新榜单…');
+}
+function writerAlert(account,view) {
+  if(!view.readFailed)return '';
+  const message=writerReceipt(account,view)||(account+(view.rows?' 的榜单未刷新。':' 的榜单读取失败。'));
+  return `<div class="writer-read-error" role="alert"><strong>${e(message)}${view.rows?'当前显示的是上次读取的数据。':''}</strong>
+    <button class="btn" type="button" data-writer-retry>重试读取榜单</button></div>`;
+}
 function writerSupplement(account,view) {
   const v=view.form||{},input=(name,label,extra='')=>`<label>${e(label)}<input name="${name}" class="input" value="${e(v[name]||'')}" ${extra}></label>`;
   return `<form class="writer-proof" data-writer-form><input type="hidden" name="account" value="${e(account)}">
@@ -155,7 +175,8 @@ function writerSupplement(account,view) {
     <div class="writer-filters">${input('pgc_id','交稿编号','required')}${input('final_pgc_id','换号后实发编号')}${input('writer','核实的主笔')}${input('writer_model','型号')}
     ${writerSelect('type','风险类别',[['','暂不补'],['clear','已查无提示'],...riskTypes.map(t=>[t,t])],v)}
     ${input('quote','平台原话')}${input('source','证据来源')}${input('at','发现时间（北京）','type="datetime-local"')}</div>
-    <button class="btn" type="submit">${view.proof?.ready?'确认补充':'先核对'}</button> <output aria-live="polite">${e(view.proof?.status||'')}</output></form>`;
+    <button class="btn" type="submit" ${view.submitting?'disabled':''}>${view.proof?.ready?'确认补充':'先核对'}</button>
+    <output aria-live="polite">${e(view.proof?.status||writerReceipt(account,view))}</output></form>`;
 }
 function writerBoard(model,view,links) {
   const f=model.filters;
@@ -237,7 +258,7 @@ function writerCheckText(key,c) {
   if(c.value===n)return `下面列的就是这 ${n} 篇。`;
   return `这个数出自下面 ${n} 篇。`;
 }
-export function writerDetailHtml(model,detail,now=Date.now()) {
+export function writerDetailHtml(model,detail,now=Date.now(),notice='') {
   const c=writerCell(model,detail);
   if(!c)return '';
   const key=detail.key,f=model.filters,who=detail.scope==='all'?'全部写手':detail.writer;
@@ -263,7 +284,7 @@ export function writerDetailHtml(model,detail,now=Date.now()) {
   const fact=(k,v)=>`<div><dt>${e(k)}</dt><dd>${v}</dd></div>`;
   return `<div class="writer-detail-body"><div class="writer-detail-head"><button class="btn" type="button" data-writer-close>← 返回榜单</button>
     <span class="review-note">${e(model.account)} · 写手排行榜</span>
-    <button class="btn text" type="button" data-writer-close aria-label="关闭明细">关闭 <span aria-hidden="true">×</span></button></div>
+    <button class="btn text" type="button" data-writer-close aria-label="关闭明细">关闭 <span aria-hidden="true">×</span></button>${notice}</div>
     <h2 id="writer-detail-title">${e(who)}${detail.scope==='part'?' · '+e(detail.category):''} · ${e(key)}</h2>
     <p class="writer-detail-value"><strong>${writerFmt(c.value)}</strong>${note?` <span>${e(note)}</span>`:''}</p>
     <dl class="writer-detail-facts">${fact('账号',e(model.account))}${fact('写手',e(who))}${detail.scope==='part'?fact(axes[f.axis]||'分组',e(detail.category)):''}
@@ -280,14 +301,20 @@ export function writerRefresh(state,account=state?.account) {
 }
 /** 整块的字符串：榜单 + 明细用的空对话框。links 里按顺序记着每个能点的数字指的是哪一格。 */
 export function writerBoardHtml(model,view,links=[]) {
-  return writerBoard(model,view,links)+writerSection('proof','补充主笔、换号关联或风险证据',writerSupplement(model.account,view),view)+
+  const receipt=writerReceipt(model.account,view);
+  const notice=writerAlert(model.account,view)||(receipt&&!view.sections.has('proof')?`<p role="status">${e(receipt)}</p>`:'');
+  return notice+writerBoard(model,view,links)+
+    writerSection('proof','补充主笔、换号关联或风险证据',writerSupplement(model.account,view),view)+
     '<dialog class="writer-detail" aria-labelledby="writer-detail-title"></dialog>';
 }
 
+function writerDialog(model,view,detail) {
+  return writerDetailHtml(model,detail,Date.now(),writerAlert(model.account,view));
+}
 function writerBind(node,request,state,account,view,model,links,paint) {
   const f=view.filters,dialog=node.querySelector('dialog.writer-detail');
   const show=detail=>{
-    const html=writerDetailHtml(model,detail);
+    const html=writerDialog(model,view,detail);
     if(!html){view.detail=null;if(dialog.open)dialog.close();return;}
     view.detail=detail;dialog.innerHTML=html;
     if(!dialog.open)dialog.showModal();
@@ -305,12 +332,21 @@ function writerBind(node,request,state,account,view,model,links,paint) {
     const form=t.closest?.('[data-writer-form]');
     if(!form)return;
     view.form=Object.fromEntries(new FormData(form));
-    if(view.proof){view.proof=null;form.querySelector('button[type=submit]').textContent='先核对';form.querySelector('output').textContent='';}
+    if(view.saved==='updated')view.saved=null;
+    if(view.submitting&&!view.submitting.apply){
+      view.submitting=null;
+      form.querySelector('button[type=submit]').disabled=false;
+    }
+    view.proof=null;
+    form.querySelector('button[type=submit]').textContent='先核对';
+    form.querySelector('output').textContent=writerReceipt(account,view);
   };
   node.onclick=event=>{
     if(event.target===dialog){dialog.close();return;}
     const b=event.target.closest('button');
     if(!b||b.type==='submit')return;
+    if(b.dataset.writerRetry!==undefined&&view.readFailed&&state.node===node&&state.account===account)
+      return mountWriters(node,request,state,account);
     if(b.dataset.writerClose!==undefined){dialog.close();return;}
     if(b.dataset.writerJump){show({...view.detail,key:b.dataset.writerJump});return;}
     if(b.dataset.cell!=null){view.from=links[b.dataset.cell];show(links[b.dataset.cell]);return;}
@@ -339,10 +375,15 @@ function bindWriterSupplement(node,request,state,account,view) {
   const current=()=>state.account===account&&state.node===node&&form?.isConnected;
   if(form)form.onsubmit=async event=>{
     event.preventDefault();
-    if(!current())return;
+    if(!current()||view.submitting)return;
     const status=form.querySelector('output'),save=form.querySelector('button[type=submit]');
-    const say=text=>{status.textContent=text;view.proof={...view.proof,status:text};};
-    const {type,quote,source,at,...record}=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,v.trim()]).filter(([,v])=>v));
+    const say=text=>{
+      view.proof={...view.proof,status:text};
+      if(current())status.textContent=text;
+      else if(state.account===account)state.node?.paintWriterBoard?.();
+    };
+    const fields=new FormData(form);
+    const {type,quote,source,at,...record}=Object.fromEntries([...fields].map(([k,v])=>[k,v.trim()]).filter(([,v])=>v));
     // 账号只认顶上选的这一个，表单里改不了，也不会带着上一个号的内容发出去。
     record.account=account;
     if(type==='clear')record.risks=[];
@@ -352,24 +393,40 @@ function bindWriterSupplement(node,request,state,account,view) {
     }
     if(!record.pgc_id||Object.keys(record).length<3){say('请填写交稿编号和补充资料');return}
     const fingerprint=JSON.stringify(record),apply=view.proof?.ready===fingerprint;
+    const proof=view.proof,draft=view.form??=Object.fromEntries(fields);
+    const unchanged=()=>proof===view.proof&&draft===view.form;
+    const submission=view.submitting={apply};
     save.disabled=true;
+    let result;
     try {
-      const result=await request('/review/writers',{method:'POST',body:{record,apply}});
-      if(result.applied)view.request=null;
-      if(!current())return;
-      if(result.conflicts.length)say('有冲突，保留原记录 · '+result.conflicts.join('、'));
-      else if(result.applied){
-        view.form=null;view.proof={status:'已补充到 '+account+'，正在更新…'};
-        await mountWriters(state.node,request,state,account);return;
+      result=await request('/review/writers',{method:'POST',body:{record,apply}});
+      if(view.submitting!==submission)return;
+    }catch{
+      if(view.submitting===submission&&unchanged())say('提交失败，请检查权限与资料后重试');
+      return;
+    }finally{
+      if(view.submitting===submission){
+        view.submitting=null;
+        if(state.account===account&&state.node)
+          for(const button of state.node.querySelectorAll('[data-writer-form] button[type=submit]'))button.disabled=false;
       }
-      else if(!result.changed)say('已有相同资料');
-      else {
-        view.proof={ready:fingerprint};
-        say(result.missing.includes('review_article')?account+' 还没有对应稿件，请核实编号。':'核对通过，确认后将补充到 '+account+'。');
-        save.textContent='确认补充';
-      }
-    }catch{if(current())say('提交失败，请检查权限与资料后重试');}
-    finally{save.disabled=false}
+    }
+    // 写入已经结束。只作废这个账号的旧读请求，切回来时用当前节点重读，保留后来输入的内容。
+    if(result.applied){
+      view.request=null;view.readFailed=false;view.saved='pending';
+      if(unchanged()){view.form=null;view.proof=null;}
+      if(state.account===account&&state.node&&state.node.isConnected!==false)return mountWriters(state.node,request,state,account);
+      return;
+    }
+    // 核对回包属于这份草稿。页面重画时把结果放到新表单，换号或改过内容就丢弃。
+    if(!unchanged()||state.account!==account)return;
+    if(result.conflicts.length)say('有冲突，保留原记录 · '+result.conflicts.join('、'));
+    else if(!result.changed)say('已有相同资料');
+    else {
+      view.proof={ready:fingerprint};
+      say(result.missing.includes('review_article')?account+' 还没有对应稿件，请核实编号。':'核对通过，确认后将补充到 '+account+'。');
+      save.textContent='确认补充';
+    }
   };
 }
 /** 画这个账号的写手排行榜。node 每次整页重画都会换新的；state 由页面控制器留着，换登录才丢。 */
@@ -381,31 +438,40 @@ export async function mountWriters(node,request,state={},account=state.account) 
     return;
   }
   const view=writerView(state,account);
-  const current=()=>state.node===node&&state.account===account;
+  const mount=state.mount={};
+  const current=()=>state.mount===mount&&state.node===node&&state.account===account;
   function paint() {
     if(!current())return;
     const keep=[...node.querySelectorAll('.writer-scroll')].map(el=>el.scrollLeft),inside=node.querySelector('dialog.writer-detail')?.scrollTop||0;
+    const focused=node.ownerDocument?.activeElement;
+    const editing=focused?.closest?.('[data-writer-form]')&&focused.name;
     const model=writerBoardModel(view.rows,account,view.filters),links=[];
     node.dataset.writerAccount=account;
     node.innerHTML=writerBoardHtml(model,view,links);
     node.querySelectorAll('.writer-scroll').forEach((el,i)=>{el.scrollLeft=keep[i]||0;});
     writerBind(node,request,state,account,view,model,links,paint);
     if(view.detail) {
-      const dialog=node.querySelector('dialog.writer-detail'),html=writerDetailHtml(model,view.detail);
+      const dialog=node.querySelector('dialog.writer-detail'),html=writerDialog(model,view,view.detail);
       if(html){dialog.innerHTML=html;dialog.showModal();dialog.scrollTop=inside;}
       else view.detail=null;
+    } else if(editing) {
+      const field=node.querySelector('[data-writer-form]')?.elements.namedItem(editing);
+      field?.focus({preventScroll:true});
+      if(focused.selectionStart!=null)field?.setSelectionRange(focused.selectionStart,focused.selectionEnd);
     }
   }
+  node.paintWriterBoard=paint;
   // 这个号读过：先画手里这份（同一个号，不会串），新的回来再换上。没读过就老实说正在读。
   const shown=view.rows;
+  view.readFailed=false;
   if(shown)paint();
   else {node.dataset.writerAccount=account;node.innerHTML=`<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取 ${e(account)} 的写手排行榜…</p>`;}
   const result=await loadWriterRows(state,request,account);
   if(!result||!current())return;
   if(result.failed) {
-    if(view.rows)return;
-    node.innerHTML=`<div class="review-empty" role="alert"><p>${e(account)} 的写手排行榜没读到。</p><button class="btn" type="button">重试</button></div>`;
-    node.querySelector('button').onclick=()=>mountWriters(node,request,state,account);
+    if(view.rows){paint();return;}
+    node.innerHTML=writerAlert(account,view);
+    node.querySelector('button').onclick=()=>current()&&mountWriters(node,request,state,account);
     return;
   }
   // 和刚画的是同一份就不重画，免得把正在填的表单、正在看的明细顶掉。

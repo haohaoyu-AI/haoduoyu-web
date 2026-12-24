@@ -30782,6 +30782,8 @@ function writerView(state2, account2, now) {
       previous.detail = null;
       previous.form = null;
       previous.proof = null;
+      if (previous.saved === "updated") previous.saved = null;
+      if (!previous.submitting?.apply) previous.submitting = null;
     }
     state2.account = account2;
   }
@@ -30800,18 +30802,24 @@ function writerView(state2, account2, now) {
 }
 async function loadWriterRows(state2, request2, account2) {
   const view4 = writerView(state2, account2);
-  const ticket3 = view4.request ??= { promise: request2("/review/writers?account=" + encodeURIComponent(account2)) };
+  const ticket3 = view4.request ??= {};
+  view4.readFailed = false;
   let rows2;
   try {
+    ticket3.promise ??= request2("/review/writers?account=" + encodeURIComponent(account2));
     const result = await ticket3.promise;
-    if (result?.account !== void 0 && result.account !== account2) throw new Error("writer account mismatch");
+    if (!Array.isArray(result?.rows) || result.account !== void 0 && result.account !== account2) throw new Error("invalid writer response");
     rows2 = ticket3.rows ??= accountRows(result?.rows, account2);
   } catch {
-    if (view4.request === ticket3) view4.request = null;
-    return state2.account === account2 && view4.request === null ? { failed: true } : null;
+    if (view4.request === ticket3) {
+      view4.request = null;
+      view4.readFailed = ticket3;
+    }
+    return state2.account === account2 && view4.readFailed === ticket3 ? { failed: true } : null;
   }
   if (view4.request !== ticket3) return null;
   view4.rows = rows2;
+  if (view4.saved === "pending") view4.saved = "updated";
   return state2.account === account2 ? { rows: rows2 } : null;
 }
 function writerBoardModel(allRows, account2, f) {
@@ -30887,6 +30895,18 @@ function writerHeatmap(model, cell) {
   return `<div class="writer-scroll"><table><thead><tr><th>主笔 × ${e(axes[axis])}</th>${cols.map((k) => `<th>${e(k)}</th>`).join("")}</tr></thead>
     <tbody>${body4.join("")}</tbody></table></div>`;
 }
+function writerReceipt(account2, view4) {
+  if (!view4.saved) return "";
+  const saved = account2 + " 的补充已保存。";
+  if (view4.readFailed) return saved + "榜单未刷新，无需重复提交。";
+  return saved + (view4.saved === "updated" ? "榜单已更新。" : "正在刷新榜单…");
+}
+function writerAlert(account2, view4) {
+  if (!view4.readFailed) return "";
+  const message = writerReceipt(account2, view4) || account2 + (view4.rows ? " 的榜单未刷新。" : " 的榜单读取失败。");
+  return `<div class="writer-read-error" role="alert"><strong>${e(message)}${view4.rows ? "当前显示的是上次读取的数据。" : ""}</strong>
+    <button class="btn" type="button" data-writer-retry>重试读取榜单</button></div>`;
+}
 function writerSupplement(account2, view4) {
   const v = view4.form || {}, input = (name, label, extra = "") => `<label>${e(label)}<input name="${name}" class="input" value="${e(v[name] || "")}" ${extra}></label>`;
   return `<form class="writer-proof" data-writer-form><input type="hidden" name="account" value="${e(account2)}">
@@ -30894,7 +30914,8 @@ function writerSupplement(account2, view4) {
     <div class="writer-filters">${input("pgc_id", "交稿编号", "required")}${input("final_pgc_id", "换号后实发编号")}${input("writer", "核实的主笔")}${input("writer_model", "型号")}
     ${writerSelect("type", "风险类别", [["", "暂不补"], ["clear", "已查无提示"], ...riskTypes.map((t) => [t, t])], v)}
     ${input("quote", "平台原话")}${input("source", "证据来源")}${input("at", "发现时间（北京）", 'type="datetime-local"')}</div>
-    <button class="btn" type="submit">${view4.proof?.ready ? "确认补充" : "先核对"}</button> <output aria-live="polite">${e(view4.proof?.status || "")}</output></form>`;
+    <button class="btn" type="submit" ${view4.submitting ? "disabled" : ""}>${view4.proof?.ready ? "确认补充" : "先核对"}</button>
+    <output aria-live="polite">${e(view4.proof?.status || writerReceipt(account2, view4))}</output></form>`;
 }
 function writerBoard(model, view4, links) {
   const f = model.filters;
@@ -30967,7 +30988,7 @@ function writerCheckText(key, c) {
   if (c.value === n) return `下面列的就是这 ${n} 篇。`;
   return `这个数出自下面 ${n} 篇。`;
 }
-function writerDetailHtml(model, detail, now = Date.now()) {
+function writerDetailHtml(model, detail, now = Date.now(), notice2 = "") {
   const c = writerCell(model, detail);
   if (!c) return "";
   const key = detail.key, f = model.filters, who2 = detail.scope === "all" ? "全部写手" : detail.writer;
@@ -30994,7 +31015,7 @@ function writerDetailHtml(model, detail, now = Date.now()) {
   const fact = (k, v) => `<div><dt>${e(k)}</dt><dd>${v}</dd></div>`;
   return `<div class="writer-detail-body"><div class="writer-detail-head"><button class="btn" type="button" data-writer-close>← 返回榜单</button>
     <span class="review-note">${e(model.account)} · 写手排行榜</span>
-    <button class="btn text" type="button" data-writer-close aria-label="关闭明细">关闭 <span aria-hidden="true">×</span></button></div>
+    <button class="btn text" type="button" data-writer-close aria-label="关闭明细">关闭 <span aria-hidden="true">×</span></button>${notice2}</div>
     <h2 id="writer-detail-title">${e(who2)}${detail.scope === "part" ? " · " + e(detail.category) : ""} · ${e(key)}</h2>
     <p class="writer-detail-value"><strong>${writerFmt(c.value)}</strong>${note ? ` <span>${e(note)}</span>` : ""}</p>
     <dl class="writer-detail-facts">${fact("账号", e(model.account))}${fact("写手", e(who2))}${detail.scope === "part" ? fact(axes[f.axis] || "分组", e(detail.category)) : ""}
@@ -31007,12 +31028,17 @@ function writerRefresh(state2, account2 = state2?.account) {
   for (const view4 of state2?.views?.values() || []) view4.request = null;
 }
 function writerBoardHtml(model, view4, links = []) {
-  return writerBoard(model, view4, links) + writerSection("proof", "补充主笔、换号关联或风险证据", writerSupplement(model.account, view4), view4) + '<dialog class="writer-detail" aria-labelledby="writer-detail-title"></dialog>';
+  const receipt = writerReceipt(model.account, view4);
+  const notice2 = writerAlert(model.account, view4) || (receipt && !view4.sections.has("proof") ? `<p role="status">${e(receipt)}</p>` : "");
+  return notice2 + writerBoard(model, view4, links) + writerSection("proof", "补充主笔、换号关联或风险证据", writerSupplement(model.account, view4), view4) + '<dialog class="writer-detail" aria-labelledby="writer-detail-title"></dialog>';
+}
+function writerDialog(model, view4, detail) {
+  return writerDetailHtml(model, detail, Date.now(), writerAlert(model.account, view4));
 }
 function writerBind(node4, request2, state2, account2, view4, model, links, paint4) {
   const f = view4.filters, dialog = node4.querySelector("dialog.writer-detail");
   const show = (detail) => {
-    const html = writerDetailHtml(model, detail);
+    const html = writerDialog(model, view4, detail);
     if (!html) {
       view4.detail = null;
       if (dialog.open) dialog.close();
@@ -31042,11 +31068,14 @@ function writerBind(node4, request2, state2, account2, view4, model, links, pain
     const form = t.closest?.("[data-writer-form]");
     if (!form) return;
     view4.form = Object.fromEntries(new FormData(form));
-    if (view4.proof) {
-      view4.proof = null;
-      form.querySelector("button[type=submit]").textContent = "先核对";
-      form.querySelector("output").textContent = "";
+    if (view4.saved === "updated") view4.saved = null;
+    if (view4.submitting && !view4.submitting.apply) {
+      view4.submitting = null;
+      form.querySelector("button[type=submit]").disabled = false;
     }
+    view4.proof = null;
+    form.querySelector("button[type=submit]").textContent = "先核对";
+    form.querySelector("output").textContent = writerReceipt(account2, view4);
   };
   node4.onclick = (event) => {
     if (event.target === dialog) {
@@ -31055,6 +31084,8 @@ function writerBind(node4, request2, state2, account2, view4, model, links, pain
     }
     const b = event.target.closest("button");
     if (!b || b.type === "submit") return;
+    if (b.dataset.writerRetry !== void 0 && view4.readFailed && state2.node === node4 && state2.account === account2)
+      return mountWriters(node4, request2, state2, account2);
     if (b.dataset.writerClose !== void 0) {
       dialog.close();
       return;
@@ -31114,13 +31145,15 @@ function bindWriterSupplement(node4, request2, state2, account2, view4) {
   const current4 = () => state2.account === account2 && state2.node === node4 && form?.isConnected;
   if (form) form.onsubmit = async (event) => {
     event.preventDefault();
-    if (!current4()) return;
+    if (!current4() || view4.submitting) return;
     const status = form.querySelector("output"), save = form.querySelector("button[type=submit]");
     const say2 = (text) => {
-      status.textContent = text;
       view4.proof = { ...view4.proof, status: text };
+      if (current4()) status.textContent = text;
+      else if (state2.account === account2) state2.node?.paintWriterBoard?.();
     };
-    const { type, quote, source, at: at2, ...record } = Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
+    const fields4 = new FormData(form);
+    const { type, quote, source, at: at2, ...record } = Object.fromEntries([...fields4].map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
     record.account = account2;
     if (type === "clear") record.risks = [];
     else if (type) {
@@ -31135,27 +31168,42 @@ function bindWriterSupplement(node4, request2, state2, account2, view4) {
       return;
     }
     const fingerprint = JSON.stringify(record), apply = view4.proof?.ready === fingerprint;
+    const proof = view4.proof, draft3 = view4.form ??= Object.fromEntries(fields4);
+    const unchanged2 = () => proof === view4.proof && draft3 === view4.form;
+    const submission = view4.submitting = { apply };
     save.disabled = true;
+    let result;
     try {
-      const result = await request2("/review/writers", { method: "POST", body: { record, apply } });
-      if (result.applied) view4.request = null;
-      if (!current4()) return;
-      if (result.conflicts.length) say2("有冲突，保留原记录 · " + result.conflicts.join("、"));
-      else if (result.applied) {
-        view4.form = null;
-        view4.proof = { status: "已补充到 " + account2 + "，正在更新…" };
-        await mountWriters(state2.node, request2, state2, account2);
-        return;
-      } else if (!result.changed) say2("已有相同资料");
-      else {
-        view4.proof = { ready: fingerprint };
-        say2(result.missing.includes("review_article") ? account2 + " 还没有对应稿件，请核实编号。" : "核对通过，确认后将补充到 " + account2 + "。");
-        save.textContent = "确认补充";
-      }
+      result = await request2("/review/writers", { method: "POST", body: { record, apply } });
+      if (view4.submitting !== submission) return;
     } catch {
-      if (current4()) say2("提交失败，请检查权限与资料后重试");
+      if (view4.submitting === submission && unchanged2()) say2("提交失败，请检查权限与资料后重试");
+      return;
     } finally {
-      save.disabled = false;
+      if (view4.submitting === submission) {
+        view4.submitting = null;
+        if (state2.account === account2 && state2.node)
+          for (const button3 of state2.node.querySelectorAll("[data-writer-form] button[type=submit]")) button3.disabled = false;
+      }
+    }
+    if (result.applied) {
+      view4.request = null;
+      view4.readFailed = false;
+      view4.saved = "pending";
+      if (unchanged2()) {
+        view4.form = null;
+        view4.proof = null;
+      }
+      if (state2.account === account2 && state2.node && state2.node.isConnected !== false) return mountWriters(state2.node, request2, state2, account2);
+      return;
+    }
+    if (!unchanged2() || state2.account !== account2) return;
+    if (result.conflicts.length) say2("有冲突，保留原记录 · " + result.conflicts.join("、"));
+    else if (!result.changed) say2("已有相同资料");
+    else {
+      view4.proof = { ready: fingerprint };
+      say2(result.missing.includes("review_article") ? account2 + " 还没有对应稿件，请核实编号。" : "核对通过，确认后将补充到 " + account2 + "。");
+      save.textContent = "确认补充";
     }
   };
 }
@@ -31167,10 +31215,13 @@ async function mountWriters(node4, request2, state2 = {}, account2 = state2.acco
     return;
   }
   const view4 = writerView(state2, account2);
-  const current4 = () => state2.node === node4 && state2.account === account2;
+  const mount = state2.mount = {};
+  const current4 = () => state2.mount === mount && state2.node === node4 && state2.account === account2;
   function paint4() {
     if (!current4()) return;
     const keep = [...node4.querySelectorAll(".writer-scroll")].map((el3) => el3.scrollLeft), inside2 = node4.querySelector("dialog.writer-detail")?.scrollTop || 0;
+    const focused = node4.ownerDocument?.activeElement;
+    const editing = focused?.closest?.("[data-writer-form]") && focused.name;
     const model = writerBoardModel(view4.rows, account2, view4.filters), links = [];
     node4.dataset.writerAccount = account2;
     node4.innerHTML = writerBoardHtml(model, view4, links);
@@ -31179,15 +31230,21 @@ async function mountWriters(node4, request2, state2 = {}, account2 = state2.acco
     });
     writerBind(node4, request2, state2, account2, view4, model, links, paint4);
     if (view4.detail) {
-      const dialog = node4.querySelector("dialog.writer-detail"), html = writerDetailHtml(model, view4.detail);
+      const dialog = node4.querySelector("dialog.writer-detail"), html = writerDialog(model, view4, view4.detail);
       if (html) {
         dialog.innerHTML = html;
         dialog.showModal();
         dialog.scrollTop = inside2;
       } else view4.detail = null;
+    } else if (editing) {
+      const field2 = node4.querySelector("[data-writer-form]")?.elements.namedItem(editing);
+      field2?.focus({ preventScroll: true });
+      if (focused.selectionStart != null) field2?.setSelectionRange(focused.selectionStart, focused.selectionEnd);
     }
   }
+  node4.paintWriterBoard = paint4;
   const shown2 = view4.rows;
+  view4.readFailed = false;
   if (shown2) paint4();
   else {
     node4.dataset.writerAccount = account2;
@@ -31196,9 +31253,12 @@ async function mountWriters(node4, request2, state2 = {}, account2 = state2.acco
   const result = await loadWriterRows(state2, request2, account2);
   if (!result || !current4()) return;
   if (result.failed) {
-    if (view4.rows) return;
-    node4.innerHTML = `<div class="review-empty" role="alert"><p>${e(account2)} 的写手排行榜没读到。</p><button class="btn" type="button">重试</button></div>`;
-    node4.querySelector("button").onclick = () => mountWriters(node4, request2, state2, account2);
+    if (view4.rows) {
+      paint4();
+      return;
+    }
+    node4.innerHTML = writerAlert(account2, view4);
+    node4.querySelector("button").onclick = () => current4() && mountWriters(node4, request2, state2, account2);
     return;
   }
   if (result.rows !== shown2) paint4();
