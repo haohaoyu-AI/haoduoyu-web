@@ -16,10 +16,10 @@ const missing=()=>fail(404,'AUDIO_NOT_FOUND','原声不存在或位置已变更'
 const fileUrl=id=>'https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id);
 
 // workerd 只支持 manual / follow。媒体跳转只接受 Google 下载地址，跨域时绝不转发授权。
-async function googleRequest(send,url,init,media=false,probe) {
+async function googleRequest(send,url,init,media=false) {
   const headers={...init.headers};
   for(let hops=0;hops<=3;hops++) {
-    const response=await send(url,{...init,headers,redirect:'manual',cache:'no-store'}).catch(error=>{probe?.lost(error);throw unavailable();});
+    const response=await send(url,{...init,headers,redirect:'manual',cache:'no-store'}).catch(()=>{throw unavailable();});
     if(![301,302,303,307,308].includes(response.status))return response;
     await response.body?.cancel();
     const location=response.headers.get('location');
@@ -78,8 +78,7 @@ async function serviceGrant({client_email,private_key,private_key_id}) {
 
 // 短令牌一小时有效，只留在内存里，省得每一块都重新签名换令牌。换了配置就重新换，被拒就作废。不落库，不写日志。
 let held=null;
-async function readToken(env,config,send,probe) {
-  probe?.at('token');
+async function readToken(env,config,send) {
   const raw=env.DRIVE_ARCHIVE_AUDIO;
   if(held?.raw===raw&&held.send===send&&held.until>Date.now())return held.value;
   const {client_id,client_secret,refresh_token}=config;
@@ -87,8 +86,8 @@ async function readToken(env,config,send,probe) {
   const response=await send(audience,{
     method:'POST',redirect:'manual',cache:'no-store',headers:{'content-type':'application/x-www-form-urlencoded'},
     body:new URLSearchParams(grant).toString(),signal:AbortSignal.timeout(patience),
-  }).catch(error=>{probe?.lost(error);throw error;});
-  if(!response.ok){probe?.seen(response.status);await response.body?.cancel();throw unavailable();}
+  });
+  if(!response.ok){await response.body?.cancel();throw unavailable();}
   const token=await response.json();
   if(!credential(token.access_token))throw unavailable();
   const value='Bearer '+token.access_token;
@@ -202,29 +201,24 @@ export function uploadOwner(page,readers=uploadReaders){
 
 // 绑定时从配置的根向下走。客户端只能确认最后的目录编号，不能指定查询目标或 URL。
 // 同名、分页、快捷方式和额外文件均留给人工核对。只看元数据，播放时另行逐块复核。
-// probe 是可选的诊断记录本（见 diary-pair-probe.mjs），只告诉它走到哪一步和 Google 回的数字状态，不参与任何判断。
-async function uploadFolder(env,path,send,probe) {
+async function uploadFolder(env,path,send) {
   const config=audioConfigs(env).get('haoduoyu');
   if(!config)throw unavailable();
-  const authorization=await readToken(env,config,send,probe);
+  const authorization=await readToken(env,config,send);
   const ask=async url=>{
-    const response=await googleRequest(send,url,{headers:{authorization},signal:AbortSignal.timeout(patience)},false,probe);
-    probe?.seen(response.status);
+    const response=await googleRequest(send,url,{headers:{authorization},signal:AbortSignal.timeout(patience)});
     if(!response.ok)throw unavailable();
     return response.json();
   };
   // 对根、各级目录和每个文件使用相同规则。只读身份必须能列出完整权限。
   const fields='nextPageToken,permissions(id,type,role,deleted,pendingOwner,expirationTime)';
-  const acl=async id=>{probe?.at('acl');return uploadOwner(await ask(fileUrl(id)+'/permissions?pageSize=100&fields='+fields));};
-  probe?.at('root');
+  const acl=async id=>uploadOwner(await ask(fileUrl(id)+'/permissions?pageSize=100&fields='+fields));
   const root=await ask(fileUrl(config.haoduoyu)+'?fields=name,mimeType,trashed');
   const owner=await acl(config.haoduoyu);
-  probe?.at('root');
   const parts=path.split('/');
   if(root.name!==roots.haoduoyu||root.trashed!==false||root.mimeType!==folderType||
      parts.shift()!==root.name||parts.length!==3||parts[0]!=='01-语音速记')throw missing();
   const children=async(parent,name)=>{
-    probe?.at('list');
     if(!driveId.test(parent))throw missing();
     const q="'"+parent+"' in parents and trashed = false"+(name?" and name = '"+name.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'":'');
     const fields='nextPageToken,incompleteSearch,files(id,name,parents,mimeType,trashed,size,sha256Checksum,md5Checksum,capabilities(canDownload))';
@@ -273,16 +267,14 @@ export async function verifyDiaryUpload(env,path,folderId,expected,send=fetch) {
 // 目录只按网站自己记的归档路径从根往下找，调用方给不了编号、路径或地址。原声每一段的名字、大小、SHA-256
 // 都要等于网站收声时记下的；多出来的只许是下面三种文字文件，各最多一份。子目录、快捷方式、重名和别的文件都留给人工。
 const archiveTexts=new Set(['语音转文字.md','AI整理.md','本条说明.md']);
-export async function verifyArchivedDiary(env,path,parts,send=fetch,probe) {
+export async function verifyArchivedDiary(env,path,parts,send=fetch) {
   if(!audioConfigs(env).has('haoduoyu')||!parts.length||parts.length>22)throw unavailable();
-  const {folder,folders,files,sameOwner}=await uploadFolder(env,path,send,probe);
-  probe?.at('check');
+  const {folder,folders,files,sameOwner}=await uploadFolder(env,path,send);
   const texts=files.filter(file=>archiveTexts.has(file.name));
   if(files.length!==parts.length+texts.length||new Set(files.map(file=>file.id)).size!==files.length||
      new Set(files.map(file=>file.name)).size!==files.length||
      texts.some(file=>!textTypes.includes(file.mimeType)||!/^[a-f0-9]{32}$/.test(file.md5Checksum)))throw missing();
   await sameOwner(files);
-  probe?.at('check');
   const audio=parts.map(part=>matched(files,part,folders));
   return {folder,audio,files:files.map(file=>({id:file.id,name:file.name,md5:file.md5Checksum}))};
 }
