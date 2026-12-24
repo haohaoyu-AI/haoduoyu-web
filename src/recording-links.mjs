@@ -137,7 +137,7 @@ export function recordingVisible(alias,env){
 
 // 查一页站内录音各自对应哪个归档目录，只给站内接口用。公开的归档接口不带站内编号和回执。
 // 条件比上面的公开展示更严，另核来源、类型和归属摘要。任一开关关着，或没有已归档的录音，就不查。
-const pairingOn=env=>['LOGIN_REQUIRED','DRIVE_ARCHIVE_PRIVATE_READ','DIARY_PAGE','RECORDING_LIBRARY','PUBLIC_BUSINESS_MODE'].every(key=>env[key]==='1')
+export const pairingOn=env=>['LOGIN_REQUIRED','DRIVE_ARCHIVE_PRIVATE_READ','DIARY_PAGE','RECORDING_LIBRARY','PUBLIC_BUSINESS_MODE'].every(key=>env[key]==='1')
   &&typeof env.DRIVE_ARCHIVE_SYNC_TOKEN==='string'&&env.DRIVE_ARCHIVE_SYNC_TOKEN.length>=32;
 const archived=(row,owner)=>row.user_id===owner&&row.deleted_at===null&&row.status==='done'&&row.drive_state==='done'
   &&row.audio_store==='drive'&&uuid.test(row.id)&&['web','app','desktop'].includes(row.source)
@@ -202,17 +202,24 @@ export async function recordingIndex(store,after,env,kind=null){
 }
 
 // 仅接纳首次绑定，或同一站主找回后待验收的空回执。
-export async function insertDiaryPair(store,row,folder){
-  const key=siteKey(row.id),stamp=new Date().toISOString();
+// settled：归档服务早已验收过的录音（drive_state 已是 done）事后补配对，这时空回执只能是「已验收」的 200，仍在等验收的 202 不接。
+export async function insertDiaryPair(store,row,folder,settled=false){
+  const key=siteKey(row.id),stamp=new Date().toISOString(),waiting=settled?200:202;
   const insert='INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)';
   const prior=await store.get('SELECT request_hash,response_json,status FROM idempotency WHERE actor=? AND key=?',siteActor,key);
   if(prior){
-    if(prior.status!==202||prior.response_json!=='null'||!verified(prior.request_hash,row.user_id,row))
+    if(prior.status!==waiting||prior.response_json!=='null'||!verified(prior.request_hash,row.user_id,row))
       throw fail(409,'ARCHIVE_LINK_CONFLICT','存在其他归档回执，请人工核对');
     store.queue(`UPDATE idempotency SET status=200,request_hash=?,response_json=?,created_at=?
-      WHERE actor=? AND key=? AND request_hash=? AND status=202 AND response_json='null'`,
-      identity(row.user_id,row),JSON.stringify(folder),stamp,siteActor,key,prior.request_hash);
+      WHERE actor=? AND key=? AND request_hash=? AND status=? AND response_json='null'`,
+      identity(row.user_id,row),JSON.stringify(folder),stamp,siteActor,key,prior.request_hash,waiting);
     store.expectChange();
   }else store.queue(insert,siteActor,key,identity(row.user_id,row),JSON.stringify(folder),stamp);
   store.queue(insert,folderActor,folder,key,JSON.stringify({id:row.id}),stamp);
+}
+
+/** 这条录音的站内回执还没指向任何归档目录：没有回执，或者只有同一主人、已验收的空回执。删过的、等验收的、配过的都不算。 */
+export async function unboundRecording(store,row){
+  const prior=await store.get('SELECT request_hash,response_json,status FROM idempotency WHERE actor=? AND key=?',siteActor,siteKey(row.id));
+  return !prior||prior.status===200&&prior.response_json==='null'&&verified(prior.request_hash,row.user_id,row);
 }
