@@ -125,7 +125,8 @@ export async function autoPairArchived(db,env,route,method){
       const probe=archived?pairProbe('receipt'):pairProbe('hourly',{open:ids.length,pick:(start+index)%ids.length});
       let paired;
       try{paired=await pairArchivedDiary(db,env,owner,{id,onVerify:()=>{asked=true;},probe});}
-      catch(error){await probe.save(db,error);if(asked)return null;continue;}
+      // 归档回执每种录音都会来（长录音也走这里），库里就挡下的不写：不让它盖掉上一条日记真正停在 Drive 哪一步。
+      catch(error){if(!archived||asked)await probe.save(db,error);if(asked)return null;continue;}
       if(!paired.replayed)await probe.save(db,'paired'); // 早就接上的（重发的回执）没有新情况，不写
       return {id,...paired};
     }

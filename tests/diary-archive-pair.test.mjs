@@ -578,6 +578,18 @@ test('诊断行：自动和助理手动都记下停在哪一步和数字状态�
   seen=(await probes())['diary-pair-probe:receipt'];
   assert.deepEqual([seen.route,seen.result,seen.stage,seen.http,seen.code,seen.open,seen.pick,seen.ok],['receipt','failed','list',500,503,null,null,2]);
   assert.equal(seen.text,'日记录音接回 · 归档回执后自动 · 停在「列目录」：Google 回 500（网站回 503，之前 Google 答对 2 次）');
+  // 紧接着来的长录音回执、库里就挡下的日记回执：归档照常 200，没去问 Drive，也不盖掉上面那条日记停在哪一步的记录。
+  const kept=seen.raw;
+  for(const more of [{mode:'long',title:'合成长录音'},{transcript:'今天课堂上讲了很多'}]) {
+    const next=await app.record({segments:2,day:'2026-12-22',...more});
+    app.upload(next);
+    drive.state.calls=0;
+    const archived=await app.confirm(next);
+    assert.deepEqual([archived.status,archived.data.drive_state,archived.data.audio_store],[200,'done','drive'],archived.text);
+    assert.equal(drive.state.calls,0);
+    assert.equal((await probes())['diary-pair-probe:receipt'].raw,kept,'归档回执后自动那一行原样留着');
+    await raw.prepare("UPDATE matrix_recordings SET mode='note' WHERE id=?").bind(next.id).run();
+  }
   drive.state.answer=null;
   assert.equal((await app.confirm(fresh)).status,200);
   seen=(await probes())['diary-pair-probe:receipt'];
