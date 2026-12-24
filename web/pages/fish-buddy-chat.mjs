@@ -160,7 +160,8 @@ function buddyChatDevices() {
   if (view.device !== "allowed" || !view.devices.length) return "";
   const rows = view.devices.map(row => `<li><span>${e(row.label)}${row.current ? "（这台）" : ""}</span><button type="button" class="btn small danger" ` +
     `data-action="buddy-chat-revoke" data-id="${e(row.id)}"${view.acting.has(row.id) ? " disabled" : ""}>撤销</button></li>`).join("");
-  return `<details class="buddy-chat-devices"${view.devicesOpen ? " open" : ""}><summary>开通了聊天的设备（${view.devices.length}）</summary><p class="buddy-hint">撤销后那台设备马上不能发话、` +
+  return `<details class="buddy-chat-devices"${view.devicesOpen ? " open" : ""}><summary>开通了聊天的设备（${view.devices.length}）</summary>` +
+    `<p class="buddy-hint">撤销后那台设备马上不能发话、` +
     `也看不到聊天记录；它还没被取走的话作废，不会送出。这里只管聊天，不影响「交办给阿雅」的开通。</p><ul>${rows}</ul></details>`;
 }
 const buddyChatMicIcon = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" ' +
