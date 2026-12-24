@@ -125,3 +125,18 @@ test('内容复盘的 V字 / Z极客 是页里的顶部标签：只换这一块�
  assert.equal((tabs.match(/data-review-account=/g)||[]).length,2);
 });
 
+
+test('登录后手机和电脑顶栏都直接显示鱼搭子头像和名称，保留更多菜单',()=>{
+ for (const login of [false,true]) {
+  const c=client();
+  c.run(`state.me.login=${login};state.page='review';renderShell()`);
+  const html=c.nodes.get('#app').innerHTML;
+  const mobile=html.split('<header class="mobile-bar">')[1].split('</header>')[0];
+  const desktop=c.run('renderPageHeader()');
+  for (const header of [mobile.split('</details>')[1],desktop]) {
+   assert.equal(/<a class="buddy-entry" href="\?page=buddy" data-nav="buddy"[^>]*><img [^>]*src="\/buddy-thumb-1.webp"[^>]*><span>鱼搭子<\/span><\/a>/.test(header),login);
+  }
+  assert.equal(mobile.split('</details>')[0].includes('data-nav="buddy"'),login);
+  if (!login) assert.doesNotMatch(html,/data-nav="buddy"|buddy-thumb/);
+ }
+});

@@ -15757,7 +15757,7 @@ function syncWorkbenchNavigation() {
   const mobile = document.querySelector(".mobile-media-nav");
   if (mobile) {
     mobile.open = false;
-    mobile.classList.toggle("active", active6 || ["ai-reports", "buddy"].includes(state.page));
+    mobile.classList.toggle("active", active6 || state.page === "ai-reports");
     syncMediaExpanded(mobile);
     const buddy = mobile.querySelector(".buddy-link");
     if (buddy) {
@@ -31902,11 +31902,13 @@ function syncLibraryHeading(open) {
   if (h1 && h1.textContent !== title) h1.textContent = title;
   if (sub && sub.textContent !== subtitle) sub.textContent = subtitle;
 }
+function buddyEntry() {
+  return buddyAvailable() ? `<a class="buddy-entry${state.page === "buddy" ? " active" : ""}" href="?page=buddy" data-nav="buddy" aria-label="鱼搭子" title="鱼搭子：阿雅和二哈"${state.page === "buddy" ? ' aria-current="page"' : ""}><img src="${BUDDY_THUMB}" alt="" width="32" height="32" decoding="async"><span>鱼搭子</span></a>` : "";
+}
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
   const title = defaultTitle, subtitle = defaultSub;
-  const buddy = buddyAvailable() ? `<a class="buddy-entry${state.page === "buddy" ? " active" : ""}" href="?page=buddy" data-nav="buddy" aria-label="鱼搭子" title="鱼搭子：阿雅和二哈"${state.page === "buddy" ? ' aria-current="page"' : ""}><img src="${BUDDY_THUMB}" alt="" width="32" height="32" decoding="async"></a>` : "";
-  const actions2 = `<div class="head-actions">${focusChip()}${buddy}</div>`;
+  const actions2 = `<div class="head-actions">${focusChip()}${buddyEntry()}</div>`;
   return `<div class="heading-left">${backButton()}<div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions2}`;
 }
 function availableSettingsTabs() {
@@ -31928,7 +31930,7 @@ function reuseShell() {
   const shell = $(".shell"), main = $("#main");
   if (!main || shell?.dataset.session !== String(runtime.sessionEpoch) || shell.dataset.user !== state.me?.id) return false;
   setMenu(false);
-  for (const link2 of $$(".nav-item,.mobile-nav-item", shell)) {
+  for (const link2 of $$(".nav-item,.mobile-nav-item,.mobile-bar .buddy-entry", shell)) {
     const current4 = link2.dataset.nav === activeNavigation();
     link2.classList.toggle("active", current4);
     if (current4) link2.setAttribute("aria-current", "page");
@@ -31955,7 +31957,7 @@ function renderShell() {
   }
   $("#app").innerHTML = `<div class="shell" data-session="${runtime.sessionEpoch}" data-user="${e(state.me.id)}"><aside id="site-nav" class="sidebar" aria-label="主要导航"><div class="sidebar-brand"><a href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}" class="brand" data-nav="review"><span class="brand-mark" aria-hidden="true"></span><span class="brand-title">好多鱼工作台</span></a><button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
     "close"
-  )}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
+  )}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
   paintSyncStatus();
   syncMenu();

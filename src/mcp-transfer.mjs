@@ -1,12 +1,12 @@
 import {bodyFor,digest,equalSecret,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
 import {diaryActor} from './muse.mjs';
-import {syncItem} from './recordings.mjs';
+import {archivedDiary,diaryParts,ordinaryDiary as ordinary,pairArchivedDiary,transferCheck as check} from './diary-archive-pair.mjs';
 import {requireAudioStore} from './recording-audio.mjs';
 import {insertDiaryPair,visibleRecordingFolders} from './recording-links.mjs';
 import {audioState,handleDriveArchive} from './drive-archive.mjs';
 import {verifyDiaryUpload} from './drive-archive-audio.mjs';
-import {driveId,inputRisks,sensitiveTypes,validDate,weekday} from '../shared/drive-archive.mjs';
+import {driveId,validDate,weekday} from '../shared/drive-archive.mjs';
 import {createHmac} from 'node:crypto';
 import {diaryOwner} from './site-login.mjs';
 import {transferEnabled} from './mcp-transfer-tools.mjs';
@@ -16,13 +16,7 @@ import {limitNoteWrites} from './public-note-access.mjs';
 const chunk=512*1024;
 const uuid=/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const validId=id=>typeof id==='string'&&driveId.test(id);
-const check=value=>{if(!value)throw fail(409,'DIARY_TRANSFER_CONFLICT','记录、原声或来源未通过核对，请重新读取，不要覆盖原件');};
 const keys=(body,names)=>Object.keys(body).sort().join(',')===names;
-function ordinary(...parts){
-  const value=parts.join('\n');
-  if(sensitiveTypes(value).length||inputRisks(value).length||/课堂|录课|上课录音|敏感|\bhdys?_[a-f0-9]{64}|<!--/iu.test(value))
-    throw fail(403,'DIARY_AUDIO_RESTRICTED','可能含课堂或敏感资料，请跳过，不要反复重试');
-}
 async function active(store,grant){
   const key=await store.get('SELECT token_hash FROM api_keys WHERE id=? AND permissions_json=? AND revoked_at IS NULL',grant.id,grant.permissions);
   if(!key)throw fail(401,'UNAUTHORIZED','连接已失效');
@@ -35,6 +29,8 @@ async function recording(store,env,grant,body){
   ordinary(row.title,row.transcript,row.organized,row.drive_path);
   if(row.audio_store==='drive'){
     const folder=(await visibleRecordingFolders(store,grant.userId,[row],env)).get(row.id);
+    // 归档服务已经搬进 Drive、还没配对的：只给清单，不给下载。要回听先 link_diary_audio，由网站自己去核对归档目录。
+    if(folder===undefined)return archivedDiary(store,row,env);
     check(validId(folder));
     const archive=await store.get('SELECT * FROM matrix_drive_archive WHERE id=?',folder);
     ordinary(archive.title,archive.transcript,archive.organized,archive.drive_path);
@@ -45,15 +41,7 @@ async function recording(store,env,grant,body){
   }
   check(row.audio_store==='buffer'&&['pending','failed','none'].includes(row.drive_state));
   const segments=await store.all('SELECT * FROM matrix_recording_segments WHERE recording_id=? ORDER BY seq',row.id);
-  check(segments.length>0&&segments.length<=100&&segments.reduce((sum,s)=>sum+s.bytes,0)===row.audio_bytes);
-  const {bundle}=syncItem(row,segments);
-  const parts=segments.map((seg,index)=>{
-    const sha256=seg.audio_key?.split(':')[2];
-    check(seg.seq===index+1&&seg.status==='done'&&seg.bytes>0&&seg.bytes<=12*1024*1024&&
-      /^[0-9a-f]{64}$/.test(sha256)&&seg.audio_key===row.id+':'+seg.seq+':'+sha256);
-    ordinary(seg.transcript);
-    return {seq:seg.seq,name:bundle.segments[index].filename,bytes:seg.bytes,sha256};
-  });
+  const {bundle,parts}=diaryParts(row,segments,100);
   // 同步程序靠这份说明确认站内编号。严禁从助理传入的说明取身份。
   const sidecar=JSON.stringify({...bundle.description,files:parts.map(p=>({path:p.name,role:'audio',size:p.bytes,sha256:p.sha256}))});
   return {row,parts,dir:bundle.dir,sidecar};
@@ -65,6 +53,12 @@ async function link(db,env,grant,body){
   if(snapshot.folder){
     check(snapshot.folder===folder);
     return {id,version,linked:true,replayed:true};
+  }
+  if(snapshot.unlinked){
+    // 不用上传，也不信传进来的目录：网站按自己记的归档路径去找、逐段比对，folder_id 只用来确认找到的就是这一个。
+    limitNoteWrites(grant.userId,'diary-link');
+    const paired=await pairArchivedDiary(db,env,grant.userId,{id,version,folder,actor:diaryActor(grant)});
+    return {id,version,linked:true,replayed:paired.replayed};
   }
   const {dir,sidecar,parts}=snapshot;
   check(dir.length<=300&&!dir.includes('..')&&!snapshot.row.drive_path);
@@ -114,8 +108,9 @@ export async function diaryTransfer(db,request,env,grant){
     check(grant.route==='/assistant/diary-audio'&&(keys(body,'id,version')||
       keys(body,'download,id,version')&&typeof download==='boolean'));
     const snapshot=await consistentRead(db,view=>recording(view,env,grant,body));
-    const {folder,parts,dir,sidecar}=snapshot;
-    data={id,version,parts,storage:folder?'drive':'buffer',dir,sidecar};
+    const {folder,parts,dir,sidecar,unlinked}=snapshot;
+    data={id,version,parts,storage:folder||unlinked?'drive':'buffer',dir,sidecar,...(unlinked?{linked:false}:{})};
+    if(download&&unlinked)throw fail(409,'DIARY_AUDIO_UNLINKED','原声已在私人归档，还没接上回听。先用 link_diary_audio 接上（不用上传），再来下载');
     if(download){
       const expires=Date.now()+600000;
       const claims=[grant.id,id,version,expires,scopeOf(snapshot)].join('.');
@@ -146,7 +141,7 @@ export async function downloadDiaryAudio(request,env){
   const result=await consistentRead(db,async view=>{
     const snapshot=await recording(view,workspace,grant,{id,version});
     const {folder,files,parts}=snapshot,part=parts[seq-1];
-    if(!part||scopeOf(snapshot)!==scope)denied();
+    if(!part||snapshot.unlinked||scopeOf(snapshot)!==scope)denied();
     if(folder){
       const route='/drive-archive/recordings/'+folder+'/audio/'+files[seq-1].playId;
       const audioRequest=new Request(env.SITE_ORIGIN+'/api/v1'+route,{headers:{Range:'bytes='+offset+'-'+(offset+chunk-1)}});

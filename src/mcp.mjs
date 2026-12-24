@@ -283,7 +283,7 @@ async function rpc(item,origin,dispatch) {
   if(item.method==='tools/list')return ok({tools:dispatch.life&&!dispatch.ownerMismatch?[...TOOLS,...[...(dispatch.bodyEnabled?[bodyTool]:[]),...dispatch.transfers].map(({path,...tool})=>tool)]:TOOLS.filter(tool=>!/_(?:heart_dialogue|day_line)$/.test(tool.name))});
   if(item.method==='tools/call') {
     try {return ok(text(await callTool(item.params?.name,item.params?.arguments||{},dispatch)));}
-    catch(error) {return ok(text((['DIARY_AUDIO_RESTRICTED','HEART_CHANGED','HEART_NOT_FOUND','HEART_INCONSISTENT'].includes(error.code)?error.code+' ':'')+(error?.message||'操作失败'),true));}
+    catch(error) {return ok(text((['DIARY_AUDIO_RESTRICTED','DIARY_AUDIO_UNLINKED','HEART_CHANGED','HEART_NOT_FOUND','HEART_INCONSISTENT'].includes(error.code)?error.code+' ':'')+(error?.message||'操作失败'),true));}
   }
   return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
 }

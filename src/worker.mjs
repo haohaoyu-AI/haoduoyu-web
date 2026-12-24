@@ -64,6 +64,7 @@ import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
+import {autoPairArchived} from './diary-archive-pair.mjs';
 import {AYAH_APPROVER,approveDevice} from './ayah-devices.mjs';
 import {voiceSummaries} from './external-voice.mjs';
 import {buddyRoute,handleBuddy} from './fish-buddy.mjs';
@@ -495,8 +496,15 @@ async function handle(request,env,trace) {
     if(route==='/recordings/enabled'&&method==='GET'&&!url.search) return await recordingFlag(db,request,env,origin);
     if((route==='/recordings'||route.startsWith('/recordings/')||route.startsWith('/recording-sync'))&&env.RECORDING_LIBRARY!=='1')
       throw fail(404,'NOT_FOUND','接口不存在');
-    if(route==='/recordings'||route.startsWith('/recordings/')||route.startsWith('/recording-sync'))
-      return handleRecordings(db,request,route,env,origin);
+    if(route==='/recordings'||route.startsWith('/recordings/')||route.startsWith('/recording-sync')) {
+      const answer=await handleRecordings(db,request,route,env,origin);
+      // 归档服务来过以后，把已归档的日记录音接回回听（见 diary-archive-pair.mjs）。放到回完话以后做，成不成都不影响这次回话。
+      if(answer.ok&&route.startsWith('/recording-sync/')) {
+        const pairing=autoPairArchived(db,env,route,method);
+        if(env.aiDefer)env.aiDefer(pairing);else await pairing;
+      }
+      return answer;
+    }
     if(route==='/ai-reports'||route.startsWith('/ai-reports/'))
       return handleAiReports(db,request,route,env,origin,state.revision);
     if(route==='/openai-review'||route.startsWith('/openai-review/'))
