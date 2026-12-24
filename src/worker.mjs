@@ -65,6 +65,7 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {autoPairArchived} from './diary-archive-pair.mjs';
+import {pairProbeRows} from './diary-pair-probe.mjs';
 import {AYAH_APPROVER,approveDevice} from './ayah-devices.mjs';
 import {voiceSummaries} from './external-voice.mjs';
 import {buddyRoute,handleBuddy} from './fish-buddy.mjs';
@@ -187,6 +188,8 @@ async function protectedRead(db,request,route,query,initialRevision,publicActor=
       requireAdmin(actor);
       return json((await store.all('SELECT id,name,account_ids_json,permissions_json,created_at,revoked_at,last_used_at FROM api_keys ORDER BY created_at DESC')).map(({account_ids_json,permissions_json,...row})=>({...row,account_ids:JSON.parse(account_ids_json),permissions:JSON.parse(permissions_json)})));
     }
+    // ?only=diary-pair-probe：只给日记录音接回的那几行诊断（按主键取，不扫整张表，不带文章标题）。照旧只有管理员能读。
+    if(route==='/audit'&&query.only==='diary-pair-probe') {requireAdmin(actor);return json(await pairProbeRows(store));}
     if(route==='/audit') {requireAdmin(actor);return json((await store.all("SELECT log.*,article.title AS entity_label FROM audit AS log LEFT JOIN articles AS article ON article.id=log.entity_id AND (log.action IN ('POST /articles','PATCH /articles','article.create','article.update') OR log.action='PUT /articles/'||article.id) ORDER BY log.created_at DESC,log.rowid DESC LIMIT 200")).map(({detail_json,...row})=>({...row,detail:JSON.parse(detail_json)})));}
     if(route==='/backup') {
       // 美国服务器每天备份用自己的后台钥匙（登录总闸核过、只开这一个读接口），不再用主人的密码登录。
