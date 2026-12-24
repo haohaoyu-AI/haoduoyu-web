@@ -496,9 +496,9 @@ async function handle(request,env,trace) {
           throw fail(403,'CHAT_DEVICE','这台设备现在不能用聊天语音');
       };
       await check();
-      const result=await handleSpeechTranscribe(db,request,env,origin,check);
-      await check();
-      return result;
+      // 响应头到达以后读正文也可能断流。授权仍有效时沿用原结果或原错误。
+      try {return await handleSpeechTranscribe(db,request,env,origin,check);}
+      finally {await check();}
     }
     if(route==='/speech/transcribe')
       return handleSpeechTranscribe(db,request,env,origin);

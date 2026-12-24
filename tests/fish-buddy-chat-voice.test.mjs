@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {state,runtime} from '../web/core/state.mjs';
-import {buddyChatRetry,buddyChatDrop,buddyChatCancel,buddyChatChoose,buddyChatMic,buddyChatVoiceCancel,buddyChatVoiceDone,loadBuddyChat,renderBuddyChat,submitBuddyChat} from '../web/pages/fish-buddy-chat.mjs';
+import {buddyChatOlder,buddyChatRetry,buddyChatDrop,buddyChatCancel,buddyChatChoose,buddyChatMic,buddyChatVoiceCancel,buddyChatVoiceDone,loadBuddyChat,renderBuddyChat,submitBuddyChat} from '../web/pages/fish-buddy-chat.mjs';
 
 const settle=()=>new Promise(done=>setImmediate(done));
 test('语音在开麦、录音、转写每一步都可以中断；失败不重传，成功只发送主人核过的文字',async t=>{
@@ -32,11 +32,14 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
     start(){this.state='recording';}
     stop(){this.state='inactive';this.ondataavailable?.({data:new Blob(['fake-audio'])});this.onstop?.();}
   });
-  let grant='first';
+  let grant='first',getOverride;
   const chat={epoch:0,messages:[],more:false};
   const response=text=>Response.json({data:{text}});
   install('fetch',async(url,options)=>{
     if(url.endsWith('/speech/transcribe')){uploads.push(options);return respond();}
+    if(getOverride&&options.method!=='POST'){
+      const check=getOverride(url,options);if(check)return check;
+    }
     if(url.endsWith('/buddy-chat-devices'))return Response.json({data:{grant,state:allowed?'allowed':'none',devices:[{id:'test',current:true}]}});
     if(options.method==='POST'){
       const row=JSON.parse(options.body);posts.push({url,row,grant:new Headers(options.headers).get('X-Buddy-Grant')});if(defer)return defer.promise;return Response.json({data:{message:{...row,role:'me',state:'queued'}}});
@@ -102,6 +105,8 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
   open=null;await buddyChatMic();allowed=false;buddyChatVoiceDone();await settle();
   assert.equal(uploads.length,before,'另一个设备刚撤销，上传前复核不通过');
   allowed=true;buddyChatVoiceCancel();
+  assert.equal(form.hidden,true);await buddyChatMic();assert.equal(uploads.length,before);
+  grant=crypto.randomUUID();await loadBuddyChat();assert.equal(form.hidden,false);
   respond=()=>response('口述');await buddyChatMic();buddyChatVoiceDone();await settle();
   assert.equal(field.value,'原草稿口述');assert.equal(posts.length,0);
   field.value='本人改过的最终文字';await Promise.all([submitBuddyChat({form}),submitBuddyChat({form})]);await settle();
@@ -174,4 +179,66 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
   assert.equal(posts.length,postsBefore);
   assert.match(renderBuddyChat(),/还没开通鱼搭子聊天/);
   assert.equal(kept().drafts.aya,'保留草稿新授权口述');
+
+  // 在途快照、历史与设备 GET 均不能被拒绝后的读取复用。复核未返回或断网时旧动作都不可用。
+  const denied=status=>Response.json({error:{code:'CHAT_DEVICE'}},{status});
+  const protectedRow=text=>({id:crypto.randomUUID(),role:'me',kind:'say',text,at:new Date().toISOString(),state:'queued'});
+  const lastPosts=posts.length;
+  for(const step of ['转写401','转写403','录音轮询','上传前','收字后']){
+    const before=uploads.length,old=Promise.withResolvers(),history=Promise.withResolvers(),fresh=Promise.withResolvers();
+    let rechecks=0,held=false,voiceReads=0,checking=false,oldSignal;
+    allowed=true;grant=crypto.randomUUID();chat.messages=[protectedRow('撤权前的消息')];
+    await loadBuddyChat();await settle();assert.match(renderBuddyChat(),/撤权前的消息/);
+    field.value='仅本人草稿'+step;events.input({target:field});
+    getOverride=(url,options)=>{
+      if(url.includes('?who='))return history.promise;
+      if(url.endsWith('/buddy-chat-devices'))return step==='录音轮询'?denied(403):null;
+      if(!options.headers){
+        voiceReads++;
+        if(step==='上传前'||step==='收字后'&&voiceReads===2){checking=true;return denied(403);}
+        return null;
+      }
+      if(!held){held=true;oldSignal=options.signal;return old.promise;}
+      if(checking){rechecks++;return fresh.promise;}
+    };
+    const pending=loadBuddyChat(),older=buddyChatOlder();await settle();
+    respond=()=>{if(step==='收字后')return response('拒绝时迟到的字');checking=true;return denied(step==='转写401'?401:403);};
+    await buddyChatMic();
+    if(step==='录音轮询'){checking=true;await timers.get(2000)();}else buddyChatVoiceDone();
+    await settle();await settle();
+    assert.equal(rechecks,1,step);assert.ok(oldSignal.aborted);assert.ok(track.stopped);
+    assert.equal(form.hidden,true);assert.equal(field.readOnly,true);
+    assert.doesNotMatch(renderBuddyChat(),/撤权前的消息|buddy-chat-revoke|拒绝时迟到的字/);
+    const prior=track;await buddyChatMic();await submitBuddyChat({form});assert.equal(track,prior);
+    fresh.reject(new TypeError('offline'));await settle();
+    assert.equal(form.hidden,true);assert.equal(field.value,'仅本人草稿'+step);
+    assert.equal(kept().drafts.aya,field.value);assert.match(renderBuddyChat(),/重新读取/);
+    getOverride=null;grant=crypto.randomUUID();chat.messages=[protectedRow('恢复后的消息')];
+    await loadBuddyChat();await settle();assert.equal(form.hidden,false);
+    old.resolve(Response.json({data:{device:'allowed',grant:'obsolete',chats:{aya:{messages:[protectedRow('过期快照')]}}}}));
+    history.resolve(Response.json({data:{messages:[protectedRow('过期历史')]}}));
+    await Promise.all([pending,older]);await settle();
+    assert.match(renderBuddyChat(),/恢复后的消息/);assert.doesNotMatch(renderBuddyChat(),/过期快照|过期历史|拒绝时迟到的字/);
+    assert.equal(field.value,'仅本人草稿'+step);assert.equal(posts.length,lastPosts);
+    assert.equal(uploads.length,before+Number(!['录音轮询','上传前'].includes(step)));
+  }
+
+  // 已取消、换人、换号、换对话或新授权后的迟到拒绝不能清掉新画面或写入新账号。
+  for(const step of ['取消','换人','换号','换会话','新授权']){
+    const late=Promise.withResolvers(),before=uploads.length;
+    respond=()=>late.promise;await buddyChatMic();buddyChatVoiceDone();await settle();assert.equal(uploads.length,before+1);
+    if(step==='取消')buddyChatVoiceCancel();
+    if(step==='换人')buddyChatChoose('erha');
+    if(step==='换号'){runtime.sessionEpoch++;state.me={...me,recordingScope:'owner-B'};}
+    if(step==='换会话')chat.epoch++;
+    if(step==='新授权'||step==='换号')grant=crypto.randomUUID();
+    chat.messages=[protectedRow('当前会话')];await loadBuddyChat();await settle();
+    if(step==='换号'){assert.equal(field.value,'');assert.doesNotMatch(renderBuddyChat(),/仅本人草稿/);}
+    field.value='当前草稿'+step;events.input({target:field});
+    let reads=0;getOverride=()=>{reads++;return null;};late.resolve(denied(401));await settle();
+    assert.equal(reads,0);getOverride=null;assert.equal(form.hidden,false);assert.match(renderBuddyChat(),/当前会话/);
+    assert.equal(field.value,'当前草稿'+step);assert.equal(posts.length,lastPosts);
+    if(step==='换号'){runtime.sessionEpoch++;state.me=me;await loadBuddyChat();assert.doesNotMatch(field.value,/当前草稿换号/);}
+    buddyChatChoose('aya');
+  }
 });

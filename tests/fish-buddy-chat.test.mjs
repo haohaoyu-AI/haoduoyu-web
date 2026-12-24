@@ -708,3 +708,37 @@ test('短语音取转写令牌期间撤权或重批按权限失效返回 403 且
   assert.doesNotMatch(await cancelled.text(),/迟到短稿|新授权短稿/);
   assert.equal(other,0);
 });
+
+test('短语音上游响应正文断流：有效授权保留原错误，单撤和重批拒绝旧音，不重传',async t=>{
+  const s=await chatSite(t),pc=await s.device({chat:true}),phone=await s.device({chat:true});
+  const base='/auth/buddy-chat-devices',id=(await phone.web('GET',base)).data.devices.find(row=>row.current).id;
+  const pem=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'});
+  for(const phase of ['token','result'])for(const state of ['valid','revoke','renew']){
+    const reading=Promise.withResolvers(),release=Promise.withResolvers(),calls=[],grant=phone.grant;
+    const env={...s.env,OPENAI_API_KEY:'synthetic-fallback-stub',GCP_SPEECH_SERVICE_ACCOUNT:JSON.stringify({
+      client_email:'fixture@example.invalid',project_id:'fixture',private_key_id:randomUUID(),private_key:pem
+    }),SPEECH_FETCH:async url=>{
+      const step=url.endsWith('/token')?'token':url.endsWith(':recognize')?'result':'fallback';
+      calls.push(step);
+      if(step!==phase)return Response.json({access_token:'synthetic-token',expires_in:3600});
+      return new Response(new ReadableStream({async pull(controller){
+        reading.resolve();await release.promise;controller.error(new TypeError('synthetic body disconnected'));
+      }},{highWaterMark:0}));
+    }};
+    const response=worker.fetch(new Request(s.origin+'/api/v1/speech/transcribe',{method:'POST',body:'synthetic-webm',
+      headers:{Cookie:phone.cookie,Origin:s.origin,'Content-Type':'audio/webm','X-Public-Business':'1','X-Buddy-Chat':'1',
+        'X-Buddy-Grant':grant,'X-Recording-Owner':digest('recording-owner:'+s.owner),'X-Audio-Duration-Ms':'3000'}}),env);
+    await Promise.race([reading.promise,response.then(r=>assert.fail('过早返回 '+r.status))]);
+    if(state!=='valid'){
+      assert.equal((await pc.web('POST',base+'/revoke',{id})).status,200);
+      assert.equal((await phone.chat('GET')).status,403);
+      if(state==='renew'){await phone.open();assert.notEqual(phone.grant,grant);}
+    }
+    release.resolve();
+    const result=await response,code=(await result.json()).error.code;
+    const expected=phase==='token'?'SPEECH_AUTH_FAILED':'SPEECH_UPSTREAM_ERROR';
+    assert.deepEqual([result.status,code],state==='valid'?[502,expected]:[403,'CHAT_DEVICE'],phase+' '+state);
+    assert.deepEqual(calls,phase==='token'?['token']:['token','result']);
+    if(state==='revoke')await phone.open();
+  }
+});
