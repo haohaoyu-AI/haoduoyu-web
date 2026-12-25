@@ -36,8 +36,7 @@ export async function page({mode = 'diary', day = 'today', store = memoryDb(), s
   });
   vm.runInContext(await frontendSource(), context);
   const run = code => vm.runInContext(code, context);
-  run(`window.navigator = {userAgent:'Android', standalone:true};
-    init_recording_library(); init_controller();
+  run(`init_recording_library(); init_controller();
     state.me = {id: 'owner', csrfToken: 'x'}; Object.assign(state, ${JSON.stringify(switches)});
     closeSheet = paintOverlay = paintClock = paintSheet = () => {}; refresh = async () => {};
     monitorRecording = () => () => 0.2; recordingActivity = async () => ({peak: 0.2, voicedMs: 500, endMs: 500});
