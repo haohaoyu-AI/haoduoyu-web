@@ -40,8 +40,8 @@ function siteLoginAccountHtml(account) {
     `name="newUsername" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="site-login-name-hint">` +
     `<span class="hint" id="site-login-name-hint">3 到 80 位，可用英文字母、数字和 . _ @ -</span></div>` +
     `<div class="form-field field-spaced"><label for="site-login-name-password">当前密码</label><input class="input" type="password" ` +
-    `id="site-login-name-password" name="currentPassword" autocomplete="current-password" required></div>` +
-    `<p class="hint">下次登录用新用户名，密码不变。已登录的设备不用重新登录。</p><p class="form-message" role="alert"></p>` +
+    `id="site-login-name-password" name="currentPassword" autocomplete="current-password" required aria-describedby="site-login-rename-hint">` +
+    `<span class="hint" id="site-login-rename-hint">密码不变，已登录的设备不用重登。</span></div><p class="form-message" role="alert"></p>` +
     `<div class="form-actions"><button class="btn primary" type="submit">改用户名</button></div></form></details>` +
     `<details class="settings-fold settings-row"><summary>改密码</summary>` +
     `<form id="site-login-password-form" class="detail-section" method="post" action="/">` +
