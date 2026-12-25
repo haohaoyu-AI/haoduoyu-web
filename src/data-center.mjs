@@ -15,9 +15,10 @@ const CHECK_GAP_MS=10*60000,CHECKS_PER_DAY=24,KEEP_RECEIPTS=30,DAY=86400000;
 // 页面用得上的只有这四类每天跑的后台程序；别的钥匙（助理、机器人、老凭证）不往页面带。
 const JOB_KINDS=['server','archive','diary','recording'];
 /** 这版网站需要的最新一项表结构。加了新迁移要跟着改（tests/data-center.test.mjs 会对着 drizzle 的清单核）。 */
-export const DATA_CENTER_SCHEMA='0035_audit_bootstrap_index';
+export const DATA_CENTER_SCHEMA='0036_buddy_chat';
 // 没有迁移登记表时，靠这几样东西在不在来认表结构到了哪一步（从新到旧）。
-const MARKERS=[['0035_audit_bootstrap_index','index','matrix_audit_bootstrap'],['0034_drive_archive','table','matrix_drive_archive'],
+const MARKERS=[['0036_buddy_chat','table','matrix_buddy_chat'],
+  ['0035_audit_bootstrap_index','index','matrix_audit_bootstrap'],['0034_drive_archive','table','matrix_drive_archive'],
   ['0033_recordings','table','matrix_recordings'],['0032_focus_widget_tags','table','matrix_focus_sessions']];
 // Cloudflare D1 免费额度（2026-12-24 对着官方文档核过）：按天算，每天 UTC 0 点（北京时间 8 点）清零。
 export const D1_FREE=Object.freeze({rowsReadPerDay:5_000_000,rowsWrittenPerDay:100_000,databaseBytes:500*1024*1024,resetUtcHour:0});
@@ -185,7 +186,8 @@ async function check(db,request,owner,origin) {
     waiting:waiting?count(waiting.n):null,oldest:stamp(waiting?.oldest)};
   const marker=MARKERS.find(([, type,name])=>names.has(type+':'+name));
   const ledger=extras.migrations?.[0]?.name;
-  const schema={expected:DATA_CENTER_SCHEMA,
+  // 0036 只有聊天那张表，正式库不单独跑迁移，第一次用到聊天时网站自己补建（见 fish-buddy-chat.mjs）。还没建时要求到前一项就够，不误报「比网站需要的旧」。
+  const schema={expected:has('matrix_buddy_chat')?DATA_CENTER_SCHEMA:MARKERS[1][0],
     found:typeof ledger==='string'&&/^[0-9]{4}_[a-z0-9_]{1,60}(?:\.sql)?$/.test(ledger)?ledger.replace(/\.sql$/,''):marker?.[0]||null,
     source:typeof ledger==='string'?'ledger':marker?'marker':'none',tables:master.results.filter(row=>row.type==='table'&&row.name.startsWith('matrix_')).length};
   const checked_at=new Date().toISOString();

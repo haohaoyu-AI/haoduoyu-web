@@ -69,6 +69,7 @@ import {pairProbeRows} from './diary-pair-probe.mjs';
 import {AYAH_APPROVER,approveDevice} from './ayah-devices.mjs';
 import {voiceSummaries} from './external-voice.mjs';
 import {buddyRoute,handleBuddy} from './fish-buddy.mjs';
+import {buddyChatVoiceAllowed} from './fish-buddy-chat.mjs';
 import {dataCenterRoute,handleDataCenter} from './data-center.mjs';
 import {loginRequired,diaryOwner,admit,admitService,signIn,setUp,accountRoute,handleAccount,checkCurrentPassword} from './site-login.mjs';
 // 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
@@ -489,6 +490,16 @@ async function handle(request,env,trace) {
     if(BODY_SUMMARY_ROUTES.includes(route))return handleBodySummary(db,request,route,dailyNotesOwner(env),env,origin);
     if(route==='/note-entries'||route.startsWith('/note-entries/'))
       return handleNoteEntries(db,request,route,env,origin,state.revision,admitted?.session);
+    if(route==='/speech/transcribe'&&request.headers.get('X-Buddy-Chat')==='1') {
+      const check=async()=>{
+        if(request.signal.aborted||!await buddyChatVoiceAllowed(db,env,admitted?.session,request.headers.get('X-Buddy-Grant')))
+          throw fail(403,'CHAT_DEVICE','这台设备现在不能用聊天语音');
+      };
+      await check();
+      // 响应头到达以后读正文也可能断流。授权仍有效时沿用原结果或原错误。
+      try {return await handleSpeechTranscribe(db,request,env,origin,check);}
+      finally {await check();}
+    }
     if(route==='/speech/transcribe')
       return handleSpeechTranscribe(db,request,env,origin);
     if(route==='/speech/realtime')

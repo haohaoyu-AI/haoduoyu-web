@@ -5,6 +5,7 @@
 //   二、存一份后台的「在不在忙」信号。信号只有几个固定的词，没有正文、标题、编号，带别的一律不收。
 // 信号多久没来、来的是什么，都原样交给页面；页面不猜、不补。不加表，占审计表固定的一行。
 import {dailyNotesOwner} from './daily-notes.mjs';
+import {chatEnabled,chatRoute,handleBuddyChat} from './fish-buddy-chat.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {bodyFor,fail,requireOrigin} from './security.mjs';
 
@@ -15,7 +16,7 @@ const CALLS=[['阿雅',/^阿雅[，,]/],['二哈',/^二哈(?:写作)?(?:[，,：
 const KINDS={aya:['digest','other'],erha:['topics','writing','other']},DESK=['ok','paused','fault'];
 const reply=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
 
-export const buddyRoute=route=>route===BASE||route===SIGNAL;
+export const buddyRoute=route=>route===BASE||route===SIGNAL||chatRoute(route);
 export const buddyCalled=text=>CALLS.find(([,call])=>call.test(text.trimStart()))?.[0]||null;
 
 /** 一个人的状态：on 开没开，busy 忙不忙，kind 在忙哪一类。多一个字段、换一种写法都不收。 */
@@ -38,7 +39,7 @@ function savedSignal(row,now) {
 }
 const readSignal=db=>db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(ROW);
 
-async function overview(db,owner) {
+async function overview(db,owner,env) {
   const now=Date.now(),since=beijingDay(now-(DAYS-1)*DAY);
   // 走碎碎念按天的索引，只看最近两周里开头两个字是称呼的。
   const [signal,notes]=await db.batch([readSignal(db),db.prepare(`SELECT id,category,date,text,version,created_at,updated_at FROM matrix_note_entries
@@ -50,7 +51,8 @@ async function overview(db,owner) {
     if(!who||tasks.length>=MAX_TASKS)continue;
     tasks.push({...row,who,text:row.text.length>MAX_TEXT?row.text.slice(0,MAX_TEXT)+'…':row.text,clipped:row.text.length>MAX_TEXT});
   }
-  return reply({now:new Date(now).toISOString(),signal:signal.results[0]?savedSignal(signal.results[0],now):null,tasks});
+  // chat：聊天开没开（见 fish-buddy-chat.mjs）。关着时页面还是原来的样子。
+  return reply({now:new Date(now).toISOString(),signal:signal.results[0]?savedSignal(signal.results[0],now):null,tasks,chat:chatEnabled(env)});
 }
 /** 后台每分钟报一次。内容没变、离上次不到 90 秒的不重复写（一天约 720 次写，都是覆盖同一行）；不动全站改动号，别的页面不会因此重读。 */
 async function report(db,request,origin) {
@@ -68,13 +70,15 @@ async function report(db,request,origin) {
 }
 /** 只给浏览器里直接登录着的主人（接单台用的也是这样一份登录）。MCP、后台钥匙、老凭证都进不来。 */
 export async function handleBuddy(db,request,route,env,origin,admitted) {
+  // 聊天那几个口自己认人：浏览器要登录加开通过的设备，接单台只认签名。
+  if(chatRoute(route))return handleBuddyChat(db,request,route,env,origin,admitted);
   const session=admitted?.session;
   if(!session||String(session.userId).toLowerCase()!==dailyNotesOwner(env))throw fail(403,'FORBIDDEN','请由主人在网站上登录后查看');
   if(admitted.state?.initialized!==1)throw fail(503,'SETUP_REQUIRED','请先完成管理员初始化');
   if(new URL(request.url).search)throw fail(400,'VALIDATION_ERROR','不支持的参数');
   if(route===BASE) {
     if(request.method!=='GET')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
-    return overview(db,session.userId);
+    return overview(db,session.userId,env);
   }
   if(request.method!=='PUT')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
   return report(db,request,origin);

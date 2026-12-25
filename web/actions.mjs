@@ -18,6 +18,8 @@ import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
 import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
 import { buddyChooseWho, buddyToggleRow, buddyUsePreset, reloadBuddy } from "./pages/fish-buddy.mjs";
+import { buddyChatApplyDevice, buddyChatCancel, buddyChatChoose, buddyChatDrop, buddyChatMic, buddyChatNew, buddyChatOlder, buddyChatRetry, buddyChatRevoke,
+  buddyChatStop, buddyChatVoiceCancel, buddyChatVoiceDone, reloadBuddyChat } from "./pages/fish-buddy-chat.mjs";
 import { dataCenterRecheck, dataCenterReload } from "./pages/data-center.mjs";
 import { changeTodoCount, changeTodoTemplate, deleteTodo, openTodoCount,
   openTodoMenu, openTodoNote, openTodoText, restoreTodo } from "./pages/todo-actions.mjs";
@@ -114,6 +116,19 @@ const actions = {
   "buddy-preset": ({ target }) => buddyUsePreset(target.dataset.index),
   "buddy-row": ({ target }) => buddyToggleRow(target.dataset.id),
   "buddy-reload": () => reloadBuddy(),
+  "buddy-chat-who": ({ target }) => buddyChatChoose(target.dataset.who),
+  "buddy-chat-retry": ({ target }) => buddyChatRetry(target.dataset.id),
+  "buddy-chat-drop": ({ target }) => buddyChatDrop(target.dataset.id),
+  "buddy-chat-cancel": ({ target }) => buddyChatCancel(target.dataset.id),
+  "buddy-chat-stop": ({ target }) => buddyChatStop(target.dataset.id),
+  "buddy-chat-new": () => buddyChatNew(),
+  "buddy-chat-older": () => buddyChatOlder(),
+  "buddy-chat-apply": () => buddyChatApplyDevice(),
+  "buddy-chat-revoke": ({ target }) => buddyChatRevoke(target.dataset.id),
+  "buddy-chat-reload": () => reloadBuddyChat(),
+  "buddy-chat-mic": () => buddyChatMic(),
+  "buddy-chat-voice-done": () => buddyChatVoiceDone(),
+  "buddy-chat-voice-cancel": () => buddyChatVoiceCancel(),
   "dc-recheck": () => dataCenterRecheck(),
   "dc-reload": () => dataCenterReload(),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),
