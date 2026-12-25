@@ -18,9 +18,10 @@ import { siteLoginEverywhere, siteLoginRevokeAsk, siteLoginSignOut } from "./pag
 import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel, retryTodoCreate } from "./pages/todos.mjs";
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
 import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
-import { buddyChooseWho, buddyToggleRow, buddyUsePreset, reloadBuddy } from "./pages/fish-buddy.mjs";
-import { buddyChatApplyDevice, buddyChatCancel, buddyChatChoose, buddyChatDrop, buddyChatMic, buddyChatNew, buddyChatOlder, buddyChatRetry, buddyChatRevoke,
-  buddyChatRevokedHere, buddyChatStop, buddyChatVoiceCancel, buddyChatVoiceDone, reloadBuddyChat } from "./pages/fish-buddy-chat.mjs";
+import { buddyChooseWho, buddyToggleRow, buddyUsePreset, openBuddyTasksModal, reloadBuddy } from "./pages/fish-buddy.mjs";
+import { buddyChatApplyDevice, buddyChatCancel, buddyChatChoose, buddyChatCloseMenu, buddyChatDrop, buddyChatInspect, buddyChatMenu, buddyChatMic,
+  buddyChatNew, buddyChatOlder, buddyChatQuickReply, buddyChatRetry, buddyChatRevoke, buddyChatRevokedHere, buddyChatStop, buddyChatVoiceCancel,
+  buddyChatVoiceDone, reloadBuddyChat } from "./pages/fish-buddy-chat.mjs";
 import { dataCenterRecheck, dataCenterReload } from "./pages/data-center.mjs";
 import { changeTodoCount, changeTodoTemplate, deleteTodo, openTodoCount,
   openTodoMenu, openTodoNote, openTodoText, restoreTodo } from "./pages/todo-actions.mjs";
@@ -118,6 +119,10 @@ const actions = {
   "buddy-row": ({ target }) => buddyToggleRow(target.dataset.id),
   "buddy-reload": () => reloadBuddy(),
   "buddy-chat-who": ({ target }) => buddyChatChoose(target.dataset.who),
+  "buddy-chat-menu": () => buddyChatMenu(),
+  "buddy-chat-tasks": () => { buddyChatCloseMenu(); openBuddyTasksModal(); },
+  "buddy-chat-inspect": ({ target }) => buddyChatInspect(target.dataset.id),
+  "buddy-chat-quick": ({ target }) => buddyChatQuickReply(target.dataset.id, target.dataset.reply),
   "buddy-chat-retry": ({ target }) => buddyChatRetry(target.dataset.id),
   "buddy-chat-drop": ({ target }) => buddyChatDrop(target.dataset.id),
   "buddy-chat-cancel": ({ target }) => buddyChatCancel(target.dataset.id),

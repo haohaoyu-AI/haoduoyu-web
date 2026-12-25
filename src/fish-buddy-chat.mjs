@@ -325,16 +325,21 @@ async function deskPull(db,owner,input,env,stamp) {
   if(!tick.meta.changes)throw fail(409,'CHAT_REPLAY','已收到相同或更新的报到');
   const checks=desk.results.filter(x=>x.state==='checking'&&now-Date.parse(x.updated_at)<30000)
     .map(x=>({who:x.who,challenge:meta(x).challenge,next:meta(x).next}));
-  const rows=open.results,queued=rows.filter(row=>row.state==='queued');
-  const allowed=queued.length?await chatDevicesAllowed(storeFor(db),owner,env):new Set(),items=[],dead=[];
+  const rows=open.results;
+  const allowed=rows.length?await chatDevicesAllowed(storeFor(db),owner,env):new Map(),items=[],dead=[],revoked=[];
 
   for(const row of rows) {
-    if(row.state==='taken') {items.push({id:row.id,who:row.who,state:'taken',turn:meta(row).turn||null});continue;}
+    if(row.state==='taken') {
+      const m=meta(row),gone=m.kind!=='stop'&&(!m.grant||allowed.get(m.device)?.grant!==m.grant);
+      if(gone)revoked.push(row.id);
+      items.push({id:row.id,who:row.who,state:'taken',turn:m.turn||null,...(gone?{revoked:true}:{})});
+      continue;
+    }
     const why=expired(row,allowed,now);
     if(why)dead.push(failRow(db,row.id,why,at,'queued'));else items.push({id:row.id,who:row.who,state:'queued'});
   }
   if(dead.length)await db.batch(dead);
-  return reply({now:at,items,checks});
+  return reply({now:at,items,checks,revoked});
 }
 async function deskClaim(db,owner,input,env) {
   if(!exact(input,'id','turn')||!UUID.test(input.id)||!UUID.test(input.turn))throw fail(400,'VALIDATION_ERROR','格式不对');

@@ -764,3 +764,43 @@ test('本机未开通也能从账号安全撤销另一台。只查授权不返�
   assert.equal((await phone.chat('POST','/aya',{id:randomUUID(),text:'旧授权'},old)).code,'CHAT_GRANT');
   assert.equal((await s.desk({op:'commit',id,turn,request:randomUUID()})).code,'CHAT_GONE');
 });
+
+test('deskPull 增量返回已取走但原设备被撤销或退出的消息编号，不影响其他有效设备，重批不复活，不泄露设备号',async t=>{
+  const s=await chatSite(t),phone=await s.device({chat:true}),pc=await s.device({chat:true});
+  assert.deepEqual((await s.pull()).data.revoked,[]);
+  const mPhone=(await phone.say('aya','手机已提交')).data.message.id,tPhone=await s.take(mPhone);
+  assert.equal((await s.desk({op:'commit',id:mPhone,turn:tPhone,request:randomUUID()})).status,200);
+  const mPc=(await pc.say('erha','电脑仍在办')).data.message.id,tPc=await s.take(mPc);
+  assert.equal((await s.desk({op:'commit',id:mPc,turn:tPc,request:randomUUID()})).status,200);
+  // 均有效时 revoked 为空，item 不带 revoked 字段
+  const before=(await s.pull()).data;
+  assert.deepEqual(before.revoked,[]);
+  assert.deepEqual(before.items.find(x=>x.id===mPhone),{id:mPhone,who:'aya',state:'taken',turn:tPhone});
+  assert.deepEqual(before.items.find(x=>x.id===mPc),{id:mPc,who:'erha',state:'taken',turn:tPc});
+  // 撤销手机：pull 增量返回 revoked:[mPhone] 与 item.revoked:true；电脑那条不受影响
+  const phoneId=(await phone.web('GET','/auth/buddy-chat-devices')).data.devices.find(d=>d.current).id;
+  assert.equal((await pc.web('POST','/auth/buddy-chat-devices/revoke',{id:phoneId})).status,200);
+  const afterRevoke=await s.pull();
+  assert.deepEqual(afterRevoke.data.revoked,[mPhone]);
+  assert.equal(afterRevoke.data.items.find(x=>x.id===mPhone).revoked,true);
+  assert.equal(afterRevoke.data.items.find(x=>x.id===mPc).revoked,undefined);
+  assert.ok(!afterRevoke.text.includes(phoneId),'pull 不得泄露设备编号');
+  // 手机重批后发新话：旧消息 mPhone 仍在 revoked 中，新消息 mFresh 不在
+  await phone.open();
+  const mFresh=(await phone.say('aya','重批后新话')).data.message.id,tFresh=await s.take(mFresh);
+  const afterRenew=(await s.pull()).data;
+  assert.deepEqual(afterRenew.revoked,[mPhone]);
+  assert.equal(afterRenew.items.find(x=>x.id===mFresh).revoked,undefined);
+  // 电脑退出登录（会话删除）：电脑的 mPc 也进入 revoked
+  await s.app.db.prepare('DELETE FROM matrix_sessions WHERE token_hash=?').bind(digest(pc.cookie.split('=')[1])).run();
+  const afterLogout=(await s.pull()).data;
+  assert.deepEqual([...afterLogout.revoked].sort(),[mPc,mPhone].sort());
+  assert.equal(afterLogout.items.find(x=>x.id===mPc).revoked,true);
+  assert.equal(afterLogout.items.find(x=>x.id===mFresh).revoked,undefined);
+  // 结单后不再出现在 items 和 revoked 里
+  assert.equal((await s.desk({op:'fail',id:mPhone,turn:tPhone,why:'revoked'})).data.saved,true);
+  assert.equal((await s.desk({op:'reply',id:mPc,turn:tPc,n:1,tag:'done',text:'已完成'})).data.saved,true);
+  assert.equal((await s.desk({op:'reply',id:mFresh,turn:tFresh,n:1,tag:'done',text:'好了'})).data.saved,true);
+  const settled=(await s.pull()).data;
+  assert.deepEqual(settled.items,[]);assert.deepEqual(settled.revoked,[]);
+});
