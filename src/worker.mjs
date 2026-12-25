@@ -70,7 +70,6 @@ import {autoPairArchived} from './diary-archive-pair.mjs';
 import {pairProbeRows} from './diary-pair-probe.mjs';
 import {AYAH_APPROVER,approveDevice} from './ayah-devices.mjs';
 import {voiceSummaries} from './external-voice.mjs';
-import {textReplace,textReplaceEnabled} from './text-replace.mjs';
 import {buddyRoute,handleBuddy} from './fish-buddy.mjs';
 import {buddyChatVoiceAllowed} from './fish-buddy-chat.mjs';
 import {dataCenterRoute,handleDataCenter} from './data-center.mjs';
@@ -411,24 +410,12 @@ async function handle(request,env,trace) {
     if(route==='/assistant/me'&&method==='GET'&&museGrant(request)) {
       const {name,expires,binding,userId,mcp}=museGrant(request);
       const info={name,expires_at:expires?new Date(expires).toISOString():null,drive:binding!=='-'&&binding===driveBinding(env,userId)};
-      const replaceReady=textReplaceEnabled(env);
       // 已连接的客户端也能通过 api_request 只读核对权限，无需重新授权或试删数据。
       if(mcp)info.permissions={business:'read_write_delete',all_authors:true,article_delete:true,
         recording_trash:env.RECORDING_LIBRARY==='1',recording_restore_days:env.RECORDING_LIBRARY==='1'?30:0,
-        note_text_edit:true,voice_summary_overwrite:replaceReady,
-        edit_originals:replaceReady?'replace_only':false,manage_credentials:false};
-      if(mcp)info.note_text_update={name:'update_note_text',method:'PATCH',path:'/note-entries/{id}/text',
-        required:['text','version'],put_note:'PUT /note-entries/{id} 须带齐 category、date、text、version、save_id（UUID）及可选 labels；已有记录的日期和分类不可更改，新增只能是北京时间当天；只改文字请用 PATCH /note-entries/{id}/text'};
+        edit_originals:false,manage_credentials:false};
       if(mcp&&env.DIARY_PAGE==='1')info.heart_dialogue_update={name:'update_heart_dialogue',
         method:'PATCH',path:'/assistant/heart-dialogue',required:['date','id','expected_hash','text']};
-      if(mcp&&replaceReady) {
-        info.voice_summary_overwrite={name:'submit_voice_summary',method:'POST',path:'/assistant/voice-summaries',
-          action:'submit',required:['date','id','markdown','expected_hash'],hash_field:'summary_hash'};
-        info.original_text_replace={name:'replace_original_text',method:'POST',path:'/assistant/text-replace',
-          history_path:'/assistant/text-replace?date={date}&id={id}',mode:'replace_only',
-          targets:['diary','archive_recording','recording'],required:['date','id','expected_hash','old_text','new_text'],
-          context_fields:['context_before','context_after'],hash_field:'content_hash'};
-      }
       if(mcp&&bodyEnabled(env))info.diary_body={...bodyTool,mode:'create_only'};
       if(mcp)info.transfer_tools=transferEnabled(env)?transfers:[];
       return json(info);
@@ -445,8 +432,7 @@ async function handle(request,env,trace) {
     const heartRoute=route==='/assistant/heart-dialogue'&&['GET','POST','PATCH'].includes(method);
     const lineRoute=route==='/assistant/day-line'&&['GET','POST','PUT'].includes(method);
     const bodyRoute=method==='POST'&&['/assistant/diary-body','/assistant/withdraw-body'].includes(route);
-    const replaceRoute=route==='/assistant/text-replace'&&['GET','POST'].includes(method);
-    if(replaceRoute||bodyRoute||heartRoute||lineRoute||weeklyRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
+    if(bodyRoute||heartRoute||lineRoute||weeklyRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
       route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
       let grant=museGrant(request);
       if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
@@ -458,12 +444,6 @@ async function handle(request,env,trace) {
           if(request.headers.get('x-public-business')!=='1')throw fail(403,'CSRF','请从网站页面操作');
         }
         grant={userId,session:admitted.session.hash,binding:driveBinding(env,userId)};
-      }
-      if(replaceRoute) {
-        if(!grant.session&&!grant.mcp||!textReplaceEnabled(env))throw fail(403,'FORBIDDEN','未开放原文错词替换');
-        if(request.headers.has('X-Diary-Owner')&&request.headers.get('X-Diary-Owner')!==recordingScope(grant.userId))
-          throw fail(403,'FORBIDDEN','日记归属未确认');
-        return textReplace(db,request,env,grant);
       }
       if(bodyRoute) {
         if(!bodyEnabled(env)||grant.userId!==await diaryOwner(db,env))throw fail(403,'FORBIDDEN','日记归属未确认');

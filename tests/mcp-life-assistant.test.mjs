@@ -88,9 +88,9 @@ test('新旧连接共用站主业务权限，同意页列明删除和找回范�
     code_challenge:'a'.repeat(43),code_challenge_method:'S256'}));
   // 同意页要把「生活助理」范围实际能做的事列全（和 18 个工具对得上），撤销的位置写对。
   for(const line of [/日记正文/,/今天还没归档的打字稿/,/小标题和打分/,/站内录音的转写、得到大脑语音速记的原文/,/碎碎念、录音总结、周总结/,
-    /领取一段录音后可写总结；核对版本哈希后可覆盖已有录音总结（旧版保留）/,/周总结每改一次存成新的一版/,/只能给还没有小标题的那天补一个，已经有的不改/,/改记到开录那天或前一天/,
-    /改已有碎碎念的文字、把碎碎念挪到另一天/,/补记一段、更正归档日记的日期和篇名/,/原来的日记文件不动/,/可永久删除文章记录、相关数据和 AI 日报/,/站内录音移入最近删除，30 天内可找回/,
-    /不开放整篇改写日记正文、今天的打字稿和录音转写，仅允许核对哈希与唯一前后文后按处修正日记正文、得到录音原文和站内录音转写中的错词（改动前版本保留可找回）；不能删除归档日记、录音总结和周总结。可按要求分段备份普通日记录音/,/「设置 → API 管理」的已连接/])
+    /领取一段录音后可写总结，提交后不能修改/,/周总结每改一次存成新的一版/,/只能给还没有小标题的那天补一个，已经有的不改/,/改记到开录那天或前一天/,
+    /把碎碎念挪到另一天/,/补记一段、更正归档日记的日期和篇名/,/原来的日记文件不动/,/可永久删除文章记录、相关数据和 AI 日报/,/站内录音移入最近删除，30 天内可找回/,
+    /不能改写日记正文、今天的打字稿和录音转写，不能删除归档日记、录音总结和周总结。可按要求分段备份普通日记录音/,/「设置 → API 管理」的已连接/])
     assert.match(consent.text,line);
   assert.doesNotMatch(consent.text,/设置 → 账号/);
   // 没开登录的网站不签这个范围，同意页也不列。
@@ -380,7 +380,7 @@ test('MCP 旧连接删除站内录音，新连接恢复，原文不变。过期�
   for(const key of [old,legacy,fresh]) {
     const info=await api(app,key,'GET','/assistant/me');
     assert.deepEqual(info.permissions,{business:'read_write_delete',all_authors:true,article_delete:true,recording_trash:true,
-      recording_restore_days:30,note_text_edit:true,voice_summary_overwrite:true,edit_originals:'replace_only',manage_credentials:false});
+      recording_restore_days:30,edit_originals:false,manage_credentials:false});
   }
   const row=await api(app,old,'GET',path);
   assert.equal(row.version,1);

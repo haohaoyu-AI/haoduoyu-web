@@ -24,7 +24,6 @@ import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mj
 import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from './recording-organize.mjs';
 import {autoOrganizeOn,handleOrganize,organizeJobId,organizeView,serverOrganizeQueue,serverOrganizeState,serverOrganizeStep} from './recording-organizer.mjs';
 import {recordingVoiceSummary} from './diary-voice.mjs';
-import {originalTextHash} from './text-replace.mjs';
 import {handleRecordingLabels,markImportedRecording,recordingLabelsId} from './recording-labels.mjs';
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -220,8 +219,6 @@ async function linkedDetail(db,request,owner,env,{row,segments}) {
   // 能不能「AI 整理」、上次做到哪。没读到就是少一个按钮。
   const organize=await organizeView(db,request,env,owner,row).catch(()=>null);
   if(organize)item.organize=organize;
-  if(row.status==='done'&&!row.deleted_at&&typeof row.transcript==='string'&&row.business_day)
-    item.content_hash=originalTextHash('recording',row.id,row.business_day,row.transcript);
   return json(uploadReceipt(request,voice?{...item,voice_summary:voice}:item));
 }
 async function load(db,owner,id,seq) {

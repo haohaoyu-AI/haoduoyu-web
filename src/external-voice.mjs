@@ -1,6 +1,5 @@
 // External assistants use the same owner, session and source visibility as the diary.
 // Only an on-demand claim returns a transcript. Never persist a second copy of the source.
-import {randomUUID} from 'node:crypto';
 import {bodyFor,digest,fail,now} from './security.mjs';
 import {storeFor,mutate} from './storage.mjs';
 import {diaryActor} from './muse.mjs';
@@ -43,13 +42,9 @@ function submission(body) {
   checkText(body.markdown);
   return sections;
 }
-const HASH=/^[a-f0-9]{64}$/;
-export const summaryHash=sections=>sections?digest(JSON.stringify(sections)):null;
 function summaryFields(sections) {
   const markdown=summaryMarkdown(sections);
-  const hash=summaryHash(sections);
-  const base=markdown===null?{sections}:{sections,markdown};
-  return hash?{...base,summary_hash:hash}:base;
+  return markdown===null?{sections}:{sections,markdown};
 }
 
 async function tasks(store,env,grant,date) {
@@ -93,42 +88,19 @@ async function tasks(store,env,grant,date) {
   }
   return [...parts.values()];
 }
-function metadata({id,source,status,until,text,sections}) {
+function metadata({id,source,status,until,text}) {
   return {id,source,status,length:Array.from(text).length,
-    expires_at:['mine','busy'].includes(status)?new Date(until).toISOString():null,
-    ...(sections?{summary_hash:summaryHash(sections)}:{})};
+    expires_at:['mine','busy'].includes(status)?new Date(until).toISOString():null};
 }
-function parseOrganizedObject(raw) {
-  if(typeof raw!=='string'||!raw)return null;
-  try {
-    const parsed=JSON.parse(raw);
-    return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:null;
-  } catch {return null;}
-}
-async function writeSummary(store,part,sections,grant,{overwrite=false}={}) {
-  const id='diary-voice:'+part.key,stamp=now();
-  if(overwrite&&part.sections) {
-    const prevHash=summaryHash(part.sections);
-    const snapshot=JSON.stringify({id:part.id,key:part.key,previous_hash:prevHash,sections:part.sections,
-      replaced_at:stamp,by:grant.session?'browser':grant.id});
-    store.queue('INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)',
-      scope(grant),'voice-history:'+part.key+':'+stamp+':'+randomUUID().slice(0,8),prevHash,snapshot,stamp);
-  }
+async function writeSummary(store,part,sections,grant) {
+  const id='diary-voice:'+part.key;
   const data=JSON.stringify({v:1,sections,model:'external',by:grant.session?'browser':grant.id});
-  if(overwrite) {
-    store.queue(`INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,'diary-voice','diary-voice.summary',?,?,?)
-      ON CONFLICT(id) DO UPDATE SET detail_json=excluded.detail_json,created_at=excluded.created_at`,id,id,data,stamp);
-  } else {
-    store.queue("INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,'diary-voice','diary-voice.summary',?,?,?)",
-      id,id,data,stamp);
-  }
+  store.queue("INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,'diary-voice','diary-voice.summary',?,?,?)",
+    id,id,data,now());
   for(const row of part.rows) {
-    const prevObj=parseOrganizedObject(row.organized);
     const voices={...voiceMap(row.organized),[part.key]:sections};
-    const rev=overwrite?(Number.isSafeInteger(prevObj?.rev)&&prevObj.rev>=1?prevObj.rev:1)+1:prevObj?.rev;
-    const nextOrg=JSON.stringify({v:1,voices,...(rev?{rev}:{})});
     store.queue("UPDATE matrix_drive_archive SET organized=? WHERE id=? AND fingerprint=? AND kind='diary' AND visibility='public'",
-      nextOrg,row.id,row.fingerprint);
+      JSON.stringify({v:1,voices}),row.id,row.fingerprint);
     store.expectChange();
   }
   if(part.rows.length)await touchCatalog(store,part.rows.map(row=>row.id));
@@ -151,13 +123,9 @@ export async function voiceSummaries(db,request,env,grant) {
   const next=action==='next';
   if(next&&(query.size||Object.keys(body).sort().join(',')!=='action,date'))throw bad();
   const payload=Object.hasOwn(body,'markdown')?'markdown':'sections';
-  const hasExpected=Object.hasOwn(body,'expected_hash');
-  const submitKeys=hasExpected?['action','date','expected_hash','id',payload].sort().join(','):['action','date','id',payload].sort().join(',');
   if(!next&&(query.size||!['claim','release','submit'].includes(action)||
-    Object.keys(body).sort().join(',')!==(action==='submit'?submitKeys:'action,date,id')||
-    typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id)||
-    hasExpected&&(action!=='submit'||typeof body.expected_hash!=='string'||!HASH.test(body.expected_hash))))throw bad();
-  if(hasExpected&&!grant.mcp&&!grant.session)throw fail(403,'FORBIDDEN','仅限主人登录或已授权的 MCP 连接覆盖录音总结');
+    Object.keys(body).sort().join(',')!==(action==='submit'?'action,date,id,'+payload:'action,date,id')||
+    typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id)))throw bad();
   const sections=action==='submit'?submission(body):null;
   const result=await mutate(db,async store=>{
     const entries=await tasks(store,env,grant,date);
@@ -169,15 +137,8 @@ export async function voiceSummaries(db,request,env,grant) {
     if(part.sections) {
       if(action==='submit'&&JSON.stringify(part.sections)===JSON.stringify(sections))
         return {replayed:true,data:{id,date,status:'done',...summaryFields(sections)}};
-      if(action==='submit'&&hasExpected) {
-        if(body.expected_hash!==summaryHash(part.sections))
-          throw fail(409,'VOICE_CHANGED','原总结已变化或 expected_hash 不匹配，请先用 get_voice_summary 回读最新 summary_hash 再覆盖');
-        await writeSummary(store,part,sections,grant,{overwrite:true});
-        return {actor,data:{id,date,status:'done',overwritten:true,...summaryFields(sections)}};
-      }
-      throw fail(409,'VOICE_EXISTS','这段已有总结，请刷新核对；如需覆盖请先回读并带上 expected_hash');
+      throw fail(409,'VOICE_EXISTS','这段已有总结，请刷新核对，不会覆盖');
     }
-    if(hasExpected)throw fail(409,'VOICE_CHANGED','这段还没有录音总结，请先领取后提交（不要传 expected_hash）');
     if(part.status==='busy')throw busy();
     if(next||action==='claim') {
       if(part.status==='mine')return {replayed:true,data:{...metadata(part),date,text:part.text}};

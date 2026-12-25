@@ -50,15 +50,3 @@ export function noteEntryInput(input,method,version=0) {
   }
   return value;
 }
-export function noteEntryTextInput(input) {
-  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).sort().join(',')!=='text,version'||
-    !Number.isSafeInteger(input.version)||input.version<1||input.version>=Number.MAX_SAFE_INTEGER)
-    throw fail(400,'VALIDATION_ERROR','碎碎念文字或版本无效，请提供 text 和正整数 version');
-  if(typeof input.text!=='string'||!input.text.isWellFormed()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(input.text))
-    throw fail(400,'VALIDATION_ERROR','正文必须为纯文字');
-  const text=input.text.replace(/\r\n?/g,'\n');
-  if(!text.trim())throw fail(400,'VALIDATION_ERROR','碎碎念正文不能为空');
-  if(Buffer.byteLength(text,'utf8')>NOTE_ENTRY_LIMITS.text)
-    throw fail(413,'NOTES_TOO_LARGE','正文最多 64KiB，请保留未保存草稿');
-  return {text,version:input.version};
-}
