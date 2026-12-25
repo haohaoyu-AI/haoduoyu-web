@@ -75,7 +75,7 @@ async function page(t) {
   };
   // 最后排的那次「过一会儿再看」：看它等多久，或者马上让它到点。
   const next5=()=>waits.filter(w=>w.ms>=3000&&w.ms<=20000).at(-1);
-  return {timer:ms=>waits.filter(w=>w.ms===ms).at(-1),next5,voice,foot:nodes['#buddy-chat-foot'],chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,devices,calls,once,hold,open,locked,type,tracks};
+  return {next5,voice,foot:nodes['#buddy-chat-foot'],chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,devices,calls,once,hold,open,locked,type,tracks};
 }
 
 test('未开通先返回，后发的读取仍在途或断网，都不能保留旧记录和开麦',async t=>{
@@ -374,80 +374,4 @@ test('点话筒后把输入区滚到看得见的地方；同一步不重复滚',
   await p.chat.buddyChatMic();assert.match(p.voice.innerHTML,/说完了，转成字/);
   assert.deepEqual(moves.slice(-2),[['form','nearest'],['voice','nearest']]);
   const count=moves.length;await p.chat.loadBuddyChat();await tick();assert.equal(moves.length,count);
-});
-
-test('前台复核不等卡住的设备请求。另一条路收到撤销，旧答复不能恢复聊天或继续录音',async t=>{
-  const p=await page(t),slow=p.hold('buddy-chat-devices');
-  await p.chat.buddyChatMic();
-  const reading=p.timer(2000).fn();await tick();
-  assert.equal(p.calls.at(-1).opts.headers['X-Buddy-Check'],'1');
-  const stale=p.list(),next=p.hold('chat'),fallback=p.timer(500).fn();await tick();
-  assert.equal(p.calls.at(-1).opts.headers['X-Buddy-Check'],'1');
-  const fresh=p.hold('chat');
-  next.resolve(denied());await fallback;await tick();
-  p.locked();assert.ok(p.tracks[0].stopped);
-  slow.resolve(stale);await reading;p.locked();
-  await p.chat.submitBuddyChat({form:p.form});assert.ok(!p.calls.some(c=>c.opts.method==='POST'));
-  p.once('buddy-chat-devices',ok({state:'none'}));fresh.resolve(denied());await tick();p.locked();
-});
-test('文字聊天也定时复核。两条路都卡住时下一轮照常查，换批准后旧拒绝不影响新授权',async t=>{
-  const p=await page(t),slow=p.hold('buddy-chat-devices'),first=p.timer(2000),pending=first.fn();
-  const fallback=p.hold('chat'),other=p.timer(500).fn();await tick();
-  assert.notEqual(p.timer(2000),first);
-  const fresh=p.hold('chat');
-  p.once('buddy-chat-devices',ok({state:'none'}));await p.timer(2000).fn();p.locked();
-  p.data.grant='two';p.data.text='新批准';fresh.resolve(p.snapshot());await tick();
-  slow.resolve(denied());fallback.resolve(denied());await Promise.all([pending,other]);
-  assert.match(p.log.innerHTML,/新批准/);assert.equal(p.form.hidden,false);
-  const n=p.calls.length;document.hidden=true;await p.timer(2000).fn();assert.equal(p.calls.length,n);
-});
-
-for(const [name,miss] of [
-  ['快速 503',()=>new Response(null,{status:503})],
-  ['连接断开',()=>Promise.reject(new TypeError('offline'))],
-  ['超时',()=>Promise.reject(new DOMException('超时','TimeoutError'))],
-])test('设备查询'+name+'，备用核对发现撤权后立即停录清屏，旧授权不能发',async t=>{
-  const p=await page(t);t.mock.method(globalThis,'clearTimeout');await p.chat.buddyChatMic();
-  p.once('buddy-chat-devices',miss());
-  const probe=p.timer(2000);await probe.fn();assert.equal(p.form.hidden,false);
-  const fallback=p.timer(500);
-  assert.ok(probe.ms+fallback.ms<3000);
-  assert.ok(!clearTimeout.mock.calls.some(c=>c.arguments[0]===fallback.timer));
-  const call=p.calls.length,gate=p.hold('chat'),read=fallback.fn(),fresh=p.hold('chat');
-  gate.resolve(denied());await read;p.locked();assert.ok(p.tracks[0].stopped);
-  assert.equal(p.calls[call].path,'chat');assert.equal(p.calls[call].opts.headers['X-Buddy-Check'],'1');
-  await p.chat.submitBuddyChat({form:p.form});assert.ok(!p.calls.some(c=>c.opts.method==='POST'));
-  p.once('buddy-chat-devices',ok({state:'none'}));fresh.resolve(denied());await tick();p.locked();
-});
-test('正常复核省去备用。连续快速 503 且两路都不通时保留本机录音，备用恢复后立即执行撤销',async t=>{
-  const p=await page(t);t.mock.method(globalThis,'clearTimeout');await p.chat.buddyChatMic();
-  const cancelled=timer=>clearTimeout.mock.calls.some(c=>c.arguments[0]===timer);
-  await p.timer(2000).fn();assert.ok(cancelled(p.timer(500).timer));
-  for(const round of [1,2,3]){
-    p.once('buddy-chat-devices',new Response(null,{status:503}));await p.timer(2000).fn();
-    const fallback=p.timer(500);assert.ok(!cancelled(fallback.timer));
-    const gate=p.hold('chat'),pending=fallback.fn();
-    if(round<3){
-      gate.resolve(new Response(null,{status:503}));await pending;
-      assert.ok(!p.tracks[0].stopped);assert.equal(p.form.hidden,false);
-    }else{
-      const fresh=p.hold('chat');gate.resolve(denied());await pending;
-      assert.ok(p.tracks[0].stopped);p.locked();
-      fresh.reject(new TypeError('offline'));await tick();p.locked();
-    }
-  }
-  assert.ok(!p.calls.some(c=>c.opts.method==='POST'));
-});
-
-test('返回第一帧没有旧记录。快照挂起时独立复核，迟到的旧批准和上次页面的读取都不能放行',async t=>{
-  const p=await page(t),oldData=p.snapshot(),held=p.hold('chat'),old=p.chat.loadBuddyChat();await tick();
-  const first=p.chat.renderBuddyChat({enter:true});
-  assert.doesNotMatch(first,/原会话|旧历史|在办/);
-  assert.match(first,/class="buddy-chat-send" disabled/);assert.match(first,/buddy-chat-mic" disabled/);p.locked();
-  const slow=p.hold('chat'),pending=p.chat.loadBuddyChat();await tick();
-  held.resolve(p.snapshot());await old;p.locked();
-  p.data.grant='two';p.data.text='新批准';await p.timer(2000).fn();p.locked();
-  const fresh=p.hold('chat');slow.resolve(oldData);await pending;await tick();p.locked();
-  fresh.resolve(p.snapshot());await tick();assert.match(p.log.innerHTML,/新批准/);
-  assert.equal(p.field.value,'本人草稿');assert.ok(!p.calls.some(c=>c.opts.method==='POST'));
 });

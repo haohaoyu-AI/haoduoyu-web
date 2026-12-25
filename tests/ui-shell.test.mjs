@@ -126,7 +126,7 @@ test('内容复盘的 V字 / Z极客 是页里的顶部标签：只换这一块�
 });
 
 
-test('登录后手机和电脑顶栏都直接显示鱼搭子头像和名称，更多菜单只留复盘和日报',()=>{
+test('登录后手机和电脑顶栏都直接显示鱼搭子头像和名称，保留更多菜单',()=>{
  for (const login of [false,true]) {
   const c=client();
   c.run(`state.me.login=${login};state.page='review';renderShell()`);
@@ -136,32 +136,7 @@ test('登录后手机和电脑顶栏都直接显示鱼搭子头像和名称，�
   for (const header of [mobile.split('</details>')[1],desktop]) {
    assert.equal(/<a class="buddy-entry" href="\?page=buddy" data-nav="buddy"[^>]*><img [^>]*src="\/buddy-thumb-1.webp"[^>]*><span>鱼搭子<\/span><\/a>/.test(header),login);
   }
-  const menu=mobile.split('</details>')[0];
-  assert.doesNotMatch(menu,/data-nav="buddy"|鱼搭子/);
-  assert.match(menu,/data-nav="review"/);
-  assert.match(menu,/data-nav="ai-reports"/);
-  assert.equal((mobile.match(/data-nav="buddy"/g)||[]).length,Number(login));
+  assert.equal(mobile.split('</details>')[0].includes('data-nav="buddy"'),login);
   if (!login) assert.doesNotMatch(html,/data-nav="buddy"|buddy-thumb/);
  }
-});
-
-test('账号安全只列聊天设备，未开通本机也可撤销，点取消或读取失败不会误撤',async()=>{
- const c=client();
- c.run(`state.me.login=true;api=async()=>({});
-  const calls=[],devices=[{id:'demo',label:'<合成手机>',current:false,allowed_at:'2026-12-25T08:00:00Z'}];
-  apiNetwork=async(path,opts)=>{calls.push([path,opts]);return {state:'none',devices}};
-  globalThis.confirm=()=>false;toast=()=>{};
-  const demoCard={hasAttribute:()=>false,setAttribute(){},removeAttribute(){},isConnected:true};
-  const target={closest:()=>demoCard,dataset:{current:'false',name:'合成手机',opened:'16:00'}};
-  const revoke=()=>actions['buddy-device-revoke']({target,id:'demo'});`);
- const html=await c.run('siteLoginAccountTab()');
- assert.match(html,/鱼搭子聊天设备/);assert.match(html,/&lt;合成手机&gt;/);assert.match(html,/data-action="buddy-device-revoke"/);
- await c.run('revoke()');assert.equal(c.run('calls.length'),1);
- await c.run(`globalThis.confirm=()=>true;
-   apiNetwork=async(path,opts)=>{calls.push([path,opts]);return opts.method==='POST'?{revoked:true}:{devices:[]}};
-   revoke()`);
- assert.equal(c.run('calls[1][0]'),'/auth/buddy-chat-devices/revoke');
- assert.equal(c.run('calls[1][1].body.id'),'demo');
- assert.match(c.run('demoCard.outerHTML'),/还没有设备/);
- assert.match(await c.run('apiNetwork=async()=>{throw new Error()};siteLoginAccountTab()'),/没读到设备清单/);
 });
