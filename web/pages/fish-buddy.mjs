@@ -146,7 +146,7 @@ export function renderBuddy() {
 ${old}</section>`;
   // 聊天开着：聊天放中间，原来写进碎碎念的交办和它的记录原样收在下面，一点就开。
   return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${buddyHero()}
-${renderBuddyChat()}
+${renderBuddyChat({enter: true})}
 <details class="buddy-old"><summary><span>写进碎碎念的交办和记录</span><em class="buddy-old-count">${e(buddyOldCount())}</em></summary>
 <div class="buddy-old-body">${old}</div></details></section>`;
 }
@@ -224,6 +224,9 @@ async function buddyRead(context) {
 /** 页面打开、后台自动同步都走这里。读不到时留着上一次的，照实说没读到；头像按信号自己的时间重算，不会一直停在「在忙」。 */
 export async function loadBuddy(context) {
   if (!buddyAvailable()) return;
+  // 上次已知开着聊天：一进页面就核对，不等概览或碎碎念交办设备。首次发现开关时才等下面画出聊天区。
+  const chat = buddyRoot()?.querySelector("#buddy-chat");
+  if (chat) void loadBuddyChat().catch(() => {});
   const reading = buddyReading = buddyRead(context).catch(error => {
     if (isRequestAbort(error) || error.staleSession) throw error;
     Object.assign(buddyView, {unreachable: true, error: error?.message || "没读出来，请稍后再试。"});
@@ -232,8 +235,7 @@ export async function loadBuddy(context) {
   try { await reading; } finally { if (buddyReading === reading) buddyReading = null; }
   buddyPaint();
   buddyWatch();
-  // 聊天自己读自己的（不拖慢这一页），之后也自己隔一会儿看一眼。
-  if (buddyView.chat) void loadBuddyChat().catch(() => {});
+  if (buddyView.chat && !chat) void loadBuddyChat().catch(() => {});
   if (!buddyListening && globalThis.document?.addEventListener) {
     buddyListening = true;
     document.addEventListener("visibilitychange", buddyVisible); // 切回前台马上重算、再看一眼，不等下一次到点

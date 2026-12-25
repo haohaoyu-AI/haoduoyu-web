@@ -222,6 +222,11 @@ export async function handleAyahDevices(db,request,route,origin,session,env) {
   if(book===CHAT_LEDGER&&route===base+'/apply'&&!generation)throw fail(404,'BUDDY_CHAT_CLOSED','聊天未开启，不能申请');
   if(route===base) {
     if(request.method!=='GET')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
+    // 前台聊天复核只需要本次授权，不读设备说明、不返回其他设备。
+    if(book===CHAT_LEDGER&&request.headers.get('X-Buddy-Check')==='1') {
+      const device=await chatDeviceState(storeFor(db),owner,session.hash,env);
+      return reply({state:device.state,...(device.state==='allowed'?{grant:device.tag}:{})});
+    }
     const {devices}=await ledger(storeFor(db),owner,book,{labels:true}),here=book===CHAT_LEDGER&&(!generation||devices.get(mine)?.generation!==generation)?null:devices.get(mine);
     return reply({state:allowed(here)?'allowed':waiting(here)?'waiting':'none',expires_at:waiting(here)?here.expires_at:null,
       ...(book===CHAT_LEDGER&&allowed(here)?{grant:grantTag(here)}:{}),
