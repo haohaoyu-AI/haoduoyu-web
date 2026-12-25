@@ -30019,7 +30019,7 @@ function buddyChatVoiceShow() {
 }
 function buddyChatGrow(field2) {
   field2.style.height = "auto";
-  field2.style.height = Math.min(160, Math.max(40, field2.scrollHeight)) + "px";
+  field2.style.height = Math.min(160, Math.max(36, field2.scrollHeight)) + "px";
 }
 function buddyChatKeepDraft() {
   const field2 = buddyChatRoot()?.querySelector(".buddy-chat-text");

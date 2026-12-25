@@ -377,7 +377,7 @@ function buddyChatVoiceShow() {
 }
 function buddyChatGrow(field) {
   field.style.height = "auto";
-  field.style.height = Math.min(160, Math.max(40, field.scrollHeight)) + "px";
+  field.style.height = Math.min(160, Math.max(36, field.scrollHeight)) + "px";
 }
 function buddyChatKeepDraft() {
   const field = buddyChatRoot()?.querySelector(".buddy-chat-text");

@@ -2756,7 +2756,7 @@ body.dj-picking { overflow:hidden; }
 .buddy-chat-bubble a { color:var(--buddy-chat-tone); text-decoration:underline; text-underline-offset:3px; }
 .buddy-chat-prog { margin-bottom:8px; }
 .buddy-chat-prog-sum {
-  display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:3px 9px; border-radius:999px;
+  display:inline-flex; align-items:center; gap:5px; max-width:100%; min-height:24px; padding:3px 9px; border-radius:999px;
   background:var(--buddy-chat-chip,#f2f5f3); color:var(--ink-2,#5b6d64); font-size:12px; line-height:1.4; cursor:pointer; list-style:none;
 }
 .buddy-chat-prog-sum::-webkit-details-marker { display:none; }
