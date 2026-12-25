@@ -14458,9 +14458,16 @@ function paintHistoryForm(root2) {
     <label>从 <input class="input" type="date" name="from"></label>
     <label>至 <input class="input" type="date" name="to"></label>
     <label><input type="checkbox" name="pending" value="1"> 日期待核</label>
+    <label><input type="checkbox" name="conflict" value="1"> 线索冲突</label>
     <button type="submit" class="btn">筛选</button>
     <button type="reset" class="btn text">清空</button></form>
     <div class="rl-history-list"></div><span role="status" class="rl-note"></span><button type="button" class="btn" hidden>加载更多</button>`;
+}
+function historyPeriod(row) {
+  const month = (day11) => day11.slice(0, 4) + "年" + Number(day11.slice(5, 7)) + "月";
+  if (row.date) return month(row.date);
+  if (row.group === "conflict") return "日期线索冲突 · 待核";
+  return row.group === "clue" ? month(row.clue_dates[0]) + " · 待核" : "日期待核";
 }
 function showHistory(root2, { api: api2, esc: esc2, recClock: recClock2, wholeAudio: wholeAudio2, toast: toast3 }) {
   paintHistoryForm(root2);
@@ -14469,14 +14476,16 @@ function showHistory(root2, { api: api2, esc: esc2, recClock: recClock2, wholeAu
   let month = "", request2 = 0, next = 0, query;
   const active6 = () => form.isConnected && root2.contains(form);
   function append(row) {
-    const period = row.date ? row.date.slice(0, 4) + "年" + Number(row.date.slice(5, 7)) + "月" : "日期待核";
+    const period = historyPeriod(row);
     if (period !== month) {
       month = period;
       list2.insertAdjacentHTML("beforeend", '<div class="rl-month">' + esc2(month) + "</div>");
     }
     const card4 = document.createElement("article");
     card4.className = "rl-item";
-    const labels5 = [row.date || row.raw_date_hint, row.duration_ms ? recClock2(row.duration_ms) : "", historyStatusLabel(row.status)];
+    const waiting2 = row.date ? "" : row.group === "conflict" ? "日期冲突待核" : "日期待核";
+    const length = row.duration_ms ? recClock2(row.duration_ms) : "";
+    const labels5 = [row.date || row.raw_date_hint, waiting2, length, historyStatusLabel(row.status)];
     if (row.review && row.status !== "suspected_duplicate") labels5.push("疑似重复待核");
     if (!row.play && row.status !== "missing_audio") labels5.push("暂不能回听");
     card4.innerHTML = `<div class="rl-title">${esc2(row.title)}</div>
@@ -14526,7 +14535,7 @@ function showHistory(root2, { api: api2, esc: esc2, recClock: recClock2, wholeAu
     info.textContent = "正在读取历史录音…";
     more2.hidden = true;
     try {
-      const page = await api2("/history-recordings?" + query + "&offset=" + next, { cache: "no-store" });
+      const page = await api2("/history-recordings?group=clue&" + query + "&offset=" + next, { cache: "no-store" });
       if (!active6() || current4 !== request2) return;
       page.items.forEach(append);
       info.textContent = list2.children.length ? "" : "没有找到这样的历史录音。";
@@ -14545,14 +14554,9 @@ function showHistory(root2, { api: api2, esc: esc2, recClock: recClock2, wholeAu
     event.preventDefault();
     void load2(true);
   };
-  const dates = (disabled) => {
-    form.elements.from.disabled = form.elements.to.disabled = disabled;
-  };
-  form.elements.pending.onchange = (event) => dates(event.target.checked);
-  form.onreset = () => {
-    dates(false);
-    queueMicrotask(() => load2(true));
-  };
+  form.onreset = () => setTimeout(() => {
+    if (active6()) void load2(true);
+  });
   void load2(true);
 }
 var init_history_recordings = __esm({

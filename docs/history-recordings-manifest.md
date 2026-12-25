@@ -25,7 +25,7 @@
 | `source_id` | 是 | `string` | 有道云笔记源记录唯一 ID（笔记 ID 或附件资源唯一 ID），1～180 个可见字符，整份清单内不可重复。用于精确去重和重复导入幂等识别。 |
 | `title` | 是 | `string` | 原始标题（去首尾空白后非空，最长 200 字）。原笔记无标题时填 `"未命名录音"`，不编造标题。 |
 | `recorded_date` | 是 | `string \| null` | **原始录音日期**（北京时间公历日 `"YYYY-MM-DD"`，如 `"2019-05-12"`）。**严禁用导出时间或导入时间顶替**；原始日期不确定或只有年月没有具体日时，必须填 `null`。 |
-| `date_status` | 是 | `string` | 日期确定状态枚举：<br>• `"confirmed"`：原始日期确切（此时 `recorded_date` 必须是合法的 `"YYYY-MM-DD"`）<br>• `"pending"`：日期待核（此时 `recorded_date` 必须为 `null`，网站自动归入「日期待核」） |
+| `date_status` | 是 | `string` | 日期确定状态枚举：<br>• `"confirmed"`：原始日期确切（此时 `recorded_date` 必须是合法的 `"YYYY-MM-DD"`）<br>• `"pending"`：日期待核（此时 `recorded_date` 必须为 `null`，网站不会当成录音日期，只按 `raw_date_hint` 里的线索分组，见该字段） |
 | `duration_ms` | 是 | `integer \| null` | 音频时长（毫秒，非负整数，例如 95.4 秒填 `95400`）。解码/时长异常无法确定准确时长，或未取得音频时填 `null`。 |
 | `sha256` | 是 | `string \| null` | 云盘原声文件的 SHA-256 校验值，64 位小写十六进制（`[0-9a-f]{64}`）。仅当 `status` 为 `"missing_audio"`（未取得音频）时填 `null`；其余有原件的条目（含解码/时长异常但保留原件的条目）均须填写实际文件 SHA-256。 |
 | `drive_rel_path` | 是 | `string \| null` | 相对于 `好多鱼录音/03-历史录音/` 的云盘相对路径（用正斜杠 `/`，不含 `..`，含音频文件名，如 `"2019-05/2019-05-12_读书随想.m4a"` 或 `"日期待核/旧录音_01.mp3"`）。仅当 `status` 为 `"missing_audio"` 时填 `null`。 |
@@ -35,7 +35,7 @@
 | `md5` | 选填 | `string \| null` | 原声文件的 32 位小写十六进制 MD5。旧档缺 SHA-256 而 MD5 相同仅提示待核。 |
 | `bytes` | 选填 | `integer \| null` | 原声文件字节大小（正整数）；`missing_audio` 填 `null`。 |
 | `mime_type` | 选填 | `string \| null` | 音频 MIME 类型（如 `"audio/mp4"`、`"audio/mpeg"`、`"audio/wav"`、`"audio/amr"`）。 |
-| `raw_date_hint` | 选填 | `string \| null` | `date_status` 为 `"pending"` 时的原始时间线索备注（如 `"原笔记仅记 2018 年秋"`，最长 120 字），仅展示供主人核对，不自动当成日期。 |
+| `raw_date_hint` | 选填 | `string \| null` | `date_status` 为 `"pending"` 时的原始时间线索备注（如 `"原笔记仅记 2018 年秋"`，最长 120 字），仅展示供主人核对，不自动当成日期。网页从中取完整的 `YYYY-MM-DD`：只有一天的按线索年月分组并标「待核」，出现不同日期的单列「日期线索冲突」，没有完整日期的留在「日期待核」。 |
 | `duplicate_of` | 选填 | `string \| null` | 当 `status` 为 `"suspected_duplicate"` 时，填入疑似对应的另一条 `source_id`（最长 180 字）。 |
 | `note` | 选填 | `string \| null` | 异常或重复的简短技术说明（最长 300 字，如 `"容器头时长字段为 0，原件完整保留"`、`"导出包无音频二进制"`、`"疑似与 yd-018 为同一录音转码"`）。请勿在此字段填入私人笔记正文。 |
 
