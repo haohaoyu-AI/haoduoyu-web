@@ -482,10 +482,24 @@ test('普通网页和 Windows 不开录，安卓 App、安装到主屏的手机�
     assert.match(links[4], /open-library/);
   };
   central();
-  f.run("delete window.HaoduoyuApp; window.navigator = {userAgent:'Android'}");
-  assert.doesNotMatch(nav(), /nav-record/);
-  assert.match(nav(), /open-library/);
-  assert.doesNotMatch(f.run('sidebarNavigation()'), /nav-record/);
+  f.run(`init_recording_library();
+    delete window.HaoduoyuApp;
+    window.MediaRecorder = class {};
+    window.navigator = navigator;
+    navigator.mediaDevices = {getUserMedia() { calls.push('开麦'); throw Error(); }};`);
+  for (const agent of ['Windows NT', 'Android', 'iPhone']) {
+    f.context.navigator.userAgent = agent;
+    for (const links of [nav(), f.run('sidebarNavigation()')]) {
+      assert.doesNotMatch(links, /nav-record/);
+      assert.match(links, /open-library/);
+    }
+    assert.equal(f.run('appVoiceAvailable()'), true, '碎碎念仍可用语音');
+    f.run('toggleNavRecording(); openSheet()');
+    assert.deepEqual(f.calls, [], '旧入口也不能请求话筒');
+  }
+  f.run('navigator.standalone = true');
+  central();
+  f.run("delete navigator.standalone; navigator.userAgent = 'Android'");
   f.run("window.matchMedia = q => ({matches:q.includes('standalone')})");
   central();
   f.run("window.navigator.userAgent = 'Windows NT'");

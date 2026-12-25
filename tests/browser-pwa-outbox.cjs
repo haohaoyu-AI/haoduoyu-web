@@ -99,7 +99,8 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     },fixed.config.version);
     const page=await context.newPage();
     page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)});
-    await page.goto(origin+'/?page=diary');
+    // 这页模拟手机主屏独立版，录一条待归类原声，再验证升级后的本机队列。
+    await page.goto(origin+'/?page=diary&retained=1');
     await checkLoaded(page,fixed,()=>page.reload());
     await page.locator('.nav-record').waitFor();
     assert.notEqual(await build(page),'211');

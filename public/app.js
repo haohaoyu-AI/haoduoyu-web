@@ -18108,6 +18108,9 @@ function guardRecordGesture() {
     press = null;
   }, true);
 }
+function canStartTake() {
+  return phoneRecorder() && recordingOpen() && window.HaoduoyuApp?.nativeLecture !== true;
+}
 function toggleNavRecording() {
   if (runtime.siteLoginLeaving) return;
   if (window.HaoduoyuApp?.nativeLecture === true || starting) return;
@@ -18115,7 +18118,7 @@ function toggleNavRecording() {
     if (!rec.stopped) paintOverlay();
     return;
   }
-  if (!phoneRecorder() || !recordingOpen() || Date.now() - lastNavTap < 500) return;
+  if (!canStartTake() || Date.now() - lastNavTap < 500) return;
   if (openingLecture || document.querySelector(".app-voice-button.is-recording")) {
     toast2("请先结束当前录音。", true);
     return;
@@ -18133,7 +18136,7 @@ function openSheet() {
     paintOverlay();
     return;
   }
-  if (window.HaoduoyuApp?.nativeLecture === true || !recordingOpen() || starting || choice) return;
+  if (!canStartTake() || starting || choice) return;
   draft2 = { mode: "pick", day: "today", title: "", labels: /* @__PURE__ */ new Set() };
   void startRecording();
 }
@@ -18402,7 +18405,7 @@ async function startRecording() {
   } finally {
     starting = false;
   }
-  if (chosen2.owner !== voiceOwner() || runtime.siteLoginLeaving || chosen2.mode === "pick" && (!recordingOpen() || window.HaoduoyuApp?.nativeLecture === true)) {
+  if (chosen2.owner !== voiceOwner() || runtime.siteLoginLeaving || chosen2.mode === "pick" && !canStartTake()) {
     stream.getTracks().forEach((track) => track.stop());
     return;
   }
@@ -19070,8 +19073,8 @@ function navClock() {
 }
 function paintNavClock(session, ms = 0) {
   if (!session && (!recordingOpen() || !phoneRecorder())) {
-    const nav2 = document.querySelector(".mobile-nav");
-    paintNavigation(nav2);
+    paintNavigation(document.querySelector(".mobile-nav"));
+    paintNavigation(document.querySelector(".nav-list"), sidebarNavigation);
     return;
   }
   const side = document.querySelector(".sidebar-record");
@@ -21184,7 +21187,6 @@ function phoneRecorder() {
   if (typeof window === "undefined" || window.chrome?.webview) return false;
   if (typeof window.HaoduoyuApp?.version === "string") return true;
   const device = window.navigator;
-  if (window.MediaRecorder && device?.mediaDevices?.getUserMedia) return true;
   return Boolean((device?.standalone || window.matchMedia?.("(display-mode: standalone)").matches) && (device?.userAgentData?.mobile || /Android|iPhone|iPod/i.test(device?.userAgent || "")));
 }
 function voiceCanSend(owner3, me2 = state.me) {
