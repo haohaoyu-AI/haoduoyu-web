@@ -3,7 +3,7 @@ import {bodyFor,digest,equalSecret,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
 import {audioConfigs,playArchiveAudio} from './drive-archive-audio.mjs';
 import {recordingVisible} from './recording-links.mjs';
-import {HISTORY_ROOT,HISTORY_CATEGORY,normalizeManifestItems,detectSuspectedDuplicate,titleFeatures,historyDateGroup} from '../shared/history-recordings.mjs';
+import {HISTORY_ROOT,HISTORY_CATEGORY,normalizeManifestItems,detectSuspectedDuplicate,titleFeatures} from '../shared/history-recordings.mjs';
 import {validDate} from '../shared/drive-archive.mjs';
 
 const json=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
@@ -184,33 +184,6 @@ async function importManifest(db,request,route,env,verifyOwner) {
   return json(await mutate(db,store=>plan(store,items,owner,true)));
 }
 
-// 网页按线索年月看：先是有核实日期和线索日期的，按月从新到旧，同月里核实的在前；再是线索冲突；最后没有线索。
-// 每组内按日期从新到旧。日期筛选也认线索，冲突的有一条线索落在范围内就算。
-const groupRank={date:0,clue:0,conflict:1,none:2};
-async function cluePage(store,where,args,params,offset) {
-  const from=params.get('from')||'',to=params.get('to')||'9999-12-31',ranged=params.has('from')||params.has('to');
-  const rows=(await store.all(`SELECT id,date,json_extract(body,'$.raw_date_hint') AS hint FROM matrix_drive_archive
-    WHERE ${where.join(' AND ')}`,...args)).map(({id,date,hint})=>{
-    const {group,clue_dates}=historyDateGroup(date,hint),days=date?[date]:clue_dates;
-    return {id,group,clue_dates,days,rank:groupRank[group],day:days[0]||'',month:group==='conflict'?'':(days[0]||'').slice(0,7)};
-  }).filter(row=>(params.get('conflict')!=='1'||row.group==='conflict')&&
-    (!ranged||row.days.some(day=>day>=from&&day<=to)));
-  const down=(a,b)=>a<b?1:a>b?-1:0;
-  rows.sort((a,b)=>a.rank-b.rank||down(a.month,b.month)||(a.group===b.group?0:a.group==='date'?-1:1)||
-    down(a.day,b.day)||down(a.id,b.id));
-  const page=rows.slice(offset,offset+25);
-  const found=new Map((await store.all(`SELECT id,title,date,duration_ms,body,audio_json FROM matrix_drive_archive
-    WHERE ${historyWhere} AND id IN (SELECT value FROM json_each(?))`,args[0],args[1],JSON.stringify(page.map(row=>row.id))))
-    .map(({id,...row})=>[id,row]));
-  // 两次读之间被改了日期或撤走的，宁可少一条，不按旧分组展示。
-  return {rows:page.flatMap(({id,group,clue_dates})=>{
-    const row=found.get(id);
-    if(!row)return [];
-    const now=historyDateGroup(row.date,JSON.parse(row.body).raw_date_hint);
-    return now.group===group&&now.clue_dates.join()===clue_dates.join()?[{...row,group,clue_dates}]:[];
-  }),next:rows.length>offset+25?offset+25:null};
-}
-
 export async function handleHistory(db,request,route,env,session,verifyOwner) {
   if(env.LOGIN_REQUIRED!=='1'||env.RECORDING_LIBRARY!=='1'||env.DIARY_PAGE!=='1'||
     env.DRIVE_ARCHIVE_PRIVATE_READ!=='1'||env.HISTORY_RECORDINGS!=='1'||
@@ -240,26 +213,18 @@ export async function handleHistory(db,request,route,env,session,verifyOwner) {
   if(q.length>200||!Number.isSafeInteger(offset)||offset<0)throw fail(400,'INVALID_QUERY','请核对查询条件');
   const where=[historyWhere,'instr(lower(title),lower(?))>0'];
   args.push(q);
-  // group=clue 只多给网页用。不带这一项的（Windows 客户端）内容和顺序照旧。
-  const byClue=params.get('group')==='clue';
   for(const [key,comparison] of [['from','>='],['to','<=']])if(params.has(key)){
     if(!validDate(params.get(key)))throw fail(400,'INVALID_DATE','日期无效');
-    if(byClue)continue;
     where.push('date '+comparison+' ?');
     args.push(params.get(key));
   }
   if(params.get('pending')==='1')where.push('date IS NULL');
-  let rows,next;
-  if(byClue)({rows,next}=await cluePage(store,where,args,params,offset));
-  else {
-    rows=await store.all(`SELECT title,date,duration_ms,body,audio_json FROM matrix_drive_archive
-      WHERE ${where.join(' AND ')} ORDER BY date DESC,id DESC LIMIT 26 OFFSET ?`,...args,offset);
-    next=rows.length>25?offset+25:null;
-  }
+  const rows=await store.all(`SELECT title,date,duration_ms,body,audio_json FROM matrix_drive_archive
+    WHERE ${where.join(' AND ')} ORDER BY date DESC,id DESC LIMIT 26 OFFSET ?`,...args,offset);
   const enabled=audioConfigs(env).has('haoduoyu');
   const items=rows.slice(0,25).map(({body,audio_json,...row})=>{
     const {status,review,raw_date_hint}=JSON.parse(body),[file]=JSON.parse(audio_json);
     return {...row,status,review,raw_date_hint,...(enabled&&file?{play:file.playId,extension:file.name.slice(file.name.lastIndexOf('.'))}:{})};
   });
-  return json({items,next});
+  return json({items,next:rows.length>25?offset+25:null});
 }

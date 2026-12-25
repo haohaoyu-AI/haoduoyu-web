@@ -6,7 +6,7 @@ import {fixture,ORIGIN} from './harness.mjs';
 import {privateDiary} from './private-diary.mjs';
 import worker from '../dist/server/index.js';
 import {digest} from '../src/security.mjs';
-import {parseHistoryManifestText,normalizeManifestItems,historyDateGroup} from '../shared/history-recordings.mjs';
+import {parseHistoryManifestText,normalizeManifestItems} from '../shared/history-recordings.mjs';
 import {archiveAudioChunk,playArchiveAudio} from '../src/drive-archive-audio.mjs';
 
 const token=randomBytes(32).toString('hex');
@@ -195,66 +195,4 @@ test('旧档只有 MD5 时留待核，普通序号还须时长接近',async t=>{
     {...item(3),title:'新录音 3'}];
   const p=await data(await post('preview',items));
   assert.deepEqual(p.results.map(row=>row.review),['legacy_md5',null,'split_segment']);
-});
-
-test('日期线索只取完整的年月日，同一天不算冲突',()=>{
-  const group=hint=>historyDateGroup(null,hint);
-  assert.deepEqual(group('笔记显示日期 2025-02-24'),{group:'clue',clue_dates:['2025-02-24']});
-  assert.deepEqual(group('标题候选日期 2025-02-24，笔记显示日期 2025-02-24').group,'clue');
-  assert.deepEqual(group('标题候选日期 2026-08-31，笔记显示日期 2026-11-19'),{group:'conflict',clue_dates:['2026-08-31','2026-11-19']});
-  for(const hint of [null,'','2018 年秋','2025-02-30','编号 12025-02-011','2025-02'])assert.equal(group(hint).group,'none',String(hint));
-  assert.deepEqual(historyDateGroup('2020-02-02','笔记显示日期 2021-01-01'),{group:'date',clue_dates:[]});
-});
-test('网页按线索年月分组排序，冲突单列，没有线索的垫底，日期不改写，旧调用方式不变',async t=>{
-  const {db,get,post}=await site(t);
-  const clue=(i,raw_date_hint)=>({...item(i),recorded_date:null,date_status:'pending',raw_date_hint});
-  const items=[clue(1,'笔记显示日期 2024-03-05'),clue(2,null),clue(3,'标题候选日期 2023-12-30，笔记显示日期 2024-01-02'),
-    clue(4,'标题候选日期 2024-03-28'),{...item(5),recorded_date:'2024-03-01'},clue(6,'只记得 2018 年秋'),
-    {...item(7),status:'missing_audio',recorded_date:null,date_status:'pending',raw_date_hint:'笔记显示日期 2017-09-12',duration_ms:null,
-      sha256:null,drive_file_id:null,drive_rel_path:null},
-    clue(8,'标题候选日期 2025-01-01，笔记显示日期 2025-01-02'),
-    ...Array.from({length:30},(_,i)=>clue(10+i,'笔记显示日期 2022-0'+(1+i%3)+'-'+String(1+i%28).padStart(2,'0')))];
-  for(const part of [items.slice(0,20),items.slice(20)]) {
-    const {ticket}=await data(await post('preview',part));
-    await data(await post('apply',part,ticket));
-  }
-  const all=async query=>{
-    const rows=[];
-    for(let next=0;next!==null;) {
-      const page=await data(await get('?group=clue&offset='+next+query));
-      assert.ok(page.items.length<=25);
-      rows.push(...page.items);
-      next=page.next;
-    }
-    return rows;
-  };
-  const rows=await all('');
-  assert.equal(new Set(rows.map(row=>row.title)).size,items.length);
-  assert.equal(rows.length,items.length);
-  // 同月里核实过的在前，线索的按日期从新到旧。
-  assert.deepEqual(rows.slice(0,3).map(row=>row.title),['样例5','样例4','样例1']);
-  assert.deepEqual(rows.slice(0,3).map(row=>row.group),['date','clue','clue']);
-  const heads=[];
-  for(const row of rows) {
-    const head=row.group==='conflict'||row.group==='none'?row.group:row.group+(row.date||row.clue_dates[0]).slice(0,7);
-    if(heads.at(-1)!==head)heads.push(head);
-  }
-  assert.deepEqual(heads,['date2024-03','clue2024-03','clue2022-03','clue2022-02','clue2022-01','clue2017-09','conflict','none']);
-  const month=rows.filter(row=>row.clue_dates[0]?.startsWith('2022-02')).map(row=>row.clue_dates[0]);
-  assert.deepEqual(month,month.toSorted().reverse());
-  assert.equal(rows.find(row=>row.status==='missing_audio').play,undefined);
-  const conflicts=rows.filter(row=>row.group==='conflict');
-  assert.deepEqual(conflicts.map(row=>[row.title,row.clue_dates]),[['样例8',['2025-01-01','2025-01-02']],['样例3',['2023-12-30','2024-01-02']]]);
-  assert.ok(conflicts.every(row=>row.date===null&&row.raw_date_hint.includes(row.clue_dates[1])));
-  assert.deepEqual((await all('&conflict=1')).map(row=>row.title),['样例8','样例3']);
-  // 日期筛选也认线索，冲突的任一线索落在范围内就算；没有线索的不算。
-  assert.deepEqual((await all('&from=2024-01-01&to=2024-03-10')).map(row=>row.title),['样例5','样例1','样例3']);
-  assert.ok(!(await all('&pending=1')).some(row=>row.title==='样例5'));
-  assert.deepEqual((await all('&q=样例5')).map(row=>row.title),['样例5']);
-  assert.equal((await get('?group=clue&from=2024-02-31')).status,400);
-  assert.equal(await db.prepare("SELECT count(*) n FROM matrix_drive_archive WHERE category='03-历史录音' AND date IS NOT NULL").first('n'),1);
-  const old=await data(await get('?from=2024-01-01'));
-  assert.deepEqual(old.items.map(row=>row.title),['样例5']);
-  assert.deepEqual(Object.keys(old.items[0]).filter(key=>['group','clue_dates'].includes(key)),[]);
-  assert.equal((await data(await get('?pending=1'))).items.length,25);
 });
