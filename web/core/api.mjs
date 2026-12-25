@@ -83,7 +83,7 @@ export function siteLoginLost() {
   closeModal();
   sessionEnded(true, me); // me：清之前是谁，没传完的录音按它认（刚停下的、早先没传完的）
 }
-const diaryRequest = path => /^\/(?:diary-inputs|daily-scores|diary-titles|recordings|drive-archive)\b/.test(path);
+const diaryRequest = path => /^\/(?:diary-inputs|daily-scores|diary-titles|recordings|history-recordings|drive-archive)\b/.test(path);
 function apiFailure(path, response, payload, epoch, identity, suppressAuthRedirect = false) {
   const current = epoch === runtime.sessionEpoch && identity === (state.me?.id ?? null);
   // 网站要登录以后（2026-12-17）：网站说 LOGIN_REQUIRED，就是这台设备的登录没了（退出了、过期了、在别处被退出），直接回登录页。

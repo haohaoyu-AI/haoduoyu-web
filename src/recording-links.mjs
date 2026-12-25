@@ -180,9 +180,10 @@ export const liveRecordings=(store,owner,ids)=>store.all(`SELECT id,user_id,mode
   FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))`,owner,JSON.stringify(ids));
 
 // 私有分页仍只返回原三列。另附已核实的关联摘要，绝不把数据库反查号发给同步端。
+// 03-历史录音由独立清单导入与核对，不进入日常同步清单，防止日常全源同步将其误判为缺失而隐藏。
 export async function recordingIndex(store,after,env,kind=null){
   const owner=trustedOwner(env);
-  const only=alias=>kind?` AND ${alias}kind=?`:'',args=kind?[after,kind]:[after];
+  const only=alias=>` AND coalesce(${alias}category,'')<>'03-历史录音'`+(kind?` AND ${alias}kind=?`:''),args=kind?[after,kind]:[after];
   const rows=owner?await store.all(`SELECT a.id,a.fingerprint,a.visibility,
       r.id AS original,r.mode,r.source,r.deleted_at,r.status,r.drive_state,s.status AS receipt,s.key,s.request_hash
     FROM matrix_drive_archive a

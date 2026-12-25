@@ -7563,7 +7563,7 @@ var init_api = __esm({
     init_retry_after();
     init_touch_feedback();
     QUIET_READ_MS = 1e4, PATIENT_READ_MS = 6e4;
-    diaryRequest = (path3) => /^\/(?:diary-inputs|daily-scores|diary-titles|recordings|drive-archive)\b/.test(path3);
+    diaryRequest = (path3) => /^\/(?:diary-inputs|daily-scores|diary-titles|recordings|history-recordings|drive-archive)\b/.test(path3);
     pageRead = (path3, options3) => (options3.method || "GET").toUpperCase() === "GET" && offlineReadRoute(path3);
   }
 });
@@ -14437,6 +14437,129 @@ var init_note_label_pins = __esm({
   }
 });
 
+// web/history-recordings.mjs
+function historyStatusLabel(status) {
+  switch (status) {
+    case "decode_anomaly":
+      return "解码异常 · 保留原件";
+    case "duration_anomaly":
+      return "时长异常 · 保留原件";
+    case "missing_audio":
+      return "未取得原声";
+    case "suspected_duplicate":
+      return "疑似重复待核";
+    default:
+      return "原声已归档";
+  }
+}
+function paintHistoryForm(root2) {
+  root2.innerHTML = `<form>
+    <input class="input" type="search" placeholder="搜历史录音标题" name="q" maxlength="200" aria-label="搜历史录音标题">
+    <label>从 <input class="input" type="date" name="from"></label>
+    <label>至 <input class="input" type="date" name="to"></label>
+    <label><input type="checkbox" name="pending" value="1"> 日期待核</label>
+    <button type="submit" class="btn">筛选</button>
+    <button type="reset" class="btn text">清空</button></form>
+    <div class="rl-history-list"></div><span role="status" class="rl-note"></span><button type="button" class="btn" hidden>加载更多</button>`;
+}
+function showHistory(root2, { api: api2, esc: esc2, recClock: recClock2, wholeAudio: wholeAudio2, toast: toast3 }) {
+  paintHistoryForm(root2);
+  const form = root2.querySelector("form"), list2 = root2.querySelector(".rl-history-list");
+  const info = root2.querySelector("[role=status]"), more2 = root2.lastElementChild;
+  let month = "", request2 = 0, next = 0, query;
+  const active6 = () => form.isConnected && root2.contains(form);
+  function append(row) {
+    const period = row.date ? row.date.slice(0, 4) + "年" + Number(row.date.slice(5, 7)) + "月" : "日期待核";
+    if (period !== month) {
+      month = period;
+      list2.insertAdjacentHTML("beforeend", '<div class="rl-month">' + esc2(month) + "</div>");
+    }
+    const card4 = document.createElement("article");
+    card4.className = "rl-item";
+    const labels5 = [row.date || row.raw_date_hint, row.duration_ms ? recClock2(row.duration_ms) : "", historyStatusLabel(row.status)];
+    if (row.review && row.status !== "suspected_duplicate") labels5.push("疑似重复待核");
+    if (!row.play && row.status !== "missing_audio") labels5.push("暂不能回听");
+    card4.innerHTML = `<div class="rl-title">${esc2(row.title)}</div>
+      <div class="rl-note">${esc2(labels5.filter(Boolean).join(" · "))}</div>`;
+    if (row.play) {
+      const audio = document.createElement("audio"), download = document.createElement("button");
+      audio.controls = true;
+      audio.preload = "none";
+      audio.src = "/api/v1/history-recordings/audio/" + encodeURIComponent(row.play);
+      audio.onplay = () => list2.querySelectorAll("audio").forEach((other) => {
+        if (other !== audio) other.pause();
+      });
+      audio.onerror = () => {
+        if (active6()) toast3("无法播放，可下载原件后尝试其他播放器", true);
+      };
+      download.type = "button";
+      download.className = "btn";
+      download.textContent = "下载原件";
+      download.onclick = async () => {
+        download.disabled = true;
+        download.textContent = "正在下载…";
+        try {
+          const link = document.createElement("a");
+          link.href = await wholeAudio2(audio.src);
+          link.download = row.title + row.extension;
+          if (download.isConnected) link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 6e4);
+        } catch {
+          if (active6()) toast3("原声没有下载完，请稍后重试", true);
+        } finally {
+          download.disabled = false;
+          download.textContent = "下载原件";
+        }
+      };
+      card4.append(audio, download);
+    }
+    list2.append(card4);
+  }
+  async function load2(reset) {
+    const current4 = ++request2;
+    if (reset) {
+      list2.replaceChildren();
+      month = "";
+      next = 0;
+      query = new URLSearchParams([...new FormData(form)].filter(([, value]) => value));
+    }
+    info.textContent = "正在读取历史录音…";
+    more2.hidden = true;
+    try {
+      const page = await api2("/history-recordings?" + query + "&offset=" + next, { cache: "no-store" });
+      if (!active6() || current4 !== request2) return;
+      page.items.forEach(append);
+      info.textContent = list2.children.length ? "" : "没有找到这样的历史录音。";
+      next = page.next;
+      more2.hidden = next == null;
+      more2.textContent = "加载更多";
+    } catch {
+      if (!active6() || current4 !== request2) return;
+      info.textContent = "历史录音暂时没读出来。";
+      more2.hidden = false;
+      more2.textContent = "重试";
+    }
+  }
+  more2.onclick = () => load2(false);
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    void load2(true);
+  };
+  const dates = (disabled) => {
+    form.elements.from.disabled = form.elements.to.disabled = disabled;
+  };
+  form.elements.pending.onchange = (event) => dates(event.target.checked);
+  form.onreset = () => {
+    dates(false);
+    queueMicrotask(() => load2(true));
+  };
+  void load2(true);
+}
+var init_history_recordings = __esm({
+  "web/history-recordings.mjs"() {
+  }
+});
+
 // web/caption-scroll.mjs
 function captionWindow(view4, latest2, state2 = {}) {
   let touching = false;
@@ -16851,6 +16974,10 @@ function render(root2) {
     clearSelection();
     paintList();
   }
+  if (section.dataset.rlHistory !== String(Boolean(state.historyRecordings))) {
+    section.dataset.rlHistory = String(Boolean(state.historyRecordings));
+    delete section.dataset.rlReady;
+  }
   if (section.dataset.rlDiary !== String(state.diaryPage)) {
     if (!state.diaryPage) {
       clearSelection();
@@ -16884,6 +17011,7 @@ function clearHeader() {
   detailController?.abort();
   transferClose();
   if (libraryRoot()?.hidden) {
+    libraryRoot()?.querySelectorAll?.(".rl-history audio").forEach((node4) => node4.pause());
     audioNode()?.pause();
     releaseLocalPlayer();
   }
@@ -16909,6 +17037,7 @@ function paintShell(section) {
       <input class="input rl-search" placeholder="搜标题和原文" aria-label="搜标题和原文" value="${esc(ui.query)}">
       ${state.me?.login ? `<select class="input rl-source" aria-label="录音来源">${sourceOptions()}</select>` : ""}
     </div>`}
+    ${state.historyRecordings ? '<section class="rl-history" aria-label="历史录音" hidden></section>' : ""}
     <div class="rl-label-filter" role="group" aria-label="按标签筛选" hidden></div>
     <div class="rl-label-problem" role="status" hidden></div>
     <div class="rl-lecture-slot"></div>
@@ -17087,6 +17216,14 @@ function paintList(withDetail = true) {
   root2.classList.toggle("is-wide", wide());
   const items = allItems();
   const recovery = recoveryCards(items, wide(), list2.querySelector?.(".rl-recovery")?.open);
+  const history2 = root2.querySelector(".rl-history");
+  if (ui.filter === "history" && !history2) ui.filter = "all";
+  if (history2 && history2.hidden === (ui.filter === "history")) {
+    history2.hidden = ui.filter !== "history";
+    history2.parentElement.classList.toggle("show-history", !history2.hidden);
+    if (history2.hidden) history2.replaceChildren();
+    else showHistory(history2, { api, esc, recClock, wholeAudio, toast: toast2 });
+  }
   root2.querySelectorAll(".rl-kind-tabs [data-mode]").forEach((button3) => {
     button3.setAttribute("aria-pressed", String(button3.dataset.mode === ui.filter));
   });
@@ -20872,9 +21009,10 @@ async function openRecording({ id: id2 } = {}) {
   await openItem(id2, row);
   return { opened: ui.detail?.id === id2 && scope === catalogScope() };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, KIND_TABS, kindFilters, importButton, localPlayer, recordingOrigin, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, KIND_TABS, libraryTabs, kindFilters, importButton, localPlayer, recordingOrigin, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
+    init_history_recordings();
     init_caption_scroll();
     init_native_lecture();
     init_recording_level();
@@ -20972,7 +21110,8 @@ var init_recording_library = __esm({
     endLabel = () => organizes() ? "结束并整理" : "结束";
     fishSince = /* @__PURE__ */ new Map();
     KIND_TABS = [["all", "全部"], ["long", "长录音"], ["diary", "日记"]];
-    kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${KIND_TABS.map(([mode, label]) => `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join("")}</div>`;
+    libraryTabs = () => state.historyRecordings ? [...KIND_TABS, ["history", "历史录音"]] : KIND_TABS;
+    kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${libraryTabs().map(([mode, label]) => `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join("")}</div>`;
     importButton = () => state.me?.login ? `<div class="rl-import-bar">${transferButtonHtml()}
   <button type="button" class="btn primary rl-new" data-rl-action="import">${icon2("plus", 16)}导入录音</button>
   <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : "";
@@ -35085,6 +35224,7 @@ function paintDiaryEntrance() {
   }
 }
 function closeDiary(keepCopies = false) {
+  state.historyRecordings = false;
   state.diaryPage = false;
   allowBook(false);
   void forgetBook({ keepCopies });
@@ -35094,6 +35234,7 @@ function closeDiary(keepCopies = false) {
 function prepareRecordingFlag(me2) {
   if (state.recordingLibrary !== true) state.recordingLibrary = null;
   const saved = savedSession();
+  state.historyRecordings = false;
   state.diaryPage = false;
   state.pendingRecordingScope = state.recordingLibrary === null && saved?.diaryPage && sameIdentity(saved.me, me2) && me2?.login === true && /^[a-f0-9]{64}$/.test(me2.recordingScope || "") ? me2.recordingScope : "";
   if (state.pendingRecordingScope) paintModuleLinks();
@@ -35137,6 +35278,7 @@ function loadRecordingFlag(initEpoch) {
         await forgetBook();
         if (stopped || !active6() || controller.signal.aborted) return;
       }
+      state.historyRecordings = verified && flag.historyRecordings === true;
       state.diaryPage = verified;
       if (verified) void restoreMeta();
       allowBook(verified && flag.diaryArchive === true, verified && flag.diaryScope);

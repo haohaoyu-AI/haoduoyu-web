@@ -568,6 +568,8 @@ async function waitToRename(diaryPage=false) {
     if(!state.diaryPage){ui.archive=[];show({...site,audio_store:'buffer'})}
     const titleList={innerHTML:''},titleQuery=playRoot.querySelector;
     playRoot.querySelector=q=>q==='.rl-list'?titleList:titleQuery(q); playRoot.querySelectorAll=()=>[];
+    // 这里模拟已画好的录音库。两个开关都沿用当前值，返回时只更新列表和详情。
+    playRoot.dataset.rlHistory=String(Boolean(state.historyRecordings));
     playRoot.dataset.rlDiary=String(state.diaryPage);
     const returnToLibrary=()=>{state.page='notes';playRoot.hidden=false;render(document)};
     const receipts=[],readRecording=api;
