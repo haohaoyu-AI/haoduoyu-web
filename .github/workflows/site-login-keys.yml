@@ -23,10 +23,10 @@ on:
         required: false
         type: string
       scope:
-        description: service 用：xiaoxiaoyu = 小小鱼；erha = 二哈写作；server = 美国服务器备份；diary = 东京放日记的工具；replay = 东京每天接回新日记回听；recording = 东京接录音的工具；archive = 美国服务器归档和工作台镜像
+        description: service 用：xiaoxiaoyu = 小小鱼；erha = 二哈写作；server = 美国服务器备份；diary = 东京放日记的工具；recording = 东京接录音的工具；archive = 美国服务器归档和工作台镜像
         required: false
         type: choice
-        options: [xiaoxiaoyu, erha, server, diary, recording, replay, archive]
+        options: [xiaoxiaoyu, erha, server, diary, recording, archive]
         default: xiaoxiaoyu
       name:
         description: service 用：设置 → 安全 里显示的名字
