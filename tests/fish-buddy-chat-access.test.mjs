@@ -438,3 +438,16 @@ test('正常复核省去备用。连续快速 503 且两路都不通时保留本
   }
   assert.ok(!p.calls.some(c=>c.opts.method==='POST'));
 });
+
+test('返回第一帧没有旧记录。快照挂起时独立复核，迟到的旧批准和上次页面的读取都不能放行',async t=>{
+  const p=await page(t),oldData=p.snapshot(),held=p.hold('chat'),old=p.chat.loadBuddyChat();await tick();
+  const first=p.chat.renderBuddyChat({enter:true});
+  assert.doesNotMatch(first,/原会话|旧历史|在办/);
+  assert.match(first,/class="buddy-chat-send" disabled/);assert.match(first,/buddy-chat-mic" disabled/);p.locked();
+  const slow=p.hold('chat'),pending=p.chat.loadBuddyChat();await tick();
+  held.resolve(p.snapshot());await old;p.locked();
+  p.data.grant='two';p.data.text='新批准';await p.timer(2000).fn();p.locked();
+  const fresh=p.hold('chat');slow.resolve(oldData);await pending;await tick();p.locked();
+  fresh.resolve(p.snapshot());await tick();assert.match(p.log.innerHTML,/新批准/);
+  assert.equal(p.field.value,'本人草稿');assert.ok(!p.calls.some(c=>c.opts.method==='POST'));
+});

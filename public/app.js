@@ -29756,8 +29756,9 @@ function buddyChatDevices() {
   const rows2 = view4.devices.map((row) => `<li><span>${e(row.label)}${row.current ? "（这台）" : ""}</span><button type="button" class="btn small danger" data-action="buddy-chat-revoke" data-id="${e(row.id)}"${view4.acting.has(row.id) ? " disabled" : ""}>撤销</button></li>`).join("");
   return `<details class="buddy-chat-devices"${view4.devicesOpen ? " open" : ""}><summary>开通了聊天的设备（上次查到 ${view4.devices.length} 台）</summary><p class="buddy-hint">撤销后那台设备马上不能发话、也看不到聊天记录；未提交投递的话会作废，已提交的可能已经送到，无法撤回。这里只管聊天，不影响「交办给阿雅」的开通。</p><ul>${rows2}</ul></details>`;
 }
-function renderBuddyChat() {
+function renderBuddyChat({ enter = false } = {}) {
   buddyChatRecall();
+  if (enter) buddyChatEnter();
   const view4 = buddyChatView, who2 = view4.who, usable2 = buddyChatReady();
   return `<section class="buddy-chat" id="buddy-chat" data-who="${who2}" aria-label="和阿雅、二哈聊天">
 <div class="buddy-chat-head"><div class="buddy-chat-tabs" id="buddy-chat-tabs" role="tablist" aria-label="和谁聊">${buddyChatTabs()}</div>
@@ -29766,9 +29767,10 @@ function renderBuddyChat() {
 <div class="buddy-chat-foot" id="buddy-chat-foot">${buddyChatFoot()}</div>
 <form id="buddy-chat-form" class="buddy-chat-compose" data-who="${who2}" novalidate${usable2 ? "" : " hidden"}>
 <div class="buddy-chat-voice" id="buddy-chat-voice"${buddyChatVoice ? "" : " hidden"}>${buddyChatVoiceBar()}</div>
-<div class="buddy-chat-row"><textarea class="buddy-chat-text" name="text" rows="1" maxlength="${BUDDY_CHAT_TEXT_MAX}" aria-label="跟${e(buddyChatName(who2))}说的话" placeholder="跟${e(buddyChatName(who2))}说…">${e(view4.drafts[who2])}</textarea>
-<button type="button" class="buddy-chat-mic" data-action="buddy-chat-mic" aria-label="语音输入：先转成字，核对后再发" title="语音输入：先转成字，核对后再发">${buddyChatMicIcon}</button>
-<button type="submit" class="buddy-chat-send">发送</button></div>
+<div class="buddy-chat-row"><textarea class="buddy-chat-text" name="text" rows="1" maxlength="${BUDDY_CHAT_TEXT_MAX}"${usable2 ? "" : " readonly"} aria-label="跟${e(buddyChatName(who2))}说的话" placeholder="跟${e(buddyChatName(who2))}说…">${e(view4.drafts[who2])}</textarea>
+<button type="button" class="buddy-chat-mic" data-action="buddy-chat-mic"${usable2 ? "" : " disabled"}
+ aria-label="语音输入：先转成字，核对后再发" title="语音输入：先转成字，核对后再发">${buddyChatMicIcon}</button>
+<button type="submit" class="buddy-chat-send"${usable2 ? "" : " disabled"}>发送</button></div>
 <p class="form-message" id="buddy-chat-problem" role="alert">${e(buddyChatProblem(who2))}</p></form>
 <div id="buddy-chat-devices">${buddyChatDevices()}</div></section>`;
 }
@@ -29879,6 +29881,14 @@ function buddyChatClose(device = "checking") {
   if (device === "checking") void loadBuddyChat().catch(() => {
   });
 }
+function buddyChatEnter() {
+  if (buddyChatReady()) {
+    buddyChatKeepDraft();
+    buddyChatRemember();
+  }
+  buddyChatForget();
+  Object.assign(buddyChatView, { reading: null, error: "", unreachable: false, again: false, tries: 0 });
+}
 function buddyChatForget() {
   clearTimeout(buddyChatTimer);
   buddyChatTimer = 0;
@@ -29890,6 +29900,7 @@ function buddyChatForget() {
     device: "checking",
     loaded: false,
     grant: null,
+    checkingGrant: null,
     desk: null,
     paused: false,
     acting: /* @__PURE__ */ new Set(),
@@ -29914,6 +29925,10 @@ async function buddyChatRead() {
       return;
     }
     if (seq !== view4.seq) return;
+    if (!view4.grant && view4.checkingGrant && view4.checkingGrant !== data2.grant) {
+      buddyChatClose();
+      return;
+    }
     if (view4.grant && data2.grant !== view4.grant) buddyChatForget();
     if (!buddyChatApply(view4, data2, seq)) return;
     for (const who2 of BUDDY_CHAT_WHO) {
@@ -29923,12 +29938,13 @@ async function buddyChatRead() {
     view4.grant = data2.grant;
     if (buddyChatVoice) buddyChatCurrent(buddyChatVoice);
     const first = view4.device !== "allowed";
-    Object.assign(view4, { loaded: true, device: "allowed", unreachable: false, error: "", code: null });
+    Object.assign(view4, { loaded: true, device: "allowed", checkingGrant: null, unreachable: false, error: "", code: null });
     if (first || !view4.devices.length) void buddyChatDevice();
   } catch (error2) {
     if (!current4() || isRequestAbort(error2) || error2.staleSession) return;
     if (buddyChatDenied(error2)) {
       if (error2.status !== 403 || view4.loaded || view4.grant || view4.device === "allowed") buddyChatClose("unknown");
+      if (view4.device === "checking") view4.device = "unknown";
       const check2 = buddyChatBound();
       const device = error2.status === 403 ? await buddyChatDevice() : "";
       if (!check2() || seq !== view4.seq) return;
@@ -29951,6 +29967,7 @@ async function loadBuddyChat() {
   buddyChatRecall();
   if (!buddyChatRoot()) return;
   const reading = buddyChatView.reading = buddyChatRead();
+  buddyChatWatchAccess();
   try {
     await reading;
     if (buddyChatView.reading !== reading) return;
@@ -29984,16 +30001,26 @@ async function loadBuddyChat() {
   }
 }
 function buddyChatWatchAccess() {
-  if (buddyChatAccessTimer || !buddyChatHere() || document.hidden || !buddyChatReady()) return;
+  const watching = () => buddyChatReady() || buddyChatView.device === "checking" && buddyChatView.reading && buddyChatView.owner === buddyChatOwner() && buddyChatView.session === runtime.sessionEpoch;
+  if (buddyChatAccessTimer || !buddyChatHere() || document.hidden || !watching()) return;
   buddyChatAccessTimer = setTimeout(async () => {
     buddyChatAccessTimer = 0;
-    if (!buddyChatHere() || document.hidden || !buddyChatReady()) return;
+    if (!buddyChatHere() || document.hidden || !watching()) return;
     buddyChatWatchAccess();
-    const current4 = buddyChatBound(null), signal = buddyChatAccess.signal;
+    const signal = buddyChatAccess.signal, current4 = () => !signal.aborted && watching();
     const check2 = async (path3, key) => {
       if (!current4() || !buddyChatHere() || document.hidden) return;
       const data2 = await buddyChatAsk("/api/v1" + path3, signal, true);
-      if (current4() && data2 && (data2[key] !== "allowed" || data2.grant !== buddyChatView.grant)) buddyChatClose();
+      if (!current4() || !data2) return data2;
+      const grant = buddyChatView.grant || buddyChatView.checkingGrant;
+      if (data2[key] === "allowed" && data2.grant) {
+        if (grant && data2.grant !== grant) buddyChatClose();
+        else if (!grant) buddyChatView.checkingGrant = data2.grant;
+      } else if (buddyChatReady()) buddyChatClose();
+      else {
+        buddyChatClose(["none", "waiting"].includes(data2.state) ? data2.state : "unknown");
+        buddyChatWatch();
+      }
       return data2;
     };
     const fallback = setTimeout(() => check2("/buddy/chat", "device"), 500);
@@ -30033,6 +30060,7 @@ function buddyChatVisible() {
     buddyChatVoiceEnd("切到后台了，这段录音没有保留。");
     return;
   }
+  if (buddyChatReady() || buddyChatView.device === "checking") buddyChatEnter();
   buddyChatPaint();
   buddyChatWatchAccess();
   if (!buddyChatView.reading) void loadBuddyChat().catch(() => {
@@ -30952,7 +30980,7 @@ function renderBuddy() {
   if (!buddyView.chat) return `<section class="buddy-page" id="fish-buddy" data-chat="false">${buddyHero()}
 ${old}</section>`;
   return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${buddyHero()}
-${renderBuddyChat()}
+${renderBuddyChat({ enter: true })}
 <details class="buddy-old"><summary><span>写进碎碎念的交办和记录</span><em class="buddy-old-count">${e(buddyOldCount())}</em></summary>
 <div class="buddy-old-body">${old}</div></details></section>`;
 }
@@ -31043,6 +31071,9 @@ async function buddyRead(context) {
 }
 async function loadBuddy(context) {
   if (!buddyAvailable()) return;
+  const chat = buddyRoot()?.querySelector("#buddy-chat");
+  if (chat) void loadBuddyChat().catch(() => {
+  });
   const reading = buddyReading = buddyRead(context).catch((error2) => {
     if (isRequestAbort(error2) || error2.staleSession) throw error2;
     Object.assign(buddyView, { unreachable: true, error: error2?.message || "没读出来，请稍后再试。" });
@@ -31055,7 +31086,7 @@ async function loadBuddy(context) {
   }
   buddyPaint();
   buddyWatch();
-  if (buddyView.chat) void loadBuddyChat().catch(() => {
+  if (buddyView.chat && !chat) void loadBuddyChat().catch(() => {
   });
   if (!buddyListening && globalThis.document?.addEventListener) {
     buddyListening = true;
