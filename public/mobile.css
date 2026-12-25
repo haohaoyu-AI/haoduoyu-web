@@ -18,11 +18,7 @@
 .mobile-bar .module-menu { display:none; position:relative; }
 .shell:has(.nav-record) .mobile-brand { display:none; }
 .shell:has(.nav-record) .module-menu { display:block; }
-/* 保留「更多」里的鱼搭子：没有录音键的手机上「更多」也出来，里面只有它（复盘、日报那时还在底栏）。 */
-.shell:has(.buddy-link) .module-menu { display:block; }
-.shell:has(.buddy-link):not(:has(.nav-record)) .mobile-brand { display:none; }
-.shell:has(.buddy-link):not(:has(.nav-record)) .module-menu :is([data-nav=review],[data-nav=ai-reports]) { display:none; }
-.mobile-bar .module-menu .buddy-link img { flex:none; width:20px; height:20px; border-radius:50%; background:#fff; box-shadow:0 0 0 1px var(--line); }
+.mobile-bar:has(.buddy-entry) .mobile-brand { display:none; }
 .mobile-bar .module-menu > summary {
   flex-direction:row; align-items:center; gap:6px; min-height:44px; padding:0 8px; font-size:15px; cursor:pointer;
 }
