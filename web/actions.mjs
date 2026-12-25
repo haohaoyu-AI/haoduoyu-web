@@ -13,14 +13,13 @@ import { state } from "./core/state.mjs";
 import { renderLogin } from "./pages/login.mjs";
 import { keyModal } from "./pages/settings.mjs";
 import { ayahDeviceApply, ayahDeviceRevoke } from "./pages/ayah-device.mjs";
-import { buddyDeviceRevoke } from "./pages/buddy-device.mjs";
 import { siteLoginEverywhere, siteLoginRevokeAsk, siteLoginSignOut } from "./pages/site-login-account.mjs";
 import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel, retryTodoCreate } from "./pages/todos.mjs";
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
 import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
 import { buddyChooseWho, buddyToggleRow, buddyUsePreset, reloadBuddy } from "./pages/fish-buddy.mjs";
 import { buddyChatApplyDevice, buddyChatCancel, buddyChatChoose, buddyChatDrop, buddyChatMic, buddyChatNew, buddyChatOlder, buddyChatRetry, buddyChatRevoke,
-  buddyChatRevokedHere, buddyChatStop, buddyChatVoiceCancel, buddyChatVoiceDone, reloadBuddyChat } from "./pages/fish-buddy-chat.mjs";
+  buddyChatStop, buddyChatVoiceCancel, buddyChatVoiceDone, reloadBuddyChat } from "./pages/fish-buddy-chat.mjs";
 import { dataCenterRecheck, dataCenterReload } from "./pages/data-center.mjs";
 import { changeTodoCount, changeTodoTemplate, deleteTodo, openTodoCount,
   openTodoMenu, openTodoNote, openTodoText, restoreTodo } from "./pages/todo-actions.mjs";
@@ -182,7 +181,6 @@ const actions = {
   "site-login-revoke": siteLoginRevokeAsk,
   "ayah-device-apply": () => ayahDeviceApply(),
   "ayah-device-revoke": ayahDeviceRevoke,
-  "buddy-device-revoke": args => buddyDeviceRevoke(args, buddyChatRevokedHere),
   "refresh": actionRefresh,
   "new-key": actionNewKey,
   "revoke-key": actionRevokeKey,

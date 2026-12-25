@@ -476,8 +476,6 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   // 读历史也一样要开通过的设备：撤销、退出、改密码以后，连以前的话都读不到。
   const device=await chatDeviceState(storeFor(db),session.userId,session.hash,env);
   if(device.state!=='allowed')throw Object.assign(fail(403,'CHAT_DEVICE','这台设备还没有开通鱼搭子聊天'),{device:device.state});
-  // 设备查询卡住时从聊天这边复核，不读聊天表，也不给投递权。
-  if(read&&!url.search&&request.headers.get('X-Buddy-Check')==='1')return reply({device:'allowed',grant:device.tag});
   await ensureSchema(db);
   if(read)return url.search?older(db,session.userId,url):snapshot(db,session.userId,device);
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','授权已变化，请核对后重新操作');

@@ -742,25 +742,3 @@ test('短语音上游响应正文断流：有效授权保留原错误，单撤�
     if(state==='revoke')await phone.open();
   }
 });
-
-test('本机未开通也能从账号安全撤销另一台。只查授权不返回内容，重批不能让旧预检通过',async t=>{
-  const s=await chatSite(t),pc=await s.device(),phone=await s.device({chat:true,ayah:true});
-  const base='/auth/buddy-chat-devices',headers={'X-Buddy-Check':'1'},check=path=>phone.web('GET',path,undefined,headers);
-  const list=async()=> (await pc.web('GET',base)).data;
-  const {state,devices}=await list();
-  assert.equal(state,'none');assert.equal(devices.length,1);assert.equal(devices[0].current,false);
-  assert.equal((await pc.chat('GET')).status,403);
-  await s.pull();const id=(await phone.say('aya','合成消息')).data.message.id,turn=await s.take(id);
-  assert.equal((await s.desk({op:'permit',id,turn,sent:false})).data.prepared,true);
-  const old=phone.grant;
-  assert.deepEqual((await check(base)).data,{state:'allowed',grant:old});
-  assert.deepEqual((await check('/buddy/chat')).data,{device:'allowed',grant:old});
-  assert.equal((await pc.web('POST',base+'/revoke',{id:devices[0].id})).data.revoked,true);
-  assert.deepEqual((await list()).devices,[]);
-  assert.deepEqual((await check(base)).data,{state:'none'});
-  assert.equal((await check('/buddy/chat')).code,'CHAT_DEVICE');
-  assert.equal((await phone.web('GET','/auth/ayah-devices')).data.state,'allowed');
-  await phone.open();assert.notEqual(phone.grant,old);
-  assert.equal((await phone.chat('POST','/aya',{id:randomUUID(),text:'旧授权'},old)).code,'CHAT_GRANT');
-  assert.equal((await s.desk({op:'commit',id,turn,request:randomUUID()})).code,'CHAT_GONE');
-});

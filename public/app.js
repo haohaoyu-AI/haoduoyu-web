@@ -16356,10 +16356,16 @@ function sidebarNavigation() {
 function settingsNavigation() {
   return navigationLink(nav.find((item) => item.id === "settings"));
 }
+function buddyLink() {
+  if (state.me?.login !== true) return "";
+  const selected = state.page === "buddy";
+  return `<a href="?page=buddy" data-nav="buddy" title="鱼搭子" class="nav-item buddy-link${selected ? " active" : ""}" aria-label="鱼搭子"
+${selected ? 'aria-current="page"' : ""}><img src="/buddy-thumb-1.webp" alt="" width="20" height="20" loading="lazy" decoding="async"><span class="nav-label">鱼搭子</span></a>`;
+}
 function mobileModuleMenu() {
   return `<details class="mobile-media-nav module-menu">
-    <summary aria-label="复盘和日报" aria-expanded="false">${icon("menu", 18)}更多</summary>
-    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find((item) => item.id === "ai-reports"))}</nav>
+    <summary aria-label="${state.me?.login === true ? "复盘、日报和鱼搭子" : "复盘和日报"}" aria-expanded="false">${icon("menu", 18)}更多</summary>
+    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find((item) => item.id === "ai-reports"))}${buddyLink()}</nav>
   </details>`;
 }
 function mobileItems() {
@@ -16406,6 +16412,12 @@ function syncWorkbenchNavigation() {
     mobile.open = false;
     mobile.classList.toggle("active", active6 || state.page === "ai-reports");
     syncMediaExpanded(mobile);
+    const buddy = mobile.querySelector(".buddy-link");
+    if (buddy) {
+      buddy.classList.toggle("active", state.page === "buddy");
+      if (state.page === "buddy") buddy.setAttribute("aria-current", "page");
+      else buddy.removeAttribute("aria-current");
+    }
   }
 }
 function closeMediaNavigation(target = null) {
@@ -28402,57 +28414,6 @@ var init_ayah_device = __esm({
   }
 });
 
-// web/pages/buddy-device.mjs
-async function buddyDeviceCard(context) {
-  let body4;
-  try {
-    const { devices } = await apiNetwork(BUDDY_CHAT_DEVICES, { context, cache: "no-store" });
-    const rows2 = devices.map((row) => {
-      const name = row.label + (row.current ? "（这台）" : ""), opened = time(row.allowed_at);
-      return `<li class="site-login-connector"><div><strong>${e(name)}</strong><div class="cell-sub">${e(opened)} 开通</div></div><button type="button" class="btn small danger" data-action="buddy-device-revoke" data-id="${e(row.id)}" data-current="${Boolean(row.current)}" data-name="${e(name)}" data-opened="${e(opened)}">撤销</button></li>`;
-    }).join("");
-    body4 = rows2 ? `<p class="hint">撤销后，那台设备不能再发话或查看聊天记录。登录和碎碎念交办不受影响。</p><ul class="site-login-connector-list">${rows2}</ul>` : `<p class="muted">还没有设备开通聊天。</p>`;
-  } catch (error2) {
-    if (isRequestAbort(error2) || error2.staleSession) throw error2;
-    body4 = `<p role="alert">暂时没读到设备清单。</p><button class="btn small" type="button" data-action="refresh">重试</button>`;
-  }
-  return `<section class="card panel ayah-device" id="buddy-devices"><h2>鱼搭子聊天设备</h2>${body4}</section>`;
-}
-async function buddyDeviceRevoke({ target, id: id2 }, revokedHere) {
-  const { name, opened, current: current4 } = target.dataset, session = runtime.sessionEpoch;
-  if (!globalThis.confirm?.(`撤销「${name}」的鱼搭子聊天权限？
-开通时间：${opened}
-
-已提交投递的话仍可能送到，无法撤回。`)) return;
-  const card4 = target.closest("#buddy-devices");
-  if (!card4 || card4.hasAttribute("aria-busy")) return;
-  card4.setAttribute("aria-busy", "true");
-  try {
-    const result = await apiNetwork(BUDDY_CHAT_DEVICES + "/revoke", { method: "POST", body: { id: id2 } });
-    if (session !== runtime.sessionEpoch) return;
-    if (!result?.revoked) throw new Error("没有确认撤销成功，请重新核对。");
-    if (current4 === "true") revokedHere();
-    toast("已撤销这台设备的鱼搭子聊天权限。");
-    if (!card4.isConnected) return;
-    const html = await buddyDeviceCard();
-    if (card4.isConnected && session === runtime.sessionEpoch) card4.outerHTML = html;
-  } finally {
-    card4.removeAttribute("aria-busy");
-  }
-}
-var BUDDY_CHAT_DEVICES;
-var init_buddy_device = __esm({
-  "web/pages/buddy-device.mjs"() {
-    init_api();
-    init_dom();
-    init_format();
-    init_requests();
-    init_state();
-    init_toast();
-    BUDDY_CHAT_DEVICES = "/auth/buddy-chat-devices";
-  }
-});
-
 // web/pages/site-login-account.mjs
 function siteLoginConnectorRow(row) {
   const used = row.last_used_at ? `最近用过 ${e(time(row.last_used_at))}` : "还没用过";
@@ -28474,8 +28435,8 @@ function siteLoginConnectorsHtml(account2) {
   return `<section class="card panel site-login-connectors"><h2>${CONNECTORS_TITLE}</h2><p class="hint">这里管谁能读写网站，和上面的钥匙无关。</p><p>在助理里添加 MCP 连接器，地址 <code>https://haoduoyu.xyz/mcp</code></p><h3>已连接</h3><p class="hint">不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
 }
 async function siteLoginAccountTab(context) {
-  const [account2, buddy, ayah] = await Promise.all([api("/auth/account", { context }), buddyDeviceCard(context), ayahDeviceCard(context)]);
-  return siteLoginAccountHtml(account2) + buddy + ayah;
+  const [account2, ayah] = await Promise.all([api("/auth/account", { context }), ayahDeviceCard(context)]);
+  return siteLoginAccountHtml(account2) + ayah;
 }
 function siteLoginConnectors(context) {
   void fillSiteLoginConnectors(context);
@@ -28530,7 +28491,6 @@ var init_site_login_account = __esm({
   "web/pages/site-login-account.mjs"() {
     init_password_length();
     init_ayah_device();
-    init_buddy_device();
     init_api();
     init_dom();
     init_format();
@@ -29882,8 +29842,6 @@ function buddyChatClose(device = "checking") {
 function buddyChatForget() {
   clearTimeout(buddyChatTimer);
   buddyChatTimer = 0;
-  clearTimeout(buddyChatAccessTimer);
-  buddyChatAccessTimer = 0;
   buddyChatAccess.abort();
   buddyChatAccess = new AbortController();
   Object.assign(buddyChatView, {
@@ -29963,7 +29921,6 @@ async function loadBuddyChat() {
   }
   buddyChatPaint({ draft: !buddyChatRoot()?.querySelector(".buddy-chat-text")?.matches(":focus") });
   buddyChatWatch();
-  buddyChatWatchAccess();
   if (!buddyChatListening && globalThis.document?.addEventListener) {
     buddyChatListening = true;
     document.addEventListener("visibilitychange", buddyChatVisible);
@@ -29982,23 +29939,6 @@ async function loadBuddyChat() {
       buddyChatVoiceShow();
     });
   }
-}
-function buddyChatWatchAccess() {
-  if (buddyChatAccessTimer || !buddyChatHere() || document.hidden || !buddyChatReady()) return;
-  buddyChatAccessTimer = setTimeout(async () => {
-    buddyChatAccessTimer = 0;
-    if (!buddyChatHere() || document.hidden || !buddyChatReady()) return;
-    buddyChatWatchAccess();
-    const current4 = buddyChatBound(null), signal = buddyChatAccess.signal;
-    const check2 = async (path3, key) => {
-      if (!current4() || !buddyChatHere() || document.hidden) return;
-      const data2 = await buddyChatAsk("/api/v1" + path3, signal, true);
-      if (current4() && data2 && (data2[key] !== "allowed" || data2.grant !== buddyChatView.grant)) buddyChatClose();
-    };
-    const fallback = setTimeout(() => check2("/buddy/chat", "device"), 500);
-    await check2(BUDDY_CHAT_DEVICES, "state");
-    clearTimeout(fallback);
-  }, 2e3);
 }
 function buddyChatWatch() {
   clearTimeout(buddyChatTimer);
@@ -30034,7 +29974,6 @@ function buddyChatVisible() {
     return;
   }
   buddyChatPaint();
-  buddyChatWatchAccess();
   if (!buddyChatView.reading) void loadBuddyChat().catch(() => {
   });
 }
@@ -30223,6 +30162,7 @@ function buddyChatStop(id2) {
 function buddyChatVoiceRelease(voice) {
   clearInterval(voice.guard);
   clearTimeout(voice.wait);
+  clearTimeout(voice.recheck);
   voice.observer?.disconnect();
   voice.observer = null;
   if (voice.recorder) voice.recorder.ondataavailable = voice.recorder.onstop = voice.recorder.onerror = null;
@@ -30276,14 +30216,9 @@ function buddyChatVoiceDenied(voice) {
   toast("无法核实原来的聊天授权。这段录音没有保留，请重新录。", true);
   return false;
 }
-async function buddyChatAsk(url, signal, checkOnly = false) {
+async function buddyChatAsk(url, signal) {
   try {
-    const reply = await fetch(url, {
-      credentials: "same-origin",
-      cache: "no-store",
-      ...checkOnly ? { headers: { "X-Buddy-Check": "1" } } : {},
-      signal: AbortSignal.any([signal, AbortSignal.timeout(checkOnly ? 5e3 : BUDDY_CHAT_ASK_MS)])
-    });
+    const reply = await fetch(url, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(BUDDY_CHAT_ASK_MS)]) });
     if (reply.status >= 500 || reply.status === 408 || reply.status === 429) return null;
     return reply.ok ? (await reply.json())?.data || {} : {};
   } catch {
@@ -30325,7 +30260,17 @@ async function buddyChatMic() {
   if (globalThis.matchMedia?.("(pointer: coarse)").matches) field2?.blur?.();
   buddyChatPaint();
   voice.guard = setInterval(() => buddyChatCurrent(voice), 200);
-  buddyChatWatchAccess();
+  const recheck = async () => {
+    if (!buddyChatCurrent(voice)) return;
+    const data2 = await buddyChatAsk("/api/v1" + BUDDY_CHAT_DEVICES, voice.abort.signal);
+    if (!buddyChatCurrent(voice)) return;
+    if (data2 && (data2.state !== "allowed" || data2.grant !== voice.grant)) {
+      buddyChatVoiceDenied(voice);
+      return;
+    }
+    voice.recheck = setTimeout(recheck, 2e3);
+  };
+  voice.recheck = setTimeout(recheck, 2e3);
   if (globalThis.MutationObserver && document.body) {
     voice.observer = new MutationObserver(() => buddyChatCurrent(voice));
     voice.observer.observe(document.body, { childList: true, subtree: true });
@@ -30507,7 +30452,7 @@ async function buddyChatTranscribe(voice) {
   }
   toast("已转成文字，核对后再点发送。");
 }
-var BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatAccessTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyChatMicIcon, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, reloadBuddyChat, buddyChatRevokedHere, buddyChatMicProblem, buddyChatVoiceCancel;
+var BUDDY_CHAT_DEVICES, BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyChatMicIcon, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, reloadBuddyChat, buddyChatMicProblem, buddyChatVoiceCancel;
 var init_fish_buddy_chat2 = __esm({
   "web/pages/fish-buddy-chat.mjs"() {
     init_api();
@@ -30517,8 +30462,7 @@ var init_fish_buddy_chat2 = __esm({
     init_voice_input();
     init_toast();
     init_fish_buddy_chat();
-    init_buddy_device();
-    BUDDY_CHAT_HEADERS = { "X-Public-Business": "1", "X-Buddy-Chat": "1" };
+    BUDDY_CHAT_DEVICES = "/auth/buddy-chat-devices", BUDDY_CHAT_HEADERS = { "X-Public-Business": "1", "X-Buddy-Chat": "1" };
     BUDDY_CHAT_VOICE_MS = 55e3, BUDDY_CHAT_VOICE_WAIT_MS = 7e4;
     BUDDY_CHAT_ASK_MS = 15e3, BUDDY_CHAT_ASK_FOR_MS = 2e4;
     BUDDY_CHAT_UNVERIFIED = "无法核实本次聊天授权，请重新读取。";
@@ -30555,7 +30499,7 @@ var init_fish_buddy_chat2 = __esm({
     buddyChatAccess = new AbortController();
     buddyChatDenied = (error2) => ["AUTH_DENIED", "CHAT_DEVICE", "CHAT_GRANT"].includes(error2?.code) || error2?.status === 401 || error2?.status === 403;
     buddyChatReady = () => buddyChatView.loaded && buddyChatView.device === "allowed" && Boolean(buddyChatView.grant) && buddyChatView.owner === buddyChatOwner() && buddyChatView.session === runtime.sessionEpoch;
-    buddyChatTimer = 0, buddyChatAccessTimer = 0, buddyChatListening = false, buddyChatVoice = null;
+    buddyChatTimer = 0, buddyChatListening = false, buddyChatVoice = null;
     buddyChatRoot = () => globalThis.document?.querySelector?.("#buddy-chat");
     buddyChatHere = () => Boolean(buddyChatRoot()) && state.page === "buddy";
     buddyChatNow = () => Date.now() + buddyChatView.offset;
@@ -30679,7 +30623,6 @@ var init_fish_buddy_chat2 = __esm({
       }
     }, null);
     reloadBuddyChat = () => loadBuddyChat();
-    buddyChatRevokedHere = () => buddyChatClose("none");
     buddyChatMicProblem = (error2) => ({
       NotAllowedError: "没有话筒权限。请在浏览器里允许这个网站用话筒，再点一次。",
       PermissionDeniedError: "没有话筒权限。请在浏览器里允许这个网站用话筒，再点一次。",
@@ -41505,7 +41448,6 @@ init_state();
 init_login();
 init_settings();
 init_ayah_device();
-init_buddy_device();
 init_site_login_account();
 init_todos();
 init_todo_templates();
@@ -41664,7 +41606,6 @@ var actions = {
   "site-login-revoke": siteLoginRevokeAsk,
   "ayah-device-apply": () => ayahDeviceApply(),
   "ayah-device-revoke": ayahDeviceRevoke,
-  "buddy-device-revoke": (args) => buddyDeviceRevoke(args, buddyChatRevokedHere),
   "refresh": actionRefresh,
   "new-key": actionNewKey,
   "revoke-key": actionRevokeKey,
