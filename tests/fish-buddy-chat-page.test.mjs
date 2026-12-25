@@ -45,6 +45,9 @@ test('能不能发：设备没开通、连不上、暂停、这一位没开、�
   assert.equal(gate({device: 'unknown'}).why, 'unknown'); assert.equal(gate({unreachable: true}).why, 'offline');
   assert.equal(gate({can: 'paused'}).why, 'paused'); assert.equal(gate({can: 'off'}).why, 'off'); assert.equal(gate({mode: 'off'}).why, 'off');
   assert.equal(gate({can: 'silent'}).why, 'silent'); assert.match(gate({can: 'silent'}).text, /联系不上接单台/);
+  // 接单台还没报到时网站给的是 desk:null，两位开没开通都不知道：只能说联系不上，不能说没开通。
+  for (const mode of [undefined, 'off']) { assert.equal(gate({can: 'silent', mode}).why, 'silent'); assert.doesNotMatch(gate({can: 'silent', mode}).text, /还没开通/); }
+  assert.equal(gate({can: 'off', mode: undefined}).why, 'off'); assert.equal(gate({can: 'paused', mode: undefined}).why, 'paused');
   assert.equal(gate({mode:'tasks'}).blocked,true);
   assert.equal(buddyChatScope('aya','tasks'),'阿雅本人的聊天还没开通。');
   assert.match(buddyChatScope('erha', 'all'), /连着二哈本人的专用对话：可以聊天、直接交办、补充和追问.*等你到 Orca 里单独确认/);
