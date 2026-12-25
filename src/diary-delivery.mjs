@@ -50,42 +50,13 @@ export async function enqueueDiary(db,request,env,grant) {
   return Response.json({data:{date,status:result.status}},{status:result.status==='pending'?202:200});
 }
 
-// Count all corrections, including earlier releases. Retrying the same day
-// must never silently select a different correction as the queue changes.
-async function releaseCorrection(store,db,env,userId,input) {
-  const {date}=input,actor=scope(userId);
-  if(Object.keys(input).sort().join(',')!=='action,date,reader'||!validDate(date))throw denied();
-  const rows=await store.all(`SELECT key,request_hash,response_json FROM idempotency
-    WHERE actor=? AND key>=? AND key<? AND json_extract(response_json,'$.correction')=1 LIMIT 2`,
-    actor,receipt(date,''),'delivery-day:'+date+';');
-  if(rows.length!==1)throw mismatch();
-  const [{key,request_hash:id,response_json}]=rows,info=JSON.parse(response_json);
-  if(!/^[0-9a-f]{64}$/.test(id)||key!==receipt(date,id)||info.correction!==true)throw mismatch();
-  const heldKey='delivery-held:'+id,held=await get(store,actor,heldKey),pending=await get(store,actor,waiting+id);
-  if(info.status==='pending'&&info.released===true&&!held&&pending?.request_hash===id)
-    return {replayed:true,data:{status:'already-pending'}};
-  if(info.status!=='held'||info.released||pending||held?.request_hash!==id)throw mismatch();
-  const body=JSON.parse(held.response_json);
-  if(body.date!==date||!validateAddition(body).correction||digest(JSON.stringify([userId,date,render(body)]))!==id)throw mismatch();
-  const alias=await get(store,actor,'delivery-save:'+body.save_id);
-  if(alias?.request_hash!==id||JSON.parse(alias.response_json).date!==date)throw mismatch();
-  await checkCorrection(db,env,{userId},body);
-  insert(store,actor,waiting+id,id,body);
-  store.queue('UPDATE idempotency SET response_json=? WHERE actor=? AND key=?',
-    JSON.stringify({...info,status:'pending',released:true}),actor,key);
-  store.expectChange();
-  store.queue('DELETE FROM idempotency WHERE actor=? AND key=?',actor,heldKey);
-  store.expectChange();
-  return {data:{status:'pending'}};
-}
-
 // Only the existing archive writer AND the dedicated diary reader together can collect a job.
 // Never accept a caller-supplied owner, URL, folder, or filename.
 export async function dispatchDiary(db,request,env,ownerFor) {
   if(!available(env)||request.headers.get('X-Diary-Delivery')!=='1'||request.headers.has('Origin')||
     request.headers.has('Cookie')||new URL(request.url).search||
     !equalSecret(request.headers.get('Authorization'),'Bearer '+env.DRIVE_ARCHIVE_SYNC_TOKEN))throw denied();
-  const input=await bodyFor(request),{reader,action,id,date,file,sha256}=input;
+  const {reader,action,id,date,file,sha256}=await bodyFor(request);
   if(typeof reader!=='string'||!/^hdys_[0-9a-f]{64}$/.test(reader))throw denied();
   const tokenHash=digest(reader);
   const verify=async store=>{
@@ -97,7 +68,6 @@ export async function dispatchDiary(db,request,env,ownerFor) {
   if(!userId)throw denied();
   const result=await mutate(db,async store=>{
     await verify(store);
-    if(action==='delivery-release-correction')return releaseCorrection(store,db,env,userId,input);
     if(action==='delivery-pull') {
       const row=await store.get("SELECT request_hash,response_json FROM idempotency WHERE actor=? AND key>=? AND key<? ORDER BY key LIMIT 1",
         actor,waiting,'outbox;');

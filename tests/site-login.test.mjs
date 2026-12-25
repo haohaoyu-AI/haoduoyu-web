@@ -1287,8 +1287,6 @@ test('diary delivery needs the owner session, live server and both service ident
   assert.notEqual(second.id,job.id);
   assert.equal((await poll({action:'delivery-hold',date,id:second.id,sha256:second.sha256})).data.status,'held');
   assert.equal((await poll()).data,null);
-  const release={action:'delivery-release-correction',date};
-  assert.equal((await poll(release)).status,409); // only a held addition
   const {inventory,materialize}=await import('../scripts/drive-archive-files.mjs');
   const {createHash}=await import('node:crypto');
   const rows=['2023.04.01 原稿 8.md','2023.04.01 补记 ace.md'].map((Name,i)=>{
@@ -1307,34 +1305,9 @@ test('diary delivery needs the owner session, live server and both service ident
   const correction=(await poll()).data;
   assert.equal(correction.correction,true);
   assert.equal((await week()).data.days[0].day_title,'原稿');
-  assert.equal((await poll(release)).status,409);
-  const hold={action:'delivery-hold',date,id:correction.id,sha256:correction.sha256};
-  assert.equal((await poll(hold)).data.status,'held');
-  assert.equal((await save(change)).data.status,'held');
-  assert.equal((await save({...change,save_id:randomUUID()})).data.status,'held');
-  assert.equal((await poll({...release,reader:undefined})).status,403);
-  assert.equal((await poll(release,{token:undefined})).status,403);
-  assert.equal((await poll(release,{cookie})).status,403);
-  assert.equal((await poll(release,{external:false})).status,403);
-  assert.equal((await poll({...release,id:second.id})).status,403);
-  assert.equal((await poll({...release,date:'2000-01-01'})).status,409);
-  const heldKey='delivery-held:'+correction.id;
-  const held=await app.db.prepare('SELECT response_json FROM matrix_idempotency WHERE key=?').bind(heldKey).first();
-  const replace=value=>app.db.prepare('UPDATE matrix_idempotency SET response_json=? WHERE key=?').bind(value,heldKey).run();
-  await replace(JSON.stringify({...change,title:'不同标题'}));
-  assert.equal((await poll(release)).status,409);
-  await replace(held.response_json);
-  assert.equal((await poll()).data,null);
-  const attempts=await Promise.all([poll(release),poll(release)]);
-  assert.deepEqual(attempts.map(r=>r.data?.status).sort(),['already-pending','pending']);
-  assert.equal((await save(change)).data.status,'pending');
-  assert.deepEqual((await poll()).data,correction);
-  assert.equal(await app.db.prepare('SELECT key FROM matrix_idempotency WHERE key=?').bind(heldKey).first(),null);
   const confirm={...ack,id:correction.id,sha256:correction.sha256,file:'synthetic_correction'};
   assert.equal((await poll(confirm)).data.status,'stored');
   assert.equal((await poll(confirm)).data.status,'stored');
-  assert.equal((await poll(release)).status,409);
-  assert.equal((await poll()).data,null);
   const detail=(await app.call('/api/v1/drive-archive/diaries/aaa',{cookie})).data;
   assert.equal(detail.title,change.title);
   assert.equal(detail.body,'保留原文');
