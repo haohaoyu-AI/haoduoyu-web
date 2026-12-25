@@ -15,9 +15,8 @@ async function page(t) {
   const field={classList:{contains:()=>true},value:'',style:{},matches:()=>false,setAttribute(){},focus(){}};
   const mic={classList:{toggle(){}}},send={},form={dataset:{},querySelector:q=>nodes[q]};
   const part=()=>({querySelector:()=>null,setAttribute(){}});
-  const log=part(),menu=part(),banner=part(),voice=part(),waits=[];
-  const nodes={'#buddy-chat-problem':{textContent:''},'#buddy-chat-log':log,'#buddy-chat-menu':menu,'#buddy-chat-banner':banner,
-    '#buddy-chat-more':part(),'#buddy-chat-tabs':part(),'#buddy-chat-form':form,'#buddy-chat-voice':voice,'#buddy-chat-foot':part(),
+  const log=part(),devices=part(),voice=part(),waits=[];
+  const nodes={'#buddy-chat-problem':{textContent:''},'#buddy-chat-log':log,'#buddy-chat-devices':devices,'#buddy-chat-form':form,'#buddy-chat-voice':voice,'#buddy-chat-foot':part(),
     '.buddy-chat-text':field,'.buddy-chat-mic':mic,'.buddy-chat-send':send};
   const root={dataset:{},contains:()=>true,querySelector:q=>nodes[q]};
   const install=(key,value)=>{
@@ -63,21 +62,20 @@ async function page(t) {
     throw new Error('没有设置内存返回 '+path);
   });
   await chat.loadBuddyChat();await tick();
-  assert.match(menu.innerHTML,/>2 台/);
+  assert.match(devices.innerHTML,/本机/);
   const type=text=>{field.value=text;events.input({target:field});};
   type('本人草稿');
-  const open=()=>{if(!menu.hidden)chat.buddyChatMenu();chat.buddyChatMenu();};
+  const open=()=>events.toggle({target:{classList:{contains:()=>true},open:true}});
   const locked=(draft='本人草稿')=>{
     assert.doesNotMatch(log.innerHTML,/原会话|旧历史|在办|未显示|迟到记录/);
-    assert.doesNotMatch(menu.innerHTML,/\d 台|开新对话/);
-    assert.equal(menu.hidden,true);
+    assert.equal(devices.innerHTML,'');
     assert.equal(form.hidden,true);assert.equal(field.readOnly,true);
     assert.equal(mic.disabled,true);assert.equal(send.disabled,true);
     assert.equal(field.value,draft);
   };
   // 最后排的那次「过一会儿再看」：看它等多久，或者马上让它到点。
   const next5=()=>waits.filter(w=>w.ms>=3000&&w.ms<=20000).at(-1);
-  return {timer:ms=>waits.filter(w=>w.ms===ms).at(-1),next5,waits,events,voice,banner,foot:nodes['#buddy-chat-foot'],chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,menu,calls,once,hold,open,locked,type,tracks};
+  return {timer:ms=>waits.filter(w=>w.ms===ms).at(-1),next5,voice,foot:nodes['#buddy-chat-foot'],chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,devices,calls,once,hold,open,locked,type,tracks};
 }
 
 test('未开通先返回，后发的读取仍在途或断网，都不能保留旧记录和开麦',async t=>{
@@ -110,7 +108,7 @@ for(const change of ['登录','账号','批准','对话'])test(change+'已切换
   const count=p.calls.length;
   device.resolve(ok({state:'none',devices:[]}));pending.resolve(denied(401));await action;await tick();
   assert.equal(p.calls.length,count);assert.match(p.log.innerHTML,/新会话/);assert.equal(p.field.value,'新稿');
-  assert.ok(!p.form.hidden);assert.match(p.menu.innerHTML,/>2 台/);
+  assert.ok(!p.form.hidden);assert.match(p.devices.innerHTML,/本机/);
 });
 
 const actions={
@@ -137,7 +135,7 @@ for(const [name,run] of Object.entries(actions))test(name+' 拒绝后清空当�
 test('本机移除成功先锁再等复核，移除其他设备仍可聊天和录音',async t=>{
   const p=await page(t);await p.chat.buddyChatOlder();await p.chat.buddyChatMic();
   p.data.other=false;p.once('revoke',ok({revoked:true}));await p.chat.buddyChatRevoke('other');
-  assert.ok(!p.form.hidden&&!p.tracks[0].stopped);assert.match(p.log.innerHTML,/旧历史/);assert.match(p.menu.innerHTML,/>1 台/);
+  assert.ok(!p.form.hidden&&!p.tracks[0].stopped);assert.match(p.log.innerHTML,/旧历史/);assert.doesNotMatch(p.devices.innerHTML,/其他设备/);
   const fresh=p.hold('chat');p.once('revoke',ok({revoked:true}));
   const revoking=p.chat.buddyChatRevoke('self');await tick();p.locked();assert.ok(p.tracks[0].stopped);
   fresh.reject(new TypeError('offline'));await revoking;await tick();p.locked();
@@ -267,12 +265,12 @@ test('正常回执和回执不明都不提示未获授权，回执不明只提�
   assert.equal(p.calls.filter(c=>c.path==='aya').length,2);
 });
 
-test('设备数说明是上次读取的结果，打开右上角菜单时再查另一端的变动',async t=>{
+test('设备数说明是上次读取的结果，展开时再查另一端的变动',async t=>{
   const p=await page(t);
-  assert.match(p.menu.innerHTML,/>2 台/);
+  assert.match(p.devices.innerHTML,/上次查到 2 台/);
   p.data.other=false;p.open();await tick();
-  assert.match(p.menu.innerHTML,/>1 台/);
-  assert.doesNotMatch(p.menu.innerHTML,/>2 台/);
+  assert.match(p.devices.innerHTML,/上次查到 1 台/);
+  assert.doesNotMatch(p.devices.innerHTML,/其他设备/);
 });
 
 test('在办时重开被拒只说明那次未切换，原任务办完后仍可重试，其他拒绝保留原提示',async t=>{
@@ -452,69 +450,4 @@ test('返回第一帧没有旧记录。快照挂起时独立复核，迟到的�
   const fresh=p.hold('chat');slow.resolve(oldData);await pending;await tick();p.locked();
   fresh.resolve(p.snapshot());await tick();assert.match(p.log.innerHTML,/新批准/);
   assert.equal(p.field.value,'本人草稿');assert.ok(!p.calls.some(c=>c.opts.method==='POST'));
-});
-
-test('极简界面与快轮询：待回前 3 分钟 1.2 秒一次，切后台立停；进度折叠、确认按钮与红感叹号按需展开',async t=>{
-  const p=await page(t);
-  // 页面已有在办消息（<3分钟），应排 1200ms 轮询，且正常聊天顶栏轻提示为空、无名字行和技术状态条
-  assert.equal(p.timer(1200).ms,1200);
-  assert.equal(p.banner.innerHTML,'');
-  assert.doesNotMatch(p.log.innerHTML,/buddy-chat-from|已存到网站|接单台已取走/);
-  assert.match(p.log.innerHTML,/正在输入/);
-  // 切后台立刻清掉轮询，不再发请求
-  const before=p.calls.length;
-  document.hidden=true;p.events.visibilitychange();
-  await p.timer(1200).fn();assert.equal(p.calls.length,before);
-  document.hidden=false;p.events.visibilitychange();await tick();
-  // 新接单台状态：queued 显示排队轻提示，hold-quota 显示额度轻提示，主聊天单槽隐藏「开新对话」
-  p.once('chat',ok({device:'allowed',grant:'one',can:{aya:'',erha:''},desk:{on:{aya:'all',erha:'all'},slots:{aya:[1],erha:[0,1]}},
-    chats:{aya:{epoch:1,messages:[
-      {id:'m1',role:'me',kind:'say',state:'done',text:'查一下',at:new Date().toISOString()},
-      {id:'m1:r1',role:'buddy',to:'m1',tag:'progress',text:'正在翻周报记录',at:new Date().toISOString()},
-      {id:'m1:r2',role:'buddy',to:'m1',tag:'done',text:'整理好了',at:new Date().toISOString()},
-      {id:'m3',role:'me',kind:'say',state:'failed',why:'timeout',text:'没回的那句',at:new Date().toISOString()},
-      {id:'m2',role:'me',kind:'say',state:'done',text:'发出去吗',at:new Date().toISOString()},
-      {id:'m2:r1',role:'buddy',to:'m2',tag:'need',text:'正式发出属于对外发送，确认现在发出去吗？',at:new Date().toISOString()},
-    ]},erha:{epoch:0,messages:[{id:'e1',role:'me',kind:'say',state:'taken',stage:'hold-quota',text:'写稿',at:new Date().toISOString()}]}}}));
-  await p.chat.loadBuddyChat();await tick();
-  assert.doesNotMatch(p.menu.innerHTML,/开新对话/,'主聊天无备用槽隐藏开新对话');
-  assert.match(p.log.innerHTML,/buddy-chat-prog.*正在翻周报记录.*整理好了/);
-  assert.match(p.log.innerHTML,/确认发出.*先不发/);
-  assert.match(p.log.innerHTML,/buddy-chat-bang/);
-  assert.doesNotMatch(p.log.innerHTML,/阿雅很久没有回信/,'失败原因默认收起，点感叹号再看');
-  p.chat.buddyChatInspect('m3');
-  assert.match(p.log.innerHTML,/阿雅很久没有回信/);
-  // 点内嵌确认按钮立刻发出并上屏，确认按钮自动收起
-  const qReply=p.hold('aya');
-  p.chat.buddyChatQuickReply('m2:r1','确认发出');await tick();
-  const sentBody=JSON.parse(p.calls.find(c=>c.path==='aya').opts.body);
-  assert.equal(sentBody.text,'确认发出');
-  assert.doesNotMatch(p.log.innerHTML,/buddy-chat-confirm-bar/,'点击后气泡立刻上屏且确认按钮自动收起');
-  qReply.resolve(ok({message:row(sentBody.id,'确认发出','queued')}));await tick();await tick();
-  // 切到二哈：专用支线保留开新对话，且额度用完时显示轻提示
-  p.chat.buddyChatChoose('erha');
-  p.once('chat',ok({device:'allowed',grant:'one',can:{aya:'',erha:''},desk:{on:{aya:'all',erha:'all'},slots:{aya:[1],erha:[0,1]}},
-    chats:{aya:{epoch:1,messages:[]},erha:{epoch:0,messages:[{id:'e1',role:'me',kind:'say',state:'taken',stage:'hold-quota',text:'写稿',at:new Date().toISOString()}]}}}));
-  await p.chat.loadBuddyChat();await tick();
-  assert.match(p.menu.innerHTML,/开新对话/,'二哈专用支线有备用槽，菜单内保留开新对话');
-  assert.match(p.banner.innerHTML,/额度已用完/);
-});
-
-test('没有新内容时只问一句：带版本号去问，回「没变」就不重画；对不上就整份重读；离开再进来不带旧版本号',async t=>{
-  const p=await page(t),seen=()=>p.calls.filter(c=>c.path==='chat'&&!c.opts?.headers?.['X-Buddy-Check']).map(c=>new Headers(c.opts?.headers).get('X-Buddy-Seen'));
-  const full=(tag,text)=>ok({device:'allowed',grant:'one',tag,can:{aya:'',erha:''},desk:{on:{aya:'all',erha:'all'}},
-    chats:{aya:{epoch:1,messages:[row('q',text),row('t','在办','taken')]},erha:{epoch:0,messages:[]}}});
-  assert.deepEqual(seen(),[null],'第一次读整份');
-  p.once('chat',full('v1','第一版'));await p.chat.loadBuddyChat();
-  p.once('chat',ok({device:'allowed',grant:'one',same:true,tag:'v1',now:new Date().toISOString()}));await p.chat.loadBuddyChat();
-  assert.equal(seen().at(-1),'v1');assert.match(p.log.innerHTML,/第一版/);assert.ok(!p.form.hidden);
-  // 说的不是手上这份：马上不带版本号整份重读
-  const before=seen().length;
-  p.once('chat',ok({device:'allowed',grant:'one',same:true,tag:'v0',now:new Date().toISOString()}));
-  p.data.text='重读回来的';await p.chat.loadBuddyChat();
-  assert.deepEqual(seen().slice(before),['v1',null]);assert.match(p.log.innerHTML,/重读回来的/);
-  // 切后台再回来：旧聊天先收起，整份重读
-  p.once('chat',full('v2','第二版'));await p.chat.loadBuddyChat();
-  document.hidden=true;p.events.visibilitychange();document.hidden=false;p.events.visibilitychange();await tick();
-  assert.equal(seen().at(-1),null);
 });

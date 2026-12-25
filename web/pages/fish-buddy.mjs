@@ -7,9 +7,8 @@ import { e } from "../core/dom.mjs";
 import { bjtDate } from "../core/format.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { state as buddySite } from "../core/state.mjs";
-import { openModal } from "../ui/modal.mjs";
 import { toast } from "../ui/toast.mjs";
-import { loadBuddyChat, renderBuddyChat, syncBuddyChatOverview } from "./fish-buddy-chat.mjs";
+import { loadBuddyChat, renderBuddyChat } from "./fish-buddy-chat.mjs";
 import { BUDDY_PEOPLE, BUDDY_TEXT_MAX, buddyAskState, buddyFadesIn, buddyPerson, buddyPose, buddySend, buddySignalNote,
   buddyTasks } from "../fish-buddy-tasks.mjs";
 
@@ -33,7 +32,6 @@ function buddyChatHint(set) {
   return set === true;
 }
 const buddyRoot = () => globalThis.document?.querySelector?.("#fish-buddy");
-const buddyScopeRoot = () => globalThis.document?.querySelector?.("#buddy-tasks-modal") || buddyRoot();
 const buddyNow = () => Date.now() + buddyView.offset;
 const buddyDraft = key => buddyView.drafts[key] ?? BUDDY_PEOPLE[key].presets[0][1];
 function buddyClock(stamp) {
@@ -132,27 +130,25 @@ function buddyRecords() {
     `<div class="buddy-rows">${pending.map(buddyRow).join("")}</div></section>` : "";
   const rest = tasks.filter(task => !task.pending);
   const list = rest.length ? rest.map(buddyRow).join("") : tasks.length ? "" :
-    `<p class="buddy-empty">最近两周没有交办过的事。在${buddyView.chat ? "下面" : "上面"}选一个交办，或者照旧在碎碎念里喊「阿雅，…」「二哈，…」。</p>`;
+    '<p class="buddy-empty">最近两周没有交办过的事。在上面选一个交办，或者照旧在碎碎念里喊「阿雅，…」「二哈，…」。</p>';
   return stale + waiting + (list ? `<section class="buddy-block" aria-label="交办记录"><h2>交办记录<em>最近两周</em></h2>` +
     `<div class="buddy-rows">${list}</div></section>` : "");
 }
-const buddyPendingCount = () => buddyView.loaded ? buddyTasks(buddyView.notes, buddyNow()).filter(task => task.pending).length : 0;
-export function openBuddyTasksModal() {
-  const body = `<div id="buddy-tasks-modal" class="buddy-tasks-modal"><div class="buddy-records">${buddyRecords()}</div>` +
-    `<details class="buddy-modal-ask"><summary>写一条新的碎碎念交办</summary>` +
-    `<div class="buddy-modal-ask-body">${buddyAskForm()}</div></details></div>`;
-  openModal("碎碎念交办记录", body, {drawer: true});
-  if (!buddyView.loaded && !buddyReading) void loadBuddy().catch(() => {});
-}
+const buddyOldCount = () => {
+  const pending = buddyView.loaded ? buddyTasks(buddyView.notes, buddyNow()).filter(task => task.pending).length : 0;
+  return pending ? pending + " 件等你确认" : "";
+};
 export function renderBuddy() {
   if (!buddyAvailable()) return '<section class="buddy-page" id="fish-buddy"><p class="buddy-empty">鱼搭子要登录后才能看。</p></section>';
   const old = `<section class="buddy-block" aria-label="交办"><h2>交办</h2>${buddyAskForm()}</section>
 <div class="buddy-records">${buddyRecords()}</div>`;
   if (!buddyView.chat) return `<section class="buddy-page" id="fish-buddy" data-chat="false">${buddyHero()}
 ${old}</section>`;
-  // 极简聊天：主屏只留气泡流与输入框；头像状态点与旧交办记录收进顶栏胶囊和右上角「⋯」。
-  syncBuddyChatOverview({people: buddyPeopleNow(), pendingCount: buddyPendingCount()});
-  return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${renderBuddyChat({enter: true})}</section>`;
+  // 聊天开着：聊天放中间，原来写进碎碎念的交办和它的记录原样收在下面，一点就开。
+  return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${buddyHero()}
+${renderBuddyChat({enter: true})}
+<details class="buddy-old"><summary><span>写进碎碎念的交办和记录</span><em class="buddy-old-count">${e(buddyOldCount())}</em></summary>
+<div class="buddy-old-body">${old}</div></details></section>`;
 }
 
 // ---- 只换变了的那一块：头像不重画就不闪，正在打的字不丢 ----
@@ -175,26 +171,21 @@ function buddyPaintHero(root) {
 function buddyPaint({form = false} = {}) {
   const root = buddyRoot();
   if (!root) return;
-  if (root.dataset.chat !== String(buddyView.chat) || (!buddyView.chat && !root.querySelector(".buddy-hero"))) {
-    root.outerHTML = renderBuddy();
-    if (buddyView.chat) void loadBuddyChat().catch(() => {});
-    return;
-  }
-  if (buddyView.chat) syncBuddyChatOverview({people: buddyPeopleNow(), pendingCount: buddyPendingCount()});
-  else buddyPaintHero(root);
-  const scope = buddyScopeRoot();
-  if (!scope) return;
-  const records = scope.querySelector(".buddy-records"), html = buddyRecords();
+  if (!root.querySelector(".buddy-hero") || root.dataset.chat !== String(buddyView.chat)) { root.outerHTML = renderBuddy(); return; }
+  buddyPaintHero(root);
+  const count = root.querySelector(".buddy-old-count"), pending = buddyOldCount();
+  if (count && count.textContent !== pending) count.textContent = pending;
+  const records = root.querySelector(".buddy-records"), html = buddyRecords();
   if (records && records.dataset.html !== html) { records.innerHTML = html; records.dataset.html = html; }
-  const old = scope.querySelector("#buddy-ask-form");
+  const old = root.querySelector("#buddy-ask-form");
   // 交办框：正在里面打字时不动它，只在换人、发完、状态变了时重画。
   if (old && (form || !old.contains(document.activeElement))) {
     const next = buddyAskForm();
-    if (old.dataset.html !== next) { old.outerHTML = next; scope.querySelector("#buddy-ask-form").dataset.html = next; }
+    if (old.dataset.html !== next) { old.outerHTML = next; root.querySelector("#buddy-ask-form").dataset.html = next; }
   }
 }
 function buddyKeepDraft() {
-  const field = buddyScopeRoot()?.querySelector(".buddy-text");
+  const field = buddyRoot()?.querySelector(".buddy-text");
   if (field && !field.disabled) buddyView.drafts[buddyView.who] = field.value;
 }
 
@@ -253,7 +244,7 @@ export async function loadBuddy(context) {
 }
 function buddyTyped(event) {
   const field = event.target;
-  if (field?.classList?.contains("buddy-text") && buddyScopeRoot()?.contains(field)) buddyView.drafts[buddyView.who] = field.value;
+  if (field?.classList?.contains("buddy-text") && buddyRoot()?.contains(field)) buddyView.drafts[buddyView.who] = field.value;
 }
 // 开着这一页时隔一会儿看一眼：刚发出、排队、在办的 30 秒一次；没人接的、等额度的、没事的两分钟一次。切到后台、离开这一页就停。
 function buddyWatch() {
@@ -289,7 +280,7 @@ export function buddyUsePreset(index) {
   if (!preset || buddyView.sending) return;
   buddyView.drafts[buddyView.who] = preset[1]; buddyView.problem = "";
   buddyPaint({form: true});
-  buddyScopeRoot()?.querySelector(".buddy-text:not(:disabled)")?.focus();
+  buddyRoot()?.querySelector(".buddy-text:not(:disabled)")?.focus();
 }
 export function buddyToggleRow(id) {
   if (buddyView.open.has(id)) buddyView.open.delete(id); else buddyView.open.add(id);
