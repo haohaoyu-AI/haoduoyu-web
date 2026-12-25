@@ -99,18 +99,10 @@ export function sidebarNavigation() {
     .map(item => item.id === 'notes' ? notesNavigation() : navigationLink(item) + (item.id === 'ideas' ? libraryLink(false) : '')).join('') + recorder;
 }
 export function settingsNavigation() { return navigationLink(nav.find(item => item.id === 'settings')); }
-// 保留手机「更多」里的原入口，和顶栏共用同一张小头像。
-function buddyLink() {
-  if (state.me?.login !== true) return '';
-  const selected = state.page === 'buddy';
-  return `<a href="?page=buddy" data-nav="buddy" title="鱼搭子" class="nav-item buddy-link${selected ? ' active' : ''}" aria-label="鱼搭子"
-${selected ? 'aria-current="page"' : ''}><img src="/buddy-thumb-1.webp" alt="" width="20" height="20" loading="lazy" decoding="async">` +
-    `<span class="nav-label">鱼搭子</span></a>`;
-}
 export function mobileModuleMenu() {
   return `<details class="mobile-media-nav module-menu">
-    <summary aria-label="${state.me?.login === true ? '复盘、日报和鱼搭子' : '复盘和日报'}" aria-expanded="false">${icon('menu',18)}更多</summary>
-    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find(item => item.id === 'ai-reports'))}${buddyLink()}</nav>
+    <summary aria-label="复盘和日报" aria-expanded="false">${icon('menu',18)}更多</summary>
+    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find(item => item.id === 'ai-reports'))}</nav>
   </details>`;
 }
 export function mobileItems() {
@@ -154,11 +146,6 @@ export function syncWorkbenchNavigation() {
   const mobile = document.querySelector('.mobile-media-nav');
   if (mobile) {
     mobile.open = false; mobile.classList.toggle('active', active || state.page === 'ai-reports'); syncMediaExpanded(mobile);
-    const buddy = mobile.querySelector('.buddy-link');
-    if (buddy) {
-      buddy.classList.toggle('active', state.page === 'buddy');
-      if (state.page === 'buddy') buddy.setAttribute('aria-current', 'page'); else buddy.removeAttribute('aria-current');
-    }
   }
 }
 export function closeMediaNavigation(target = null) {

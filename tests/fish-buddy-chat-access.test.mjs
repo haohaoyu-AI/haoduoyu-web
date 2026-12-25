@@ -75,7 +75,7 @@ async function page(t) {
   };
   // 最后排的那次「过一会儿再看」：看它等多久，或者马上让它到点。
   const next5=()=>waits.filter(w=>w.ms>=3000&&w.ms<=20000).at(-1);
-  return {next5,voice,foot:nodes['#buddy-chat-foot'],chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,devices,calls,once,hold,open,locked,type,tracks};
+  return {timer:ms=>waits.filter(w=>w.ms===ms).at(-1),next5,voice,foot:nodes['#buddy-chat-foot'],chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,devices,calls,once,hold,open,locked,type,tracks};
 }
 
 test('未开通先返回，后发的读取仍在途或断网，都不能保留旧记录和开麦',async t=>{
@@ -374,4 +374,30 @@ test('点话筒后把输入区滚到看得见的地方；同一步不重复滚',
   await p.chat.buddyChatMic();assert.match(p.voice.innerHTML,/说完了，转成字/);
   assert.deepEqual(moves.slice(-2),[['form','nearest'],['voice','nearest']]);
   const count=moves.length;await p.chat.loadBuddyChat();await tick();assert.equal(moves.length,count);
+});
+
+test('前台复核不等卡住的设备请求。另一条路收到撤销，旧答复不能恢复聊天或继续录音',async t=>{
+  const p=await page(t),slow=p.hold('buddy-chat-devices');
+  await p.chat.buddyChatMic();
+  const reading=p.timer(2000).fn();await tick();
+  assert.equal(p.calls.at(-1).opts.headers['X-Buddy-Check'],'1');
+  const stale=p.list(),next=p.hold('chat'),fallback=p.timer(500).fn();await tick();
+  assert.equal(p.calls.at(-1).opts.headers['X-Buddy-Check'],'1');
+  const fresh=p.hold('chat');
+  next.resolve(denied());await fallback;await tick();
+  p.locked();assert.ok(p.tracks[0].stopped);
+  slow.resolve(stale);await reading;p.locked();
+  await p.chat.submitBuddyChat({form:p.form});assert.ok(!p.calls.some(c=>c.opts.method==='POST'));
+  p.once('buddy-chat-devices',ok({state:'none'}));fresh.resolve(denied());await tick();p.locked();
+});
+test('文字聊天也定时复核。两条路都卡住时下一轮照常查，换批准后旧拒绝不影响新授权',async t=>{
+  const p=await page(t),slow=p.hold('buddy-chat-devices'),first=p.timer(2000),pending=first.fn();
+  const fallback=p.hold('chat'),other=p.timer(500).fn();await tick();
+  assert.notEqual(p.timer(2000),first);
+  const fresh=p.hold('chat');
+  p.once('buddy-chat-devices',ok({state:'none'}));await p.timer(2000).fn();p.locked();
+  p.data.grant='two';p.data.text='新批准';fresh.resolve(p.snapshot());await tick();
+  slow.resolve(denied());fallback.resolve(denied());await Promise.all([pending,other]);
+  assert.match(p.log.innerHTML,/新批准/);assert.equal(p.form.hidden,false);
+  const n=p.calls.length;document.hidden=true;await p.timer(2000).fn();assert.equal(p.calls.length,n);
 });
