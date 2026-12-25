@@ -10,12 +10,11 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
   let defer,active=true,allowed=true,open,respond,track,recorder;
   const field={classList:{contains:()=>true},value:'',style:{},matches:()=>false,setAttribute(){},focus(){}};
   const form={dataset:{},querySelector:q=>q==='.buddy-chat-text'?field:null};
-  let painted=0;const foot={querySelector:()=>null,set innerHTML(html){painted++;}};
-  const root={contains:()=>true,dataset:{},querySelector:q=>q==='#buddy-chat-form'?form:q==='#buddy-chat-foot'?foot:form.querySelector(q)};
+  const root={contains:()=>true,dataset:{},querySelector:q=>q==='#buddy-chat-form'?form:form.querySelector(q)};
   const doc={hidden:false,createElement:()=>({setAttribute(){},remove(){}}),querySelector:q=>q==='#toasts'?{append(){},children:[]}:q==='#buddy-chat'&&active?root:null,getElementById:()=>null,addEventListener:(k,f)=>{events[k]=f;}};
   const original=setTimeout;
   t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
-    const timer=original(fn,ms,...args);if(ms>=1000){timer.unref();timers.set(ms,fn);}return timer;
+    const timer=original(fn,ms,...args);if(ms>=2000){timer.unref();timers.set(ms,fn);}return timer;
   });
   const me={login:true,id:'public-business',publicBusiness:true,recordingScope:'owner-A'};
   Object.assign(state,{page:'buddy',me});
@@ -242,36 +241,4 @@ test('语音在开麦、录音、转写每一步都可以中断；失败不重�
     if(step==='换号'){runtime.sessionEpoch++;state.me=me;await loadBuddyChat();assert.doesNotMatch(field.value,/当前草稿换号/);}
     buddyChatChoose('aya');
   }
-
-  // 2026-12-25 反重力验收 F4：复核一时没问到（断网、超时、网站出错）不掐录音；上传前、收字后要问到明确的「可以」才往下走。
-  const again=async()=>{const run=timers.get(1000);timers.delete(1000);await run?.();await settle();await settle();};
-  const misfits=[()=>Promise.reject(new TypeError('offline')),()=>Promise.reject(new DOMException('慢','TimeoutError')),()=>new Response('坏了',{status:502}),
-    ()=>new Response(null,{status:429}),()=>new Response('<p>网关</p>')];
-  allowed=true;grant=crypto.randomUUID();await loadBuddyChat();await settle();field.value='弱网草稿';events.input({target:field});
-  respond=()=>response('没丢');await buddyChatMic();
-  for(const fail of misfits){getOverride=url=>url.endsWith('/buddy-chat-devices')?fail():null;await timers.get(2000)();await settle();assert.ok(!track.stopped);assert.equal(form.hidden,false);}
-  let misses=2,uploadedBefore=uploads.length;
-  getOverride=(url,options)=>!options.headers&&url.endsWith('/buddy/chat')&&misses-->0?misfits[misses]():null;
-  buddyChatVoiceDone();await settle();assert.equal(uploads.length,uploadedBefore,'没核实过就不上传');
-  await again();assert.equal(uploads.length,uploadedBefore);await again();
-  assert.equal(uploads.length,uploadedBefore+1);assert.equal(field.value,'弱网草稿没丢');assert.equal(posts.length,lastPosts);
-  // 断断续续之后真撤权：下一次问到就停，不上传。
-  await buddyChatMic();getOverride=url=>url.endsWith('/buddy-chat-devices')?misfits[0]():null;await timers.get(2000)();assert.ok(!track.stopped);
-  getOverride=null;allowed=false;await timers.get(2000)();await settle();await settle();
-  assert.ok(track.stopped);assert.equal(form.hidden,true);assert.match(renderBuddyChat(),/还没开通鱼搭子聊天/);assert.equal(uploads.length,uploadedBefore+1);
-  // 上传前一直问不到：放弃这一段，不上传；聊天不因断网收起。
-  allowed=true;grant=crypto.randomUUID();await loadBuddyChat();await settle();await buddyChatMic();
-  getOverride=(url,options)=>options.headers?null:misfits[0]();const clock=Date.now;buddyChatVoiceDone();await settle();
-  t.mock.method(Date,'now',()=>clock()+30000);await again();
-  assert.match(renderBuddyChat(),/没能核实聊天授权。 这段录音没有保留/);assert.equal(uploads.length,uploadedBefore+1);assert.equal(form.hidden,false);
-  // 转好之后还没核实完就被撤权：转出来的字不放进输入框。
-  Date.now.mock?.restore();getOverride=null;buddyChatVoiceCancel();await loadBuddyChat();await settle();await buddyChatMic();
-  respond=()=>{allowed=false;return response('撤权后的字');};buddyChatVoiceDone();await settle();await settle();
-  assert.equal(uploads.length,uploadedBefore+2);assert.doesNotMatch(field.value,/撤权后的字/);assert.equal(form.hidden,true);
-
-  // F5：口述转好的字全部删掉，「还没有发出」的提示马上没有。
-  allowed=true;grant=crypto.randomUUID();await loadBuddyChat();await settle();field.value='';events.input({target:field});
-  respond=()=>response('要删的字');await buddyChatMic();buddyChatVoiceDone();await settle();await settle();
-  assert.match(renderBuddyChat(),/这份草稿还没有发出/);const paints=painted;
-  field.value='';events.input({target:field});assert.ok(painted>paints);assert.doesNotMatch(renderBuddyChat(),/这份草稿还没有发出/);
 });

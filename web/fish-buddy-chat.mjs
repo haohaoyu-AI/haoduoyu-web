@@ -128,10 +128,9 @@ export function buddyChatGate({device, can, mode, name, unreachable = false}) {
   if (device !== "allowed") return {blocked: true, why: "unknown", text: "没读到这台设备开没开通，过一会儿再试。"};
   if (unreachable) return {blocked: true, why: "offline", text: "现在连不上网站。写的话留着，连上后再发。"};
   if (can === "paused") return {blocked: true, why: "paused", text: "接单台现在是暂停的，发了也没人接。写的话留着，等它恢复。"};
-  // 接单台没来过（或太久没来）时，开没开通根本不知道，先说联系不上，别错怪成没开通。
-  if (can && can !== "off") return {blocked: true, why: "silent", text: "现在联系不上接单台，发了也送不到" + name + "那里。写的话留着，过一会儿再试。"};
-  if (can || mode !== "all")
+  if (can === "off" || mode !== "all")
     return {blocked: true, why: "off", text: name + "本人的聊天还没开通，这里发不出去。原来那两类交办在下面「写进碎碎念的交办和记录」里，照旧能用。"};
+  if (can) return {blocked: true, why: "silent", text: "现在联系不上接单台，发了也送不到" + name + "那里。写的话留着，过一会儿再试。"};
   return {blocked: false, why: "", text: ""};
 }
 export function buddyChatScope(who, mode) {
