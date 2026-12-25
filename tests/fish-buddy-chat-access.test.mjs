@@ -332,6 +332,10 @@ async function waiting(t) {
   none();list('none');await p.chat.loadBuddyChat();await tick();assert.match(p.log.innerHTML,/还没开通鱼搭子聊天/);
   p.once('apply',ok({code:'204816',expires_at:new Date(Date.now()+600000).toISOString()}));none();list('waiting');
   await p.chat.buddyChatApplyDevice();await tick();assert.match(p.log.innerHTML,/204816/);
+  // 开通办法（2026-12-25 主人定）：整句发到 Orca 里阿雅的主聊天，不发别处、不写进网页聊天框。
+  assert.match(p.log.innerHTML,/Orca 里阿雅的主聊天，单独发这一句.*允许这台设备聊天 <strong>204816<\/strong>/);
+  assert.match(p.log.innerHTML,/只发到 Orca 里阿雅的主聊天，别发到别处，也别写进网页聊天框/);
+  assert.doesNotMatch(p.log.innerHTML,/批准端|发给助手/);
   const shown=[];let html=p.log.innerHTML;
   Object.defineProperty(p.log,'innerHTML',{configurable:true,get:()=>html,set:next=>{html=next;shown.push(next);}});
   return {...p,none,list,shown};

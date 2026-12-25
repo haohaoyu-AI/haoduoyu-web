@@ -14,9 +14,18 @@ function paintHistoryForm(root) {
     <label>从 <input class="input" type="date" name="from"></label>
     <label>至 <input class="input" type="date" name="to"></label>
     <label><input type="checkbox" name="pending" value="1"> 日期待核</label>
+    <label><input type="checkbox" name="conflict" value="1"> 线索冲突</label>
     <button type="submit" class="btn">筛选</button>
     <button type="reset" class="btn text">清空</button></form>
     <div class="rl-history-list"></div><span role="status" class="rl-note"></span><button type="button" class="btn" hidden>加载更多</button>`;
+}
+
+// 标题里就写明待核，不让人把线索月份当成录音日期。
+function historyPeriod(row) {
+  const month = day => day.slice(0,4) + '年' + Number(day.slice(5,7)) + '月';
+  if (row.date) return month(row.date);
+  if (row.group === 'conflict') return '日期线索冲突 · 待核';
+  return row.group === 'clue' ? month(row.clue_dates[0]) + ' · 待核' : '日期待核';
 }
 
 export function showHistory(root, {api, esc, recClock, wholeAudio, toast}) {
@@ -26,14 +35,16 @@ export function showHistory(root, {api, esc, recClock, wholeAudio, toast}) {
   let month = '', request = 0, next = 0, query;
   const active = () => form.isConnected && root.contains(form);
   function append(row) {
-    const period = row.date ? row.date.slice(0,4) + '年' + Number(row.date.slice(5,7)) + '月' : '日期待核';
+    const period = historyPeriod(row);
     if (period !== month) {
       month = period;
       list.insertAdjacentHTML('beforeend', '<div class="rl-month">' + esc(month) + '</div>');
     }
     const card = document.createElement('article');
     card.className = 'rl-item';
-    const labels = [row.date || row.raw_date_hint, row.duration_ms ? recClock(row.duration_ms) : '', historyStatusLabel(row.status)];
+    const waiting = row.date ? '' : row.group === 'conflict' ? '日期冲突待核' : '日期待核';
+    const length = row.duration_ms ? recClock(row.duration_ms) : '';
+    const labels = [row.date || row.raw_date_hint, waiting, length, historyStatusLabel(row.status)];
     if (row.review && row.status !== 'suspected_duplicate') labels.push('疑似重复待核');
     if (!row.play && row.status !== 'missing_audio') labels.push('暂不能回听');
     card.innerHTML = `<div class="rl-title">${esc(row.title)}</div>
@@ -75,7 +86,7 @@ export function showHistory(root, {api, esc, recClock, wholeAudio, toast}) {
     info.textContent = '正在读取历史录音…';
     more.hidden = true;
     try {
-      const page = await api('/history-recordings?' + query + '&offset=' + next, {cache:'no-store'});
+      const page = await api('/history-recordings?group=clue&' + query + '&offset=' + next, {cache:'no-store'});
       if (!active() || current !== request) return;
       page.items.forEach(append);
       info.textContent = list.children.length ? '' : '没有找到这样的历史录音。';
@@ -91,8 +102,7 @@ export function showHistory(root, {api, esc, recClock, wholeAudio, toast}) {
   }
   more.onclick = () => load(false);
   form.onsubmit = event => { event.preventDefault(); void load(true); };
-  const dates = disabled => { form.elements.from.disabled = form.elements.to.disabled = disabled; };
-  form.elements.pending.onchange = event => dates(event.target.checked);
-  form.onreset = () => { dates(false); queueMicrotask(() => load(true)); };
+  // reset 事件先于真正清空，要等清空完再读，不然还是按旧条件查。
+  form.onreset = () => setTimeout(() => { if (active()) void load(true); });
   void load(true);
 }
