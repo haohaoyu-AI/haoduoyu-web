@@ -402,15 +402,39 @@ test('文字聊天也定时复核。两条路都卡住时下一轮照常查，�
   const n=p.calls.length;document.hidden=true;await p.timer(2000).fn();assert.equal(p.calls.length,n);
 });
 
-test('设备接口立刻报网络错误，也要从聊天接口另查授权，不必等空闲刷新',async t=>{
-  const p=await page(t);t.mock.method(globalThis,'clearTimeout');
-  p.once('buddy-chat-devices',Promise.reject(new TypeError('offline')));
-  await p.timer(2000).fn();assert.equal(p.form.hidden,false);
+for(const [name,miss] of [
+  ['快速 503',()=>new Response(null,{status:503})],
+  ['连接断开',()=>Promise.reject(new TypeError('offline'))],
+  ['超时',()=>Promise.reject(new DOMException('超时','TimeoutError'))],
+])test('设备查询'+name+'，备用核对发现撤权后立即停录清屏，旧授权不能发',async t=>{
+  const p=await page(t);t.mock.method(globalThis,'clearTimeout');await p.chat.buddyChatMic();
+  p.once('buddy-chat-devices',miss());
+  const probe=p.timer(2000);await probe.fn();assert.equal(p.form.hidden,false);
   const fallback=p.timer(500);
+  assert.ok(probe.ms+fallback.ms<3000);
   assert.ok(!clearTimeout.mock.calls.some(c=>c.arguments[0]===fallback.timer));
   const call=p.calls.length,gate=p.hold('chat'),read=fallback.fn(),fresh=p.hold('chat');
-  gate.resolve(denied());await read;p.locked();
-  p.once('buddy-chat-devices',ok({state:'none'}));fresh.resolve(denied());await tick();
+  gate.resolve(denied());await read;p.locked();assert.ok(p.tracks[0].stopped);
   assert.equal(p.calls[call].path,'chat');assert.equal(p.calls[call].opts.headers['X-Buddy-Check'],'1');
-  p.locked();
+  await p.chat.submitBuddyChat({form:p.form});assert.ok(!p.calls.some(c=>c.opts.method==='POST'));
+  p.once('buddy-chat-devices',ok({state:'none'}));fresh.resolve(denied());await tick();p.locked();
+});
+test('正常复核省去备用。连续快速 503 且两路都不通时保留本机录音，备用恢复后立即执行撤销',async t=>{
+  const p=await page(t);t.mock.method(globalThis,'clearTimeout');await p.chat.buddyChatMic();
+  const cancelled=timer=>clearTimeout.mock.calls.some(c=>c.arguments[0]===timer);
+  await p.timer(2000).fn();assert.ok(cancelled(p.timer(500).timer));
+  for(const round of [1,2,3]){
+    p.once('buddy-chat-devices',new Response(null,{status:503}));await p.timer(2000).fn();
+    const fallback=p.timer(500);assert.ok(!cancelled(fallback.timer));
+    const gate=p.hold('chat'),pending=fallback.fn();
+    if(round<3){
+      gate.resolve(new Response(null,{status:503}));await pending;
+      assert.ok(!p.tracks[0].stopped);assert.equal(p.form.hidden,false);
+    }else{
+      const fresh=p.hold('chat');gate.resolve(denied());await pending;
+      assert.ok(p.tracks[0].stopped);p.locked();
+      fresh.reject(new TypeError('offline'));await tick();p.locked();
+    }
+  }
+  assert.ok(!p.calls.some(c=>c.opts.method==='POST'));
 });
