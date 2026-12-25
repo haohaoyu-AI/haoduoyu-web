@@ -148,10 +148,6 @@ export async function recordingFlag(db,request,env,origin) {
   if(flag.enabled&&env.LOGIN_REQUIRED==='1'&&env.DIARY_PAGE==='1'&&env.verifiedDiaryScope)
     Object.assign(flag,{diaryPage:true,diaryScope:env.verifiedDiaryScope,diaryArchive:env.DRIVE_ARCHIVE_PRIVATE_READ==='1'&&
       typeof env.DRIVE_ARCHIVE_SYNC_TOKEN==='string'&&env.DRIVE_ARCHIVE_SYNC_TOKEN.length>=32});
-  // 历史录音开关默认关；仅在总闸、录音库、私有归档读取与历史录音开关全开且主人归属核实时才下发。
-  if(flag.enabled&&env.LOGIN_REQUIRED==='1'&&env.HISTORY_RECORDINGS==='1'&&env.DRIVE_ARCHIVE_PRIVATE_READ==='1'&&
-    typeof env.DRIVE_ARCHIVE_SYNC_TOKEN==='string'&&env.DRIVE_ARCHIVE_SYNC_TOKEN.length>=32&&env.verifiedDiaryScope)
-    flag.historyRecordings=true;
   // 打开了「长录音录完自动整理」才多这一项，网页看到才去问有没有要整理的。
   if(flag.enabled&&await autoOrganizeOn(db,request,env,env.verifiedLoginUserId).catch(()=>false))flag.auto_organize=true;
   if(request.headers.get('x-recording-client')==='android-v1') {

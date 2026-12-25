@@ -63,7 +63,6 @@ import {handleSpeechRealtime} from './speech-realtime.mjs';
 import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
-import {handleHistory} from './history-recordings.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {autoPairArchived} from './diary-archive-pair.mjs';
 import {pairProbeRows} from './diary-pair-probe.mjs';
@@ -482,7 +481,6 @@ async function handle(request,env,trace) {
     if(env.PUBLIC_BUSINESS_MODE!=='1'&&(method==='GET'||method==='HEAD')&&OWNER_READS.test(route))
       await requireOwnerRead(storeFor(db),request,route.startsWith('/memos')?memosOwner(env):dailyNotesOwner(env));
     if(route.startsWith('/diary-inputs/'))return handleDiaryInput(db,request,route,env,origin);
-    if(route==='/history-recordings'||route.startsWith('/history-recordings/'))return handleHistory(db,request,route,env,admitted?.session,diaryOwner);
     if(route.startsWith('/drive-archive/'))return handleDriveArchive(db,request,route,env);
     if(route==='/daily-notes'||route.startsWith('/daily-notes/'))
       return handleDailyNotes(db,request,route,env,origin,state.revision);

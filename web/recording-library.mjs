@@ -1,5 +1,4 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
-import { showHistory } from './history-recordings.mjs';
 import { captionWindow, observePhoneCaptions } from './caption-scroll.mjs';
 import { lectureCommand, hasLectureBridge, guardPanelTap } from './native-lecture.mjs';
 import { RECORDING_PART_BYTES, SILENCE_RMS } from '../shared/recording-level.mjs';
@@ -434,10 +433,6 @@ function render(root) {
     paintList();
   }
   // 手机可能用上次的许可先打开录音库，日记开关随后才到。
-  if (section.dataset.rlHistory !== String(Boolean(state.historyRecordings))) {
-    section.dataset.rlHistory = String(Boolean(state.historyRecordings));
-    delete section.dataset.rlReady;
-  }
   if (section.dataset.rlDiary !== String(state.diaryPage)) {
     if (!state.diaryPage) { clearSelection(); ui.archive = []; }
     delete section.dataset.rlReady;
@@ -468,7 +463,6 @@ function clearHeader() {
 
   // 切回碎碎念时详情还在 DOM 里。只暂停，回来仍能从原位置继续。
   if (libraryRoot()?.hidden) {
-    libraryRoot()?.querySelectorAll?.('.rl-history audio').forEach(node => node.pause());
     audioNode()?.pause();
     releaseLocalPlayer();
   }
@@ -489,8 +483,7 @@ function archiveTools() {
     <div class="rl-toolbar">${kindFilters()}${importButton()}</div>`;
 }
 const KIND_TABS = [['all','全部'],['long','长录音'],['diary','日记']];
-const libraryTabs = () => state.historyRecordings ? [...KIND_TABS, ['history','历史录音']] : KIND_TABS;
-const kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${libraryTabs().map(([mode,label]) =>
+const kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${KIND_TABS.map(([mode,label]) =>
   `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join('')}</div>`;
 // 从这台设备选录音文件。登录的主人才有：转写、整理都算在主人名下。旁边的「导入进度」一直在，收起的进度窗口从这里再打开。
 const importButton = () => state.me?.login ? `<div class="rl-import-bar">${transferButtonHtml()}
@@ -505,7 +498,6 @@ function paintShell(section) {
       <input class="input rl-search" placeholder="搜标题和原文" aria-label="搜标题和原文" value="${esc(ui.query)}">
       ${state.me?.login ? `<select class="input rl-source" aria-label="录音来源">${sourceOptions()}</select>` : ''}
     </div>`}
-    ${state.historyRecordings ? '<section class="rl-history" aria-label="历史录音" hidden></section>' : ''}
     <div class="rl-label-filter" role="group" aria-label="按标签筛选" hidden></div>
     <div class="rl-label-problem" role="status" hidden></div>
     <div class="rl-lecture-slot"></div>
@@ -682,14 +674,6 @@ function paintList(withDetail = true) {
   root.classList.toggle('is-wide', wide());
   const items = allItems();
   const recovery = recoveryCards(items,wide(),list.querySelector?.('.rl-recovery')?.open);
-  const history = root.querySelector('.rl-history');
-  if (ui.filter === 'history' && !history) ui.filter = 'all';
-  if (history && history.hidden === (ui.filter === 'history')) {
-    history.hidden = ui.filter !== 'history';
-    history.parentElement.classList.toggle('show-history', !history.hidden);
-    if (history.hidden) history.replaceChildren();
-    else showHistory(history, {api, esc, recClock, wholeAudio, toast});
-  }
   root.querySelectorAll('.rl-kind-tabs [data-mode]').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.mode === ui.filter));
   });

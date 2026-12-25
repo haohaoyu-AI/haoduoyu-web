@@ -29,9 +29,6 @@ function selfAuthenticated(route,request) {
   if(route===AYAH_APPROVER)return true;   // 只认私钥签名，见 ayah-devices.mjs
   if(route==='/buddy/chat/desk')return true;   // 接单台来取话、写回信：只认它自己的私钥签名，见 fish-buddy-chat.mjs
   if(route==='/bootstrap'||route==='/drive-archive/sync'||route==='/drive-archive/sync/v2')return true;
-  if(['/history-recordings/import/preview','/history-recordings/import/apply','/history-recordings/import/correct'].includes(route)&&
-    request.method==='POST'&&!request.headers.has('cookie')&&!request.headers.has('origin')&&
-    request.headers.get('x-history-import-version')==='1')return true;
   if(route==='/recording-sync'||route.startsWith('/recording-sync/'))return true;
   return route.startsWith('/diary-titles/')&&(request.headers.has('signature-input')||request.headers.has('signature'));
 }
