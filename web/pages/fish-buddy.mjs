@@ -8,7 +8,6 @@ import { bjtDate } from "../core/format.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { state as buddySite } from "../core/state.mjs";
 import { toast } from "../ui/toast.mjs";
-import { loadBuddyChat, renderBuddyChat } from "./fish-buddy-chat.mjs";
 import { BUDDY_PEOPLE, BUDDY_TEXT_MAX, buddyAskState, buddyFadesIn, buddyPerson, buddyPose, buddySend, buddySignalNote,
   buddyTasks } from "../fish-buddy-tasks.mjs";
 
@@ -19,18 +18,10 @@ export const BUDDY_THUMB = "/buddy-thumb-1.webp";
 const BUDDY_IDLE_MS = 120000, BUDDY_BUSY_MS = 30000;
 // unreachable：最近一次没读到网站。device 一开始是「正在核对」，读过才知道。
 const buddyView = {loaded: false, error: "", unreachable: false, signal: null, notes: [], offset: 0, who: "aya", drafts: {}, device: "checking",
-  sending: false, attempt: null, open: new Set(), problem: "", chat: buddyChatHint()};
+  sending: false, attempt: null, open: new Set(), problem: ""};
 let buddyTimer = 0, buddyFadeTimer = 0, buddyReading = null, buddyListening = false;
 
 export const buddyAvailable = () => buddySite.me?.login === true;
-// 聊天开没开由网站说了算（/buddy 回来的 chat）。这里只记住上次的答案，好让页面一打开就是对的样子，不用先画旧的再跳一下。
-function buddyChatHint(set) {
-  try {
-    if (set === undefined) return localStorage.getItem("hdy-buddy-chat-on") === "1";
-    if (set) localStorage.setItem("hdy-buddy-chat-on", "1"); else localStorage.removeItem("hdy-buddy-chat-on");
-  } catch { /* 记不住就每次等网站回话 */ }
-  return set === true;
-}
 const buddyRoot = () => globalThis.document?.querySelector?.("#fish-buddy");
 const buddyNow = () => Date.now() + buddyView.offset;
 const buddyDraft = key => buddyView.drafts[key] ?? BUDDY_PEOPLE[key].presets[0][1];
@@ -134,21 +125,11 @@ function buddyRecords() {
   return stale + waiting + (list ? `<section class="buddy-block" aria-label="交办记录"><h2>交办记录<em>最近两周</em></h2>` +
     `<div class="buddy-rows">${list}</div></section>` : "");
 }
-const buddyOldCount = () => {
-  const pending = buddyView.loaded ? buddyTasks(buddyView.notes, buddyNow()).filter(task => task.pending).length : 0;
-  return pending ? pending + " 件等你确认" : "";
-};
 export function renderBuddy() {
   if (!buddyAvailable()) return '<section class="buddy-page" id="fish-buddy"><p class="buddy-empty">鱼搭子要登录后才能看。</p></section>';
-  const old = `<section class="buddy-block" aria-label="交办"><h2>交办</h2>${buddyAskForm()}</section>
-<div class="buddy-records">${buddyRecords()}</div>`;
-  if (!buddyView.chat) return `<section class="buddy-page" id="fish-buddy" data-chat="false">${buddyHero()}
-${old}</section>`;
-  // 聊天开着：聊天放中间，原来写进碎碎念的交办和它的记录原样收在下面，一点就开。
-  return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${buddyHero()}
-${renderBuddyChat()}
-<details class="buddy-old"><summary><span>写进碎碎念的交办和记录</span><em class="buddy-old-count">${e(buddyOldCount())}</em></summary>
-<div class="buddy-old-body">${old}</div></details></section>`;
+  return `<section class="buddy-page" id="fish-buddy">${buddyHero()}
+<section class="buddy-block" aria-label="交办"><h2>交办</h2>${buddyAskForm()}</section>
+<div class="buddy-records">${buddyRecords()}</div></section>`;
 }
 
 // ---- 只换变了的那一块：头像不重画就不闪，正在打的字不丢 ----
@@ -171,10 +152,8 @@ function buddyPaintHero(root) {
 function buddyPaint({form = false} = {}) {
   const root = buddyRoot();
   if (!root) return;
-  if (!root.querySelector(".buddy-hero") || root.dataset.chat !== String(buddyView.chat)) { root.outerHTML = renderBuddy(); return; }
+  if (!root.querySelector(".buddy-hero")) { root.outerHTML = renderBuddy(); return; }
   buddyPaintHero(root);
-  const count = root.querySelector(".buddy-old-count"), pending = buddyOldCount();
-  if (count && count.textContent !== pending) count.textContent = pending;
   const records = root.querySelector(".buddy-records"), html = buddyRecords();
   if (records && records.dataset.html !== html) { records.innerHTML = html; records.dataset.html = html; }
   const old = root.querySelector("#buddy-ask-form");
@@ -201,7 +180,6 @@ async function buddyDevice(context) {
 }
 function buddyTake(data, device) {
   const now = Date.parse(data?.now);
-  if (buddyView.chat !== (data?.chat === true)) buddyView.chat = buddyChatHint(data?.chat === true);
   Object.assign(buddyView, {loaded: true, error: "", unreachable: false, signal: data?.signal || null, device,
     notes: Array.isArray(data?.tasks) ? data.tasks : [], offset: Number.isFinite(now) ? now - Date.now() : 0});
   // 上次没收到回话的那条，其实已经写上了：认下来，不留着旧编号。
@@ -232,8 +210,6 @@ export async function loadBuddy(context) {
   try { await reading; } finally { if (buddyReading === reading) buddyReading = null; }
   buddyPaint();
   buddyWatch();
-  // 聊天自己读自己的（不拖慢这一页），之后也自己隔一会儿看一眼。
-  if (buddyView.chat) void loadBuddyChat().catch(() => {});
   if (!buddyListening && globalThis.document?.addEventListener) {
     buddyListening = true;
     document.addEventListener("visibilitychange", buddyVisible); // 切回前台马上重算、再看一眼，不等下一次到点
