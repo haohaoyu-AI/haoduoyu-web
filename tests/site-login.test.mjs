@@ -1441,12 +1441,4 @@ test('写手排行榜限登录查看，二哈可预检和补录，小小鱼不�
   const response=await app.call(path,{cookie});
   assert.equal(response.status,200,response.text);
   assert.equal(response.data.rows[0].writer,'Gemini网页版');
-  for(const account of ['V字','Z极客']) {
-    const scoped=path+'?account='+encodeURIComponent(account);
-    assert.equal((await app.call(scoped)).status,401);
-    for(const key of [xiao,erha])assert.equal((await app.call(scoped,{token:key.token})).status,403);
-    const result=await app.call(scoped,{cookie});
-    assert.equal(result.status,200,result.text);
-    assert.deepEqual(result.data,{account,rows:response.data.rows.filter(row=>row.account===account)});
-  }
 });

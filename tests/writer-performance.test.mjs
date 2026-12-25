@@ -168,9 +168,8 @@ test('写手排行榜 · 两号逐篇重算中位数、率和名次，排序与�
   );
   assert.equal(parts.find((g) => g.writer === 'Claude').m.阅读中位数.list.length, 10);
   const html = renderContentReviewContent({ articles: [] }, { account: 'V字', secondary: 'writers', filters: {} });
-  // 2026-12-24 起排行榜跟着顶上的账号走（事项 197）：账号条和别的页一样显示，占位也写明是哪个号。
-  assert.match(html, /正在读取 V字 的写手排行榜/);
-  assert.match(html, /data-review-account="V字"[^>]*aria-pressed="true"/);
+  assert.match(html, /正在读取写手排行榜/);
+  assert.doesNotMatch(html, /data-review-account=/);
 });
 
 test('12月24日三天两号轮换，每人每号一仿两原创，按实际 writer 和 kind 识别', () => {

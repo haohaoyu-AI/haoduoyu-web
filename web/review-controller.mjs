@@ -1,4 +1,4 @@
-import {mountWriters,writerRefresh} from './pages/review-writers.mjs';
+import {mountWriters} from './pages/review-writers.mjs';
 let writerState;
 import {loadReviewAi, reviewAiClick, reviewAiInput, reviewAiView, watchReviewAi} from './review-ai-controller.mjs';
 import {currentPrompts} from './core/review-rule-scopes.mjs';
@@ -293,14 +293,11 @@ export function paintContentReviewPage() {
   vm.waiting = reviewParts.has(data);
   node.innerHTML = renderContentReviewContent(data,vm);
   const writers=node.querySelector(".writer-report");
-  // 写手排行榜跟着这里的账号走。状态按账号分开记（筛选、排序、展开），换登录才整份丢；
-  // 离开这一栏或复盘资料重读过，回来都重新问一次榜单，问的是当前这个号。
-  if(!writers){if(writerState){writerState.node=null;writerRefresh(writerState,vm.account);}}
+  if(!writers)writerState=null;
   else {
-    const login=identity.slice(0,identity.lastIndexOf(':')+1);
-    if(writerState?.login!==login)writerState={login};
-    if(writerState.data!==data){writerState.data=data;writerRefresh(writerState);}
-    void mountWriters(writers,reviewWrite,writerState,vm.account);
+    if(writerState?.account!==vm.account||writerState.identity!==identity||writerState.data!==data)
+      writerState={account:vm.account,identity,data,filters:writerState?.account===vm.account&&writerState.identity===identity?writerState.filters:null};
+    void mountWriters(writers,reviewWrite,writerState);
   }
   if (!reviewJustPainted && typeof requestAnimationFrame === 'function') {
     reviewJustPainted = true; requestAnimationFrame(() => { reviewJustPainted = false; });
