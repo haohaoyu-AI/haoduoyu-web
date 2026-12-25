@@ -1386,7 +1386,9 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
     flex:1 1 auto; min-height:0; display:flex; flex-direction:column; overflow:hidden;
     padding:0 0 calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom)) 0;
   }
-  html[data-mobile-keyboard="true"] .shell:has(#fish-buddy[data-chat="true"]) #main.content { padding-bottom:0; }
+  /* 安卓 App 里键盘弹起时网页自己不知道，只是底栏被 App 藏掉（行内 display:none）：那时也不留底栏的空位。 */
+  html[data-mobile-keyboard="true"] .shell:has(#fish-buddy[data-chat="true"]) #main.content,
+  .shell:has(#fish-buddy[data-chat="true"]):has(.mobile-nav[style*="display: none"]) #main.content { padding-bottom:0; }
   .shell:has(#fish-buddy[data-chat="true"]) #page-header { flex:none; margin:0; }
   .shell:has(#fish-buddy[data-chat="true"]) #page-content,
   .shell:has(#fish-buddy[data-chat="true"]) #fish-buddy { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; max-width:100%; }

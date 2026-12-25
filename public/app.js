@@ -29780,6 +29780,7 @@ function buddyChatRich(text) {
 }
 function buddyChatStopRow(row, list2, status, acts) {
   const aim = list2.find((other) => other.id === row.target);
+  if (!acts && (aim?.state === "taken" && row.state !== "failed" && row.state !== "done" || aim?.why === "stopped")) return "";
   const said = row.state === "done" ? aim?.why === "stopped" ? "已按请求停下" : "已转达停止请求" : row.state === "failed" ? status.text : "正在请求停下…";
   return `<p class="buddy-chat-note" data-id="${e(row.id)}">${e(said)}${acts ? " " + acts : ""}</p>`;
 }
@@ -29803,7 +29804,8 @@ function buddyChatMine(row, who2, list2, now) {
   const open = tappable && view4.inspected === row.id;
   const inline3 = open ? `<div class="buddy-chat-inline-acts">${status.cancel ? buddyChatButton("buddy-chat-cancel", row.id, "撤回这句") : stopping ? '<span class="buddy-chat-sub">已请求停下</span>' : buddyChatButton("buddy-chat-stop", row.id, "请求停止")}</div>` : "";
   const sub = row.state === "cancelled" ? '<p class="buddy-chat-sub">已撤回</p>' : row.state === "failed" && row.why === "stopped" ? '<p class="buddy-chat-sub">已停下</p>' : "";
-  const tap = tappable ? ` role="button" tabindex="0" aria-expanded="${open}" data-action="buddy-chat-inspect" data-id="${e(row.id)}" title="${status.cancel ? "点一下可撤回" : "点一下可请求停止"}"` : "";
+  const hint2 = status.cancel ? "点一下可撤回" : "点一下可请求停止";
+  const tap = tappable ? ` role="button" tabindex="0" aria-expanded="${open}" data-action="buddy-chat-inspect" data-id="${e(row.id)}" title="${hint2}"` : "";
   return `<div class="buddy-chat-msg me" data-id="${e(row.id)}" data-state="${e(row.state)}"><div class="buddy-chat-bubble${tappable ? " is-tappable" : ""}"${tap}>${e(row.text)}</div>${inline3}${sub}</div>`;
 }
 function buddyChatTheirs(row, who2, gate) {
@@ -29978,6 +29980,7 @@ function buddyChatPaint({ bottom = false, draft: draft3 = false } = {}) {
   root2.dataset.who = who2;
   buddyChatPaintTop(root2);
   const bannerChanged = buddyChatSet(root2, "buddy-chat-banner", buddyChatBannerHtml());
+  buddyChatKeepBottom(log);
   if ((buddyChatSet(root2, "buddy-chat-log", buddyChatLog()) || bannerChanged) && log)
     log.scrollTop = bottom || stuck ? log.scrollHeight : Math.max(0, log.scrollHeight - below);
   else if (bottom && log) log.scrollTop = log.scrollHeight;
@@ -30160,7 +30163,7 @@ async function loadBuddyChat() {
     document.addEventListener("keydown", buddyChatKeydown);
     document.addEventListener("toggle", buddyChatToggled, true);
     document.addEventListener("click", buddyChatOutsideClick);
-    document.addEventListener("mousedown", buddyChatMicDown);
+    document.addEventListener("mousedown", buddyChatPress);
     globalThis.addEventListener?.("online", () => {
       if (buddyChatHere() && !document.hidden && buddyChatView.device === "unknown") void loadBuddyChat().catch(() => {
       });
@@ -30259,15 +30262,25 @@ function buddyChatOutsideClick(event) {
   const root2 = buddyChatRoot();
   if (root2) buddyChatPaintTop(root2);
 }
-function buddyChatMicDown(event) {
-  if (!event.target?.closest?.(".buddy-chat-mic") || !buddyChatRoot()?.contains(event.target)) return;
-  event.preventDefault();
+function buddyChatPress(event) {
+  const root2 = buddyChatRoot(), hit2 = event.target?.closest?.("button,summary,a,.is-tappable");
+  if (!hit2 || !root2?.contains(hit2)) return;
+  if (hit2.classList?.contains("buddy-chat-mic") || document.activeElement?.classList?.contains("buddy-chat-text") && globalThis.matchMedia?.("(pointer: coarse)").matches) event.preventDefault();
 }
 function buddyChatViewportResize() {
-  if (!buddyChatHere()) return;
-  if (buddyChatVoice) buddyChatVoiceShow();
-  const log = buddyChatRoot()?.querySelector("#buddy-chat-log");
-  if (log && log.scrollHeight - log.scrollTop - log.clientHeight < 140) log.scrollTop = log.scrollHeight;
+  if (buddyChatHere() && buddyChatVoice) buddyChatVoiceShow();
+}
+function buddyChatKeepBottom(log) {
+  if (!log || typeof ResizeObserver !== "function" || log === buddyChatSized?.log) return;
+  buddyChatSized?.watch.disconnect();
+  let height = log.clientHeight;
+  const watch = new ResizeObserver(() => {
+    const was = height;
+    height = log.clientHeight;
+    if (height !== was && log.scrollHeight - log.scrollTop - was < 80) log.scrollTop = log.scrollHeight;
+  });
+  watch.observe(log);
+  buddyChatSized = { log, watch };
 }
 function buddyChatTyped(event) {
   const field2 = event.target;
@@ -30787,7 +30800,7 @@ async function buddyChatTranscribe(voice) {
   }
   toast("已转成文字，核对后再点发送。");
 }
-var BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, BUDDY_CHAT_AVATAR, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatAccessTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyChatMicIcon, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, reloadBuddyChat, buddyChatRevokedHere, buddyChatMicProblem, buddyChatVoiceCancel;
+var BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, BUDDY_CHAT_AVATAR, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatAccessTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyChatMicIcon, buddyChatSized, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, reloadBuddyChat, buddyChatRevokedHere, buddyChatMicProblem, buddyChatVoiceCancel;
 var init_fish_buddy_chat2 = __esm({
   "web/pages/fish-buddy-chat.mjs"() {
     init_api();
@@ -30869,6 +30882,7 @@ var init_fish_buddy_chat2 = __esm({
     buddyChatKey = () => "hdy-buddy-chat:" + buddyChatView.owner;
     buddyChatButton = (action, id2, label) => `<button type="button" class="buddy-chat-act" data-action="${action}" data-id="${e(id2)}"${buddyChatView.acting.has(id2) ? " disabled" : ""}>${label}</button>`;
     buddyChatMicIcon = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>';
+    buddyChatSized = null;
     buddyChatDraftRow = (who2, more2) => ({
       id: crypto.randomUUID(),
       role: "me",

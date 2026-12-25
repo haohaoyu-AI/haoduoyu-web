@@ -119,6 +119,8 @@ const buddyChatButton = (action, id, label) => `<button type="button" class="bud
   buddyChatView.acting.has(id) ? " disabled" : ""}>${label}</button>`;
 function buddyChatStopRow(row, list, status, acts) {
   const aim = list.find(other => other.id === row.target);
+  // 原话还在办时，「正在停下…」已经写在「正在输入」旁边；原话停下后它自己下面有「已停下」。这里不重复说。
+  if (!acts && (aim?.state === "taken" && row.state !== "failed" && row.state !== "done" || aim?.why === "stopped")) return "";
   const said = row.state === "done" ? (aim?.why === "stopped" ? "已按请求停下" : "已转达停止请求") :
     row.state === "failed" ? status.text : "正在请求停下…";
   return `<p class="buddy-chat-note" data-id="${e(row.id)}">${e(said)}${acts ? " " + acts : ""}</p>`;
@@ -150,7 +152,8 @@ function buddyChatMine(row, who, list, now) {
     stopping ? '<span class="buddy-chat-sub">已请求停下</span>' : buddyChatButton("buddy-chat-stop", row.id, "请求停止")}</div>` : "";
   const sub = row.state === "cancelled" ? '<p class="buddy-chat-sub">已撤回</p>' :
     row.state === "failed" && row.why === "stopped" ? '<p class="buddy-chat-sub">已停下</p>' : "";
-  const tap = tappable ? ` role="button" tabindex="0" aria-expanded="${open}" data-action="buddy-chat-inspect" data-id="${e(row.id)}" title="${status.cancel ? "点一下可撤回" : "点一下可请求停止"}"` : "";
+  const hint = status.cancel ? "点一下可撤回" : "点一下可请求停止";
+  const tap = tappable ? ` role="button" tabindex="0" aria-expanded="${open}" data-action="buddy-chat-inspect" data-id="${e(row.id)}" title="${hint}"` : "";
   return `<div class="buddy-chat-msg me" data-id="${e(row.id)}" data-state="${e(row.state)}">` +
     `<div class="buddy-chat-bubble${tappable ? " is-tappable" : ""}"${tap}>${e(row.text)}</div>${inline}${sub}</div>`;
 }
@@ -344,6 +347,7 @@ function buddyChatPaint({bottom = false, draft = false} = {}) {
   root.dataset.who = who;
   buddyChatPaintTop(root);
   const bannerChanged = buddyChatSet(root, "buddy-chat-banner", buddyChatBannerHtml());
+  buddyChatKeepBottom(log);
   if ((buddyChatSet(root, "buddy-chat-log", buddyChatLog()) || bannerChanged) && log)
     log.scrollTop = bottom || stuck ? log.scrollHeight : Math.max(0, log.scrollHeight - below);
   else if (bottom && log) log.scrollTop = log.scrollHeight;
@@ -492,7 +496,7 @@ export async function loadBuddyChat() {
     document.addEventListener("keydown", buddyChatKeydown);
     document.addEventListener("toggle", buddyChatToggled, true);
     document.addEventListener("click", buddyChatOutsideClick);
-    document.addEventListener("mousedown", buddyChatMicDown);
+    document.addEventListener("mousedown", buddyChatPress);
     globalThis.addEventListener?.("online", () => {
       if (buddyChatHere() && !document.hidden && buddyChatView.device === "unknown") void loadBuddyChat().catch(() => {});
     });
@@ -582,16 +586,31 @@ function buddyChatOutsideClick(event) {
   const root = buddyChatRoot();
   if (root) buddyChatPaintTop(root);
 }
-// 手机上键盘弹起时直接点话筒：先阻止 mousedown 提前把焦点移走导致按钮上移点空，再由 click 里的 buddyChatMic 统一收起键盘。
-function buddyChatMicDown(event) {
-  if (!event.target?.closest?.(".buddy-chat-mic") || !buddyChatRoot()?.contains(event.target)) return;
-  event.preventDefault();
+// 手机上键盘开着时点按钮：手指按下的一瞬间输入框会失去焦点，底栏的位置跟着留回来，按钮挪走，松手就点空了（「发送」会没反应）。
+// 所以按这一块里能点的东西时不让输入框失焦：键盘留着，和平常的聊天软件一样；点话筒由 buddyChatMic 自己收键盘。
+function buddyChatPress(event) {
+  const root = buddyChatRoot(), hit = event.target?.closest?.("button,summary,a,.is-tappable");
+  if (!hit || !root?.contains(hit)) return;
+  if (hit.classList?.contains("buddy-chat-mic") || document.activeElement?.classList?.contains("buddy-chat-text") &&
+    globalThis.matchMedia?.("(pointer: coarse)").matches) event.preventDefault();
 }
 function buddyChatViewportResize() {
-  if (!buddyChatHere()) return;
-  if (buddyChatVoice) buddyChatVoiceShow();
-  const log = buddyChatRoot()?.querySelector("#buddy-chat-log");
-  if (log && log.scrollHeight - log.scrollTop - log.clientHeight < 140) log.scrollTop = log.scrollHeight;
+  if (buddyChatHere() && buddyChatVoice) buddyChatVoiceShow();
+}
+// 聊天区变矮变高（键盘弹起收起、语音条展开、输入框长高）：原来停在最下面的就还停在最下面；自己往上翻着的不动。
+// 不能等变完再看离底多远：键盘一下子占掉三百多像素，那时已经分不清是不是在翻旧话。
+let buddyChatSized = null;
+function buddyChatKeepBottom(log) {
+  if (!log || typeof ResizeObserver !== "function" || log === buddyChatSized?.log) return;
+  buddyChatSized?.watch.disconnect();
+  let height = log.clientHeight;
+  const watch = new ResizeObserver(() => {
+    const was = height;
+    height = log.clientHeight;
+    if (height !== was && log.scrollHeight - log.scrollTop - was < 80) log.scrollTop = log.scrollHeight;
+  });
+  watch.observe(log);
+  buddyChatSized = {log, watch};
 }
 function buddyChatTyped(event) {
   const field = event.target;
