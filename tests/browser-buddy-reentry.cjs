@@ -30,7 +30,10 @@ async function check(browser) {
     if(path.endsWith('/buddy/chat')){
       reads++;
       if(offline)return route.abort();
-      if(!grant)return route.fulfill({status:403,json:{error:{code:'CHAT_DEVICE'}}});
+      if(!grant){
+        if(held)await held.promise;
+        return route.fulfill({status:403,json:{error:{code:'CHAT_DEVICE'}}}).catch(()=>{});
+      }
       const chat=who=>({epoch:0,messages:[{id:who,role:'buddy',text:'合成记录-'+who+'-'+grant,at:new Date().toISOString()}]});
       const snapshot={device:'allowed',grant,chats:{aya:chat('aya'),erha:chat('erha')},desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''}};
       if(held)await held.promise;
@@ -59,8 +62,16 @@ async function check(browser) {
     await leave();offline=true;await enter();await log.getByText('重新读取').waitFor();await locked();
     await leave();offline=false;await enter();await log.getByText('合成记录-aya-one').waitFor();
     assert.equal(await draft.inputValue(),'阿雅草稿');
+    // 只有聊天快照卡住。离开超过一次复核间隔，撤销后再回来，设备接口仍能独立收起聊天。
+    await leave();overview.resolve();overview=null;await page.waitForTimeout(2400);
+    grant=null;held=Promise.withResolvers();const lastCheck=checks,lastRead=reads;
+    await enter();await locked();
+    await log.getByText('开通这台设备',{exact:true}).waitFor({timeout:3000});
+    assert.ok(checks>lastCheck&&reads>lastRead);await page.waitForTimeout(1600);await locked();
+    held.resolve();held=null;grant='one';await leave();await enter();
+    await log.getByText('合成记录-aya-one').waitFor();assert.equal(await draft.inputValue(),'阿雅草稿');
     // 概览和这次聊天快照都卡住，设备复核仍能关掉本次读取，迟到的旧快照不能把聊天打开。
-    await leave();held=Promise.withResolvers();const before=checks;
+    await leave();overview=Promise.withResolvers();held=Promise.withResolvers();const before=checks;
     await enter();await locked();grant=null;
     await log.getByText('开通这台设备',{exact:true}).waitFor({timeout:3000});
     assert.ok(checks>before);held.resolve();held=null;await page.waitForTimeout(200);await locked();
