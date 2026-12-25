@@ -1,8 +1,8 @@
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-length.mjs";
-// 设置 → 账号安全（网站要登录以后，2026-12-17）：用户名、退出、退出所有设备、改密码。
+// 设置 → 账号安全（网站要登录以后，2026-12-17）：改用户名、退出、退出所有设备、改密码。
 // 设置 → API 管理最下面的「连进网站的助理」：能读写网站的 AI 连接和后台程序，不认识的可以撤销。
 import { ayahDeviceCard } from "./ayah-device.mjs";
-import { api } from "../core/api.mjs";
+import { api, apiNetwork } from "../core/api.mjs";
 import { e, icon } from "../core/dom.mjs";
 import { time } from "../core/format.mjs";
 import { runtime, state } from "../core/state.mjs";
@@ -29,10 +29,20 @@ function assistantStatus(row) {
   return `<div class="cell-sub">${e(term)} · ${row.drive ? "含历史补记" : "未授权历史补记"}${e(last)}</div>`;
 }
 function siteLoginAccountHtml(account) {
+  const username = e(account?.username || "");
   return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：` +
-    `<strong>${e(account?.username || "")}</strong> · 登录着的设备 ${e(String(account?.devices ?? 0))} 台</p>` +
+    `<strong>${username}</strong> · 登录着的设备 ${e(String(account?.devices ?? 0))} 台</p>` +
     `<div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出` +
     `</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div>` +
+    `<details class="settings-fold settings-row"><summary>改用户名</summary>` +
+    `<form id="site-login-username-form" class="detail-section" method="post" action="/" data-current-username="${username}">` +
+    `<div class="form-field"><label for="site-login-username">新用户名</label><input class="input" id="site-login-username" ` +
+    `name="newUsername" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="site-login-name-hint">` +
+    `<span class="hint" id="site-login-name-hint">3 到 80 位，可用英文字母、数字和 . _ @ -</span></div>` +
+    `<div class="form-field field-spaced"><label for="site-login-name-password">当前密码</label><input class="input" type="password" ` +
+    `id="site-login-name-password" name="currentPassword" autocomplete="current-password" required></div>` +
+    `<p class="hint">下次登录用新用户名，密码不变。已登录的设备不用重新登录。</p><p class="form-message" role="alert"></p>` +
+    `<div class="form-actions"><button class="btn primary" type="submit">改用户名</button></div></form></details>` +
     `<details class="settings-fold settings-row"><summary>改密码</summary>` +
     `<form id="site-login-password-form" class="detail-section" method="post" action="/">` +
     `<div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" ` +
@@ -105,6 +115,16 @@ async function siteLoginRevokeSubmit({ form }) {
   toast("已撤销。");
   runtime.loginRefresh?.();
 }
+async function siteLoginUsernameSubmit({ form, data }) {
+  const { currentUsername } = form.dataset;
+  const newUsername = data.newUsername.trim();
+  if (newUsername === currentUsername) throw new Error("新用户名和现在一样");
+  // 只在线核对。密码输错的 403 不表示会话失效，不能让离线层忘掉草稿归属。
+  await apiNetwork("/auth/change-username", { method: "POST", body: { currentUsername, newUsername, currentPassword: data.currentPassword } });
+  form.reset();
+  toast("用户名改好了，下次登录请用新用户名。");
+  runtime.loginRefresh?.();
+}
 async function siteLoginPasswordSubmit({ form, data }) {
   if (String(data.newPassword) !== String(data.confirmPassword)) throw new Error("两次输入的新密码不一样");
   if (String(data.newPassword).length < MIN_PASSWORD_LENGTH) throw new Error(`新密码至少 ${MIN_PASSWORD_LENGTH} 位`);
@@ -115,5 +135,5 @@ async function siteLoginPasswordSubmit({ form, data }) {
 }
 export {
   siteLoginAccountTab, siteLoginConnectors, fillSiteLoginConnectors, siteLoginSignOut, siteLoginEverywhere, siteLoginEverywhereSubmit, siteLoginRevokeAsk,
-  siteLoginRevokeSubmit, siteLoginPasswordSubmit
+  siteLoginRevokeSubmit, siteLoginPasswordSubmit, siteLoginUsernameSubmit
 };

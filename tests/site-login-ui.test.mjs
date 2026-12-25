@@ -343,6 +343,8 @@ test('password forms say post, and the setup link leaves the address bar as soon
   setup.run('siteLoginSetupForget()');
   assert.equal(setup.run('siteLoginSetupCode()'), '');
   const account = setup.run('siteLoginAccountHtml({username:"haoduoyu",devices:1})');
+  assert.match(account, /<summary>改用户名<\/summary><form id="site-login-username-form" class="detail-section" method="post" action="\/" data-current-username="haoduoyu">/);
+  assert.match(account, /name="newUsername"[^>]*required[^>]*>[\s\S]*name="currentPassword" autocomplete="current-password" required/);
   assert.match(account, /<form id="site-login-password-form" class="detail-section" method="post" action="\/">/);
   const loginHtml = app.nodes.get('#app').innerHTML, setupHtml = setup.nodes.get('#app').innerHTML;
   const legacy = app.run('state.me={username:"synthetic"}; renderSecurity()');

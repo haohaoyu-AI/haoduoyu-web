@@ -27753,6 +27753,7 @@ function auditLabel(action) {
     ],
     ["登录网站", "auth.login", "POST /auth/login"],
     ["退出登录", "auth.logout", "POST /auth/logout"],
+    ["修改用户名", "auth.username_changed"],
     ["初始化网站", "auth.bootstrap"]
   ];
   const route2 = String(action || "").replace(/^(PUT|DELETE) \/(articles|accounts|api-keys)\/[^/]+$/, "$1 /$2/:id");
@@ -28428,7 +28429,8 @@ function assistantStatus(row) {
   return `<div class="cell-sub">${e(term)} · ${row.drive ? "含历史补记" : "未授权历史补记"}${e(last2)}</div>`;
 }
 function siteLoginAccountHtml(account2) {
-  return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：<strong>${e(account2?.username || "")}</strong> · 登录着的设备 ${e(String(account2?.devices ?? 0))} 台</p><div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div><details class="settings-fold settings-row"><summary>改密码</summary><form id="site-login-password-form" class="detail-section" method="post" action="/"><div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" name="newPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required><span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位；改好后别的设备要重新登录</span></div><div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></details><button class="settings-row settings-link" type="button" data-action="settings-tab" data-tab="ai">连进网站的 AI 助理</button></section>`;
+  const username = e(account2?.username || "");
+  return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：<strong>${username}</strong> · 登录着的设备 ${e(String(account2?.devices ?? 0))} 台</p><div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div><details class="settings-fold settings-row"><summary>改用户名</summary><form id="site-login-username-form" class="detail-section" method="post" action="/" data-current-username="${username}"><div class="form-field"><label for="site-login-username">新用户名</label><input class="input" id="site-login-username" name="newUsername" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="site-login-name-hint"><span class="hint" id="site-login-name-hint">3 到 80 位，可用英文字母、数字和 . _ @ -</span></div><div class="form-field field-spaced"><label for="site-login-name-password">当前密码</label><input class="input" type="password" id="site-login-name-password" name="currentPassword" autocomplete="current-password" required></div><p class="hint">下次登录用新用户名，密码不变。已登录的设备不用重新登录。</p><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改用户名</button></div></form></details><details class="settings-fold settings-row"><summary>改密码</summary><form id="site-login-password-form" class="detail-section" method="post" action="/"><div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" name="newPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required><span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位；改好后别的设备要重新登录</span></div><div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></details><button class="settings-row settings-link" type="button" data-action="settings-tab" data-tab="ai">连进网站的 AI 助理</button></section>`;
 }
 function siteLoginConnectorsHtml(account2) {
   const connectors = Array.isArray(account2?.connectors) ? account2.connectors : [];
@@ -28476,6 +28478,15 @@ async function siteLoginRevokeSubmit({ form }) {
   await api(`/auth/connectors/${encodeURIComponent(form.dataset.id)}/revoke`, { method: "POST" });
   closeModal();
   toast("已撤销。");
+  runtime.loginRefresh?.();
+}
+async function siteLoginUsernameSubmit({ form, data: data2 }) {
+  const { currentUsername } = form.dataset;
+  const newUsername = data2.newUsername.trim();
+  if (newUsername === currentUsername) throw new Error("新用户名和现在一样");
+  await apiNetwork("/auth/change-username", { method: "POST", body: { currentUsername, newUsername, currentPassword: data2.currentPassword } });
+  form.reset();
+  toast("用户名改好了，下次登录请用新用户名。");
   runtime.loginRefresh?.();
 }
 async function siteLoginPasswordSubmit({ form, data: data2 }) {
@@ -41736,6 +41747,7 @@ async function submitPasswordForm({ form, data: data2 }) {
 var forms = {
   "login-form": submitLoginForm,
   "setup-form": siteLoginSetupSubmit,
+  "site-login-username-form": siteLoginUsernameSubmit,
   "site-login-password-form": siteLoginPasswordSubmit,
   "site-login-everywhere-form": siteLoginEverywhereSubmit,
   "site-login-revoke-form": siteLoginRevokeSubmit,
@@ -41791,7 +41803,7 @@ async function handleFormSubmit(event) {
     await submitTodo({ form, data: Object.fromEntries(new FormData(form)) });
     return;
   }
-  if (!form.matches("#login-form,#key-form,#password-form,#revoke-form,#setup-form,#site-login-password-form,#site-login-everywhere-form,#site-login-revoke-form")) return;
+  if (!form.matches("#login-form,#key-form,#password-form,#revoke-form,#setup-form,#site-login-password-form,#site-login-everywhere-form,#site-login-revoke-form,#site-login-username-form")) return;
   event.preventDefault();
   const button3 = $("button[type=submit]", form), message = $(".form-message", form), values = new FormData(form), data2 = Object.fromEntries(
     values
