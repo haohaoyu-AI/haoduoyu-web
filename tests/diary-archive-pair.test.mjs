@@ -1120,3 +1120,21 @@ test('每日回听：大量审计行不会扩大清单读取量',async t=>{
   assert.equal(result.status,200,result.text);assert.equal(result.data.items.length,3);
   assert(rows>0&&rows<300,rows);assert(result.text.length<10000);
 });
+test('每日回听：站点批提交前被并发修改，登记、许可和提交回执一并中止',async t=>{
+  const l=await replayLab(t),a=await l.add(),body=await l.prepare(a);
+  let switched=false;
+  const db=new Proxy(l.raw,{get(o,p){
+    if(p==='batch')return async statements=>{
+      if(!switched&&statements.length>4){
+        switched=true;
+        await l.edit(a.id,"title='批提交前改名',version=version+1");
+      }
+      return o.batch(statements);
+    };
+    return o[p];
+  }});
+  const response=await l.call('/diary-replay/'+a.id,{method:'POST',body,settings:{...l.env,DB:db}});
+  assert(switched);assert.notEqual(response.status,200);
+  assert.deepEqual(await l.app.rows(),{archive:0,receipts:0});
+  assert.equal((await l.receipt(a,body)).data.committed,false);
+});

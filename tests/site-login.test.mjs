@@ -471,7 +471,8 @@ test('the manual key workflow writes rows the login gate accepts, and checks its
   for(const scope of SCOPES) {
     const key='hdys_'+randomBytes(32).toString('hex');
     await run({action:'service',sha256:digest(key),scope,name:'合成 '+scope});
-    assert.equal((await app.call('/api/v1/auth/me',{token:key})).status,200,scope);
+    // replay 只开专用清单和登记，连通用的身份查询也关闭。
+    assert.equal((await app.call('/api/v1/auth/me',{token:key})).status,scope==='replay'?403:200,scope);
     assert.equal((await app.call('/api/v1/daily-notes',{token:key})).status,403,scope);
   }
   const key='hdys_'+randomBytes(32).toString('hex');

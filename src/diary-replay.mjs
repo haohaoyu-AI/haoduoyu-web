@@ -57,10 +57,11 @@ async function candidate(store,env,{owner,after},id,version){
     new Set(now.parts.map(p=>p.sha256)).size===now.parts.length);
   // 连找回后的空回执也不接。已有目录、同路径多条、重复文件另由归档事务拦住。
   check(!await store.get(`SELECT 1 FROM idempotency WHERE actor='recording-archive-site' AND key=?
+    UNION ALL SELECT 1 FROM idempotency WHERE actor='recording-archive-folder' AND request_hash=?
     UNION ALL SELECT 1 FROM matrix_recordings WHERE drive_path=? AND id<>?
     UNION ALL SELECT 1 FROM matrix_recording_lectures WHERE recording_id=?
     UNION ALL SELECT 1 FROM matrix_recording_segments WHERE recording_id=? AND (error IS NOT NULL OR transcript IS NULL)
-    LIMIT 1`,digest('recording:'+id),now.dir,id,id,id));
+    LIMIT 1`,digest('recording:'+id),digest('recording:'+id),now.dir,id,id,id));
   return {now,item:{id,version:r.version,dir:now.dir,parts:now.parts,texts:texts(r,now.parts)}};
 }
 
@@ -137,6 +138,9 @@ export async function handleDiaryReplay(db,request,route,env,{userId,actor}){
       AND drive_path=? AND status='done' AND deleted_at IS NULL AND audio_store='drive' AND drive_state='done'
       AND title IS ? AND day_basis=? AND audio_bytes=? AND audio_type=? AND duration_ms=?
       AND error IS NULL AND note_entry_id IS NULL
+      AND EXISTS(SELECT 1 FROM users WHERE id=?)
+      AND (SELECT count(*) FROM audit WHERE action='auth.bootstrap')=1
+      AND EXISTS(SELECT 1 FROM audit WHERE action='auth.bootstrap' AND entity_id=? AND actor='user:'||?)
       AND NOT EXISTS(SELECT 1 FROM matrix_recording_lectures WHERE recording_id=?)
       AND NOT EXISTS(SELECT 1 FROM idempotency WHERE actor='recording-archive-site' AND key=?)
       AND NOT EXISTS(SELECT 1 FROM idempotency WHERE actor IN ('drive-archive-withdrawal','recording-archive-folder') AND key=?)
@@ -146,7 +150,8 @@ export async function handleDiaryReplay(db,request,route,env,{userId,actor}){
         AND s.audio_key=?||':'||s.seq||':'||json_extract(j.value,'$.sha256')
         AND s.bytes=json_extract(j.value,'$.bytes') WHERE s.seq IS NULL)
       ) THEN 1 ELSE 0 END WHERE id=1`,id,userId,version,row.source,row.business_day,row.started_at,row.created_at,row.updated_at,
-      dir,row.title,row.day_basis,row.audio_bytes,row.audio_type,row.duration_ms,id,digest('recording:'+id),folder,
+      dir,row.title,row.day_basis,row.audio_bytes,row.audio_type,row.duration_ms,userId,userId,userId,
+      id,digest('recording:'+id),folder,
       id,parts.length,JSON.stringify(parts),id,id);
     await writeArchivedPair(store,current.now,found);
     store.queue("INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,'null',200,?)",
