@@ -9,7 +9,6 @@ import { insertVoiceText, pickVoiceMimeType } from "../core/voice-input.mjs";
 import { toast } from "../ui/toast.mjs";
 import { BUDDY_CHAT_PEOPLE, BUDDY_CHAT_TEXT_MAX, BUDDY_CHAT_WHO, buddyChatApply, buddyChatGate, buddyChatIsOpen, buddyChatMerge, buddyChatScope,
   buddyChatSend, buddyChatStatus, buddyChatTag, buddyChatTimeMark, buddyChatUnread } from "../fish-buddy-chat.mjs";
-
 import { BUDDY_CHAT_DEVICES } from "./buddy-device.mjs";
 
 const BUDDY_CHAT_HEADERS = {"X-Public-Business": "1", "X-Buddy-Chat": "1"};
@@ -423,11 +422,11 @@ function buddyChatWatchAccess() {
       if (!current() || !buddyChatHere() || document.hidden) return;
       const data = await buddyChatAsk("/api/v1" + path, signal, true);
       if (current() && data && (data[key] !== "allowed" || data.grant !== buddyChatView.grant)) buddyChatClose();
+      return data;
     };
-    // 设备请求卡住时，另走聊天接口，只读授权。两个请求最长各等 5 秒，不把断网当撤销。
+    // 设备请求卡住或没问到时，另走聊天接口，只读授权。两个请求最长各等 5 秒，不把断网当撤销。
     const fallback = setTimeout(() => check("/buddy/chat", "device"), 500);
-    await check(BUDDY_CHAT_DEVICES, "state");
-    clearTimeout(fallback);
+    if (await check(BUDDY_CHAT_DEVICES, "state")) clearTimeout(fallback);
   }, 2000);
 }
 // 有话没办完时几秒看一次（越久越稀）；没事时 20 秒一次；等开通码时 5 秒一次。切到后台、离开这一页就停。

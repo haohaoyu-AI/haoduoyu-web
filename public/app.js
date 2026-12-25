@@ -29994,10 +29994,10 @@ function buddyChatWatchAccess() {
       if (!current4() || !buddyChatHere() || document.hidden) return;
       const data2 = await buddyChatAsk("/api/v1" + path3, signal, true);
       if (current4() && data2 && (data2[key] !== "allowed" || data2.grant !== buddyChatView.grant)) buddyChatClose();
+      return data2;
     };
     const fallback = setTimeout(() => check2("/buddy/chat", "device"), 500);
-    await check2(BUDDY_CHAT_DEVICES, "state");
-    clearTimeout(fallback);
+    if (await check2(BUDDY_CHAT_DEVICES, "state")) clearTimeout(fallback);
   }, 2e3);
 }
 function buddyChatWatch() {

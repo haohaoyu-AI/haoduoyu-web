@@ -401,3 +401,16 @@ test('文字聊天也定时复核。两条路都卡住时下一轮照常查，�
   assert.match(p.log.innerHTML,/新批准/);assert.equal(p.form.hidden,false);
   const n=p.calls.length;document.hidden=true;await p.timer(2000).fn();assert.equal(p.calls.length,n);
 });
+
+test('设备接口立刻报网络错误，也要从聊天接口另查授权，不必等空闲刷新',async t=>{
+  const p=await page(t);t.mock.method(globalThis,'clearTimeout');
+  p.once('buddy-chat-devices',Promise.reject(new TypeError('offline')));
+  await p.timer(2000).fn();assert.equal(p.form.hidden,false);
+  const fallback=p.timer(500);
+  assert.ok(!clearTimeout.mock.calls.some(c=>c.arguments[0]===fallback.timer));
+  const call=p.calls.length,gate=p.hold('chat'),read=fallback.fn(),fresh=p.hold('chat');
+  gate.resolve(denied());await read;p.locked();
+  p.once('buddy-chat-devices',ok({state:'none'}));fresh.resolve(denied());await tick();
+  assert.equal(p.calls[call].path,'chat');assert.equal(p.calls[call].opts.headers['X-Buddy-Check'],'1');
+  p.locked();
+});
