@@ -141,8 +141,8 @@ function buddyChatApplyCard() {
     "它和「交办给阿雅」是分开的两个开通，那边的码在这里不能用，也不会让这台设备多出别的权限。随时可以撤销。</p>";
   if (view.device === "checking") return '<p class="buddy-chat-empty hdy-wait">正在核对这台设备…</p>';
   if (view.device === "waiting" && code) return `<div class="buddy-chat-card"><p><b>等待本人核对</b></p>` +
-    `<p>请在已核验的本人批准端核对设备、申请时间及聊天范围。</p><p class="ayah-code">聊天申请码 <strong>${e(code)}</strong></p>` +
-    `<p class="buddy-hint" role="status">10 分钟内有效。没有可信批准端时请停止，别把码发给助手或其他人。</p>${about}</div>`;
+    `<p>到 Orca 里阿雅的主聊天，单独发这一句，阿雅核对后批准：</p><p class="ayah-code">允许这台设备聊天 <strong>${e(code)}</strong></p>` +
+    `<p class="buddy-hint" role="status">10 分钟内有效。只发到 Orca 里阿雅的主聊天，别发到别处，也别写进网页聊天框。</p>${about}</div>`;
   if (view.device === "waiting") return `<div class="buddy-chat-card"><p><b>申请过了，但 6 位码只显示一次。</b></p>` +
     `<button class="btn" type="button" data-action="buddy-chat-apply">重新申请</button>${about}</div>`;
   if (view.device === "none") return `<div class="buddy-chat-card"><p><b>这台设备还没开通鱼搭子聊天</b></p>${about}` +
