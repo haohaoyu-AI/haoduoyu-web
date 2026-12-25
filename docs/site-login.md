@@ -41,8 +41,6 @@
   - AI 日报（两个机器人都有）：`GET /ai-reports`（没有按编号读的接口，改之前要从列表拿 content_hash）、`PUT`/`PATCH /ai-reports/<编号>`。不能删、不能读修订记录。
   - `server`（美国服务器）：`GET /backup`、`POST /todos`。私人内容按主人范围导出，备份仍含敏感数据，钥匙按整站密码一样保管。
   - `diary`（东京放日记的工具）：`GET /drive-archive/diaries/<编号>`，只读一篇。
-  - `recording`（东京接录音的工具）：`GET /drive-archive/recordings/<编号>` 和这一条自己的 `/audio/<播放编号>` 分块，接完核对用。
-    不给目录、按天、搜索、日记、站内录音和同步数据，也不能写。
   - `archive`（美国服务器上每天往 Drive 抄的两个任务：日记归档、工作台镜像）：只读 `GET /note-entries`、`/note-entries/month`、
     `/daily-scores`、`/ai-reports`、`/memos`、`/memos/notes/<编号>`、`/todos`、`/work-reminders`。
   - 每把都能 `GET /auth/me`。
@@ -108,7 +106,7 @@
 
 仓库里的手动流程「Site login keys」（`.github/workflows/site-login-keys.yml`）只收哈希，钥匙本身在东京生成：
 
-- `bash 钥匙/后台钥匙.sh <名字> <xiaoxiaoyu|erha|server|diary|recording|archive>`：钥匙写进 `私有/钥匙-<名字>.key`（只有东京本机账号能读）。
+- `bash 钥匙/后台钥匙.sh <名字> <xiaoxiaoyu|erha|server|diary|archive>`：钥匙写进 `私有/钥匙-<名字>.key`（只有东京本机账号能读）。
 - `bash 钥匙/设置链接.sh <first|reset> [小时] [留下的连接编号]`：见上面。
 - `bash 钥匙/撤销.sh <编号>`：也可以在网站「设置 → API 管理」里点撤销。
 
@@ -157,6 +155,5 @@
 | 小小鱼 | 所有请求加 `Authorization: Bearer <xiaoxiaoyu 钥匙>` | 小小鱼自己的配置 |
 | 二哈写作 | 所有请求加 `Authorization: Bearer <erha 钥匙>` | 二哈自己的配置 |
 | 东京每天放日记的工具 | 放完核对时读 `GET /drive-archive/diaries/<编号>` 带 `diary` 钥匙（同步照旧用同步密钥） | 东京本机工具 |
-| 东京接录音的工具 | 接完核对时读 `GET /drive-archive/recordings/<编号>` 和它的原声分块，带 `recording` 钥匙（接入照旧用同步密钥） | 东京本机工具 |
 | 日记录音补整理、录音搬运 | 不用改（同步密钥、签名） | — |
 | 桌面端 3.10.0、安卓 App | 网页部分登录一次就行；原生直接发请求的（桌面录音整理、语音转写，安卓挂件）要借 WebView 里的登录，需要发新版。安卓 5.3.2 起，退出或最终 401 时挂件和通知栏遮住正文、提示回 App 登录，没发出去的留着 | 两个 App 的仓库 |

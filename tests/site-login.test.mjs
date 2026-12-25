@@ -387,17 +387,6 @@ test('archive sync, signed services and the diary tool keep working without a lo
   assert.equal((await app.call('/api/v1/drive-archive/diaries',{headers:{Authorization:'Bearer '+'b'.repeat(64)}})).status,401);
   const diary=await app.key(['service:diary'],'东京放日记');
   assert.notEqual((await app.call('/api/v1/drive-archive/diaries/2026-12-16',{token:diary.token})).status,401);
-  // 东京接录音的工具：只能按编号读一条归档录音和它的原声分块。目录、按天、搜索、日记、站内录音、同步数据和写入都不开。
-  const recording=await app.key(['service:recording'],'东京接录音'),play='/audio/'+randomUUID();
-  for(const path of ['/drive-archive/recordings/r0123456789abcdef','/drive-archive/recordings/r0123456789abcdef'+play])
-    assert.ok(![401,403].includes((await app.call('/api/v1'+path,{token:recording.token,headers:{Range:'bytes=0-1023'}})).status),path);
-  for(const path of ['/drive-archive/recordings','/drive-archive/recordings?date=2026-12-16&text=1','/drive-archive/recordings/days',
-    '/drive-archive/recordings/r0123456789abcdef/audio/1','/drive-archive/diaries/2026-12-16','/drive-archive/sync?media=1',
-    '/recordings','/recordings/'+randomUUID()+'/audio','/note-entries','/backup'])
-    assert.equal((await app.call('/api/v1'+path,{token:recording.token})).status,path.startsWith('/drive-archive/sync')?401:403,path);
-  for(const method of ['POST','PUT','DELETE'])
-    assert.equal((await app.call('/api/v1/drive-archive/recordings/r0123456789abcdef',{method,token:recording.token,body:{}})).status,403,method);
-  assert.equal((await app.call('/api/v1/drive-archive/recordings/r0123456789abcdef',{token:diary.token})).status,403);
   assert.equal((await app.call('/api/v1/drive-archive/sync?kind=diary',{method:'DELETE',headers:{Authorization:'Bearer '+sync}})).status,404);
   // 录音搬运、日记小标题的签名由接口自己核对：没签名就是接口自己的 401，而不是要登录。
   const signed=await app.call('/api/v1/recording-sync/pending');
