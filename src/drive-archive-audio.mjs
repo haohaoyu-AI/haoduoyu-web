@@ -1,5 +1,6 @@
 import {digest,fail} from './security.mjs';
 import {audioName,driveId,roots,recordingFolder} from '../shared/drive-archive.mjs';
+import {HISTORY_AUDIO_EXT,HISTORY_CATEGORY,historyAudioFile,historyRecordingFolder} from '../shared/history-recordings.mjs';
 
 // 一次最多给 512 KB，24 kbps 的录音约 3 分钟。播放器会接着要下一块，每一块都重新核对许可，撤下后就要不到了。
 export const archiveAudioChunk=512*1024;
@@ -7,7 +8,9 @@ const patience=8000; // 等 Google 每个请求的最长时间，毫秒。超过
 const folderType='application/vnd.google-apps.folder';
 const types={mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'audio/mp4',webm:'audio/webm',ogg:'audio/ogg',
   opus:'audio/ogg',wav:'audio/wav',aac:'audio/aac'};
+const historyTypes={...types,amr:'audio/amr',flac:'audio/flac'};
 const audioType=file=>types[audioName.exec(file.name)?.[1].toLowerCase()];
+const historyAudioType=file=>historyAudioFile(file?.name)?historyTypes[HISTORY_AUDIO_EXT.exec(file.name)?.[1].toLowerCase()]:undefined;
 const compatibleAudio=(mime,type)=>Boolean(type)&&(mime?.startsWith('audio/')||mime==='application/octet-stream'||
       type==='audio/webm'&&mime==='video/webm'||type==='audio/mp4'&&mime==='video/mp4'||
       type==='audio/ogg'&&mime==='application/ogg');
@@ -101,13 +104,16 @@ async function readToken(env,config,send,probe,strict=false) {
 export async function playArchiveAudio(request,env,row,file,send=fetch) {
   const config=audioConfigs(env).get(row.source);
   if(!config)throw unavailable();
-  const rootId=config[row.source],folders=file.folders??[],home=folders[0]??row.id;
+  const isHistory=row.source==='haoduoyu'&&row.category===HISTORY_CATEGORY;
+  const rootId=config[row.source],folders=file.folders??[];
+  let home=folders[0]??(isHistory?null:row.id);
   // 旧授权方式也须核对，切换身份不能绕过撤回。旧数据缺少放行记录时拒绝。
   const approved=file.approvedSha256;
   if(typeof approved!=='string'||!/^[a-f0-9]{64}$/.test(approved))throw missing();
   const relative=row.drive_path.slice(roots[row.source].length+1);
-  const type=audioType(file);
-  if(!type||!driveId.test(file.id)||!recordingFolder(relative))throw missing();
+  const type=isHistory?historyAudioType(file):audioType(file);
+  const validFolder=isHistory?historyRecordingFolder(relative):recordingFolder(relative);
+  if(!type||!driveId.test(file.id)||!validFolder)throw missing();
   const headers={'Content-Type':type,'Accept-Ranges':'bytes','Cache-Control':'private, no-store'};
   const refuse=size=>new Response(null,{status:416,headers:{...headers,...(size?{'Content-Range':'bytes */'+size}:{})}});
   const range=request.headers.get('Range');
@@ -142,6 +148,10 @@ export async function playArchiveAudio(request,env,row,file,send=fetch) {
     // WebM、MP4 容器可能被 Drive 标成视频，二进制上传也可能保留通用类型。
     const mime=info.mimeType,size=Number(info.size);
     const compatible=compatibleAudio(mime,type);
+    if(isHistory&&home===null) {
+      if(info.parents?.length!==1||!driveId.test(info.parents[0]))throw missing();
+      home=info.parents[0];
+    }
     if(info.trashed!==false||info.name!==file.name||info.parents?.length!==1||info.parents[0]!==home||!compatible||
       info.capabilities?.canDownload!==true||info.sha256Checksum!==approved||!Number.isSafeInteger(size)||size<1||
       typeof info.version!=='string'||!/^\d+$/.test(info.version))throw missing();

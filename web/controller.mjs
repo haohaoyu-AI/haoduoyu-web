@@ -372,6 +372,7 @@ function paintDiaryEntrance() {
 }
 // 网站明确说日记页关了：手机里存的日记一起清掉，正开着就离开这一页。
 function closeDiary(keepCopies = false) {
+  state.historyRecordings = false;
   state.diaryPage = false;
   allowBook(false);
   void forgetBook({keepCopies});
@@ -385,6 +386,7 @@ function prepareRecordingFlag(me) {
   // 没问到之前先保留本机原声，只有明确关停才算关闭。日记必须重新核实身份。
   if (state.recordingLibrary !== true) state.recordingLibrary = null;
   const saved = savedSession();
+  state.historyRecordings = false;
   state.diaryPage = false; // 上次显示过日记不能代替本次主人验证。
   // 同一登录账号上次开过录音，可以在等待新答复时先录到本机。不能用这份许可读日记或打开录音库。
   state.pendingRecordingScope = state.recordingLibrary === null && saved?.diaryPage && sameIdentity(saved.me, me) &&
@@ -429,6 +431,7 @@ function loadRecordingFlag(initEpoch) {
         await forgetBook();
         if (stopped || !active() || controller.signal.aborted) return;
       }
+      state.historyRecordings = verified && flag.historyRecordings === true;
       state.diaryPage = verified;
       if (verified) void restoreMeta();
       allowBook(verified && flag.diaryArchive === true, verified && flag.diaryScope);

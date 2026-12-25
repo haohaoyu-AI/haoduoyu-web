@@ -88,7 +88,7 @@ function syncedAudio(item,row,known) {
 async function audioPlan(db,after,env) {
   const {where,args}=recordingVisible('matrix_drive_archive',env);
   const rows=await storeFor(db).all(`SELECT id,source,drive_path,fingerprint,audio_json,${where} AS eligible FROM matrix_drive_archive
-    WHERE kind='recording' AND visibility='public' AND id>? ORDER BY id LIMIT ?`,...args,after,batchSize);
+    WHERE kind='recording' AND visibility='public' AND coalesce(category,'')<>'03-历史录音' AND id>? ORDER BY id LIMIT ?`,...args,after,batchSize);
   const eligible=[];
   const items=rows.map(({audio_json,eligible:allowed,...row})=>{
     if(allowed)eligible.push(row.id);
@@ -213,8 +213,10 @@ async function sync(db,request,token,params,includeReflections,env) {
   const ids=items.map(item=>item.id);
   check(new Set(ids).size===items.length);
   const result=await mutate(db,async store=>{
-    const rows=await store.all(`SELECT id,kind,fingerprint,visibility,source,drive_path,audio_json,organized FROM matrix_drive_archive WHERE id IN (${ids.map(()=>'?').join(',')})`,...ids);
+    const rows=await store.all(`SELECT id,kind,category,fingerprint,visibility,source,drive_path,audio_json,organized FROM matrix_drive_archive WHERE id IN (${ids.map(()=>'?').join(',')})`,...ids);
     const current=new Map(rows.map(row=>[row.id,row]));
+    if(rows.some(row=>row.category==='03-历史录音'))
+      throw fail(409,'ARCHIVE_CHANGED','历史录音由独立导入通道维护，普通同步不可改写');
     // 只有条目出现新 ID 时才查跨条目移动。即使来源条目已隐藏，仍不能当全新文件再放行。
     const added=[];
     for(const item of items)if(item.kind==='recording'&&!action) {
