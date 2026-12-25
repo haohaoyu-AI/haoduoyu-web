@@ -7,8 +7,6 @@ import {fixture,applyFixtureMigrations,USERNAME,PASSWORD} from './harness.mjs';
 import {digest} from '../src/security.mjs';
 import {driveBinding} from '../src/muse.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
-import {diaryDraft,diaryDraftOwner} from '../web/diary-drafts.mjs';
-import {voiceOwner,voiceCanSend} from '../web/recording-hooks.mjs';
 
 const YEAR_SECONDS=365*86400;
 async function setup(t,options) {
@@ -181,63 +179,6 @@ test('settings can sign out this device, change the password and sign out everyw
   assert.equal(everywhere.status,200);assert.match(everywhere.headers.get('set-cookie'),/Max-Age=0/);
   for(const cookie of [b,d])assert.equal((await app.call('/api/v1/auth/me',{cookie})).status,401);
   assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_sessions').first()).n,0);
-});
-
-test('改用户名只改登录名：旧设备、新登录、草稿、录音和后台连接仍归原主人',async t=>{
-  const password='s'.repeat(11),app=await setup(t,{password}),a=await app.signIn(password),b=await app.signIn(password);
-  const read=async(path,cookie=b)=>{
-    const result=await app.call('/api/v1'+path,{cookie});
-    assert.equal(result.status,200,result.text);return result.data;
-  };
-  const me=await read('/auth/me'),scope=await read('/workbench-snapshot/scope'),owner=voiceOwner(me);
-  const draft={id:randomUUID(),value:'设备上的合成草稿',version:null},local=who=>diaryDraft(diaryDraftOwner(who),draft.id);
-  local(me).write(draft);
-  const recording={id:randomUUID(),mode:'note',started_at:Date.now(),transcript:'合成随手记'};
-  const send=(who,body)=>app.call('/api/v1/recordings',{method:'POST',cookie:b,headers:{...page,'X-Recording-Owner':who.recordingScope},body});
-  assert.equal((await send(me,recording)).status,200);
-  const service=await app.key(['service:archive']),account=await read('/auth/account');
-  const user=()=>app.db.prepare('SELECT * FROM matrix_users WHERE id=?').bind(app.owner).first();
-  const before=await user(),name='New.person_1@demo-test';
-  const changed=await app.call('/api/v1/auth/change-username',{method:'POST',cookie:a,headers:page,
-    body:{currentUsername:USERNAME,newUsername:' '+name+' ',currentPassword:password}});
-  assert.equal(changed.status,200,changed.text);assert.deepEqual(changed.data,{username:name});
-  assert.deepEqual(await user(),{...before,username:name});
-  assert.deepEqual(await read('/auth/account'),{...account,username:name});
-  assert.equal((await app.call('/api/v1/auth/login',{method:'POST',body:{username:USERNAME,password}})).status,401);
-  const fresh=await app.signIn(password,name);
-  for(const cookie of [a,b,fresh]) {
-    const after=await read('/auth/me',cookie);
-    assert.deepEqual(after,me);
-    assert.equal((await read('/workbench-snapshot/scope',cookie)).scope_id,scope.scope_id);
-    assert.deepEqual(local(after).load(),draft);assert.ok(voiceCanSend(owner,after));
-    assert.equal((await read('/recordings/'+recording.id,cookie)).transcript,recording.transcript);
-  }
-  const other={...me,recordingScope:'0'.repeat(64)};
-  assert.equal(local(other).load(),undefined);assert.equal(voiceCanSend(owner,other),false);
-  assert.equal((await send(other,recording)).status,403);
-  assert.equal((await send(me,recording)).status,200);
-  assert.deepEqual((await app.db.prepare('SELECT id,user_id FROM matrix_recordings').all()).results,[{id:recording.id,user_id:app.owner}]);
-  assert.equal((await app.call('/api/v1/todos?date=2026-12-17',{token:service.token})).status,200);
-  assert.deepEqual((await app.db.prepare("SELECT actor,detail_json FROM matrix_audit WHERE action='auth.username_changed'").all()).results,
-    [{actor:'user:'+app.owner,detail_json:'{}'}]);
-});
-
-test('自助改名核对本人、当前密码和页面显示的旧名字，重名或过期页面不覆盖',async t=>{
-  const {app,cookie,foreign,other}=await pairedWorkspace(t),service=await app.key(['service:server']);
-  const rename=(changes={},options={})=>app.call('/api/v1/auth/change-username',{method:'POST',cookie,headers:page,
-    body:{currentUsername:USERNAME,newUsername:'new-owner',currentPassword:PASSWORD,...changes},...options});
-  assert.equal((await rename({},{cookie:null})).status,401);
-  assert.equal((await rename({},{cookie:foreign})).status,401);
-  assert.equal((await rename({},{token:service.token})).status,403);
-  assert.equal((await rename({},{headers:{}})).status,403);
-  assert.equal((await rename({},{headers:{...page,Origin:'https://example.invalid'}})).status,403);
-  for(const newUsername of [null,'ab','a b','x'.repeat(81)])assert.equal((await rename({newUsername})).json.error.code,'INVALID_USERNAME');
-  assert.equal((await rename({currentPassword:'wrong'})).json.error.code,'INVALID_CREDENTIALS');
-  assert.equal((await rename({newUsername:'other-'+other})).json.error.code,'USERNAME_TAKEN');
-  assert.equal((await rename({newUsername:USERNAME})).json.error.code,'USERNAME_UNCHANGED');
-  assert.equal((await rename()).status,200);
-  assert.equal((await rename({newUsername:'from-stale-tab'})).json.error.code,'CONFLICT');
-  assert.equal((await app.call('/api/v1/auth/account',{cookie})).data.username,'new-owner');
 });
 
 test('the owner sets the username and password from a one-time link that expires and works once',async t=>{
@@ -625,9 +566,7 @@ test('wrong current passwords count together on the old and new change-password 
   const viaNew=currentPassword=>app.call('/api/v1/auth/change-password',{method:'POST',cookie:session,headers:page,body:{currentPassword,newPassword:next}});
   // 新旧两个入口交替输错：第 6 次起要等，不管走哪个入口。
   for(let i=0;i<5;i++)assert.equal((await (i%2?viaNew:viaOld)('Wrong-current-password-'+i)).status,403,String(i));
-  const viaRename=currentPassword=>app.call('/api/v1/auth/change-username',{method:'POST',cookie:session,headers:page,
-    body:{currentPassword,currentUsername:USERNAME,newUsername:'another-name'}});
-  for(const attempt of [viaOld,viaNew,viaRename]) {
+  for(const attempt of [viaOld,viaNew]) {
     const waiting=await attempt('Wrong-again-password');
     assert.equal(waiting.status,429);assert.ok(Number(waiting.headers.get('retry-after'))>=1);
   }

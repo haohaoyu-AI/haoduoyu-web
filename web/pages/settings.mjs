@@ -65,7 +65,7 @@ function auditLabel(action) {
      "POST /accounts"], ["修改账号", "account.update", "PUT /accounts/:id"], ["创建 AI 凭证", "api_key.create", "api_key.created",
         "POST /api-keys"], ["撤销 AI 凭证", "api_key.revoke", "api_key.revoked", "DELETE /api-keys/:id"], ["修改密码", "auth.password",
   "auth.password_changed", "PUT /auth/password"], ["登录网站", "auth.login", "POST /auth/login"], ["退出登录", "auth.logout", "POST /auth/logout"],
-     ["修改用户名", "auth.username_changed"], ["初始化网站", "auth.bootstrap"]];
+     ["初始化网站", "auth.bootstrap"]];
   const route = String(action || "").replace(/^(PUT|DELETE) \/(articles|accounts|api-keys)\/[^/]+$/, "$1 /$2/:id");
   return labels.find((row) => row.includes(route))?.[0] || route || "未知操作";
 }

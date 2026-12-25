@@ -17,11 +17,6 @@ export const loginRequired=env=>env?.LOGIN_REQUIRED==='1';
 export const LOGIN_MS=365*86400000;
 const RENEW_MS=86400000;
 const USERNAME=/^[a-zA-Z0-9_.@-]{3,80}$/;
-function checkedUsername(value) {
-  const name=typeof value==='string'?value.trim():'';
-  if(!USERNAME.test(name))throw fail(400,'INVALID_USERNAME','用户名用 3 到 80 个英文字母、数字或 . _ @ -');
-  return name;
-}
 const DUMMY_HASH='scrypt$32768$8$1$00112233445566778899aabbccddeeff$'+'00'.repeat(64);
 const reply=(data,status=200,headers={})=>Response.json({data},{status,headers});
 const sessionToken=request=>/(?:^|;\s*)matrix_session=([a-f0-9]{64})(?:;|$)/.exec(request.headers.get('cookie')||'')?.[1]||null;
@@ -282,11 +277,10 @@ export async function signIn(db,request,env,origin) {
   }
   const token=randomBytes(32).toString('hex');
   return (await mutate(db,async store=>{
-    // 核对密码时另一台设备可能刚改了名，旧用户名不能再签出新登录。
-    const current=await store.get('SELECT password_hash FROM users WHERE id=? AND username=?',user.id,name);
+    const current=await store.get('SELECT password_hash FROM users WHERE id=?',user.id);
     if(current?.password_hash!==user.password_hash)throw fail(401,'INVALID_CREDENTIALS','用户名或密码不对');
-    store.queue('UPDATE matrix_control SET auth_guard=CASE WHEN EXISTS(SELECT 1 FROM users WHERE id=? AND username=? AND password_hash=?) THEN 1 ELSE 0 END WHERE id=1',
-      user.id,name,user.password_hash);
+    store.queue('UPDATE matrix_control SET auth_guard=CASE WHEN EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?) THEN 1 ELSE 0 END WHERE id=1',
+      user.id,user.password_hash);
     store.queue('DELETE FROM sessions WHERE expires_at<=?',now());
     store.queue('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)',digest(token),user.id,new Date(Date.now()+LOGIN_MS).toISOString());
     store.queue('DELETE FROM login_attempts WHERE bucket IN (?,?)',bucket,nameBucket(name));
@@ -295,7 +289,8 @@ export async function signIn(db,request,env,origin) {
   })).response;
 }
 
-// 改用户名和两套改密码共用：同一个用户名一起计输错次数、一起等。
+// 两套改密码（设置页的新接口、旧的 PUT /auth/password）共用：同一个用户名一起计输错次数、一起等，
+// 在新旧两个入口交替输错也一样要等。
 export async function checkCurrentPassword(db,userId,password,message='当前密码不对') {
   const user=await db.prepare('SELECT username,password_hash FROM matrix_users WHERE id=?').bind(userId).first();
   if(!user)throw fail(401,'LOGIN_REQUIRED','请先登录');
@@ -316,7 +311,8 @@ export async function setUp(db,request,env,origin) {
   const input=await bodyFor(request);
   const token=typeof input.token==='string'?input.token:'';
   if(!/^[a-f0-9]{64}$/.test(token))throw fail(404,'SETUP_LINK_INVALID','设置链接无效或已经用过');
-  const name=checkedUsername(input.username);
+  const name=typeof input.username==='string'?input.username.trim():'';
+  if(!USERNAME.test(name))throw fail(400,'INVALID_USERNAME','用户名用 3 到 80 个英文字母、数字或 . _ @ -');
   validatePassword(input.password);
   const row=await db.prepare('SELECT id,permissions_json FROM matrix_api_keys WHERE token_hash=? AND revoked_at IS NULL').bind(digest(token)).first();
   let marker=null;
@@ -341,7 +337,7 @@ export async function setUp(db,request,env,origin) {
 }
 
 // 设置页「账号与登录」用的几个接口，只给登录着的浏览器用。
-const ACCOUNT_ROUTES=new Set(['/auth/account','/auth/assistants','/auth/sign-out','/auth/sign-out-everywhere','/auth/change-password','/auth/change-username']);
+const ACCOUNT_ROUTES=new Set(['/auth/account','/auth/assistants','/auth/sign-out','/auth/sign-out-everywhere','/auth/change-password']);
 const REVOKE=/^\/auth\/connectors\/([0-9a-f-]{36})\/revoke$/;
 // 能读写网站的：AI 连接（MCP）、后台程序钥匙、以前在设置页建的老 API 凭证。
 const CONNECTOR=`(permissions_json LIKE '["mcp"%' OR permissions_json LIKE '["service:%' OR permissions_json LIKE '["read"%' OR permissions_json LIKE '["write"%')`;
@@ -393,23 +389,6 @@ export async function handleAccount(db,request,route,env,origin,admitted) {
     store.queue('DELETE FROM sessions WHERE user_id=?',session.userId);store.audit(actor,'auth.logout_everywhere');
     return {response:reply({signed_out:true},200,cleared)};
   })).response;
-  if(route==='/auth/change-username') {
-    const body=await bodyFor(request),name=checkedUsername(body.newUsername);
-    const user=await checkCurrentPassword(db,session.userId,body.currentPassword);
-    return (await mutate(db,async store=>{
-      const current=await store.get('SELECT username,password_hash FROM users WHERE id=?',session.userId);
-      if(!current||current.username!==body.currentUsername||current.username!==user.username||current.password_hash!==user.password_hash)
-        throw fail(409,'CONFLICT','用户名或密码刚被改过，请刷新后再试');
-      if(name===current.username)throw fail(400,'USERNAME_UNCHANGED','新用户名和现在一样');
-      if(await store.get('SELECT id FROM users WHERE username=?',name))throw fail(409,'USERNAME_TAKEN','这个用户名不能用，换一个');
-      // 只改登录名。设备、草稿、录音和后台连接继续认原来的用户编号。
-      store.queue('UPDATE users SET username=? WHERE id=? AND username=? AND password_hash=?',name,session.userId,user.username,user.password_hash);
-      store.expectChange();
-      store.queue('DELETE FROM login_attempts WHERE bucket=?',user.bucket);
-      store.audit(actor,'auth.username_changed');
-      return {actor:{kind:'session',id:session.userId,tokenHash:session.hash},response:reply({username:name})};
-    })).response;
-  }
   if(route==='/auth/change-password') {
     const body=await bodyFor(request);
     validatePassword(body.newPassword);
