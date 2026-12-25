@@ -308,6 +308,32 @@ test('录音总结、周总结、改归属日期、小标题：沿用原有规�
   assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_idempotency WHERE actor=? AND key LIKE 'outbox:%'").bind('diary-input:'+app.owner).first()).n,2);
   assert.equal((await app.db.prepare("SELECT body FROM matrix_drive_archive WHERE id='diary1'").first()).body.includes('早上写了几句'),true,'原文不动');
 
+  const reader='hdys_'+randomBytes(32).toString('hex');
+  await app.db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
+    .bind(randomUUID(),'合成',digest(reader),'[]','["service:diary"]',new Date().toISOString()).run();
+  const dispatch=body=>app.call('/api/v1/drive-archive/sync/v2',{method:'POST',headers:{'X-Diary-Delivery':'1'},
+    token:app.env.DRIVE_ARCHIVE_SYNC_TOKEN,body:{reader,action:'delivery-pull',...body}});
+  const holdNext=async()=>{
+    const {id,date,sha256}= (await dispatch()).data;
+    assert.equal((await dispatch({action:'delivery-hold',id,date,sha256})).data.status,'held');
+  };
+  await holdNext();
+  await holdNext();
+  const retry={source_id:'diary1',expected_hash:day.items[0].expected_hash,date:eve,title:'更正后的篇名',save_id:fixed.save_id};
+  for(const save_id of [fixed.save_id,randomUUID()])
+    assert.equal((await app.tool(first.token,'correct_diary_entry',{...retry,save_id})).status,'held');
+  assert.equal((await dispatch()).data,null);
+  const release={action:'delivery-release-correction',date:eve};
+  assert.equal((await dispatch(release)).data.status,'pending');
+  await holdNext();
+  assert.equal((await dispatch(release)).status,409);
+  assert.equal((await app.tool(first.token,'correct_diary_entry',retry)).status,'held');
+  assert.equal((await dispatch()).data,null);
+  assert.equal((await app.tool(first.token,'correct_diary_entry',{...retry,title:'另一篇名',save_id:randomUUID()})).status,'pending');
+  await holdNext();
+  assert.equal((await dispatch(release)).status,409);
+  assert.equal((await dispatch()).data,null);
+
   // 每次写入都记下是哪个连接；撤销以后正在用的令牌立刻写不进去。
   const writes=(await app.db.prepare("SELECT actor FROM matrix_audit WHERE action='assistant.write'").all()).results.map(row=>row.actor);
   assert.ok(writes.includes('key:'+first.id)&&writes.includes('key:'+second.id));
