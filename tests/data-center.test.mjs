@@ -148,6 +148,23 @@ test('MCP 连接器：读不到数据管理中心，也发不了检查和回执�
   assert.equal((await s.rows('data-center:backup-receipts')).length,0);
 });
 
+test('聊天表还没建（聊天没开过）：表结构按前一项算正常；更早的结构仍报旧；建好以后按 0036 算',async t=>{
+  const s=await site(t),owner=await s.login();
+  const schema=async()=>{
+    await s.db.prepare("DELETE FROM matrix_audit WHERE id='data-center:snapshot'").run();   // 跳过十分钟内不重复数
+    const r=await owner.web('POST',CHECK,{});assert.equal(r.status,200,r.text);
+    const {expected,found,source}=r.data.snapshot.database.schema;return [expected,found,source];
+  };
+  const schemaState=data=>dcAssess(data,{now:Date.now(),local:{pending:0,conflicts:0}}).database.find(item=>item.id==='db-schema').state;
+  assert.deepEqual(await schema(),[DATA_CENTER_SCHEMA,DATA_CENTER_SCHEMA,'marker']);
+  await s.db.prepare('DROP TABLE matrix_buddy_chat').run();
+  assert.deepEqual(await schema(),['0035_audit_bootstrap_index','0035_audit_bootstrap_index','marker']);
+  assert.equal(schemaState((await owner.web('GET',GET)).data),'ok');
+  await s.db.prepare('DROP INDEX matrix_audit_bootstrap').run();
+  assert.deepEqual(await schema(),['0035_audit_bootstrap_index','0034_drive_archive','marker']);
+  assert.equal(schemaState((await owner.web('GET',GET)).data),'bad');
+});
+
 test('检查数得准：各模块条数、最近更新、录音和补记的状态、表结构、容量；十分钟内不重复数；打开页面只读几行',async t=>{
   const s=await site(t),owner=await s.login(),seeded=await seed(s);
   const first=await owner.web('GET',GET);

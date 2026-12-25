@@ -37,7 +37,7 @@ export function cleanRecordingTranscript(text) {
 }
 // 不知道多长时，按很低的码率（每秒 3000 字节）从文件大小往长里估，只用来估价：宁可多算，不当成没花钱。
 const guessedSeconds=audio=>(audio.byteLength??audio.size)/3000;
-export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordingType,maxAttempts=recordingType?1:2,timeoutMs=180000,seconds}={}) {
+export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordingType,maxAttempts=recordingType?1:2,timeoutMs=180000,seconds,singleAttempt=false}={}) {
   const words=await speechWords(db,env),hint=wordsLine(words);
   const instructions=(recordingType?recordingInstructions:'中文语音速记，按原话顺序转写，保留应答、否定、自我纠正和数字，听不清标注。')+
     (startMinute===undefined?'':timeInstructions+startMinute+':00。');
@@ -93,5 +93,5 @@ export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordin
     // 没人说话时，服务有时会把常用词照抄一遍。
     return {text:!recordingType&&hintEcho(text,instructions+hint+outputInstructions,words)||hint&&hintEcho(text,hint,words)?'':text.trim(),model,
       aiUsage:{model,...used}};
-  },'openai',maxAttempts,{feature:'transcribe'});
+  },'openai',maxAttempts,{feature:'transcribe',singleAttempt});
 }

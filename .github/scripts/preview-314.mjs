@@ -6,7 +6,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {privateReadsRelease,receipt314,verifyWorker} from './release-policy.mjs';
+import {buddyChatRelease,privateReadsRelease,receipt314,validateRequest,verifyWorker} from './release-policy.mjs';
 
 // inspectPreview deliberately blocks service workers. Check installation and
 // handoff on a loopback CSS document with no application scripts or API calls.
@@ -68,7 +68,21 @@ export async function verifyShell(entry) {
   } finally {await mf.dispose();}
 }
 
+// #518 / 网站 277：同一套隔离验证。单次上传并切换，没有「已上传版本」，也就没有 314 那张回执；这里不过，发布作业不会开始。
+async function verify277(env) {
+  validateRequest(env);
+  assert.equal(env.GITHUB_JOB,'preview');
+  const git=ref=>execFileSync('git',['rev-parse',ref],{encoding:'utf8'}).trim();
+  assert.equal(git('HEAD'),buddyChatRelease.commit);
+  assert.equal(git('HEAD^{tree}'),buddyChatRelease.tree);
+  const entry=resolve('dist/server/index.js');
+  verifyWorker(await readFile(entry),env.TARGET_COMMIT);
+  await verifyShell(entry);
+  verifyWorker(await readFile(entry),env.TARGET_COMMIT);
+}
+
 async function verify() {
+  if(process.env.TARGET_COMMIT===buddyChatRelease.commit)return verify277(process.env);
   const env=process.env,receipt=receipt314(env);
   assert.equal(env.GITHUB_JOB,'preview');
   const git=ref=>execFileSync('git',['rev-parse',ref],{encoding:'utf8'}).trim();
@@ -81,4 +95,4 @@ async function verify() {
   await appendFile(env.GITHUB_OUTPUT,'receipt314='+receipt+'\n');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
-  verify().catch(()=>{console.error('Isolated 314 preview failed.');process.exitCode=1;});
+  verify().catch(()=>{console.error('Isolated preview failed.');process.exitCode=1;});

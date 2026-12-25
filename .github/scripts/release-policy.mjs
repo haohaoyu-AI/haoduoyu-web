@@ -861,7 +861,17 @@ export const privateReadsRelease=Object.freeze({
   uploadedVersion:'1918ef86-02df-47e0-a91b-1432d09f58fd',
   bytes:4585173,sha256:'10e2ce694f97ff42b2c5b80cc6c50e605273d5b42b4d7e92a7e4abe2e9e8b6f6',
   label:'production-private-reads-427'});
-const acceptedRelease=commit=>commit===privateReadsRelease.commit?privateReadsRelease:
+// #518 / 网站 277（鱼搭子聊天，默认全关）。带 drizzle/0036，自动发布按规矩跳过，在这里登记后手动发一次。
+// 发布不碰正式库：聊天表由网站第一次用到聊天时按同一份语句补建。
+// 基线是 #527 自动发布的 276，见公开运行 51713220855 的回执；发布器写之前会再核对线上仍是它。
+export const buddyChatRelease=Object.freeze({
+  commit:'1191f42c1e9c3bd6be06630d4e2bceea90100cc1',
+  tree:'230603e05401a758dc3134c94f97545fee437e10',
+  baseline:'d4053679-8591-4843-9529-dea619acd0d0',
+  bytes:5805957,sha256:'3fafcf86be88ee6b3ff8bf17144836877e90145c61c86fcae3047afc32cf5a3a',
+  label:'production-buddy-chat-277'});
+const acceptedRelease=commit=>commit===buddyChatRelease.commit?buddyChatRelease:
+  commit===privateReadsRelease.commit?privateReadsRelease:
   commit===recordingLibraryRelease.commit?recordingLibraryRelease:
   commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
