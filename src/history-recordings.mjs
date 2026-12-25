@@ -2,7 +2,8 @@ import {createHmac} from 'node:crypto';
 import {bodyFor,digest,equalSecret,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
 import {audioConfigs,playArchiveAudio} from './drive-archive-audio.mjs';
-import {HISTORY_CATEGORY,normalizeManifestItems,detectSuspectedDuplicate,titleFeatures} from '../shared/history-recordings.mjs';
+import {recordingVisible} from './recording-links.mjs';
+import {HISTORY_ROOT,HISTORY_CATEGORY,normalizeManifestItems,detectSuspectedDuplicate,titleFeatures} from '../shared/history-recordings.mjs';
 import {validDate} from '../shared/drive-archive.mjs';
 
 const json=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
@@ -13,19 +14,28 @@ const sourceKey=(owner,id)=>digest(JSON.stringify(['youdao_note',owner,id]));
 const historyWhere=`kind='recording' AND source='haoduoyu' AND category=? AND visibility='hidden'
   AND id GLOB 'history:*' AND json_extract(body,'$.owner')=?`;
 
-async function plan(store,items,owner,apply) {
-  const scope=digest(owner);
-  const archives=await store.all(`SELECT id,title,date,duration_ms,audio_json,category,
-    CASE WHEN category=? THEN body END AS meta FROM matrix_drive_archive WHERE kind='recording'`,HISTORY_CATEGORY);
-  const local=await store.all(`SELECT r.id,r.title,r.business_day AS date,r.duration_ms,
+// 旧回执只能证明曾经关联过，目标的可见性和文件摘要要按本次数据库状态重查。
+async function catalog(store,owner) {
+  const access=recordingVisible('a',{DAILY_NOTES_OWNER_ID:owner});
+  const archives=await store.all(`SELECT id,title,date,duration_ms,audio_json,category,drive_path,fingerprint,visibility,
+    CASE WHEN category=? THEN body END AS meta, visibility='public' AND ${access.where} AS visible
+    FROM matrix_drive_archive a WHERE kind='recording'`,HISTORY_CATEGORY,...access.args);
+  const local=await store.all(`SELECT r.id,r.title,r.business_day AS date,r.duration_ms,r.deleted_at,
     group_concat(s.audio_key) AS keys FROM matrix_recordings r
     LEFT JOIN matrix_recording_segments s ON s.recording_id=r.id
     WHERE r.user_id=? GROUP BY r.id`,owner);
-  const links=await store.all('SELECT key,request_hash FROM idempotency WHERE actor=?',actor);
-  const known=new Map(links.map(link=>[link.key,link.request_hash]));
-  const hashes=new Map(),byTitle=new Map(),results=[];
-  function add(row,target,checksums) {
-    for(const hash of checksums)if(hash&&!hashes.has(hash))hashes.set(hash,target);
+  const links=await store.all('SELECT key,request_hash,response_json FROM idempotency WHERE actor=?',actor);
+  const receipts=new Map(links.map(link=>[link.key,{sha:link.request_hash,target:JSON.parse(link.response_json)}]));
+  const history=new Map(),hashes=new Map(),unavailable=new Set(),legacy=new Map(),byTitle=new Map();
+  function add(row,target,checksums,visible) {
+    for(const hash of checksums)if(hash) {
+      if(!visible)unavailable.add(hash);
+      else {
+        if(!hashes.has(hash))hashes.set(hash,new Set());
+        hashes.get(hash).add(target);
+      }
+    }
+    if(!visible)return;
     const feat=titleFeatures(row.title);
     if(!byTitle.has(feat.base))byTitle.set(feat.base,[]);
     byTitle.get(feat.base).push({id:target,title:row.title,date:row.date,duration_ms:row.duration_ms,_feat:feat});
@@ -34,27 +44,75 @@ async function plan(store,items,owner,apply) {
     const files=JSON.parse(row.audio_json);
     if(row.category===HISTORY_CATEGORY) {
       const meta=JSON.parse(row.meta);
-      if(meta.owner!==scope)continue;
-      known.set(meta.key,files[0]?.approvedSha256??'');
+      if(meta.owner!==digest(owner)||row.visibility!=='hidden'||!row.id.startsWith('history:'))continue;
+      history.set(meta.key,{...row,meta,file:files[0]});
+      row.visible=true;
     }
-    add(row,row.id,files.map(file=>file.approvedSha256));
+    for(const file of files)if(file.md5&&!file.approvedSha256)legacy.set(file.md5,row.id);
+    add(row,row.id,files.map(file=>file.approvedSha256),row.visible);
   }
-  for(const row of local)add(row,'site:'+row.id,(row.keys||'').split(',').map(key=>key.split(':')[2]));
+  for(const row of local)add(row,'site:'+row.id,(row.keys||'').split(',').map(key=>key.split(':')[2]),row.deleted_at===null);
+  return {history,receipts,hashes,unavailable,legacy,byTitle,add};
+}
+
+function changes(row,item,owner) {
+  const {meta,file}=row;
+  const fields={title:row.title,recorded_date:row.date,duration_ms:row.duration_ms,status:meta.status,
+    raw_date_hint:meta.raw_date_hint,note:meta.note,drive_file_id:file?.id??null,sha256:file?.approvedSha256??null,
+    drive_rel_path:file?(row.drive_path+'/'+file.name).slice(HISTORY_ROOT.length+1):null};
+  const diff=Object.keys(fields).filter(k=>fields[k]!==item[k]);
+  if((meta.duplicateKey??null)!==(item.duplicate_of?sourceKey(owner,item.duplicate_of):null))diff.push('duplicate_of');
+  return diff;
+}
+
+function indexValues(item,key,owner,review,related,playId) {
+  const meta={key,owner:digest(owner),status:item.status,review,raw_date_hint:item.raw_date_hint,note:item.note,
+    duplicateKey:item.duplicate_of?sourceKey(owner,item.duplicate_of):null,related};
+  const files=item.sha256?[{id:item.drive_file_id,name:item.audio_name,folders:item.drive_folders,
+    approvedSha256:item.sha256,playId}]:[];
+  return [item.title,item.recorded_date,item.duration_ms,item.drive_path,JSON.stringify(meta),
+    JSON.stringify(files),digest(JSON.stringify(item))];
+}
+
+async function plan(store,items,owner,apply) {
+  const {history,receipts,hashes,unavailable,legacy,byTitle,add}=await catalog(store,owner);
+  const results=[];
   let pending=0,written=0,linked=0;
   for(const [index,item] of items.entries()) {
     const key=sourceKey(owner,item.source_id),sha=item.sha256??'';
-    const prior=known.get(key),match=hashes.get(sha);
+    const prior=history.get(key),receipt=receipts.get(key),matches=hashes.get(sha);
     const result={index,status:item.status,date_status:item.date_status};
     results.push(result);
-    if(prior!==undefined) {
-      result.action=prior===sha?'existing':'conflict';
+    if(prior) {
+      const old=prior.file?.approvedSha256;
+      if(old&&old!==sha)result.action='conflict';
+      else if(prior.fingerprint===digest(JSON.stringify(item)))result.action='existing';
+      else {
+        result.fields=changes(prior,item,owner);
+        result.action=result.fields.length?'changed':'existing';
+        if(result.action==='changed') {
+          if(sha&&!item.drive_file_id)result.reason='need_file_id';
+          else if(!old&&matches)result.reason='already_linked';
+          else result.previous=prior.fingerprint;
+        }
+      }
       continue;
     }
-    if(match) {
+    if(receipt&&receipt.sha!==sha) {
+      result.action='conflict';
+      continue;
+    }
+    if(matches?.has(receipt?.target)) {
+      result.action='existing';
+      continue;
+    }
+    if(matches) {
       result.action='link';
       if(++pending<=25&&apply) {
         store.queue(`INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at)
-          VALUES(?,?,?,?,200,?)`,actor,key,sha,JSON.stringify(match),new Date().toISOString());
+          VALUES(?,?,?,?,200,?) ON CONFLICT(actor,key) DO UPDATE SET response_json=excluded.response_json,
+          created_at=excluded.created_at WHERE request_hash=excluded.request_hash`,
+          actor,key,sha,JSON.stringify(matches.values().next().value),new Date().toISOString());
         linked++;
       }
       continue;
@@ -65,23 +123,38 @@ async function plan(store,items,owner,apply) {
     }
     const suspicion=detectSuspectedDuplicate(item,byTitle.get(titleFeatures(item.title).base)??[]);
     result.action='create';
-    result.review=suspicion?.reason??null;
+    result.review=receipt||unavailable.has(sha)?'unavailable_target':legacy.has(item.md5)?'legacy_md5':suspicion?.reason??null;
     const playId=apply&&pending<25?crypto.randomUUID():null,id=playId?'history:'+playId:'row:'+index;
-    add({...item,date:item.recorded_date},id,[sha]);
+    add({...item,date:item.recorded_date},id,[sha],true);
     if(++pending>25||!apply)continue;
-    const meta={key,owner:scope,status:item.status,review:result.review,raw_date_hint:item.raw_date_hint,
-      note:item.note,related:item.duplicate_of?sourceKey(owner,item.duplicate_of):suspicion?.target?.id??null};
-    const files=sha?[{id:item.drive_file_id,name:item.audio_name,folders:item.drive_folders,
-      approvedSha256:sha,playId}]:[];
+    const related=item.duplicate_of?sourceKey(owner,item.duplicate_of):suspicion?.target?.id??null;
     store.queue(`INSERT INTO matrix_drive_archive
       (id,kind,source,category,title,date,duration_ms,drive_path,body,audio_json,visibility,fingerprint)
-      VALUES(?,'recording','haoduoyu',?,?,?,?,?,?,?,'hidden',?)`,id,HISTORY_CATEGORY,item.title,
-      item.recorded_date,item.duration_ms,item.drive_path,JSON.stringify(meta),JSON.stringify(files),digest(JSON.stringify(item)));
+      VALUES(?,'recording','haoduoyu',?,?,?,?,?,?,?,'hidden',?)`,id,HISTORY_CATEGORY,
+      ...indexValues(item,key,owner,result.review,related,playId));
     written++;
   }
   const blocked=results.some(r=>['conflict','need_file_id'].includes(r.action));
   if(apply&&blocked)throw fail(409,'HISTORY_CONFLICT','请先处理来源冲突或补齐云盘文件编号');
   return apply?{written,linked,remaining:pending-written-linked,replayed:!pending}:{results,blocked};
+}
+
+// 更正票据绑定单条清单和预览时的旧版本。普通导入永远不改索引行。
+const sign=(secret,...parts)=>createHmac('sha256',secret).update(JSON.stringify(parts)).digest('hex');
+async function correct(store,item,owner,secret,ticket) {
+  const {history,hashes}=await catalog(store,owner);
+  const key=sourceKey(owner,item.source_id),row=history.get(key);
+  if(!row||!equalSecret(ticket,sign(secret,'correct',owner,item,row.fingerprint))||
+     (row.file?row.file.approvedSha256!==item.sha256:hashes.has(item.sha256))||
+     item.sha256&&!item.drive_file_id)throw fail(409,'HISTORY_CHANGED','需重新预览并单独确认更正');
+  const marked=item.status==='suspected_duplicate',review=marked?'manifest_marked':
+    row.meta.review==='manifest_marked'?null:row.meta.review;
+  const related=item.duplicate_of?sourceKey(owner,item.duplicate_of):row.meta.duplicateKey?null:row.meta.related;
+  store.queue(`UPDATE matrix_drive_archive SET title=?,date=?,duration_ms=?,drive_path=?,body=?,audio_json=?,fingerprint=?
+    WHERE id=? AND fingerprint=? AND ${historyWhere}`,...indexValues(item,key,owner,review,related,row.id.slice(8)),
+    row.id,row.fingerprint,HISTORY_CATEGORY,digest(owner));
+  store.expectChange();
+  return {corrected:1};
 }
 
 async function importManifest(db,request,route,env,verifyOwner) {
@@ -94,12 +167,19 @@ async function importManifest(db,request,route,env,verifyOwner) {
   const body=await bodyFor(request);
   const items=normalizeManifestItems(body.items);
   if(items.length>500)throw fail(400,'MANIFEST_LIMIT','一次最多预览 500 条');
-  const ticket=createHmac('sha256',secret).update(JSON.stringify([owner,items])).digest('hex');
+  const ticket=sign(secret,'apply',owner,items);
   if(route==='/history-recordings/import/preview') {
     const preview=await consistentRead(db,store=>plan(store,items,owner,false));
+    for(const row of preview.results)if(row.previous) {
+      row.correction=sign(secret,'correct',owner,items[row.index],row.previous);
+      delete row.previous;
+    }
     return json({...preview,...(preview.blocked?{}:{ticket})});
   }
-  if(route!=='/history-recordings/import/apply'||env.HISTORY_RECORDINGS_APPLY!=='1')missing();
+  if(env.HISTORY_RECORDINGS_APPLY!=='1')missing();
+  if(route==='/history-recordings/import/correct'&&items.length===1)
+    return json(await mutate(db,store=>correct(store,items[0],owner,secret,body.ticket)));
+  if(route!=='/history-recordings/import/apply')missing();
   if(!equalSecret(ticket,body.ticket))throw fail(409,'PREVIEW_REQUIRED','请先预览同一份清单');
   return json(await mutate(db,store=>plan(store,items,owner,true)));
 }
@@ -121,7 +201,10 @@ export async function handleHistory(db,request,route,env,session,verifyOwner) {
     const row=await store.get(query,match[1],...args,match[1]);
     if(!row)missing();
     const response=await playArchiveAudio(request,env,row,JSON.parse(row.audio_json)[0]);
-    if(response.ok&&(await store.get(query,match[1],...args,match[1]))?.audio_json!==row.audio_json)missing();
+    if(response.ok) {
+      const current=await store.get(query,match[1],...args,match[1]);
+      if(current?.audio_json!==row.audio_json||current.drive_path!==row.drive_path)missing();
+    }
     return response;
   }
   if(route!=='/history-recordings')missing();

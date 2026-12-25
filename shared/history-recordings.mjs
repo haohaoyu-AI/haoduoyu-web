@@ -231,7 +231,8 @@ export function titleFeatures(title) {
   const clean=String(title||'').normalize('NFKC').trim().replace(EXT_TAIL,'').replace(/\s+/g,' ').trim().toLowerCase();
   const base=clean.replace(PART_TAIL,'').trim();
   const segmented=Boolean(base)&&base!==clean&&base.length>=2;
-  return {clean,base:segmented?base:clean,segmented};
+  const explicit=segmented&&/(?:part|seg|segment|p|分段|片段|部分|上|中|下)/i.test(clean.slice(base.length));
+  return {clean,base:segmented?base:clean,segmented,explicit};
 }
 
 function sameOrOpenDate(a,b) {
@@ -275,7 +276,8 @@ export function detectSuspectedDuplicate(item,candidates) {
     }
     // 2. 同一录音分段：至少一方带分段后缀，基底标题相同，且同日（或两边均为待核）。
     const sameSegmentDay=(item.recorded_date&&cand.date&&item.recorded_date===cand.date)||(!item.recorded_date&&!cand.date);
-    if((feat.segmented||cFeat.segmented)&&feat.base===cFeat.base&&sameSegmentDay) {
+    if((feat.segmented||cFeat.segmented)&&feat.base===cFeat.base&&sameSegmentDay&&
+        (feat.explicit||cFeat.explicit||closeDuration(item.duration_ms,cand.duration_ms))) {
       return {
         reason:'split_segment',
         label:'疑似同录音分段待核',

@@ -106,7 +106,8 @@ export async function playArchiveAudio(request,env,row,file,send=fetch) {
   if(!config)throw unavailable();
   const isHistory=row.source==='haoduoyu'&&row.category===HISTORY_CATEGORY;
   const rootId=config[row.source],folders=file.folders??[];
-  let home=folders[0]??(isHistory?null:row.id);
+  // 历史清单的目录编号只用于预取，实际父目录始终以 Drive 的第一次回读为准。
+  let home=isHistory?null:folders[0]??row.id;
   // 旧授权方式也须核对，切换身份不能绕过撤回。旧数据缺少放行记录时拒绝。
   const approved=file.approvedSha256;
   if(typeof approved!=='string'||!/^[a-f0-9]{64}$/.test(approved))throw missing();

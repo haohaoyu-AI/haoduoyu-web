@@ -113,6 +113,11 @@ test('合成 Drive 回听逐层核验、可拖动、512 KiB 分段下载、越�
   const read=range=>playArchiveAudio(new Request(url,{headers:{Range:'bytes='+range}}),{DRIVE_ARCHIVE_AUDIO:config},row,file,send);
   const bytes=async range=>Buffer.from(await (await read(range)).arrayBuffer());
   assert.deepEqual(await bytes('33-100'),audio.subarray(33,101));
+  for(const folders of [['wrong','category'],['category','month']]) {
+    file.folders=folders;
+    assert.deepEqual(await bytes('3-7'),audio.subarray(3,8));
+  }
+  delete file.folders;
   assert.deepEqual(Buffer.concat([await bytes('0-'),await bytes(archiveAudioChunk+'-')]),audio);
   assert.equal((await read(audio.length+'-')).status,416);
   nodes.category.name='02-长录音';
@@ -120,4 +125,74 @@ test('合成 Drive 回听逐层核验、可拖动、512 KiB 分段下载、越�
   nodes.category.name='03-历史录音';
   nodes.demo.sha256Checksum=digest('changed');
   await assert.rejects(read('0-1'),{status:404});
+});
+
+test('回收站、隐藏和撤下的归档只提示待核，关联目标消失后可重导',async t=>{
+  const {db,get,post,env}=await site(t);
+  for(const i of [1,2,3,4]) {
+    const visibility=['','hidden','withdrawn','public','public'][i];
+    await db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,title,drive_path,audio_json,fingerprint,visibility)
+      VALUES(?,'recording','dedao','旧样例','demo',?,'original',?)`)
+      .bind('old'+i,JSON.stringify([{approvedSha256:item(i).sha256}]),visibility).run();
+  }
+  for(const i of [5,6]) {
+    await db.prepare("INSERT INTO matrix_recordings(id,user_id,mode,source,title,status,deleted_at) VALUES(?,?,'long','web','旧','done',?)")
+      .bind('site'+i,env.DAILY_NOTES_OWNER_ID,i===5?1:null).run();
+    await db.prepare('INSERT INTO matrix_recording_segments(recording_id,seq,audio_key) VALUES(?,0,?)')
+      .bind('site'+i,'site'+i+':0:'+item(i).sha256).run();
+  }
+  const items=[1,2,3,4,5,6].map(item);
+  const preview=async()=>data(await post('preview',items));
+  const first=await preview();
+  assert.deepEqual(first.results.map(row=>row.action),['create','create','link','link','create','link']);
+  for(const i of [0,1,4])assert.equal(first.results[i].review,'unavailable_target');
+  await data(await post('apply',items,first.ticket));
+  await db.prepare("UPDATE matrix_drive_archive SET visibility='withdrawn' WHERE id='old3'").run();
+  await db.prepare("DELETE FROM matrix_drive_archive WHERE id='old4'").run();
+  await db.prepare("UPDATE matrix_recordings SET deleted_at=1 WHERE id='site6'").run();
+  const again=await preview();
+  assert.deepEqual(again.results.map(row=>row.action),['existing','existing','create','create','existing','create']);
+  assert.equal((await data(await post('apply',items,again.ticket))).written,3);
+  assert.equal((await data(await get())).items.length,6);
+  assert.equal((await data(await post('apply',items,again.ticket))).written,0);
+});
+
+test('预览列明更正字段，单条单独确认，旧票失效，缺音频可补，已有文件换摘要仍拦截',async t=>{
+  const {get,post}=await site(t);
+  const initial=[{...item(1),date_status:'pending',recorded_date:null},
+    {...item(2),status:'missing_audio',duration_ms:null,drive_file_id:null,drive_rel_path:null,sha256:null}];
+  const preview=async items=>data(await post('preview',items));
+  await data(await post('apply',initial,(await preview(initial)).ticket));
+  const updated=[{...item(1),title:'更正标题',drive_file_id:'replacement',drive_rel_path:'2020-02/new.mp3',note:'日期核实'},item(2),item(3)];
+  const p=await preview(updated);
+  assert.equal(p.blocked,false);
+  assert.deepEqual(p.results.map(row=>row.action),['changed','changed','create']);
+  assert.deepEqual(p.results[0].fields.sort(),['drive_file_id','drive_rel_path','note','recorded_date','title']);
+  assert.ok(p.results[1].fields.includes('sha256'));
+  assert.equal((await data(await post('apply',updated,p.ticket))).written,1);
+  assert.equal((await data(await get('?q=更正'))).items.length,0);
+  const one=[updated[0]],ticket=p.results[0].correction;
+  for(const wrong of [p.ticket,p.results[1].correction,undefined])assert.equal((await post('correct',one,wrong)).status,409);
+  assert.equal((await post('correct',one,ticket,{HISTORY_RECORDINGS_APPLY:'0'})).status,404);
+  assert.equal((await post('correct',updated,ticket)).status,404);
+  assert.equal((await data(await post('correct',one,ticket))).corrected,1);
+  assert.equal((await post('correct',one,ticket)).status,409);
+  await data(await post('correct',[updated[1]],p.results[1].correction));
+  assert.equal((await data(await get('?q=更正'))).items[0].date,'2020-02-02');
+  assert.ok((await data(await get('?q=样例2'))).items[0].play);
+  assert.deepEqual((await preview(updated)).results.map(row=>row.action),['existing','existing','existing']);
+  const conflict=await preview([{...item(2),sha256:item(4).sha256}]);
+  assert.ok(conflict.blocked);
+  assert.equal(conflict.results[0].correction,undefined);
+});
+
+test('旧档只有 MD5 时留待核，普通序号还须时长接近',async t=>{
+  const {db,post}=await site(t);
+  const md5='a'.repeat(32);
+  await db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,title,drive_path,audio_json,fingerprint)
+    VALUES('old','recording','dedao','旧','demo',?,'original')`).bind(JSON.stringify([{md5}])).run();
+  const items=[{...item(1),title:'新录音 1',md5},{...item(2),title:'新录音 2',duration_ms:120000},
+    {...item(3),title:'新录音 3'}];
+  const p=await data(await post('preview',items));
+  assert.deepEqual(p.results.map(row=>row.review),['legacy_md5',null,'split_segment']);
 });
