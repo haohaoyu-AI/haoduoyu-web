@@ -12,19 +12,25 @@ import {beijingDay,shift} from './lib/time.mjs';
 import {driveId,roots} from '../shared/drive-archive.mjs';
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-const json=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
+const json=(data,status=200)=>Response.json({data},{status,headers:{'Cache-Control':'private, no-store'}});
 const receipts='diary-replay-v1';
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const seal=v=>digest(JSON.stringify(stable(v)));
 const same=(v,names)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join()===names;
 const page=4;
-// 起点由站端私有配置确定。两端必须独立认定同一个主人、录音根目录和起点。
+// 下限单独由可信私有配置提供。日常策略允许推迟生效，不能提前，双方必须核准同一下限和起点。
+function instant(value){
+  const ms=typeof value==='string'?Date.parse(value):NaN;
+  if(!Number.isSafeInteger(ms)||ms<=0||new Date(ms).toISOString()!==value)throw fail(404,'NOT_FOUND','接口不存在');
+  return ms;
+}
 function policy(request,env,owner){
-  const after=Date.parse(env.DIARY_REPLAY_AFTER??''),root=audioConfigs(env).get('haoduoyu')?.haoduoyu;
-  if(!pairingOn(env)||!root||!Number.isSafeInteger(after)||after<=0||after>Date.now()||
-     new Date(after).toISOString()!==env.DIARY_REPLAY_AFTER)throw fail(404,'NOT_FOUND','接口不存在');
+  const minimum=instant(env.DIARY_REPLAY_MINIMUM),after=instant(env.DIARY_REPLAY_AFTER);
+  const root=audioConfigs(env).get('haoduoyu')?.haoduoyu;
+  if(!pairingOn(env)||!root||after<minimum||after>Date.now())throw fail(404,'NOT_FOUND','接口不存在');
   const scope=seal([owner,root,after]);
-  if(request.headers.get('X-Replay-Scope')!==scope)throw fail(403,'FORBIDDEN','回听范围不符');
+  // 保持原提交回执的范围不变。旧调用没有核准下限，不允许降级。
+  if(request.headers.get('X-Replay-Scope')!==seal(['replay-v2',scope,minimum]))throw fail(403,'FORBIDDEN','回听范围不符');
   return {owner,after,scope};
 }
 // 云盘上文字文件和说明应有的大小和摘要。只给摘要，不给内容。
@@ -65,14 +71,25 @@ async function candidate(store,env,{owner,after},id,version){
   return {now,item:{id,version:r.version,dir:now.dir,parts:now.parts,texts:texts(r,now.parts)}};
 }
 
-async function list(store,env,p,afterId){
-  check(!afterId||uuid.test(afterId));
-  const rows=await store.all(`SELECT id,version FROM matrix_recordings WHERE user_id=? AND id>? AND business_day>=?
+// 按固定的四行窗口分页，不以录音编号定位，不返回行号或原始编号的编码。
+// 多看一条。如第五条落在新窗口中，该窗口的所有记录都留到下一页，空窗口一次跨过。
+// 不使用 OFFSET。上一页即使删除或完成登记，也不会挤掉下一页的首项。
+async function list(store,env,p,after){
+  const window=after===null?0:Number(after);
+  check((after===null||/^[1-9]\d{0,15}$/.test(after))&&Number.isSafeInteger(window*page));
+  // 首次从业务日索引排除旧档，续页直接从行号边界向前，不重复扫描已过的窗口。
+  const access=window?'NOT INDEXED':'INDEXED BY matrix_recordings_user_day';
+  const rows=await store.all(`SELECT rowid AS position,id,version FROM matrix_recordings ${access}
+    WHERE user_id=? AND rowid>? AND business_day>=?
     AND mode='diary' AND source IN ('app','web') AND status='done' AND deleted_at IS NULL
     AND drive_state='done' AND audio_store='drive' AND started_at>? AND created_at>?
-    ORDER BY id LIMIT ?`,p.owner,afterId,beijingDay(p.after),p.after,p.after,page+1);
+    ORDER BY rowid LIMIT ?`,p.owner,window*page,beijingDay(p.after),p.after,p.after,page+1);
+  check(rows.every(r=>Number.isSafeInteger(r.position)&&r.position>window*page));
+  const next=rows.length>page?Math.floor((rows[page].position-1)/page):null;
+  check(next===null||next>window);
   const items=[],restricted=[],blocked=[];
-  for(const {id,version} of rows.slice(0,page)){
+  for(const {id,version,position} of rows){
+    if(next!==null&&position>next*page)break;
     if(await store.get("SELECT 1 FROM idempotency WHERE actor='recording-archive-site' AND key=?",digest('recording:'+id)))continue;
     try{items.push((await candidate(store,env,p,id,version)).item);}
     catch(e){
@@ -80,7 +97,7 @@ async function list(store,env,p,afterId){
       (e.status===403?restricted:blocked).push(seal([p.scope,id,version,e.code]));
     }
   }
-  return {items,restricted,blocked,next:rows.length>page?rows[page-1].id:null};
+  return {items,restricted,blocked,next};
 }
 
 function evidence(records,count){
@@ -93,27 +110,43 @@ function evidence(records,count){
 
 export async function handleDiaryReplay(db,request,route,env,{userId,actor}){
   const p=policy(request,env,userId),query=new URL(request.url).searchParams;
-  // 回执只表明同一请求曾经提交过。之后撤下或删除，回查也绝不重新授权。
-  async function committed(store,key){
-    check(hash(key));
-    return !!await store.get("SELECT 1 FROM idempotency WHERE actor=? AND key=? AND request_hash=? AND status=200",receipts,key,p.scope);
+  // 同一请求的截止时刻和正文承诺一起进入回执键。服务端只用数据库时钟判断能否写入和能否解锁。
+  const receiptKey=ticket=>seal(['attempt-v2',p.scope,ticket]);
+  async function status(store,ticket){
+    // 旧回执无期限，只能确认已成功，不能推断已失败。
+    const old=hash(ticket);
+    check(old||/^[a-f0-9]{64}\.[1-9]\d{12}$/.test(ticket));
+    const until=old?null:Number(ticket.slice(65)),key=old?ticket:receiptKey(ticket);
+    const row=await store.get(`SELECT unixepoch('subsec')*1000 AS clock,
+      EXISTS(SELECT 1 FROM idempotency WHERE actor=? AND key=? AND request_hash=? AND status=200) AS written`,
+      receipts,key,p.scope);
+    check(Number.isFinite(row?.clock)&&[0,1].includes(row.written));
+    // 已提交优先。未找到时还须越过最后写入界限及额外一分钟，不能把在途请求当失败。
+    return {key,committed:row.written===1,closed:!old&&row.written===0&&row.clock>=until+60000,clock:row.clock};
   }
+  // 回执只确认曾经提交过，之后撤下或删除，回查也不重新授权。
   if(route==='/diary-replay'){
     check(query.size===0||query.size===1&&(query.has('after')||query.has('receipt')));
     return json(await consistentRead(db,async store=>{
       await active(store,actor);
-      if(query.has('receipt'))return {committed:await committed(store,query.get('receipt'))};
-      return list(store,env,p,query.get('after')??'');
+      if(query.has('receipt')){
+        const {key,committed,closed}=await status(store,query.get('receipt'));
+        return {key,committed,closed};
+      }
+      return list(store,env,p,query.get('after'));
     }));
   }
   const id=route.slice('/diary-replay/'.length),body=await bodyFor(request);
-  const {version,folder,manifest,records}=body;
-  check(!query.size&&uuid.test(id)&&same(body,'folder,manifest,records,version')&&hash(manifest)&&
+  const {version,folder,manifest,records,until}=body;
+  check(!query.size&&uuid.test(id)&&same(body,'folder,manifest,records,until,version')&&hash(manifest)&&
+    Number.isSafeInteger(until)&&/^[1-9]\d{12}$/.test(String(until))&&
     Number.isSafeInteger(version)&&version>0&&typeof folder==='string'&&driveId.test(folder));
-  const key=seal([p.scope,id,body]);
+  const ticket=seal([p.scope,id,{version,folder,manifest,records}])+'.'+until,key=receiptKey(ticket);
   const snapshot=async store=>{
     await active(store,actor);
-    if(await committed(store,key))return null;
+    const state=await status(store,ticket);
+    if(state.committed)return null;
+    check(state.clock<until&&until<=state.clock+90000);
     const pair=await candidate(store,env,p,id,version);
     check(seal(pair.item)===manifest);
     return pair;
@@ -124,7 +157,13 @@ export async function handleDiaryReplay(db,request,route,env,{userId,actor}){
   const {parts,texts,dir}=before.item;
   const deadline=AbortSignal.timeout(30000);
   const scope={evidence:evidence(records,4+parts.length+texts.length),texts,calls:0,denied:0,signal:deadline};
-  const found=await verifyArchivedDiary(env,dir,parts,undefined,undefined,scope);
+  let missing,found;
+  scope.onMissingFields=fields=>{missing=fields;};
+  try{found=await verifyArchivedDiary(env,dir,parts,undefined,undefined,scope);}
+  catch(e){
+    if(missing&&e.code==='AUDIO_NOT_FOUND')return json(missing,409);
+    throw e;
+  }
   check(found.folder===folder);
   const result=await mutate(db,async store=>{
     const current=await snapshot(store);
@@ -156,6 +195,8 @@ export async function handleDiaryReplay(db,request,route,env,{userId,actor}){
     await writeArchivedPair(store,current.now,found);
     store.queue("INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,'null',200,?)",
       receipts,key,p.scope,new Date().toISOString());
+    // 批次最后一步仍必须在有效期内，否则连同登记、许可和回执全部回滚。
+    store.queue("UPDATE matrix_control SET auth_guard=CASE WHEN unixepoch('subsec')*1000<? THEN 1 ELSE 0 END WHERE id=1",until);
     return {actor};
   });
   return json({linked:true,replayed:!!result.replayed});

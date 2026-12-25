@@ -983,11 +983,13 @@ test('workerd 单次核验实走令牌与元数据，任何 3xx 都不得跟随'
 
 // 专用后台接回。与原自动配对使用同一个隔离站和假 Drive。
 import {stable} from '../src/security.mjs';
+import {countingDb} from './counting-d1.mjs';
 const sealReplay=v=>digest(JSON.stringify(stable(v)));
 async function replayLab(t){
   const app=await bench(t),{raw,drive}=app,now=Date.now(),after=now-3600000;
-  const env={...app.env,DIARY_REPLAY_AFTER:new Date(after).toISOString()};
+  const env={...app.env,DIARY_REPLAY_AFTER:new Date(after).toISOString(),DIARY_REPLAY_MINIMUM:new Date(after).toISOString()};
   const scope=sealReplay([app.owner,'root',after]);
+  const approval=sealReplay(['replay-v2',scope,after]);
   const key=async kind=>{
     const token='hdys_'+randomBytes(32).toString('hex'),id=randomUUID();
     await raw.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
@@ -995,15 +997,19 @@ async function replayLab(t){
     return {id,token};
   };
   const replay=await key('replay');
-  const call=(path,{method='GET',body,token=replay.token,settings=env,policy=scope}={})=>worker.fetch(new Request(app.origin+'/api/v1'+path,
+  const call=(path,{method='GET',body,token=replay.token,settings=env,policy=approval}={})=>worker.fetch(new Request(app.origin+'/api/v1'+path,
     {method,headers:{authorization:'Bearer '+token,'X-Replay-Scope':policy,'content-type':'application/json'},body:body&&JSON.stringify(body)}),settings).then(app.reply);
-  const list=async()=>{
-    let path='/diary-replay';const items=[],restricted=[],blocked=[];
+  const list=async(settings=env,inspect=()=>{})=>{
+    let path='/diary-replay',window=0;const items=[],restricted=[],blocked=[];
     do{
-      const r=await call(path);
+      const r=await call(path,{settings});
       assert.equal(r.status,200,r.text);
       items.push(...r.data.items);restricted.push(...r.data.restricted);blocked.push(...r.data.blocked);
-      path=r.data.next&&'/diary-replay?after='+r.data.next;
+      await inspect(r);
+      const {next}=r.data;
+      assert(next===null||Number.isSafeInteger(next)&&next>window);
+      path=next===null?null:'/diary-replay?after='+next;
+      window=next;
     }while(path);
     return {items,restricted,blocked};
   };
@@ -1020,10 +1026,10 @@ async function replayLab(t){
     }
     for(const node of drive.nodes.values())Object.assign(node,{version:'17',owners:[{permissionId:'owner'}],permissionIds:['owner']});
     const records=await inspectArchivedDiary('root',it.dir,it.parts,url=>drive.fetch(url,{}).then(r=>r.json()));
-    return {version:it.version,folder,manifest:sealReplay(it),records};
+    return {version:it.version,folder,manifest:sealReplay(it),records,until:Date.now()+60000};
   };
   const post=(item,body)=>call('/diary-replay/'+item.id,{method:'POST',body});
-  const receipt=(item,body)=>call('/diary-replay?receipt='+sealReplay([scope,item.id,body]));
+  const receipt=(item,{until,...body},settings=env)=>call('/diary-replay?receipt='+sealReplay([scope,item.id,body])+'.'+until,{settings});
   return {app,raw,env,after,replay,key,call,list,edit,add,prepare,post,receipt};
 }
 
@@ -1137,4 +1143,136 @@ test('每日回听：站点批提交前被并发修改，登记、许可和提�
   assert(switched);assert.notEqual(response.status,200);
   assert.deepEqual(await l.app.rows(),{archive:0,receipts:0});
   assert.equal((await l.receipt(a,body)).data.committed,false);
+});
+
+test('每日回听：全受限、连续跳过、混合和末页都不回传被排除的编号',async t=>{
+  const l=await replayLab(t),hidden=[],path='/diary-replay';
+  const restricted=async()=>{
+    const {id}=await l.add(1);hidden.push(id);await l.edit(id,"title='敏感'");
+  };
+  for(let i=0;i<5;i++)await restricted();
+  const pages=[];
+  const inspect=r=>{
+    for(const id of hidden)assert(!r.text.includes(id));
+    pages.push(r.data.next);
+  };
+  const all=await l.list(l.env,inspect);
+  assert.deepEqual(pages,[1,null]);assert.deepEqual(all.items,[]);
+  assert.equal(all.restricted.length,5);assert.equal(new Set(all.restricted).size,5);
+  // 第二页有两份历史回执，第四项已接回。第三页全为异常，第四页混合，最后一页只有一个普通候选。
+  for(let i=0;i<2;i++){
+    const {id}=await l.add(1);hidden.push(id);
+    await l.raw.prepare("INSERT INTO matrix_idempotency VALUES ('recording-archive-site',?,'x','null',200,'x')")
+      .bind(digest('recording:'+id)).run();
+  }
+  const linked=await l.add(1);
+  assert.equal((await l.post(linked,await l.prepare(linked))).status,200);
+  hidden.push(linked.id);
+  for(let i=0;i<4;i++){
+    const {id}=await l.add(1);hidden.push(id);await l.edit(id,"drive_path='不符'");
+  }
+  const a=await l.add(1);await restricted();const b=await l.add(1);await restricted();const c=await l.add(1);
+  pages.length=0;
+  const db=countingDb(l.raw);
+  const mixed=await l.list({...l.env,DB:db},async r=>{
+    inspect(r);
+    // 翻页期间旧项消失不应跳过后续候选。
+    if(pages.length===1)await l.edit(hidden[0],'deleted_at=1');
+  });
+  assert.deepEqual(pages,[1,2,3,4,null]);
+  assert.deepEqual(mixed.items.map(i=>i.id),[a.id,b.id,c.id]);
+  assert.equal(mixed.restricted.length,7);assert.equal(mixed.blocked.length,4);
+  assert.equal(new Set([...mixed.restricted,...mixed.blocked]).size,11);
+  const scans=db.entries.filter(e=>e.sql.includes('rowid AS position'));
+  assert.equal(scans.length,5);
+  const reads=scans.reduce((n,e)=>n+e.rows_read,0);
+  t.diagnostic('五页定位读取 '+reads+' 行，合计 '+db.totals().d1_rows_read+' 行');
+  assert(reads>0&&reads<100);assert(db.totals().d1_rows_read<750);
+  for(const bad of [hidden[0],'','0','-1','1.5','1e1','01','9007199254740991','1&after=2'])
+    assert.equal((await l.call(path+'?after='+bad)).status,409);
+});
+
+test('每日回听：稀疏窗口不丢跨页条目，不重复读取前面的空窗口',async t=>{
+  const l=await replayLab(t),allowed=[];
+  for(let i=0;i<10;i++)allowed.push((await l.add(1)).id);
+  // 首个窗口仅两条，第五条所在的窗口必须整窗留下。中间还有连续空窗。
+  await l.raw.prepare('UPDATE matrix_recordings SET rowid=rowid+4002 WHERE rowid>2').run();
+  const pages=[],db=countingDb(l.raw);
+  const result=await l.list({...l.env,DB:db},r=>pages.push(r.data.next));
+  assert.deepEqual(pages,[1001,1002,null]);
+  assert.deepEqual(result.items.map(i=>i.id),allowed);
+  assert.equal(result.items.length,new Set(result.items.map(i=>i.id)).size);
+  const reads=db.entries.filter(e=>e.sql.includes('rowid AS position')).map(e=>e.rows_read);
+  assert.equal(reads.length,3);assert(reads.slice(1).every(n=>n<=10));
+  t.diagnostic('稀疏三页各自定位读取 '+reads.join('、')+' 行');
+});
+
+test('每日回听：独立下限、站端起点、东京核准必须齐全，提前一毫秒即使重算请求也拒绝',async t=>{
+  const l=await replayLab(t),path='/diary-replay',iso=ms=>new Date(ms).toISOString();
+  const proof=(after,min)=>sealReplay(['replay-v2',sealReplay([l.app.owner,'root',after]),min]);
+  for(const field of ['DIARY_REPLAY_MINIMUM','DIARY_REPLAY_AFTER']){
+    for(const value of [undefined,'',iso(l.after).slice(0,-1),'invalid'])
+      assert.equal((await l.call(path,{settings:{...l.env,[field]:value}})).status,404);
+  }
+  const earlier={...l.env,DIARY_REPLAY_AFTER:iso(l.after-1)};
+  assert.equal((await l.call(path,{settings:earlier,policy:proof(l.after-1,l.after)})).status,404);
+  assert.equal((await l.call(path,{settings:{...l.env,DIARY_REPLAY_MINIMUM:iso(l.after-1)}})).status,403);
+  assert.equal((await l.call(path,{policy:sealReplay([l.app.owner,'root',l.after])})).status,403);
+  const later={...l.env,DIARY_REPLAY_AFTER:iso(l.after+1)};
+  assert.equal((await l.call(path,{settings:later})).status,403);
+  assert.equal((await l.call(path,{settings:later,policy:proof(l.after+1,l.after)})).status,200);
+  const item=await l.add(1);
+  await l.edit(item.id,'started_at='+l.after);
+  assert.deepEqual((await l.list()).items,[]);
+  const date=new Date(l.after+1+8*3600000).toISOString().slice(0,10);
+  await l.edit(item.id,'started_at='+(l.after+1)+",business_day='"+date+"'");
+  const dir='好多鱼录音/01-语音速记/'+date.slice(0,7)+'/'+date+'_合成样本_'+item.id.slice(-6);
+  await l.raw.prepare('UPDATE matrix_recordings SET drive_path=? WHERE id=?').bind(dir,item.id).run();
+  assert.deepEqual((await l.list()).items.map(i=>i.id),[item.id]);
+});
+
+test('每日回听：未写回执不能提前解锁，批次临提交过期则全退，旧包到达也不能写',async t=>{
+  const l=await replayLab(t),a=await l.add(1),body=await l.prepare(a);
+  const pending=await l.receipt(a,body);
+  assert.equal(pending.data.committed,false);assert.equal(pending.data.closed,false);
+  // 在隔离 D1 里只推进测试时钟，分别覆盖写入批次的最后一句与状态回查。
+  const settings=(clock,onlyFinal=false)=>({...l.env,DB:new Proxy(l.raw,{get(o,p){
+    if(p==='prepare')return sql=>o.prepare(onlyFinal&&!sql.includes('SET auth_guard=CASE WHEN unixepoch')?
+      sql:sql.replaceAll("unixepoch('subsec')*1000",String(clock)));
+    return o[p];
+  }})});
+  const stale=await l.call('/diary-replay/'+a.id,{method:'POST',body,settings:settings(body.until,true)});
+  assert.notEqual(stale.status,200);
+  assert.deepEqual(await l.app.rows(),{archive:0,receipts:0});
+  assert.equal((await l.receipt(a,body,settings(body.until+59999))).data.closed,false);
+  const expired=(await l.receipt(a,body,settings(body.until+60000))).data;
+  assert.equal(expired.key,pending.data.key);assert(!expired.committed&&expired.closed);
+  assert.equal((await l.call('/diary-replay/'+a.id,{method:'POST',body,settings:settings(body.until+60000)})).status,409);
+  const fresh={...body,until:body.until+120000},later=settings(body.until+60000);
+  assert.equal((await l.call('/diary-replay/'+a.id,{method:'POST',body:fresh,settings:later})).status,200);
+  const done=(await l.receipt(a,fresh,settings(fresh.until+60000))).data;
+  assert.notEqual(done.key,expired.key);assert(done.committed&&!done.closed);
+  assert.deepEqual(await l.app.rows(),{archive:1,receipts:2});
+});
+
+test('每日回听：站点只读身份看不到归档原件的必要字段时只回布尔值，不写不下载',async t=>{
+  const l=await replayLab(t),a=await l.add(1),body=await l.prepare(a);
+  const audio=[...l.app.drive.nodes.values()].find(n=>n.parents[0]===body.folder&&n.name===a.parts[0].name);
+  const {owners,permissionIds}=audio;
+  let downloads=0;
+  l.app.drive.state.answer=u=>{if(u.searchParams.has('alt'))downloads++;};
+  for(const [o,p] of [[false,true],[true,false],[false,false]]){
+    audio.owners=o?owners:undefined;audio.permissionIds=p?permissionIds:undefined;
+    const r=await l.post(a,body);
+    assert.equal(r.status,409);
+    assert.deepEqual(r.data,{owners:o,permissionIds:p});
+    assert.deepEqual(Object.keys(r.json),['data']);
+    assert.deepEqual(await l.app.rows(),{archive:0,receipts:0});
+    assert.equal((await l.receipt(a,body)).data.committed,false);
+  }
+  assert.equal(downloads,0);
+  const before=l.app.drive.state.calls;
+  await l.edit(a.id,'deleted_at=1');
+  assert.equal((await l.post(a,body)).status,409);
+  assert.equal(l.app.drive.state.calls,before);
 });

@@ -317,10 +317,10 @@ async function uploadFolder(env,path,send,probe,scope) {
     if(!response.ok)throw unavailable();
     return response.json();
   };
-  return walkFolder(config.haoduoyu,path,ask,probe,scope?.evidence);
+  return walkFolder(config.haoduoyu,path,ask,probe,scope?.evidence,undefined,scope?.onMissingFields);
 }
 const deniedList=Symbol('denied');
-async function walkFolder(rootId,path,ask,probe,evidence,collect) {
+async function walkFolder(rootId,path,ask,probe,evidence,collect,onMissingFields) {
   const extra=(evidence||collect)?proofFields:'';
   const acl=async (node,root=false)=>{
     probe?.at('acl');
@@ -333,6 +333,12 @@ async function walkFolder(rootId,path,ask,probe,evidence,collect) {
     if(collect)collect.push({hash,permissions:live});
     const permissions=evidence?evidence.get(hash):live;
     if(!permissions||live&&JSON.stringify(live)!==JSON.stringify(permissions))throw missing();
+    // 只在日常登记已有的核验里，使用已对上元数据的对象。不给文件查询入口或任何对象信息。
+    if(onMissingFields){
+      const owners=Array.isArray(node.owners)&&node.owners.length===1&&!!node.owners[0]?.permissionId;
+      const permissionIds=Array.isArray(node.permissionIds)&&node.permissionIds.length>0;
+      if(!owners||!permissionIds){onMissingFields({owners,permissionIds});throw missing();}
+    }
     const owner=verifyPermissions(node,permissions);
     evidence?.delete(hash);
     return owner;
