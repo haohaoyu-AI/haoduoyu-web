@@ -1,6 +1,7 @@
 import {pairOnce} from './diary-pair-once.mjs';
 import {diaryReader,reconcileBodies} from './diary-body.mjs';
 import {applyDiaryIndex} from './muse-corrections.mjs';
+import {applyTextEdits,originalTextHash} from './text-replace.mjs';
 import {bodyFor,equalSecret,fail,digest} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
 import {roots,driveId,audioName,batchSize,validDate,weekday,safePath,diaryPath,archiveRisks,recordingFolder} from '../shared/drive-archive.mjs';
@@ -243,9 +244,14 @@ async function sync(db,request,token,params,includeReflections,env) {
     // 仅此分支可以出具零写证明。mutate 的 replayed 分支复核 revision 后直接返回，不调用 commit。
     if(conflict)return {replayed:true,conflict:items.indexOf(conflict),wait};
     // 要换正文的日记：按新正文里的录音编号留下还对得上的整理版，旧日记改个标题、删一段，其余段的整理版照旧在。
-    const voices=await keptVoices(store,entries.filter(item=>{
+    const toWrite=entries.filter(item=>{
       const row=current.get(item.id);
       return !(row?.visibility==='public'&&row.fingerprint===item.fingerprint);
+    });
+    const textEdits=await applyTextEdits(store,env.DAILY_NOTES_OWNER_ID,toWrite);
+    const voices=await keptVoices(store,toWrite.map(item=>{
+      const edit=item.kind==='diary'?textEdits.get(item.id):null;
+      return edit?{...item,body:edit.text}:item;
     }),current);
     const corrections=await applyDiaryIndex(store,env.DAILY_NOTES_OWNER_ID,entries);
     const diaryChanged=[],incoming=[];
@@ -267,14 +273,22 @@ async function sync(db,request,token,params,includeReflections,env) {
       }
       const diary=item.kind==='diary';
       const correction=diary&&corrections.get(item.id);
+      const textEdit=textEdits.get(item.id);
+      const bodyText=diary?(textEdit?.text??item.body):null;
+      const transcriptText=diary?null:(textEdit?.text??item.transcript);
+      let diaryOrganized=voices.get(item.id)?.organized??null;
+      if(diary&&textEdit) {
+        const parsed=diaryOrganized?JSON.parse(diaryOrganized):{v:1};
+        diaryOrganized=JSON.stringify({...parsed,rev:textEdit.rev});
+      }
       store.queue(upsert,item.id,item.kind,item.source,correction?.date??item.date,
         correction?weekday(correction.date):diary?item.weekday??weekday(item.date):weekday(item.date),
-        correction?.title??item.title,diary?item.score:null,diary?item.body:null,diary?null:item.category,diary?null:item.duration_ms,
-        diary?null:item.transcript,diary?voices.get(item.id)?.organized??null:item.organized,item.drive_path,syncedAudio(item,row,known),
+        correction?.title??item.title,diary?item.score:null,bodyText,diary?null:item.category,diary?null:item.duration_ms,
+        transcriptText,diary?diaryOrganized:item.organized,item.drive_path,syncedAudio(item,row,known),
         item.fingerprint);
       if(diary) {
         diaryChanged.push(item.id);
-        incoming.push({...item,date:correction?.date??item.date,title:correction?.title??item.title});
+        incoming.push({...item,body:bodyText,date:correction?.date??item.date,title:correction?.title??item.title});
       }
       written++;
     }
@@ -428,8 +442,11 @@ async function list(store,kind,params,visible,players,access) {
   const items=rows.slice(0,limit).map(({context,opening,audio_json,...item})=>{
     const audio=kind==='diary'?[]:playable(item.id,JSON.parse(audio_json),players.has(item.source));
     const voice=sums?.get(item.id);
+    const contentHash=text&&kind==='recording'&&item.source==='dedao'&&item.date&&item.category!=='03-历史录音'&&typeof item.transcript==='string'
+      ?originalTextHash('archive_recording',item.id,item.date,item.transcript):null;
     return {...item,snippet:sentence(context,q),audio_count:audio.length,
-      ...(kind==='diary'?{summary:diarySummary(opening)}:{audio}),...(voice?{voice_summary:voice}:{})};
+      ...(kind==='diary'?{summary:diarySummary(opening)}:{audio}),...(voice?{voice_summary:voice}:{}),
+      ...(contentHash?{content_hash:contentHash}:{})};
   });
   return json({items,next:rows.length>limit?offset+limit:null});
 }
@@ -493,5 +510,10 @@ export async function handleDriveArchive(db,request,route,env) {
     FROM matrix_drive_archive WHERE ${visible} AND kind=? AND id=?`,...ownerArgs,kind,id);
   if(!row)notFound();
   const {audio_json,...detail}=row,audio=JSON.parse(audio_json);
-  return json({...detail,audio:kind==='recording'?playable(row.id,audio,audioConfigs(env).has(row.source)):[]});
+  const contentHash=kind==='diary'&&!row.id.startsWith('local_')&&row.date&&typeof row.body==='string'
+    ?originalTextHash('diary',row.id,row.date,row.body)
+    :kind==='recording'&&row.source==='dedao'&&row.date&&row.category!=='03-历史录音'&&typeof row.transcript==='string'
+      ?originalTextHash('archive_recording',row.id,row.date,row.transcript):null;
+  return json({...detail,audio:kind==='recording'?playable(row.id,audio,audioConfigs(env).has(row.source)):[],
+    ...(contentHash?{content_hash:contentHash}:{})});
 }
