@@ -226,6 +226,7 @@ export async function textReplace(db,request,env,grant) {
       previous_text:before,
       old_text:input.oldText,new_text:input.newText,
       context_before:input.contextBefore,context_after:input.contextAfter,
+      ...(kind==='recording'?{drive_state:row.drive_state||'none',audio_store:row.audio_store||'none'}:{}),
       index,by:grant.session?'user:'+owner:'key:'+grant.id,edited_at:stamp,
     };
     store.queue('INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)',
@@ -262,9 +263,10 @@ export async function textReplace(db,request,env,grant) {
       const eKey=editsKey(kind,row.id);
       const priorRow=await store.get('SELECT response_json FROM idempotency WHERE actor=? AND key=?',who,eKey);
       const prior=priorRow?JSON.parse(priorRow.response_json):null;
-      const ledger=prior&&prior.base_fingerprint===row.fingerprint
-        ?{base_fingerprint:row.fingerprint,rev,edits:[...prior.edits,{oldText:input.oldText,newText:input.newText,contextBefore:input.contextBefore,contextAfter:input.contextAfter}]}
-        :{base_fingerprint:row.fingerprint,rev,edits:[{oldText:input.oldText,newText:input.newText,contextBefore:input.contextBefore,contextAfter:input.contextAfter}]};
+      // 即使原件指纹变过也接着旧清单追加，只刷新 base_fingerprint；applyTextEdits 会自动跳过不再命中的旧条目。
+      const prevEdits=Array.isArray(prior?.edits)?prior.edits:[];
+      const ledger={base_fingerprint:row.fingerprint,rev,edits:[...prevEdits,
+        {oldText:input.oldText,newText:input.newText,contextBefore:input.contextBefore,contextAfter:input.contextAfter}]};
       store.queue(`INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)
         ON CONFLICT(actor,key) DO UPDATE SET request_hash=excluded.request_hash,response_json=excluded.response_json,created_at=excluded.created_at`,
         who,eKey,afterHash,JSON.stringify(ledger),stamp);
@@ -309,11 +311,25 @@ export async function applyTextEdits(store,owner,items) {
         text=applySingleReplacement(text,edit,kind==='diary').updated;
         applied++;
       } catch {
-        // 如果 Drive 原文件本身已由主人在外部改过，未命中的旧替换静默跳过，不阻塞同步。
-        if(ledger.base_fingerprint===item.fingerprint)break;
+        // 如果 Drive 原文件本身已由主人在外部改过，未命中的旧替换静默跳过，继续尝试后续替换，不阻塞同步。
       }
     }
     if(applied>0)result.set(item.id,{text,rev:ledger.rev||applied});
   }
   return result;
+}
+
+// 每日回听接回比对云盘「语音转文字.md」「本条说明.md」时，若录音归档后（drive_state='done'）才改过错词，
+// 取「归档后第一次改词之前」的原文来算大小和摘要；若仅在归档前改过词，云盘本就是改后文字，返回 null 沿用现稿。
+export async function archivedTranscript(store,owner,id) {
+  if(!owner||!id)return null;
+  const prefix=revPrefix('recording',id);
+  const row=await store.get(`SELECT response_json FROM idempotency
+    WHERE actor=? AND key>=? AND key<? AND json_extract(response_json,'$.drive_state')='done'
+    ORDER BY key ASC LIMIT 1`,actorKey(owner),prefix,prefix+'~');
+  if(!row)return null;
+  try {
+    const parsed=JSON.parse(row.response_json);
+    return typeof parsed?.previous_text==='string'?parsed.previous_text:null;
+  } catch {return null;}
 }

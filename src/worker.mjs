@@ -418,7 +418,7 @@ async function handle(request,env,trace) {
         note_text_edit:true,voice_summary_overwrite:replaceReady,
         edit_originals:replaceReady?'replace_only':false,manage_credentials:false};
       if(mcp)info.note_text_update={name:'update_note_text',method:'PATCH',path:'/note-entries/{id}/text',
-        required:['text','version'],put_note:'PUT /note-entries/{id} 须带齐 category、date、text、version、save_id（UUID）及可选 labels；只改文字请用 PATCH /note-entries/{id}/text'};
+        required:['text','version'],put_note:'PUT /note-entries/{id} 须带齐 category、date、text、version、save_id（UUID）及可选 labels；已有记录的日期和分类不可更改，新增只能是北京时间当天；只改文字请用 PATCH /note-entries/{id}/text'};
       if(mcp&&env.DIARY_PAGE==='1')info.heart_dialogue_update={name:'update_heart_dialogue',
         method:'PATCH',path:'/assistant/heart-dialogue',required:['date','id','expected_hash','text']};
       if(mcp&&replaceReady) {

@@ -7,12 +7,14 @@ import assert from 'node:assert/strict';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import worker from '../dist/server/index.js';
 import {fixture,USERNAME,PASSWORD} from './harness.mjs';
-import {digest} from '../src/security.mjs';
+import {digest,stable} from '../src/security.mjs';
 import {beijingDay,shift} from '../src/lib/time.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {createSourceInventory,verifyRestoredInventory} from '../scripts/migration-inventory.mjs';
 import {roots} from '../shared/drive-archive.mjs';
 import {voiceKey} from '../shared/diary-voice.mjs';
+import {syncItem} from '../src/recordings.mjs';
+import {inspectArchivedDiary} from '../src/drive-archive-audio.mjs';
 
 const said=(head,tail='散步记事。')=>head+('今天沿着合成路线走了一会儿，顺手记下一点想法。').repeat(16)+tail;
 const block=(time,text)=>`<!-- diary-block a1b2c3d4 -->\n**🎙 录音 · 12月20日 ${time}**\n<!-- diary-source {"id": "1", "time": "2026", "labels": []} -->\n\n${text}\n<!-- /diary-block a1b2c3d4 -->`;
@@ -424,4 +426,225 @@ test('MCP initialize instructions 与 tools/list 包含三项新能力说明，�
   const openTools=(await app.rpc(open.token,'tools/list',{},{...app.env,LOGIN_REQUIRED:'0'})).json.result.tools.map(x=>x.name);
   assert.ok(openTools.includes('update_note_text'));
   assert.ok(!openTools.includes('replace_original_text'));
+});
+
+test('回归 1：原件指纹变过后再改词不丢旧修正（改词 1 → 原件变同步 → 改词 2 → 原件再变同步，日记与得到录音均覆盖）',async t=>{
+  const app=await setup(t),date=shift(beijingDay(Date.now()),-2);
+  const duet=await app.connect('Claude Duet');
+  const syncItems=async items=>{
+    const res=await app.call('/api/v1/drive-archive/sync/v2',{method:'POST',token:app.env.DRIVE_ARCHIVE_SYNC_TOKEN,
+      headers:{'X-Archive-Audio-Version':'2'},body:{items}});
+    assert.equal(res.status,200,res.text);
+  };
+  const diaryOf=(body,previous)=>({id:'diary-chain',kind:'diary',source:'obsidian',date,weekday:null,title:'连改合成日记',score:7,
+    body,drive_path:roots.obsidian+'/'+date+' 连改合成日记.md',audio:[],fingerprint:digest('dc:'+body),previous});
+  const dedaoOf=(transcript,previous)=>({id:'dedao-chain',kind:'recording',source:'dedao',date,weekday:null,title:'连改合成速记',
+    score:null,body:null,category:'01-语音速记',duration_ms:60000,transcript,organized:null,
+    drive_path:roots.dedao+'/01-语音速记/2026-12/dedao-chain',audio:[],fingerprint:digest('rc:'+transcript),previous});
+
+  const d1='早上见呵呵去散步，中午见赫赫喝茶。';
+  const r1='上午在路口碰到呵呵，下午在书店遇到赫赫。';
+  const df1=digest('dc:'+d1),rf1=digest('rc:'+r1);
+  await syncItems([diaryOf(d1,null),dedaoOf(r1,null)]);
+
+  // 改词 1：「呵呵」→「贺贺」
+  const dHash1=(await app.api(duet,'GET','/drive-archive/diaries/diary-chain')).content_hash;
+  const rHash1=(await app.api(duet,'GET','/drive-archive/recordings/dedao-chain')).content_hash;
+  assert.equal((await app.tool(duet.token,'replace_original_text',{
+    date,id:'diary-chain',kind:'diary',expected_hash:dHash1,old_text:'呵呵',new_text:'贺贺',context_before:'早上见',context_after:'去散步',
+  })).revision,1);
+  assert.equal((await app.tool(duet.token,'replace_original_text',{
+    date,id:'dedao-chain',kind:'archive_recording',expected_hash:rHash1,old_text:'呵呵',new_text:'贺贺',context_before:'路口碰到',context_after:'，下午',
+  })).revision,1);
+
+  // 原件第一次变化并同步（指纹变更）
+  const d2=d1+'\n晚上补记了一行合成内容。',r2=r1+'\n末尾追加一句合成话。';
+  const df2=digest('dc:'+d2),rf2=digest('rc:'+r2);
+  await syncItems([diaryOf(d2,df1),dedaoOf(r2,rf1)]);
+  const afterSync1D=await app.api(duet,'GET','/drive-archive/diaries/diary-chain');
+  const afterSync1R=await app.api(duet,'GET','/drive-archive/recordings/dedao-chain');
+  assert.ok(afterSync1D.body.includes('早上见贺贺去散步')&&afterSync1D.body.includes('中午见赫赫喝茶'));
+  assert.ok(afterSync1R.transcript.includes('路口碰到贺贺，下午')&&afterSync1R.transcript.includes('书店遇到赫赫'));
+
+  // 改词 2：「赫赫」→「贺贺」（此时原件指纹已不同于改词 1 时）
+  assert.equal((await app.tool(duet.token,'replace_original_text',{
+    date,id:'diary-chain',kind:'diary',expected_hash:afterSync1D.content_hash,old_text:'赫赫',new_text:'贺贺',context_before:'中午见',context_after:'喝茶',
+  })).revision,2);
+  assert.equal((await app.tool(duet.token,'replace_original_text',{
+    date,id:'dedao-chain',kind:'archive_recording',expected_hash:afterSync1R.content_hash,old_text:'赫赫',new_text:'贺贺',context_before:'书店遇到',context_after:'。',
+  })).revision,2);
+
+  // 原件第二次变化并同步（指纹再次变更）：两处修正都必须完整保留
+  const d3=d2+'\n次日又补记一行。',r3=r2+'\n再次追加一句。';
+  const df3=digest('dc:'+d3),rf3=digest('rc:'+r3);
+  await syncItems([diaryOf(d3,df2),dedaoOf(r3,rf2)]);
+  const afterSync2D=await app.api(duet,'GET','/drive-archive/diaries/diary-chain');
+  const afterSync2R=await app.api(duet,'GET','/drive-archive/recordings/dedao-chain');
+  assert.ok(afterSync2D.body.includes('早上见贺贺去散步，中午见贺贺喝茶。'),afterSync2D.body);
+  assert.ok(afterSync2D.body.includes('次日又补记一行。'),afterSync2D.body);
+  assert.ok(afterSync2R.transcript.includes('路口碰到贺贺，下午在书店遇到贺贺。'),afterSync2R.transcript);
+  assert.ok(afterSync2R.transcript.includes('再次追加一句。'),afterSync2R.transcript);
+
+  // 即使原件外部手工改好了第一处（旧 edit1 不再命中），后续 edit2 仍正常叠加不中断
+  const d4='早上见贺贺去散步，中午见赫赫喝茶。\n外端手工修过第一处。';
+  await syncItems([diaryOf(d4,df3)]);
+  const afterSync3D=await app.api(duet,'GET','/drive-archive/diaries/diary-chain');
+  assert.ok(afterSync3D.body.includes('早上见贺贺去散步，中午见贺贺喝茶。'),afterSync3D.body);
+});
+
+test('回归 2：站内日记录音归档后改词与归档前改词，每日回听接回均返回 200 且保留改后文字',async t=>{
+  const app=await setup(t),nowMs=Date.now(),after=nowMs-3600000;
+  const date=beijingDay(nowMs-900000);
+  const duet=await app.connect('Claude Duet');
+  const replayToken='hdys_'+randomBytes(32).toString('hex');
+  await app.db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
+    .bind(randomUUID(),'回听专用',digest(replayToken),'[]',JSON.stringify(['service:replay']),new Date().toISOString()).run();
+
+  // 轻量内存假 Drive，走完整 /diary-replay 验签与元数据核验
+  const nodes=new Map();
+  let seqId=0;
+  const newId=prefix=>prefix+(++seqId);
+  nodes.set('root',{id:'root',name:roots.haoduoyu,parents:[],mimeType:'application/vnd.google-apps.folder',trashed:false,version:'17',owners:[{permissionId:'owner'}],permissionIds:['owner']});
+  const mkdir=path=>{
+    let parent='root';
+    for(const name of path.split('/').slice(1)) {
+      let node=[...nodes.values()].find(n=>n.parents[0]===parent&&n.name===name);
+      if(!node) {
+        const id=newId('dir');
+        node={id,name,parents:[parent],mimeType:'application/vnd.google-apps.folder',trashed:false,version:'17',owners:[{permissionId:'owner'}],permissionIds:['owner']};
+        nodes.set(id,node);
+      }
+      parent=node.id;
+    }
+    return parent;
+  };
+  const putFile=(folder,name,body,mime)=>{
+    const buf=Buffer.isBuffer(body)?body:Buffer.from(body,'utf8');
+    const id=newId('file');
+    const node={id,name,parents:[folder],mimeType:mime,trashed:false,size:String(buf.length),
+      sha256Checksum:digest(buf),md5Checksum:createHash('md5').update(buf).digest('hex'),
+      capabilities:{canDownload:true},version:'17',owners:[{permissionId:'owner'}],permissionIds:['owner']};
+    nodes.set(id,node);
+    return node;
+  };
+  const originalFetch=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=originalFetch;});
+  const driveFetch=async url=>{
+    const u=new URL(url);
+    if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'synthetic-tok',expires_in:3600});
+    const parts=u.pathname.split('/');
+    if(parts.at(-1)==='permissions')return Response.json({permissions:[{id:'owner',type:'user',role:'owner',deleted:false,pendingOwner:false}]});
+    if(parts.at(-1)==='files') {
+      const q=u.searchParams.get('q')||'';
+      const parent=/'([^']+)' in parents/.exec(q)?.[1];
+      const name=/name = '([^']+)'/.exec(q)?.[1];
+      const files=[...nodes.values()].filter(n=>n.parents[0]===parent&&(!name||n.name===name));
+      return Response.json({incompleteSearch:false,files});
+    }
+    const id=decodeURIComponent(parts.at(-1));
+    return Response.json(nodes.get(id));
+  };
+  globalThis.fetch=driveFetch;
+
+  const env={...app.env,
+    DRIVE_ARCHIVE_AUDIO:JSON.stringify({haoduoyu:'root',client_id:'syn',client_secret:'syn',refresh_token:'syn'}),
+    DIARY_REPLAY_AFTER:new Date(after).toISOString(),
+    DIARY_REPLAY_MINIMUM:new Date(after).toISOString(),
+  };
+  const seal=v=>digest(JSON.stringify(stable(v)));
+  const scope=seal([app.owner,'root',after]);
+  const approval=seal(['replay-v2',scope,after]);
+  const replayCall=(path,{method='GET',body}={})=>app.call('/api/v1'+path,{method,token:replayToken,settings:env,
+    headers:{'X-Replay-Scope':approval},body});
+
+  // 造录音和云盘归档目录的工具：uploadText 是归档时刻写入云盘「语音转文字.md」和「本条说明.md」的文字
+  async function createSiteDiary({title,transcript,driveState}) {
+    const id=randomUUID(),started=nowMs-900000,audio=Buffer.from('synthetic-audio-'+id);
+    const sha=digest(audio),key=id+':1:'+sha;
+    const rowBase={id,mode:'diary',source:'app',title,started_at:started,duration_ms:60000,business_day:date,
+      day_basis:'recording',audio_bytes:audio.length,audio_type:'audio/mp4',transcript,organized:null};
+    const dir=syncItem(rowBase,[]).bundle.dir;
+    await app.db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,title,started_at,duration_ms,business_day,day_basis,status,error,transcript,audio_store,audio_type,audio_bytes,drive_state,drive_path,version,created_at,updated_at)
+      VALUES(?,?,'diary','app',?,?,?,?,?,'done',NULL,?,?,?, ?,?,?,1,?,?)`)
+      .bind(id,app.owner,title,started,60000,date,'recording',transcript,driveState==='done'?'drive':'buffer','audio/mp4',
+        audio.length,driveState,driveState==='done'?dir:null,started,started).run();
+    await app.db.prepare(`INSERT INTO matrix_recording_segments(recording_id,seq,start_ms,duration_ms,audio_key,bytes,status,transcript,attempts,updated_at)
+      VALUES(?,1,0,60000,?,?,'done',?,1,?)`).bind(id,key,audio.length,transcript,started).run();
+    return {id,dir,audio,sha,rowBase};
+  }
+  async function uploadToDrive(rec,uploadText) {
+    const folder=mkdir(rec.dir);
+    const part={seq:1,name:'音频.m4a',bytes:rec.audio.length,sha256:rec.sha};
+    putFile(folder,part.name,rec.audio,'audio/mp4');
+    const home=rec.dir.slice(roots.haoduoyu.length+1)+'/';
+    const {bundle}=syncItem({...rec.rowBase,transcript:uploadText},[]);
+    const files=[{path:home+part.name,sha256:part.sha256,size:part.bytes,role:'audio'}];
+    const tBytes=Buffer.byteLength(bundle.transcript_md),tSha=digest(bundle.transcript_md);
+    putFile(folder,'语音转文字.md',bundle.transcript_md,'text/markdown');
+    files.push({path:home+'语音转文字.md',sha256:tSha,size:tBytes,role:'transcript'});
+    const sidecar='# 本条说明\n\n```json\n'+JSON.stringify({...bundle.description,files},null,2)+'\n```\n';
+    putFile(folder,'本条说明.md',sidecar,'text/markdown');
+    await app.db.prepare("UPDATE matrix_recordings SET drive_state='done',audio_store='drive',drive_path=? WHERE id=?")
+      .bind(rec.dir,rec.id).run();
+    return {folder,parts:[part]};
+  }
+  async function runReplay(id,folder) {
+    const listed=await replayCall('/diary-replay');
+    assert.equal(listed.status,200,listed.text);
+    const it=listed.data.items.find(x=>x.id===id);
+    assert.ok(it,'录音应在待接回清单里');
+    const records=await inspectArchivedDiary('root',it.dir,it.parts,url=>driveFetch(url).then(r=>r.json()));
+    const posted=await replayCall('/diary-replay/'+id,{method:'POST',body:{
+      version:it.version,folder,manifest:seal(it),records,until:Date.now()+60000,
+    }});
+    assert.equal(posted.status,200,posted.text);
+    assert.deepEqual(posted.data,{linked:true,replayed:false});
+  }
+
+  // 场景 A：归档 → 连续改词两次 → 接回返回 200，站内保留改后文字且已挂上 archive_id
+  const recA=await createSiteDiary({title:'归档后改词',transcript:'早上遇到呵呵，晚上又见到赫赫。',driveState:'done'});
+  const drvA=await uploadToDrive(recA,'早上遇到呵呵，晚上又见到赫赫。');
+  const hA1=(await app.api(duet,'GET','/recordings/'+recA.id,undefined,undefined,env)).content_hash;
+  const eA1=await app.tool(duet.token,'replace_original_text',{
+    date,id:recA.id,kind:'recording',expected_hash:hA1,old_text:'呵呵',new_text:'贺贺',context_before:'早上遇到',context_after:'，晚上',
+  },env);
+  assert.equal(eA1.error,undefined,eA1.error);
+  const eA2=await app.tool(duet.token,'replace_original_text',{
+    date,id:recA.id,kind:'recording',expected_hash:eA1.content_hash,old_text:'赫赫',new_text:'贺贺',context_before:'又见到',context_after:'。',
+  },env);
+  assert.equal(eA2.error,undefined,eA2.error);
+  await runReplay(recA.id,drvA.folder);
+  const detailA=await app.api(duet,'GET','/recordings/'+recA.id,undefined,undefined,env);
+  assert.equal(detailA.transcript,'早上遇到贺贺，晚上又见到贺贺。');
+  assert.equal(detailA.archive_id,drvA.folder);
+
+  // 场景 B：归档前改词 → 归档（云盘写的是改后文字）→ 接回返回 200
+  const recB=await createSiteDiary({title:'归档前改词',transcript:'中午和赫赫一起散步。',driveState:'pending'});
+  const hB1=(await app.api(duet,'GET','/recordings/'+recB.id,undefined,undefined,env)).content_hash;
+  const eB1=await app.tool(duet.token,'replace_original_text',{
+    date,id:recB.id,kind:'recording',expected_hash:hB1,old_text:'赫赫',new_text:'贺贺',context_before:'中午和',context_after:'一起散步',
+  },env);
+  assert.equal(eB1.error,undefined,eB1.error);
+  const drvB=await uploadToDrive(recB,'中午和贺贺一起散步。');
+  await runReplay(recB.id,drvB.folder);
+  const detailB=await app.api(duet,'GET','/recordings/'+recB.id,undefined,undefined,env);
+  assert.equal(detailB.transcript,'中午和贺贺一起散步。');
+  assert.equal(detailB.archive_id,drvB.folder);
+
+  // 场景 C：归档前改词 → 归档 → 归档后再改词 → 接回仍精准匹配归档时刻那一版文字并返回 200
+  const recC=await createSiteDiary({title:'前后都改词',transcript:'上午见呵呵，下午见赫赫。',driveState:'pending'});
+  const hC1=(await app.api(duet,'GET','/recordings/'+recC.id,undefined,undefined,env)).content_hash;
+  const eC1=await app.tool(duet.token,'replace_original_text',{
+    date,id:recC.id,kind:'recording',expected_hash:hC1,old_text:'呵呵',new_text:'贺贺',context_before:'上午见',context_after:'，下午',
+  },env);
+  assert.equal(eC1.error,undefined,eC1.error);
+  const drvC=await uploadToDrive(recC,'上午见贺贺，下午见赫赫。');
+  const eC2=await app.tool(duet.token,'replace_original_text',{
+    date,id:recC.id,kind:'recording',expected_hash:eC1.content_hash,old_text:'赫赫',new_text:'贺贺',context_before:'下午见',context_after:'。',
+  },env);
+  assert.equal(eC2.error,undefined,eC2.error);
+  await runReplay(recC.id,drvC.folder);
+  const detailC=await app.api(duet,'GET','/recordings/'+recC.id,undefined,undefined,env);
+  assert.equal(detailC.transcript,'上午见贺贺，下午见贺贺。');
+  assert.equal(detailC.archive_id,drvC.folder);
 });
