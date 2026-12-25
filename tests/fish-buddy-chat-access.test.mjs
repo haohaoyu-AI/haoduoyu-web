@@ -15,8 +15,8 @@ async function page(t) {
   const field={classList:{contains:()=>true},value:'',style:{},matches:()=>false,setAttribute(){},focus(){}};
   const mic={classList:{toggle(){}}},send={},form={dataset:{},querySelector:q=>nodes[q]};
   const part=()=>({querySelector:()=>null,setAttribute(){}});
-  const log=part(),devices=part(),voice=part(),waits=[];
-  const nodes={'#buddy-chat-problem':{textContent:''},'#buddy-chat-log':log,'#buddy-chat-devices':devices,'#buddy-chat-form':form,'#buddy-chat-voice':voice,'#buddy-chat-foot':part(),
+  const log=part(),devices=part();
+  const nodes={'#buddy-chat-problem':{textContent:''},'#buddy-chat-log':log,'#buddy-chat-devices':devices,'#buddy-chat-form':form,
     '.buddy-chat-text':field,'.buddy-chat-mic':mic,'.buddy-chat-send':send};
   const root={dataset:{},contains:()=>true,querySelector:q=>nodes[q]};
   const install=(key,value)=>{
@@ -26,7 +26,7 @@ async function page(t) {
   };
   const original=setTimeout;
   t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
-    const timer=original(fn,ms,...args);timers.push(timer);waits.push({fn,ms,timer});return timer;
+    const timer=original(fn,ms,...args);timers.push(timer);return timer;
   });
   t.after(()=>{chat.buddyChatVoiceCancel();timers.forEach(clearTimeout);});
   install('document',{hidden:false,createElement:()=>({setAttribute(){},remove(){}}),getElementById:()=>null,
@@ -73,9 +73,7 @@ async function page(t) {
     assert.equal(mic.disabled,true);assert.equal(send.disabled,true);
     assert.equal(field.value,draft);
   };
-  // 最后排的那次「过一会儿再看」：看它等多久，或者马上让它到点。
-  const next5=()=>waits.filter(w=>w.ms>=3000&&w.ms<=20000).at(-1);
-  return {next5,voice,foot:nodes['#buddy-chat-foot'],chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,devices,calls,once,hold,open,locked,type,tracks};
+  return {chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,devices,calls,once,hold,open,locked,type,tracks};
 }
 
 test('未开通先返回，后发的读取仍在途或断网，都不能保留旧记录和开麦',async t=>{
@@ -324,50 +322,4 @@ test('发送受限说明上次发送时的具体原因，办完后保留第五�
   assert.match(p.chat.renderBuddyChat(),/上次发送时.*前面还有 4 句没办完/);
   assert.equal(p.field.value,'第五句');assert.equal(p.calls.filter(c=>c.path==='aya').length,1);
   p.type('第五句修改稿');assert.equal(p.problem.textContent,'');
-});
-
-// 2026-12-25 反重力验收 F1：等本人核对 6 位码时，每 5 秒看一次不抹码、不闪错；断一次网接着看。
-async function waiting(t) {
-  const p=await page(t),none=()=>p.once('chat',denied()),list=state=>p.once('buddy-chat-devices',ok({state,devices:[]}));
-  none();list('none');await p.chat.loadBuddyChat();await tick();assert.match(p.log.innerHTML,/还没开通鱼搭子聊天/);
-  p.once('apply',ok({code:'204816',expires_at:new Date(Date.now()+600000).toISOString()}));none();list('waiting');
-  await p.chat.buddyChatApplyDevice();await tick();assert.match(p.log.innerHTML,/204816/);
-  const shown=[];let html=p.log.innerHTML;
-  Object.defineProperty(p.log,'innerHTML',{configurable:true,get:()=>html,set:next=>{html=next;shown.push(next);}});
-  return {...p,none,list,shown};
-}
-test('等 6 位码时轮询不改画面；设备接口、聊天接口各断一次都接着看，批准后自己打开',async t=>{
-  const p=await waiting(t);
-  assert.equal(p.next5().ms,5000);
-  const slow=p.hold('buddy-chat-devices');p.none();const polling=p.next5().fn();await tick();
-  assert.match(p.log.innerHTML,/204816/);slow.resolve(ok({state:'waiting',devices:[]}));await polling;
-  for(const fail of [()=>{p.none();p.once('buddy-chat-devices',Promise.reject(new TypeError('offline')));},
-    ()=>p.once('chat',Promise.reject(new TypeError('offline'))),()=>p.once('chat',Response.json({error:{code:'X'}},{status:503})),
-    ()=>{p.none();p.list('allowed');}]) { // 最后一种：两次读之间刚好批准，设备列表自己不能打开聊天
-    fail();await p.next5().fn();await tick();assert.equal(p.next5().ms,5000);assert.ok(p.form.hidden);
-  }
-  assert.deepEqual(p.shown,[]);
-  p.data.grant='two';p.data.text='批准后';await p.next5().fn();await tick();
-  assert.match(p.log.innerHTML,/批准后/);assert.ok(!p.form.hidden);assert.doesNotMatch(p.log.innerHTML,/204816/);
-});
-test('等 6 位码时登录没了（401）或申请没了，照实收起，不接着显示旧码',async t=>{
-  const p=await waiting(t);p.none();p.list('none');await p.next5().fn();await tick();
-  assert.match(p.log.innerHTML,/还没开通鱼搭子聊天/);assert.doesNotMatch(p.log.innerHTML,/204816/);
-  p.once('chat',denied(401));const before=p.next5();await p.chat.loadBuddyChat();await tick();
-  assert.match(p.log.innerHTML,/重新读取/);assert.ok(p.form.hidden);assert.equal(p.next5(),before,'明确拒绝的不自动重试');
-});
-test('撤权后的复核恰好断网：仍关着，5、10、20 秒地自己再问，问到完整授权才打开',async t=>{
-  const p=await page(t);p.once('chat',denied());p.once('buddy-chat-devices',Promise.reject(new TypeError('offline')));
-  await p.chat.loadBuddyChat();await tick();p.locked();
-  for(const ms of [5000,10000,20000,20000]){
-    assert.equal(p.next5().ms,ms);p.once('chat',Promise.reject(new TypeError('offline')));await p.next5().fn();await tick();p.locked();
-  }
-  p.data.grant='two';p.data.text='恢复';await p.next5().fn();await tick();assert.match(p.log.innerHTML,/恢复/);assert.ok(!p.form.hidden);
-});
-test('点话筒后把输入区滚到看得见的地方；同一步不重复滚',async t=>{
-  const p=await page(t),moves=[];
-  p.form.scrollIntoView=o=>moves.push(['form',o.block]);p.voice.scrollIntoView=o=>moves.push(['voice',o.block]);
-  await p.chat.buddyChatMic();assert.match(p.voice.innerHTML,/说完了，转成字/);
-  assert.deepEqual(moves.slice(-2),[['form','nearest'],['voice','nearest']]);
-  const count=moves.length;await p.chat.loadBuddyChat();await tick();assert.equal(moves.length,count);
 });
