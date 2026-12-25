@@ -235,17 +235,6 @@ export function titleFeatures(title) {
   return {clean,base:segmented?base:clean,segmented,explicit};
 }
 
-// 日期没核实时，只从线索原文里取完整的年月日，供分组和排序用，绝不写回录音日期。去重后保留原文先后。
-export function historyClueDates(hint) {
-  return [...new Set((String(hint||'').match(/(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)/g)||[]).filter(validDate))];
-}
-// 核实日期归 date；线索只指向一天归 clue；几条线索不是同一天归 conflict；没有完整日期线索归 none。
-export function historyDateGroup(date,hint) {
-  if(date)return {group:'date',clue_dates:[]};
-  const clue_dates=historyClueDates(hint);
-  return {group:clue_dates.length>1?'conflict':clue_dates.length?'clue':'none',clue_dates};
-}
-
 function sameOrOpenDate(a,b) {
   return !a||!b||a===b;
 }
