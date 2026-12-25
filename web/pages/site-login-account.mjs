@@ -2,6 +2,7 @@ import { MIN_PASSWORD_LENGTH } from "../../shared/password-length.mjs";
 // 设置 → 账号安全（网站要登录以后，2026-12-17）：改用户名、退出、退出所有设备、改密码。
 // 设置 → API 管理最下面的「连进网站的助理」：能读写网站的 AI 连接和后台程序，不认识的可以撤销。
 import { ayahDeviceCard } from "./ayah-device.mjs";
+import { buddyDeviceCard } from "./buddy-device.mjs";
 import { api, apiNetwork } from "../core/api.mjs";
 import { e, icon } from "../core/dom.mjs";
 import { time } from "../core/format.mjs";
@@ -67,8 +68,8 @@ function siteLoginConnectorsHtml(account) {
     `</section>`;
 }
 async function siteLoginAccountTab(context) {
-  const [account, ayah] = await Promise.all([api("/auth/account", { context }), ayahDeviceCard(context)]);
-  return siteLoginAccountHtml(account) + ayah;
+  const [account, buddy, ayah] = await Promise.all([api("/auth/account", { context }), buddyDeviceCard(context), ayahDeviceCard(context)]);
+  return siteLoginAccountHtml(account) + buddy + ayah;
 }
 // 不等它：先画出钥匙和模型，这一块读到了再填；读不到只在这一块提示。后台安静重读时先留着原来的，读不到也不换掉。
 const connectorsBox = () => globalThis.document?.querySelector?.(".site-login-connectors");

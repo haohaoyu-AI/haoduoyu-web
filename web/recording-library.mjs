@@ -24,7 +24,7 @@ import { LABEL_MAX, LABELS_PER_RECORDING, changeLabels, forgetLabels, importedRe
 import { installTransfers, transferAction, transferAsk, transferBegin, transferBrief, transferButtonHtml, transferClose, transferDuplicates,
   transferFailedFile, transferForget, transferIsOpen, transferMissed, transferOpen, transferOutbox, transferPart, transferRound, transferSegment,
   transferSegmentDone, transferSite, transferStoredFile } from './recording-transfers.mjs';
-import { paintNavigation } from './ui/workbench.mjs';
+import { paintNavigation, sidebarNavigation } from './ui/workbench.mjs';
 import { TODO_READ_MAX, findTodosIn, noteReadingEnabled, onNoteSuggestRepaint, paintNoteSuggestion, todoReadingText } from './pages/note-suggest.mjs';
 import { dismissVoiceSaved, phoneRecorder, recordingOpen, registerRecordingLibrary,
   verifiedVoiceHeaders, voiceCanSend, voiceOwner, voiceSavedSignal } from './recording-hooks.mjs';
@@ -1573,11 +1573,14 @@ function guardRecordGesture() {
   }, true);
 }
 let lastNavTap = -Infinity;
+function canStartTake() {
+  return phoneRecorder() && recordingOpen() && window.HaoduoyuApp?.nativeLecture !== true;
+}
 function toggleNavRecording() {
   if (runtime.siteLoginLeaving) return;
   if (window.HaoduoyuApp?.nativeLecture === true || starting) return;
   if (rec) { if (!rec.stopped) paintOverlay(); return; }
-  if (!phoneRecorder() || !recordingOpen() || Date.now() - lastNavTap < 500) return;
+  if (!canStartTake() || Date.now() - lastNavTap < 500) return;
   if (openingLecture || document.querySelector('.app-voice-button.is-recording')) {
     toast('请先结束当前录音。', true); return;
   }
@@ -1588,7 +1591,7 @@ function toggleNavRecording() {
 function openSheet() {
   if (lecture) { paintLecture(); return; }
   if (rec) { paintOverlay(); return; }
-  if (window.HaoduoyuApp?.nativeLecture === true || !recordingOpen() || starting || choice) return;
+  if (!canStartTake() || starting || choice) return;
   draft = { mode: 'pick', day: 'today', title: '', labels: new Set() };
   void startRecording();
 }
@@ -1852,7 +1855,7 @@ async function startRecording() {
   }
   catch { draft = null; toast('没拿到麦克风权限，请允许后再录。', true); return; }
   finally { starting = false; }
-  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving || chosen.mode === 'pick' && (!recordingOpen() || window.HaoduoyuApp?.nativeLecture === true)) {
+  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving || chosen.mode === 'pick' && !canStartTake()) {
     stream.getTracks().forEach(track => track.stop());
     return;
   }
@@ -2460,8 +2463,8 @@ function navClock() {
 function paintNavClock(session, ms = 0) {
   // 开录后许可可能已关闭。时钟消失时顶部「更多」也会隐藏，按当前权限把复盘和日报放回底栏。
   if (!session && (!recordingOpen() || !phoneRecorder())) {
-    const nav = document.querySelector('.mobile-nav');
-    paintNavigation(nav);
+    paintNavigation(document.querySelector('.mobile-nav'));
+    paintNavigation(document.querySelector('.nav-list'), sidebarNavigation);
     return;
   }
   const side = document.querySelector('.sidebar-record');

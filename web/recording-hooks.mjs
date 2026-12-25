@@ -4,12 +4,11 @@ import { state } from './core/state.mjs';
 // 能不能录：网站明确说开着；或这次还没问到，但上次核实过身份时网站说开着（日记页就是跟着它开的）。明确关着才不能。
 export const recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null &&
   (state.diaryPage === true || Boolean(state.pendingRecordingScope && state.me?.login && state.me.recordingScope === state.pendingRecordingScope));
-// Windows 宿主自带录音机。普通网页支持录音时也提供独立入口。
+// 只管新开独立录音。Windows 宿主自带录音机，普通网页仍可回听、导入和使用语音输入。
 export function phoneRecorder() {
   if (typeof window === 'undefined' || window.chrome?.webview) return false;
   if (typeof window.HaoduoyuApp?.version === 'string') return true;
   const device = window.navigator;
-  if (window.MediaRecorder && device?.mediaDevices?.getUserMedia) return true;
   return Boolean((device?.standalone || window.matchMedia?.('(display-mode: standalone)').matches) &&
     (device?.userAgentData?.mobile || /Android|iPhone|iPod/i.test(device?.userAgent || '')));
 }

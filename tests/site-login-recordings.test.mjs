@@ -472,6 +472,31 @@ test('开录后收到允许答复，只有本次核实了日记归属才替换�
   }
 });
 
+test('离开手机独立模式仍可返回和完成这一段，结束后两处导航都不能再开录', async () => {
+  const app = await coldNav('pwa');
+  app.shared.enable(signed('a').recordingScope);
+  await app.shared.probe;
+  app.run(`shared.side = {};
+    const find = document.querySelector;
+    document.querySelector = q => q === '.nav-list' ? shared.side : find(q);
+    toggleNavRecording();`);
+  await app.settle(); await app.pass(3000);
+  const id = app.run('rec.id');
+  app.run(`window.matchMedia = () => ({matches:false});
+    paintModuleLinks(); paintOverlay = () => { shared.returned = rec.id; };
+    paintChoice = () => {}; toggleNavRecording();`);
+  assert.equal(app.shared.returned, id);
+  for (const nav of [app.shared.nav,app.shared.side]) assert.match(nav.innerHTML, /00:03/);
+  await app.run('stopRecording()'); await app.settle();
+  assert.equal(app.run('choice.id'), id);
+  for (const nav of [app.shared.nav,app.shared.side]) {
+    assert.doesNotMatch(nav.innerHTML, /nav-record/);
+    assert.match(nav.innerHTML, /open-library/);
+  }
+  assert.equal(app.shared.mics, 1);
+  assert.equal(app.shared.puts.length, 0);
+});
+
 test('尚在等麦克风授权时收到关闭答复，迟到的音轨立即释放', async () => {
   const app = await coldNav('app');
   app.run(`const getMic = navigator.mediaDevices.getUserMedia;
