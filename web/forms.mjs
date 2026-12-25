@@ -6,7 +6,7 @@ import { api, apiNetwork } from "./core/api.mjs";
 import { $, e, icon } from "./core/dom.mjs";
 import { runtime, state } from "./core/state.mjs";
 import { renderLogin, siteLoginSetupCode, siteLoginSetupForget } from "./pages/login.mjs";
-import { siteLoginEverywhereSubmit, siteLoginPasswordSubmit, siteLoginRevokeSubmit, siteLoginUsernameSubmit } from "./pages/site-login-account.mjs";
+import { siteLoginEverywhereSubmit, siteLoginPasswordSubmit, siteLoginRevokeSubmit } from "./pages/site-login-account.mjs";
 import { submitTodo } from "./pages/todos.mjs";
 import { submitTodoCount, submitTodoNote, submitTodoText } from "./pages/todo-actions.mjs";
 import { submitIdeaTodo } from "./pages/ideas.mjs";
@@ -99,7 +99,6 @@ async function submitPasswordForm({ form, data }) {
 const forms = {
   "login-form": submitLoginForm,
   "setup-form": siteLoginSetupSubmit,
-  "site-login-username-form": siteLoginUsernameSubmit,
   "site-login-password-form": siteLoginPasswordSubmit,
   "site-login-everywhere-form": siteLoginEverywhereSubmit,
   "site-login-revoke-form": siteLoginRevokeSubmit,
@@ -132,7 +131,7 @@ async function handleFormSubmit(event) {
     return;
   }
   if (!form.matches("#login-form,#key-form,#password-form,#revoke-form,#setup-form,#site-login-password-form,#site-login-everywhere-form," +
-    "#site-login-revoke-form,#site-login-username-form")) return;
+    "#site-login-revoke-form")) return;
   event.preventDefault();
   const button = $("button[type=submit]", form), message = $(".form-message", form), values = new FormData(form), data = Object.fromEntries(
   values);
