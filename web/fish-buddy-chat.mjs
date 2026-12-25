@@ -109,6 +109,7 @@ export function buddyChatApply(view, data, seq) {
   view.applied = seq;
   view.offset = Number.isFinite(now) ? now - Date.now() : view.offset;
   view.desk = data.desk || null; view.paused = data.paused === true;
+  view.tag = typeof data.tag === "string" ? data.tag : "";
   for (const who of BUDDY_CHAT_WHO) {
     const chat = data.chats[who] || {}, before = view.chats[who];
     // 开了新对话：往前翻出来的旧话不再接在这一屏上面。
@@ -117,6 +118,18 @@ export function buddyChatApply(view, data, seq) {
     view.can[who] = typeof data.can?.[who] === "string" ? data.can[who] : "silent";
     view.outbox[who] = buddyChatSettled(view.chats[who].messages, view.outbox[who]);
   }
+  return true;
+}
+
+/**
+ * 网站说「和你手上那份一样」：只有它说的就是手上这份时才算数，聊天原样留着，只更新时间。
+ * 返回 true 用了；返回 false 就要把手上的版本号丢掉、整份重读。
+ */
+export function buddyChatSame(view, data, seq) {
+  if (!(seq > view.applied) || !view.tag || data?.tag !== view.tag || data.grant !== view.grant) return false;
+  const now = Date.parse(data.now);
+  view.applied = seq;
+  view.offset = Number.isFinite(now) ? now - Date.now() : view.offset;
   return true;
 }
 
@@ -150,7 +163,7 @@ export function buddyChatCanReset(desk, who, epoch = 0) {
 
 /**
  * 网页端轮询间隔（毫秒）。
- * 有待回消息的前 3 分钟 1.2 秒一次；3–10 分钟 4 秒；10–30 分钟 10 秒；更久或闲时 20 秒。
+ * 有待回消息的第 1 分钟 1.2 秒一次；1–3 分钟 3 秒；3–10 分钟 4 秒；10–30 分钟 10 秒；更久或闲时 20 秒。
  * 所有在办消息都处于额度/批准等待时温和退避（6 秒 / 15 秒），不白烧免费额度。
  */
 export function buddyChatPollDelay({device, code, again = false, tries = 0, messages = [], now = Date.now()}) {
@@ -164,7 +177,8 @@ export function buddyChatPollDelay({device, code, again = false, tries = 0, mess
   const ages = pool.map(row => Math.max(0, now - Date.parse(row.at))).filter(Number.isFinite);
   const newest = ages.length ? Math.min(...ages) : 0;
   if (!active.length) return newest < 600000 ? 6000 : 15000;
-  if (newest < 180000) return 1200;
+  if (newest < 60000) return 1200;
+  if (newest < 180000) return 3000;
   if (newest < 600000) return 4000;
   if (newest < 1800000) return 10000;
   return 20000;

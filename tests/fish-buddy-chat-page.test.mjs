@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {BUDDY_CHAT_STALE_MS, BUDDY_CHAT_WHO, buddyChatApply, buddyChatBanner, buddyChatCanReset, buddyChatConfirmActions, buddyChatGate,
-  buddyChatGroupMessages, buddyChatIsOpen, buddyChatMerge, buddyChatPollDelay, buddyChatProgressLabel, buddyChatScope, buddyChatSend,
+  buddyChatGroupMessages, buddyChatIsOpen, buddyChatMerge, buddyChatPollDelay, buddyChatProgressLabel, buddyChatSame, buddyChatScope, buddyChatSend,
   buddyChatSettled, buddyChatStatus, buddyChatTag, buddyChatTimeMark, buddyChatTypingState, buddyChatUnread} from '../web/fish-buddy-chat.mjs';
 
 const NOW = Date.parse('2026-12-24T04:00:00Z'), at = (ago = 0) => new Date(NOW - ago).toISOString();
@@ -121,12 +121,14 @@ test('可能已经送达或结果不明时不给重试，停止失败也不说�
   assert.match(buddyChatStatus(mine('failed',{kind:'stop',why:'nostop'}),'阿雅').text,/可能还在办/);
 });
 
-test('网页轮询：待回前 3 分钟 1.2 秒一次，随后阶梯退避；额度/批准等待温和退避；无待回 20 秒',()=>{
+test('网页轮询：待回第 1 分钟 1.2 秒一次，1–3 分钟 3 秒，随后阶梯退避；额度/批准等待温和退避；无待回 20 秒',()=>{
   const delay=(messages,more={})=>buddyChatPollDelay({device:'allowed',messages,now:NOW,...more});
   assert.equal(delay([]),20000);
   assert.equal(delay([mine('done')]),20000);
   assert.equal(delay([mine('queued',{at:at(10000)})]),1200);
-  assert.equal(delay([mine('taken',{stage:'working',at:at(179000)})]),1200);
+  assert.equal(delay([mine('taken',{stage:'working',at:at(59000)})]),1200);
+  assert.equal(delay([mine('taken',{stage:'working',at:at(60000)})]),3000);
+  assert.equal(delay([mine('taken',{stage:'working',at:at(179000)})]),3000);
   assert.equal(delay([mine('taken',{stage:'queued',at:at(5000)})]),1200);
   // 同时有一句旧的和一句刚发的：按最新一句算，保持 1.2 秒快速轮询
   assert.equal(delay([mine('taken',{stage:'working',at:at(900000)}),mine('queued',{id:'m2',at:at(3000)})]),1200);
@@ -188,4 +190,16 @@ test('主聊天无备用槽隐藏新对话，专用支线和旧接单台保留�
   assert.equal(buddyChatBanner({device:'allowed',loaded:true,can:'',mode:'all',name:'二哈',list:[mine('taken',{stage:'hold-approval'})]}).why,'hold-approval');
   assert.equal(buddyChatBanner({device:'allowed',loaded:true,can:'paused',mode:'all',name:'阿雅'}).why,'paused');
   assert.equal(buddyChatBanner({device:'allowed',loaded:true,can:'',mode:'all',name:'阿雅',unreachable:true}).why,'offline');
+});
+
+test('网站说没变：说的就是手上这份才算数，聊天不动；对不上、过时、授权不同都不用',()=>{
+  const view={...blank(),grant:'g',tag:''},full={now:at(),tag:'t1',desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''},chats:{aya:{epoch:0,messages:[mine('taken')]},erha:{epoch:0,messages:[]}}};
+  assert.equal(buddyChatSame(view,{now:at(),grant:'g',tag:''},1),false,'手上还没有版本号');
+  assert.equal(buddyChatApply(view,full,1),true);assert.equal(view.tag,'t1');
+  const kept=view.chats.aya.messages;
+  assert.equal(buddyChatSame(view,{now:at(),grant:'g',tag:'t1'},2),true);assert.equal(view.applied,2);assert.equal(view.chats.aya.messages,kept);
+  assert.equal(buddyChatSame(view,{now:at(),grant:'g',tag:'t1'},2),false,'过时的回话');
+  assert.equal(buddyChatSame(view,{now:at(),grant:'g',tag:'t0'},3),false);assert.equal(buddyChatSame(view,{now:at(),grant:'x',tag:'t1'},3),false);assert.equal(view.applied,2);
+  // 旧版网站不给版本号：清空，下次照旧读整份
+  assert.equal(buddyChatApply(view,{...full,tag:undefined},4),true);assert.equal(view.tag,'');
 });

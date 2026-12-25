@@ -8,8 +8,8 @@ import { runtime as buddyRuntime, state as buddyChatSite } from "../core/state.m
 import { insertVoiceText, pickVoiceMimeType } from "../core/voice-input.mjs";
 import { toast } from "../ui/toast.mjs";
 import { BUDDY_CHAT_PEOPLE, BUDDY_CHAT_TEXT_MAX, BUDDY_CHAT_WHO, buddyChatApply, buddyChatBanner, buddyChatCanReset, buddyChatConfirmActions,
-  buddyChatGate, buddyChatGroupMessages, buddyChatMerge, buddyChatPollDelay, buddyChatProgressLabel, buddyChatScope, buddyChatSend,
-  buddyChatStatus, buddyChatTimeMark, buddyChatTypingState, buddyChatUnread } from "../fish-buddy-chat.mjs";
+  buddyChatGate, buddyChatGroupMessages, buddyChatMerge, buddyChatPollDelay, buddyChatProgressLabel, buddyChatSame, buddyChatScope,
+  buddyChatSend, buddyChatStatus, buddyChatTimeMark, buddyChatTypingState, buddyChatUnread } from "../fish-buddy-chat.mjs";
 import { BUDDY_CHAT_DEVICES } from "./buddy-device.mjs";
 
 const BUDDY_CHAT_HEADERS = {"X-Public-Business": "1", "X-Buddy-Chat": "1"};
@@ -20,7 +20,7 @@ const BUDDY_CHAT_UNVERIFIED = "无法核实本次聊天授权，请重新读取�
 const BUDDY_CHAT_AVATAR = {aya: "/buddy-aya-1.webp", erha: "/buddy-erha-1.webp"};
 const buddyChatBlank = () => ({aya: {epoch: 0, more: false, messages: []}, erha: {epoch: 0, more: false, messages: []}});
 const buddyChatView = {owner: null, loaded: false, grant: null, device: "checking", unreachable: false, error: "",
-  applied: 0, seq: 0, offset: 0, desk: null, paused: false, people: null, pendingTasks: 0, menuOpen: false,
+  applied: 0, seq: 0, offset: 0, tag: "", desk: null, paused: false, people: null, pendingTasks: 0, menuOpen: false,
   inspected: null, collapsed: new Set(), openProg: new Set(),
   who: "aya", chats: buddyChatBlank(), can: {aya: "silent", erha: "silent"}, outbox: {aya: [], erha: []}, drafts: {aya: "", erha: ""},
   older: {aya: [], erha: []}, olderMore: {aya: null, erha: null}, seen: {aya: "", erha: ""}, problem: {aya: "", erha: ""}, heard: {aya: false, erha: false},
@@ -86,7 +86,7 @@ function buddyChatRecall() {
   Object.assign(buddyChatView, {session: buddyRuntime.sessionEpoch, reading: null, error: "", unreachable: false});
   if (buddyChatView.owner === owner) return;
   // 换了登录的人：上一位的东西一点不留在页面上。
-  Object.assign(buddyChatView, {owner, loaded: false, grant: null, device: "checking", applied: 0, desk: null, paused: false,
+  Object.assign(buddyChatView, {owner, loaded: false, grant: null, device: "checking", applied: 0, tag: "", desk: null, paused: false,
     who: "aya", chats: buddyChatBlank(),
     can: {aya: "silent", erha: "silent"}, outbox: {aya: [], erha: []}, drafts: {aya: "", erha: ""}, older: {aya: [], erha: []},
     olderMore: {aya: null, erha: null}, seen: {aya: "", erha: ""}, problem: {aya: "", erha: ""}, heard: {aya: false, erha: false}, code: null, devices: []});
@@ -421,7 +421,7 @@ function buddyChatForget() {
   clearTimeout(buddyChatAccessTimer); buddyChatAccessTimer = 0;
   buddyChatAccess.abort();
   buddyChatAccess = new AbortController();
-  Object.assign(buddyChatView, {device: "checking", loaded: false, grant: null, checkingGrant: null, desk: null, paused: false,
+  Object.assign(buddyChatView, {device: "checking", loaded: false, grant: null, checkingGrant: null, tag: "", desk: null, paused: false,
     acting: new Set(), menuOpen: false, inspected: null,
     can: {aya: "silent", erha: "silent"}, chats: buddyChatBlank(), older: {aya: [], erha: []}, olderMore: {aya: null, erha: null}, devices: []});
   buddyChatVoiceEnd("");
@@ -431,8 +431,18 @@ async function buddyChatRead() {
   const view = buddyChatView, seq = ++view.seq, current = buddyChatBound();
   view.again = false;
   try {
-    const data = await buddyChatRequest("/buddy/chat");
+    // 带上手上那份的版本号：没有新内容时网站只回一句「没变」，不重读聊天。旧版网站不认这个头，照样回整份。
+    const seen = buddyChatReady() ? view.tag : "";
+    const data = await buddyChatRequest("/buddy/chat", seen ? {headers: {"X-Buddy-Seen": seen}} : {});
     if (!current()) return;
+    if (data?.same === true && data.device === "allowed" && data.grant) {
+      if (seq !== view.seq) return;
+      if (!buddyChatSame(view, data, seq)) { view.tag = ""; return await buddyChatRead(); }
+      Object.assign(view, {unreachable: false, error: ""});
+      if (!view.devices.length) void buddyChatDevice();
+      buddyChatRemember();
+      return;
+    }
     if (!data?.grant || data.device !== "allowed" || !data.chats) {
       buddyChatClose("unknown");
       return;
@@ -542,7 +552,7 @@ function buddyChatWatchAccess() {
     if (await check(BUDDY_CHAT_DEVICES, "state")) clearTimeout(fallback);
   }, 2000);
 }
-// 有待回消息的前 3 分钟 1.2 秒一次，之后阶梯退避；没事时 20 秒一次；切到后台或离开这一页立刻停。
+// 有待回消息的第 1 分钟 1.2 秒一次、1–3 分钟 3 秒一次，之后阶梯退避；没事时 20 秒一次；切到后台或离开这一页立刻停。
 function buddyChatWatch() {
   clearTimeout(buddyChatTimer); buddyChatTimer = 0;
   if (!buddyChatHere() || document.hidden) return;

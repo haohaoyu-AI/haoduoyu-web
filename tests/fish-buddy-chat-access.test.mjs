@@ -499,3 +499,22 @@ test('极简界面与快轮询：待回前 3 分钟 1.2 秒一次，切后台立
   assert.match(p.menu.innerHTML,/开新对话/,'二哈专用支线有备用槽，菜单内保留开新对话');
   assert.match(p.banner.innerHTML,/额度已用完/);
 });
+
+test('没有新内容时只问一句：带版本号去问，回「没变」就不重画；对不上就整份重读；离开再进来不带旧版本号',async t=>{
+  const p=await page(t),seen=()=>p.calls.filter(c=>c.path==='chat'&&!c.opts?.headers?.['X-Buddy-Check']).map(c=>new Headers(c.opts?.headers).get('X-Buddy-Seen'));
+  const full=(tag,text)=>ok({device:'allowed',grant:'one',tag,can:{aya:'',erha:''},desk:{on:{aya:'all',erha:'all'}},
+    chats:{aya:{epoch:1,messages:[row('q',text),row('t','在办','taken')]},erha:{epoch:0,messages:[]}}});
+  assert.deepEqual(seen(),[null],'第一次读整份');
+  p.once('chat',full('v1','第一版'));await p.chat.loadBuddyChat();
+  p.once('chat',ok({device:'allowed',grant:'one',same:true,tag:'v1',now:new Date().toISOString()}));await p.chat.loadBuddyChat();
+  assert.equal(seen().at(-1),'v1');assert.match(p.log.innerHTML,/第一版/);assert.ok(!p.form.hidden);
+  // 说的不是手上这份：马上不带版本号整份重读
+  const before=seen().length;
+  p.once('chat',ok({device:'allowed',grant:'one',same:true,tag:'v0',now:new Date().toISOString()}));
+  p.data.text='重读回来的';await p.chat.loadBuddyChat();
+  assert.deepEqual(seen().slice(before),['v1',null]);assert.match(p.log.innerHTML,/重读回来的/);
+  // 切后台再回来：旧聊天先收起，整份重读
+  p.once('chat',full('v2','第二版'));await p.chat.loadBuddyChat();
+  document.hidden=true;p.events.visibilitychange();document.hidden=false;p.events.visibilitychange();await tick();
+  assert.equal(seen().at(-1),null);
+});
