@@ -28,12 +28,12 @@ const methods=new Map([
 // 已登录模式下，MCP 的新旧连接共用业务权限。独立服务钥匙仍只走上面的 methods。
 // 删除站内录音只能移到最近删除，不开放永久清除、改写转写、原声文件或 Drive 删除。
 const life=new Map([
-  ['GET',['assistant/me','assistant/week','assistant/days','assistant/heart-dialogue','assistant/day-line','assistant/weekly','assistant/voice-summaries',
+  ['GET',['assistant/me','assistant/week','assistant/days','assistant/heart-dialogue','assistant/day-line','assistant/weekly','assistant/voice-summaries','assistant/text-replace',
     'diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','diary-inputs/[0-9]{4}-[0-9]{2}-[0-9]{2}','daily-scores',
     'drive-archive/diaries(?:/[A-Za-z0-9_-]+)?','drive-archive/recordings(?:/[A-Za-z0-9_-]+)?','recordings(?:/:id)?','ai-reports'].map(path)],
-  ['POST',['recordings/:id/restore','assistant/diary-body','assistant/heart-dialogue','assistant/weekly','assistant/recording-date','assistant/voice-summaries','assistant/diary-additions','assistant/diary-delivery','note-entries/:id/move'].map(path)],
+  ['POST',['recordings/:id/restore','assistant/diary-body','assistant/heart-dialogue','assistant/weekly','assistant/recording-date','assistant/voice-summaries','assistant/text-replace','assistant/diary-additions','assistant/diary-delivery','note-entries/:id/move'].map(path)],
   ['PUT',['diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','ai-reports/:id','assistant/day-line'].map(path)],
-  ['PATCH',['recordings/:id','ai-reports/:id','assistant/heart-dialogue'].map(path)],
+  ['PATCH',['recordings/:id','ai-reports/:id','assistant/heart-dialogue','note-entries/:id/text'].map(path)],
   ['DELETE',['recordings/:id','ai-reports/:id',review+'/:id','review/playbooks/:id',
     '(?:accounts|articles|observations|daily-metrics)/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*'].map(path)],
 ]);
