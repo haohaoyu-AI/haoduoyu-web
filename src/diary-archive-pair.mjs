@@ -59,6 +59,25 @@ export async function pairSnapshot(store,env,owner,id,version){
   return archivedDiary(store,row,env);
 }
 
+// 首次绑定的写入：归档行、双向回执和播放许可一起写。必须在 mutate/commit 的同一笔事务里调用。
+export async function writeArchivedPair(store,now,found){
+  // 这个目录、这条路径、这些文件，只要有一样已经登记在别的归档行上（包括撤下、隐藏的），就不是首次绑定。
+  transferCheck(!await store.get(`SELECT 1 FROM matrix_drive_archive WHERE id=? OR drive_path=? OR
+    EXISTS(SELECT 1 FROM json_each(audio_json) f WHERE json_extract(f.value,'$.id') IN (SELECT value FROM json_each(?))) LIMIT 1`,
+    found.folder,now.dir,JSON.stringify(found.files.map(file=>file.id))));
+  transferCheck(!await store.get("SELECT 1 FROM idempotency WHERE key=? AND actor IN ('drive-archive-withdrawal','recording-archive-folder')",found.folder));
+  const audio=found.audio.map((file,i)=>({...file,state:'approved',approvedSha256:now.parts[i].sha256,playId:crypto.randomUUID()}));
+  audio[0].reviewVersion=crypto.randomUUID();
+  // 和归档同步工具同一种指纹（目录里认得的文件按名字排），以后它扫到这个目录不会当成新的重写。
+  const sorted=[...found.files].sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
+  const fingerprint=digest(JSON.stringify([1,'haoduoyu',now.dir.slice(roots.haoduoyu.length+1),sorted.map(f=>[f.name,f.id,f.md5])]));
+  const row=now.row;
+  store.queue(`INSERT INTO matrix_drive_archive(id,kind,source,date,weekday,title,category,duration_ms,drive_path,audio_json,fingerprint)
+    VALUES(?,'recording','haoduoyu',?,?,?,'01-语音速记',?,?,?,?)`,
+    found.folder,row.business_day,weekday(row.business_day),row.title||'日记',row.duration_ms,now.dir,JSON.stringify(audio),fingerprint);
+  await insertDiaryPair(store,row,found.folder,true);
+}
+
 /** 核对 Drive 上的普通归档目录，全过才写归档行、双向回执和播放许可。folder 是助理用来确认的目录编号，只比对，不拿去查找。 */
 export async function pairArchivedDiary(db,env,owner,{id,version,folder,actor=null,onVerify,probe,once}){
   const snapshot=store=>pairSnapshot(store,env,owner,id,version);
@@ -78,21 +97,7 @@ export async function pairArchivedDiary(db,env,owner,{id,version,folder,actor=nu
     once?.check(now);
     if(now.folder){transferCheck(now.folder===found.folder);return {replayed:true};}
     transferCheck(now.row.version===before.row.version&&now.dir===before.dir&&JSON.stringify(now.parts)===JSON.stringify(before.parts));
-    // 这个目录、这条路径、这些文件，只要有一样已经登记在别的归档行上（包括撤下、隐藏的），就不是首次绑定。
-    transferCheck(!await store.get(`SELECT 1 FROM matrix_drive_archive WHERE id=? OR drive_path=? OR
-      EXISTS(SELECT 1 FROM json_each(audio_json) f WHERE json_extract(f.value,'$.id') IN (SELECT value FROM json_each(?))) LIMIT 1`,
-      found.folder,now.dir,JSON.stringify(found.files.map(file=>file.id))));
-    transferCheck(!await store.get("SELECT 1 FROM idempotency WHERE key=? AND actor IN ('drive-archive-withdrawal','recording-archive-folder')",found.folder));
-    const audio=found.audio.map((file,i)=>({...file,state:'approved',approvedSha256:now.parts[i].sha256,playId:crypto.randomUUID()}));
-    audio[0].reviewVersion=crypto.randomUUID();
-    // 和归档同步工具同一种指纹（目录里认得的文件按名字排），以后它扫到这个目录不会当成新的重写。
-    const sorted=[...found.files].sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
-    const fingerprint=digest(JSON.stringify([1,'haoduoyu',now.dir.slice(roots.haoduoyu.length+1),sorted.map(f=>[f.name,f.id,f.md5])]));
-    const row=now.row;
-    store.queue(`INSERT INTO matrix_drive_archive(id,kind,source,date,weekday,title,category,duration_ms,drive_path,audio_json,fingerprint)
-      VALUES(?,'recording','haoduoyu',?,?,?,'01-语音速记',?,?,?,?)`,
-      found.folder,row.business_day,weekday(row.business_day),row.title||'日记',row.duration_ms,now.dir,JSON.stringify(audio),fingerprint);
-    await insertDiaryPair(store,row,found.folder,true);
+    await writeArchivedPair(store,now,found);
     if(once)await once.finish(store);
     return {actor};
   };

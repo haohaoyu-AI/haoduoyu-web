@@ -65,6 +65,8 @@ const SERVICES={
   diary:allowed([one('/drive-archive/diaries/(?!catalog$|months$|texts$)[a-zA-Z0-9_-]+','GET')]),
   // 东京每天接录音的工具：接完核对一条（只读这一条的文字，和它自己的原声分块；不给目录、搜索、同步数据和站内录音）。
   recording:allowed([one('/drive-archive/recordings/(?!days$)[a-zA-Z0-9_-]+(?:/audio/:id)?','GET')]),
+  // 东京每天接回新日记回听：只列待接的清单、接上一条。看不到备份、转写和别的录音。
+  replay:(route,method)=>method==='GET'&&route==='/diary-replay'||method==='POST'&&route.startsWith('/diary-replay/')&&userIdPattern.test(route.slice('/diary-replay/'.length)),
   // 美国服务器上每天往 Drive 抄的两个任务（日记归档读当天碎碎念和评分；工作台镜像读碎碎念、AI 日报、备忘、待办、提醒）：只读。
   archive:allowed([one('/note-entries','GET'),one('/note-entries/month','GET'),one('/daily-scores','GET'),one('/ai-reports','GET'),
     one('/memos','GET'),one('/memos/notes/:id','GET'),one('/todos','GET'),one('/work-reminders','GET')]),
@@ -160,9 +162,15 @@ async function asService(db,request,route,key,state,kind,workspace) {
   }
   if(!Object.hasOwn(SERVICES,kind)||!SERVICES[kind](route,request.method))
     throw fail(403,'FORBIDDEN','这把钥匙不能用在这个接口');
-  const userId=await (['diary','recording'].includes(kind)?diaryOwner:serviceOwner)(db,workspace);
+  const userId=await (['diary','recording','replay'].includes(kind)?diaryOwner:serviceOwner)(db,workspace);
   await touchKey(db,key);
-  return {request:without(request,'authorization','cookie'),env:workspace,state,service:{id:key.id,kind,userId}};
+  const service={id:key.id,kind,userId};
+  if(kind==='replay'){
+    if(request.headers.has('cookie')||request.headers.has('origin')||!loginRequired(workspace))throw fail(403,'FORBIDDEN','仅限独立后台服务');
+    service.actor={kind:'key',id:key.id,tokenHash:digest(request.headers.get('authorization').slice(7)),
+      scopeJson:'[]',permissionsJson:key.permissions_json};
+  }
+  return {request:without(request,'authorization','cookie'),env:workspace,state,service};
 }
 /** 登录总闸还没打开时，后台钥匙也先能用（照旧按公开工作台的规矩），上线前就能把各个后台程序换好、核对好。
  *  带后台钥匙前缀的请求不能在认证失败后退回公开读取。其他凭证仍走原流程。 */
