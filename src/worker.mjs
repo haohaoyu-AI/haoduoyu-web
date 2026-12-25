@@ -18,7 +18,6 @@ import { createRecords } from './records.mjs';
 import { ensureControl,storeFor,mutate,consistentRead,statement } from './storage.mjs';
 import { fail,digest,csrfFor,now,originFor,bodyFor,authenticate,requireAdmin,requireOrigin,requireCsrf,equalSecret,sessionCookie,throttleLogin,recordLoginFailure,stable,SESSION_MS } from './security.mjs';
 import { assets } from './assets.generated.mjs';
-import {handleDiaryReplay} from './diary-replay.mjs';
 import { exportBackupFromRead } from './backup.mjs';
 import { matchesIfNoneMatch } from './lib/http.mjs';
 import { overviewCache } from './overview-cache.mjs';
@@ -482,8 +481,6 @@ async function handle(request,env,trace) {
     // 只认主人自己的登录，没登录 401、别的身份 403。公开模式开着时不走这里，和以前一样。
     if(env.PUBLIC_BUSINESS_MODE!=='1'&&(method==='GET'||method==='HEAD')&&OWNER_READS.test(route))
       await requireOwnerRead(storeFor(db),request,route.startsWith('/memos')?memosOwner(env):dailyNotesOwner(env));
-    if(admitted?.service?.kind==='replay'&&/^\/diary-replay(?:\/|$)/.test(route))
-      return handleDiaryReplay(db,request,route,env,admitted.service);
     if(route.startsWith('/diary-inputs/'))return handleDiaryInput(db,request,route,env,origin);
     if(route==='/history-recordings'||route.startsWith('/history-recordings/'))return handleHistory(db,request,route,env,admitted?.session,diaryOwner);
     if(route.startsWith('/drive-archive/'))return handleDriveArchive(db,request,route,env);
