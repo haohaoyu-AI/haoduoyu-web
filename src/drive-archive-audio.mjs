@@ -282,7 +282,7 @@ export async function completeDrivePage(response){
 function strictReader(send,scope){
   return async(url,init)=>{
     scope.signal.throwIfAborted();
-    if(++scope.calls>21)throw unavailable();
+    if(++scope.calls>(scope.texts?40:21))throw unavailable();
     const response=await send(url,{...init,redirect:'manual',signal:AbortSignal.any([scope.signal,init.signal])});
     // workerd 只接受 manual / follow。在 googleRequest 判断跳转之前拦下所有 3xx，令牌也一样。
     if(response.status>=300&&response.status<400){
@@ -317,10 +317,10 @@ async function uploadFolder(env,path,send,probe,scope) {
     if(!response.ok)throw unavailable();
     return response.json();
   };
-  return walkFolder(config.haoduoyu,path,ask,probe,scope?.evidence);
+  return walkFolder(config.haoduoyu,path,ask,probe,scope?.evidence,undefined,scope?.onMissingFields);
 }
 const deniedList=Symbol('denied');
-async function walkFolder(rootId,path,ask,probe,evidence,collect) {
+async function walkFolder(rootId,path,ask,probe,evidence,collect,onMissingFields) {
   const extra=(evidence||collect)?proofFields:'';
   const acl=async (node,root=false)=>{
     probe?.at('acl');
@@ -328,11 +328,17 @@ async function walkFolder(rootId,path,ask,probe,evidence,collect) {
     if(!extra)return uploadOwner(page);
     const hash=objectHash(node,root);
     // 原来的自动接回、助理绑定和上传永远没有 evidence，名单读不出仍拒绝。
-    // 专项核验也逐项请求名单。仅当该项明确拒读时才以独立签名中的完整名单为准。
+    // 专项核验也逐项请求名单。仅当该项明确拒读时才使用专项流程提供的完整名单。
     const live=page===deniedList?null:checkedPermissions(page);
     if(collect)collect.push({hash,permissions:live});
     const permissions=evidence?evidence.get(hash):live;
     if(!permissions||live&&JSON.stringify(live)!==JSON.stringify(permissions))throw missing();
+    // 只在日常登记已有的核验里，使用已对上元数据的对象。不给文件查询入口或任何对象信息。
+    if(onMissingFields){
+      const owners=Array.isArray(node.owners)&&node.owners.length===1&&!!node.owners[0]?.permissionId;
+      const permissionIds=Array.isArray(node.permissionIds)&&node.permissionIds.length>0;
+      if(!owners||!permissionIds){onMissingFields({owners,permissionIds});throw missing();}
+    }
     const owner=verifyPermissions(node,permissions);
     evidence?.delete(hash);
     return owner;
@@ -416,7 +422,7 @@ export async function verifyArchivedDiary(env,path,parts,send=fetch,probe,scope)
   const cancel=new AbortController();
   scope.signal=AbortSignal.any([scope.signal,cancel.signal]);
   try{
-    const result=await checkArchive(await uploadFolder(env,path,send,probe,scope),parts,probe);
+    const result=await checkArchive(await uploadFolder(env,path,send,probe,scope),parts,probe,scope.texts);
     if(scope.evidence.size)throw missing();
     scope.signal.throwIfAborted();
     return result;
@@ -433,9 +439,11 @@ export async function inspectArchiveEvidence(rootId,path,parts,ask){
   const {folder}=await checkArchive(await walkFolder(rootId,path,ask,null,null,records),parts);
   return {folder,records:records.sort((a,b)=>a.hash.localeCompare(b.hash,'en'))};
 }
-async function checkArchive({folder,folders,files,sameOwner},parts,probe){
+async function checkArchive({folder,folders,files,sameOwner},parts,probe,expectedTexts){
   probe?.at('check');
   const texts=files.filter(file=>archiveTexts.has(file.name));
+  if(expectedTexts&&(texts.length!==expectedTexts.length||expectedTexts.some(t=>!texts.some(f=>
+      f.name===t.name&&Number(f.size)===t.bytes&&f.sha256Checksum===t.sha256))))throw missing();
   if(files.length!==parts.length+texts.length||new Set(files.map(file=>file.id)).size!==files.length||
      new Set(files.map(file=>file.name)).size!==files.length||
      texts.some(file=>!textTypes.includes(file.mimeType)||!/^[a-f0-9]{32}$/.test(file.md5Checksum)))throw missing();
