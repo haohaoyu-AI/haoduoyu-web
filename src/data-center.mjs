@@ -186,7 +186,8 @@ async function check(db,request,owner,origin) {
     waiting:waiting?count(waiting.n):null,oldest:stamp(waiting?.oldest)};
   const marker=MARKERS.find(([, type,name])=>names.has(type+':'+name));
   const ledger=extras.migrations?.[0]?.name;
-  const schema={expected:DATA_CENTER_SCHEMA,
+  // 0036 只有聊天那张表，正式库不单独跑迁移，第一次用到聊天时网站自己补建（见 fish-buddy-chat.mjs）。还没建时要求到前一项就够，不误报「比网站需要的旧」。
+  const schema={expected:has('matrix_buddy_chat')?DATA_CENTER_SCHEMA:MARKERS[1][0],
     found:typeof ledger==='string'&&/^[0-9]{4}_[a-z0-9_]{1,60}(?:\.sql)?$/.test(ledger)?ledger.replace(/\.sql$/,''):marker?.[0]||null,
     source:typeof ledger==='string'?'ledger':marker?'marker':'none',tables:master.results.filter(row=>row.type==='table'&&row.name.startsWith('matrix_')).length};
   const checked_at=new Date().toISOString();
