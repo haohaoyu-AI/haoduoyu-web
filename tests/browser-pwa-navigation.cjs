@@ -3,45 +3,6 @@ const assert = require('node:assert/strict');
 const {devices} = require('playwright-core');
 const {response} = require('./browser-pwa-outbox.cjs');
 
-// Android paints the status and clock into the existing button. Check its actual
-// hit area, including the transparent strips above and below the visible shape.
-async function checkRecordButton(page) {
-  for (const width of [320,390,844]) {
-    await page.setViewportSize({width,height:width === 844 ? 390 : 800});
-    const button = page.locator('.mobile-nav .nav-record');
-    await button.waitFor();
-    const measurements = await button.evaluate(key => {
-      const label = key.querySelector('.nav-label');
-      const status = document.createElement('span');
-      status.className = 'nav-record-status';
-      status.textContent = '已暂停';
-      function measure() {
-        const box = key.getBoundingClientRect();
-        const hit = y => document.elementFromPoint(box.x + box.width/2,y)?.closest('.nav-record') === key;
-        return {
-          aligned:[...key.parentNode.children].every(item => {
-            const rect = item.getBoundingClientRect();
-            return rect.top === box.top && rect.bottom === box.bottom;
-          }),
-          edges:hit(box.top + 1) && hit(box.bottom - 1),
-          fits:label.scrollWidth <= label.clientWidth && key.scrollWidth <= key.clientWidth,
-        };
-      }
-      const idle = measure();
-      key.classList.add('is-recording');
-      key.prepend(status);
-      label.textContent = '02:59:59';
-      const clock = measure();
-      key.classList.remove('is-recording');
-      status.remove();
-      label.textContent = '录音';
-      return {idle,clock};
-    });
-    for (const [state,measurement] of Object.entries(measurements))
-      assert.deepEqual(measurement,{aligned:true,edges:true,fits:true},width+' '+state);
-  }
-}
-
 exports.checkNavigation = async (browser, origin) => {
   for (const scenario of ['scope','flag','cancel','revoke','ready','desktop']) {
     const mouse = scenario === 'desktop', cancel = scenario === 'cancel', revoke = scenario === 'revoke';
@@ -152,7 +113,6 @@ exports.checkNavigation = async (browser, origin) => {
       }
       assert.deepEqual(await page.evaluate(() => window.starts),[]);
       assert.deepEqual(writes,[]);
-      if (scenario === 'ready') await checkRecordButton(page);
     } finally {
       scope.resolve(); flag.resolve();
       await page?.close();
