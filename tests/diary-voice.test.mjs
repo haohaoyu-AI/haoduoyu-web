@@ -92,12 +92,12 @@ async function site(t) {
   return {db,env,calls,get,post,diary};
 }
 
-test('目录版本号升到 3：手机拿着旧版网站给的版本号来问，整份重取目录',async t=>{
+test('目录版本号升到 2：手机拿着旧版网站给的版本号来问，整份重取目录',async t=>{
   const {get,post}=await site(t),today=beijingDay(Date.now());
   await post({items:[item('w',today,diary(block('a'.repeat(8),'07:00',said('窗外'))))]});
   const catalog=await get('diaries/catalog');
-  assert.match(catalog.version,/\.3r?\.$/);
-  const old=catalog.version.replace(/\.3(r?\.)$/,'.2$1');
+  assert.match(catalog.version,/\.2r?\.$/);
+  const old=catalog.version.replace(/\.2(r?\.)$/,'.1$1');
   const again=await get('diaries/catalog?version='+encodeURIComponent(old));
   assert.ok(Array.isArray(again.items)&&!again.unchanged&&!again.changed,'旧版本号对不上，整份重取');
   assert.equal((await get('diaries/catalog?version='+encodeURIComponent(catalog.version))).unchanged,true);

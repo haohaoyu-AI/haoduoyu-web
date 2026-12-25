@@ -6,7 +6,7 @@ import {dailyNotesOwner} from './daily-notes.mjs';
 import {snapshotDate} from './business-snapshot.mjs';
 import {noteEditor,limitNoteWrites} from './public-note-access.mjs';
 import {beijingDay} from './lib/time.mjs';
-import {NOTE_ENTRY_LIMITS,noteEntryId,noteEntryCategory,noteEntryQuery,noteEntryInput,noteEntryTextInput,noteLabel} from './note-entry-validation.mjs';
+import {NOTE_ENTRY_LIMITS,noteEntryId,noteEntryCategory,noteEntryQuery,noteEntryInput,noteLabel} from './note-entry-validation.mjs';
 import {handleNoteLabels} from './note-labels.mjs';
 import {handleNoteMonth} from './note-month.mjs';
 import {handleLabelBackfill} from './label-backfill.mjs';
@@ -228,35 +228,10 @@ async function moveNote(db,request,owner,id,session,origin) {
     return {actor:diaryActor(grant),response:json({id,date,category,version:row.version+1})};
   })).response;
 }
-async function updateNoteText(db,request,owner,id,env,origin) {
-  noteEntryQuery(new URL(request.url).searchParams,[]);
-  await noteEditor(storeFor(db),request,owner,env,'notes',origin,{write:true});
-  limitNoteWrites(owner,'notes');
-  const protocol=labelVersion(request),input=noteEntryTextInput(await bodyFor(request));
-  return (await mutate(db,async store=>{
-    await ownerExists(store,owner);
-    const actor=await noteEditor(store,request,owner,env,'notes',origin,{write:true}),row=await rowFor(store,owner,id);
-    if(!row||row.deleted_at!==null)throw fail(404,'NOT_FOUND','该条记录不存在');
-    const stored=await labelsFor(store,owner,[row],protocol);
-    const currentLabels=labelsForView(row,stored,protocol);
-    if(row.text===input.text&&(row.version===input.version||row.version===input.version+1))
-      return {replayed:true,response:json(view(row,true,currentLabels,protocol))};
-    if(row.version!==input.version)throw fail(409,'VERSION_CONFLICT','该条记录已在其他位置更新，请重新读取');
-    const changeSeq=(await store.get('SELECT revision FROM matrix_control WHERE id=1')).revision+1;
-    if(!Number.isSafeInteger(changeSeq)||changeSeq<1)throw fail(503,'NOTES_REVISION','碎碎念版本需要私下核对，草稿尚未保存');
-    const time=new Date().toISOString(),value={...row,text:input.text,version:input.version+1,change_seq:changeSeq,updated_at:time};
-    store.queue('UPDATE matrix_note_entries SET text=?,version=?,change_seq=?,updated_at=? WHERE user_id=? AND id=? AND version=? AND deleted_at IS NULL',
-      value.text,value.version,changeSeq,time,owner,id,input.version);
-    store.expectChange();
-    return {actor,response:json(view(value,true,currentLabels,protocol))};
-  })).response;
-}
 export async function handleNoteEntries(db,request,route,env,origin,initialRevision,session) {
   const owner=dailyNotesOwner(env);
   const move=/^\/note-entries\/([^/]+)\/move$/.exec(route);
   if(move&&request.method==='POST'&&(museGrant(request)||session))return moveNote(db,request,owner,noteEntryId(move[1]),session,origin);
-  const textPatch=/^\/note-entries\/([^/]+)\/text$/.exec(route);
-  if(textPatch&&request.method==='PATCH')return updateNoteText(db,request,owner,noteEntryId(textPatch[1]),env,origin);
   if(route==='/note-entries/labels')return handleNoteLabels(db,request,owner,env,origin,initialRevision);
   if(route==='/note-entries/month')return handleNoteMonth(db,request,owner,initialRevision);
   if(route==='/note-entries/label-backfill')return handleLabelBackfill(db,request,owner,env,origin);

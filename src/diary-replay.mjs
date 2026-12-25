@@ -3,8 +3,7 @@
 // POST /diary-replay/:id  东京核完云盘后交回编号。版本、未删、未撤、未绑、分段摘要和写入在同一笔事务里。
 import {bodyFor,digest,fail,stable} from './security.mjs';
 import {mutate,consistentRead} from './storage.mjs';
-import {ordinaryDiary,pairSnapshot,transferCheck as check,writeArchivedPair} from './diary-archive-pair.mjs';
-import {archivedTranscript} from './text-replace.mjs';
+import {pairSnapshot,transferCheck as check,writeArchivedPair} from './diary-archive-pair.mjs';
 import {pairingOn} from './recording-links.mjs';
 import {audioConfigs,verifyArchivedDiary} from './drive-archive-audio.mjs';
 import {audioFiles} from './ai-transcribe.mjs';
@@ -69,9 +68,7 @@ async function candidate(store,env,{owner,after},id,version){
     UNION ALL SELECT 1 FROM matrix_recording_lectures WHERE recording_id=?
     UNION ALL SELECT 1 FROM matrix_recording_segments WHERE recording_id=? AND (error IS NOT NULL OR transcript IS NULL)
     LIMIT 1`,digest('recording:'+id),digest('recording:'+id),now.dir,id,id,id));
-  const archived=await archivedTranscript(store,owner,id);
-  if(archived!==null)ordinaryDiary(archived);
-  return {now,item:{id,version:r.version,dir:now.dir,parts:now.parts,texts:texts(archived!==null?{...r,transcript:archived}:r,now.parts)}};
+  return {now,item:{id,version:r.version,dir:now.dir,parts:now.parts,texts:texts(r,now.parts)}};
 }
 
 // 按固定的四行窗口分页，不以录音编号定位，不返回行号或原始编号的编码。

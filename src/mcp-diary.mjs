@@ -6,8 +6,6 @@ import {digest,fail} from './security.mjs';
 import {storeFor} from './storage.mjs';
 import {diaryVersion,visibleDiary} from './muse-week.mjs';
 import {saved,voiceMap} from './diary-voice.mjs';
-import {summaryHash} from './external-voice.mjs';
-import {originalTextHash} from './text-replace.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {validDate} from '../shared/drive-archive.mjs';
 import {diaryHeading,diaryText} from '../shared/diary-text.mjs';
@@ -76,18 +74,15 @@ export async function diaryDays(db,request,env,grant) {
       continue;
     }
     const parts=voiceParts(row.body,row.title).map(part=>voice(row.date,part.text,voiceMap(row.organized)));
-    push(row.date,'diary',row.id,{title:row.title,expected_hash:diaryVersion(row),content_hash:originalTextHash('diary',row.id,row.date,row.body),voices:parts},diaryText(row.body,row.title));
+    push(row.date,'diary',row.id,{title:row.title,expected_hash:diaryVersion(row),voices:parts},diaryText(row.body,row.title));
   }
   let typed=null;
   try {typed=input[0]?JSON.parse(input[0].response_json):null;} catch {}
   if(to===today&&typeof typed?.text==='string'&&typed.text.trim())push(today,'diary_input','today',{version:typed.version},typed.text);
   for(const row of recordings)push(row.date,'recording',row.id,{mode:row.mode,source:row.source,title:row.title||'',started_at:row.started_at,
     recorded:row.started_at?beijingDay(row.started_at):null,duration_ms:row.duration_ms||0,status:row.status,version:row.version,
-    ...(row.mode==='diary'&&row.status==='done'&&typeof row.transcript==='string'?{content_hash:originalTextHash('recording',row.id,row.date,row.transcript)}:{}),
     voices:row.status==='done'?[voice(row.date,row.transcript||'')].filter(Boolean):[]},row.transcript);
-  for(const row of archives)push(row.date,'archive_recording',row.id,{title:row.title,
-    ...(typeof row.transcript==='string'?{content_hash:originalTextHash('archive_recording',row.id,row.date,row.transcript)}:{}),
-    voices:[voice(row.date,row.transcript||'')].filter(Boolean)},row.transcript);
+  for(const row of archives)push(row.date,'archive_recording',row.id,{title:row.title,voices:[voice(row.date,row.transcript||'')].filter(Boolean)},row.transcript);
   for(const row of notes)push(row.date,'note',row.id,{category:row.category,created_at:row.created_at,version:row.version},row.text);
   for(const [category,rows] of [['life',life],['work',work]])
     for(const row of rows)push(row.date,'note','legacy-'+category,{category,legacy:true},row.text);
@@ -97,7 +92,7 @@ export async function diaryDays(db,request,env,grant) {
     if(!piece.voices)continue;
     // summary_id 是录音总结接口里这一段的编号；summarized 为假的可以去领取整理。
     piece.voices=piece.voices.filter(Boolean).map(({key,id,opening})=>({summary_id:id,opening,summarized:voices.has(key),
-      ...(voices.has(key)?{summary:summaryText(voices.get(key)),summary_hash:summaryHash(voices.get(key))}:{})}));
+      ...(voices.has(key)?{summary:summaryText(voices.get(key))}:{})}));
   }
   pieces.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:ORDER.indexOf(a.kind)-ORDER.indexOf(b.kind));
 
