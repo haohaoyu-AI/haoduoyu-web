@@ -2661,7 +2661,7 @@ body.dj-picking { overflow:hidden; }
 }
 @media (prefers-reduced-motion:reduce) { .buddy-arrow { transition:none; } }
 /* 鱼搭子聊天：阿雅、二哈各聊各的。自己说的话气泡颜色固定（阿雅薄荷、二哈暖橙），所以字色也固定成深色，换皮肤都看得清。 */
-.buddy-chat { --buddy-chat-mine:#d9ede1; --buddy-chat-tone:#256349; display:grid; gap:var(--space-10,10px); min-width:0; padding:var(--space-12,12px) var(--space-14,14px) var(--space-14,14px);
+.buddy-chat { --buddy-chat-mine:#d9ede1; --buddy-chat-tone:#256349; display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-10,10px); min-width:0; padding:var(--space-12,12px) var(--space-14,14px) var(--space-14,14px);
   border:1px solid var(--glass-edge,var(--line)); border-radius:var(--radius-14,14px); background:var(--glass-panel,var(--surface)); }
 .buddy-chat[data-who=erha] { --buddy-chat-mine:#ffe8c9; --buddy-chat-tone:#984d20; }
 .buddy-page-chat .buddy-portrait { width:104px; }
@@ -2713,7 +2713,10 @@ body.dj-picking { overflow:hidden; }
 .buddy-chat-foot:empty { display:none; }
 .buddy-chat-scope, .buddy-chat-heard { margin:0; font-size:var(--font-size-12,12px); line-height:1.6; color:var(--ink-2); }
 .buddy-chat-heard { padding:6px 10px; border-radius:var(--radius-10,10px); background:var(--warn-bg); color:var(--warn); }
-.buddy-chat-compose { display:grid; gap:6px; }
+.buddy-chat-compose { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
+/* 点话筒后滚到看得见的地方（fish-buddy-chat.mjs 的 buddyChatVoiceShow）：四周留一点；底栏固定着的手机上再让开底栏。 */
+.buddy-chat-compose, .buddy-chat-voice { scroll-margin:12px; }
+@media (min-width:768px) and (pointer:coarse) { .shell:has(.nav-record) :is(.buddy-chat-compose,.buddy-chat-voice) { scroll-margin-bottom:calc(100px + env(safe-area-inset-bottom)); } }
 .buddy-chat-compose[hidden], .buddy-chat-voice[hidden], .buddy-chat-head .btn[hidden] { display:none; }
 .buddy-chat-row { display:flex; align-items:flex-end; gap:6px; padding:6px 6px 6px 14px; border:1px solid var(--line-2,var(--line)); border-radius:22px; background:var(--surface,#fff); }
 .buddy-chat-row:focus-within { border-color:var(--buddy-chat-tone); }
