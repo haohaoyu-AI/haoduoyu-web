@@ -331,6 +331,26 @@ test('the error page also replaces the hidden page before it shows, and a page t
   assert.equal(plain.nodes.get('#app').attributes['aria-hidden'], 'true', '没藏过就不碰');
 });
 
+test('改用户名只联网提交，成功后清空表单并重读账号，保留离线身份', async () => {
+  const app = client({page:'settings'}), calls = [];
+  app.context.postName = async (path, options) => { calls.push([path, options]); return {username:'new-name'}; };
+  app.run(`state.me = ${JSON.stringify(LOGIN)};
+    apiNetwork = postName;
+    let resets = 0, refreshes = 0;
+    runtime.loginRefresh = () => refreshes++;
+    toast = () => {};
+    const submitName = newUsername => siteLoginUsernameSubmit({
+      form:{dataset:{currentUsername:'old-name'}, reset(){resets++;}},
+      data:{newUsername, currentPassword:'synthetic-password'}
+    });`);
+  await assert.rejects(app.run('submitName(" old-name ")'), /一样/);
+  await app.run('submitName(" new-name ")');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['/auth/change-username', {method:'POST',
+    body:{currentUsername:'old-name',newUsername:'new-name',currentPassword:'synthetic-password'}}]]);
+  assert.equal(app.run('resets === 1 && refreshes === 1 && state.me.login && state.me.username === "公开编辑"'), true);
+  assert.equal(app.posted.length,0);
+});
+
 test('password forms say post, and the setup link leaves the address bar as soon as it is read', () => {
   const app = client();
   app.run('renderLogin()');
@@ -343,6 +363,8 @@ test('password forms say post, and the setup link leaves the address bar as soon
   setup.run('siteLoginSetupForget()');
   assert.equal(setup.run('siteLoginSetupCode()'), '');
   const account = setup.run('siteLoginAccountHtml({username:"haoduoyu",devices:1})');
+  assert.match(account, /<summary>改用户名<\/summary><form id="site-login-username-form" class="detail-section" method="post" action="\/" data-current-username="haoduoyu">/);
+  assert.match(account, /name="newUsername"[^>]*required[^>]*>[\s\S]*name="currentPassword" autocomplete="current-password" required/);
   assert.match(account, /<form id="site-login-password-form" class="detail-section" method="post" action="\/">/);
   const loginHtml = app.nodes.get('#app').innerHTML, setupHtml = setup.nodes.get('#app').innerHTML;
   const legacy = app.run('state.me={username:"synthetic"}; renderSecurity()');
