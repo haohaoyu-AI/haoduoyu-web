@@ -86,7 +86,7 @@ const buddyAskNow = () => buddyAskState({key: buddyView.who, signal: buddyView.s
   unreachable: buddyView.unreachable});
 function buddyAskGate(ask) {
   if (!ask.text) return "";
-  const go = ask.go ? '<button class="btn small" type="button" data-action="settings-tab" data-tab="security">去「账号安全」开通</button>' : "";
+  const go = ask.go ? '<button class="btn small" type="button" data-action="buddy-security" data-tab="security">去「账号安全」开通</button>' : "";
   return `<p class="buddy-gate" role="status" data-why="${e(ask.why)}">${e(ask.text)}${go}</p>`;
 }
 function buddyAskForm() {
