@@ -215,7 +215,7 @@ function permissionOwner(page,readers,tag){
   return owner;
 }
 
-// 只有一次性核验需要这组字段。每项都锁定对象、位置、版本，文件另锁定长度和两种摘要。
+// 一次性核验和每日接回需要这组字段。每项都锁定对象、位置、版本，文件另锁定长度和两种摘要。
 // 直接从 Drive 读到的主人和权限编号只用来交叉比对，完整权限仍逐项核对。
 const proofFields=',version,owners(permissionId),permissionIds';
 const permissionFields='nextPageToken,permissions(id,type,role,deleted,pendingOwner,expirationTime)';
@@ -236,11 +236,14 @@ function checkedPermissions(page){
     deleted:p.deleted,pendingOwner:p.pendingOwner,expirationTime:null}))
     .sort((a,b)=>a.id.localeCompare(b.id,'en'));
 }
-function verifyPermissions(node,permissions){
+function verifyPermissions(node,permissions,allowOmittedIds=false){
   const owner=permissionOwner({permissions},uploadReaders,id=>id);
   if(permissions.some(p=>!hash64(p.id)||p.deleted!==false||p.pendingOwner!==false||p.expirationTime!==null||
      Object.keys(p).length!==6)||node.owners?.length!==1||typeof node.owners[0]?.permissionId!=='string'||
-     permissionTag(node.owners[0].permissionId)!==owner||!Array.isArray(node.permissionIds)||
+     permissionTag(node.owners[0].permissionId)!==owner)throw missing();
+  // 东京的逐项名单和网站直接读到的主人已经核过。只免去未返回的编号集合比对。
+  if(allowOmittedIds&&!Object.hasOwn(node,'permissionIds'))return owner;
+  if(!Array.isArray(node.permissionIds)||
      node.permissionIds.length!==permissions.length||node.permissionIds.some(id=>typeof id!=='string'||!id)||
      JSON.stringify(node.permissionIds.map(permissionTag).sort())!==JSON.stringify(permissions.map(p=>p.id).sort()))throw missing();
   return owner;
@@ -317,11 +320,24 @@ async function uploadFolder(env,path,send,probe,scope) {
     if(!response.ok)throw unavailable();
     return response.json();
   };
-  return walkFolder(config.haoduoyu,path,ask,probe,scope?.evidence,undefined,scope?.onMissingFields);
+  return walkFolder(config.haoduoyu,path,ask,probe,scope?.evidence,undefined,scope?.dailyReplay);
 }
 const deniedList=Symbol('denied');
-async function walkFolder(rootId,path,ask,probe,evidence,collect,onMissingFields) {
+async function walkFolder(rootId,path,ask,probe,evidence,collect,dailyReplay) {
   const extra=(evidence||collect)?proofFields:'';
+  const replayHadIds=dailyReplay&&evidence?new Map():null;
+  const checkReplayFields=(node,hash)=>{
+    const owners=Array.isArray(node.owners)&&node.owners.length===1&&
+      typeof node.owners[0]?.permissionId==='string'&&!!node.owners[0].permissionId;
+    const permissionIds=Array.isArray(node.permissionIds)&&node.permissionIds.length>0&&
+      node.permissionIds.every(id=>typeof id==='string'&&!!id);
+    // 空值、坏格式、复查时才消失都不能当作从未返回。
+    const required=Object.hasOwn(node,'permissionIds')||replayHadIds.get(hash);
+    if(!owners||required&&!permissionIds){
+      dailyReplay.onMissingFields({owners,permissionIds});
+      throw missing();
+    }
+  };
   const acl=async (node,root=false)=>{
     probe?.at('acl');
     const page=await ask(fileUrl(node.id)+'/permissions?pageSize=100&fields='+permissionFields,Boolean(evidence));
@@ -333,13 +349,11 @@ async function walkFolder(rootId,path,ask,probe,evidence,collect,onMissingFields
     if(collect)collect.push({hash,permissions:live});
     const permissions=evidence?evidence.get(hash):live;
     if(!permissions||live&&JSON.stringify(live)!==JSON.stringify(permissions))throw missing();
-    // 只在日常登记已有的核验里，使用已对上元数据的对象。不给文件查询入口或任何对象信息。
-    if(onMissingFields){
-      const owners=Array.isArray(node.owners)&&node.owners.length===1&&!!node.owners[0]?.permissionId;
-      const permissionIds=Array.isArray(node.permissionIds)&&node.permissionIds.length>0;
-      if(!owners||!permissionIds){onMissingFields({owners,permissionIds});throw missing();}
+    if(replayHadIds){
+      checkReplayFields(node,hash);
+      replayHadIds.set(hash,Object.hasOwn(node,'permissionIds'));
     }
-    const owner=verifyPermissions(node,permissions);
+    const owner=verifyPermissions(node,permissions,Boolean(replayHadIds));
     evidence?.delete(hash);
     return owner;
   };
@@ -380,9 +394,11 @@ async function walkFolder(rootId,path,ask,probe,evidence,collect,onMissingFields
     }
     if(extra){
       // 按原父目录再查一次。同名、移走、撤权、换版、改完又改回或中途多出文件，都不能签名或提交。
-      const snapshot=(nodes,isRoot=false)=>JSON.stringify(nodes.map(n=>JSON.stringify([
-        objectHash(n,isRoot),n.owners?.map(p=>p.permissionId),n.permissionIds?.slice().sort(),n.capabilities?.canDownload
-      ])).sort());
+      const snapshot=(nodes,isRoot=false)=>JSON.stringify(nodes.map(n=>{
+        const hash=objectHash(n,isRoot);
+        if(replayHadIds?.has(hash))checkReplayFields(n,hash);
+        return JSON.stringify([hash,n.owners?.map(p=>p.permissionId),n.permissionIds?.slice().sort(),n.capabilities?.canDownload]);
+      }).sort());
       const now=await readRoot();
       if(snapshot([{...root,id:rootId}],true)!==snapshot([{...now,id:rootId}],true))throw missing();
       for(const folder of directories){
