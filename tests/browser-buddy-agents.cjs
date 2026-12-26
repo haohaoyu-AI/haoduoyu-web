@@ -7,6 +7,7 @@ const {response} = require('./browser-pwa-outbox.cjs');
 
 async function check(browser,width,height) {
   const origin='http://127.0.0.1:50124',page=await browser.newPage({viewport:{width,height},serviceWorkers:'block'});
+  let pending=null;
   const errors=[],writes=[],aya='agent-aya',erha='agent-erha';
   const agents={[aya]:{'cli-astra':['medium','high'],'cli-opus':['high']},[erha]:{'cli-neon':['high']}};
   const msg=(text,model='cli-astra',effort='medium')=>({id:text,role:'buddy',text,at:new Date().toISOString(),model,effort});
@@ -25,15 +26,21 @@ async function check(browser,width,height) {
       if(!path.endsWith('/buddy/chat/'+aya)){errors.push(path);return route.abort();}
       const body=req.postDataJSON();
       writes.push(body);
-      const sent={...body,at:new Date().toISOString(),role:'me',state:'done',kind:'say',cli:true};
-      messages[aya].push(sent,msg('收到第 '+writes.length+' 句话。',body.model,body.effort));
+      const sent={...body,at:new Date().toISOString(),role:'me',state:'taken',stage:'working',kind:'say',cli:true};
+      pending=sent;
+      messages[aya].push({...sent,state:'done'},msg('收到第 '+writes.length+' 句话。',body.model,body.effort));
       return ok({message:sent});
     }
     if(path.endsWith('/buddy'))return ok({chat:true,tasks:[],now:new Date().toISOString(),signal:{
-      at:new Date().toISOString(),desk:'ok',aya:{on:true,busy:false},erha:{on:true,busy:false}}});
+      at:new Date().toISOString(),desk:'ok',aya:{on:true,busy:false},erha:{on:true,busy:true}}});
     if(path.endsWith('/auth/buddy-chat-devices'))return ok({state:'allowed',grant:'synthetic',devices:[]});
     if(path.endsWith('/buddy/chat'))return ok({...base,desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''},
       chats:{aya:{epoch:0,messages:[msg('原来的阿雅对话')]},erha:{epoch:0,messages:[]}}});
+    if(name===aya&&pending){
+      const active=pending;pending=null;
+      return ok({...base,model:name,can:{[name]:''},desk:{on:{[name]:'all'}},
+        chats:{[name]:{epoch:1,messages:[...messages[aya].slice(0,-2),active]}}});
+    }
     if(messages[name])return ok({...base,model:name,can:{[name]:''},desk:{on:{[name]:'all'}},
       chats:{[name]:{epoch:1,messages:messages[name]}}});
     return ok(response(path,{url:req.url(),headers:req.headers()}));
@@ -47,14 +54,17 @@ async function check(browser,width,height) {
       await input.fill(['帮我看看这周的安排。','把刚才的安排再简化一点。'][index]);
       await select.selectOption(value);
       await page.locator('.buddy-chat-send').click();
+      await page.locator('.buddy-hero-compact[data-pose="3"] .buddy-person[data-who=aya] small').filter({hasText:'回复中'}).waitFor();
       await page.getByText('收到第 '+(index+1)+' 句话。').waitFor();
       assert.equal(writes[index].model+':'+writes[index].effort,value);
       assert.equal(writes[index].epoch,1);
     }
     await page.getByText('收到第 1 句话。').waitFor();
+    await page.locator('.buddy-hero-compact[data-pose="2"]').waitFor();
     await input.fill('阿雅的草稿');
     await page.locator('#buddy-chat-tab-erha').click();
     await page.getByText('我是二哈。').waitFor();
+    await page.locator('.buddy-hero-compact[data-pose="0"]').waitFor();
     assert.equal(await select.inputValue(),'cli-neon:high');
     assert.equal(await input.inputValue(),'');
     for(const [old,text] of [['cli-opus','以前的模型直聊'],['aya','原来的阿雅对话']]){

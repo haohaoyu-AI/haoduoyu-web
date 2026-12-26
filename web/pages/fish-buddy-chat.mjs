@@ -258,13 +258,31 @@ function buddyChatLog() {
   }
   return html;
 }
+// 只有正在查看的固定助手可用当前线程判断忙闲。别把旧 Orca 信号、另一个人或未确认的本地草稿混进来。
+export function currentBuddyAgent(person) {
+  const view = buddyChatView, who = view.who;
+  if (!buddyChatReady() || !buddyAgent(who) || buddyPerson(who) !== person) return null;
+  const base = {key: person, name: buddyChatName(who), busy: false};
+  if (view.unreachable || view.error || view.can[who] === "checking") {
+    return {...base, state: "nosignal", label: view.can[who] === "checking" ? "读取中" : "无信号"};
+  }
+  if (!buddyOptions(who).length || view.desk?.on?.[who] !== "all") return {...base, state: "off", label: "未连接"};
+  const pending = view.chats[who].messages.find(row => row.role === "me" && ["taken", "queued"].includes(row.state));
+  return pending ? {...base, busy: true, state: "busy", label: pending.state === "taken" ? "回复中" : "排队中"} :
+    {...base, state: "idle", label: "休息中"};
+}
 function buddyChatAvaState(who) {
   const view = buddyChatView;
-  if (view.unreachable || (view.loaded && view.can[who] && !buddyOptions(who).length)) return "off";
+  if (buddyAgent(who)) {
+    const current = currentBuddyAgent(buddyPerson(who));
+    if (current) return current.busy ? "busy" : current.state === "idle" ? "idle" : "off";
+    return buddyOptions(who).length ? "idle" : "off";
+  }
+  if (view.unreachable || (view.loaded && view.can[who])) return "off";
   const sig = view.people?.[who]?.state;
   if (sig === "fault") return "fault";
   if (sig === "busy" || view.chats[who].messages.some(r => r.role === "me" && r.state === "taken" && !String(r.stage || "").startsWith("hold-"))) return "busy";
-  if (sig === "idle" || view.desk?.on?.[who] === "all" || buddyOptions(who).length) return "idle";
+  if (sig === "idle" || view.desk?.on?.[who] === "all") return "idle";
   return "off";
 }
 function buddyChatTabs() {
@@ -272,7 +290,9 @@ function buddyChatTabs() {
   return BUDDY_CHAT_WHO.map(person => {
     const who = buddyMain(person);
     const on = who === view.who, unread = !on && view.device === "allowed" && buddyChatUnread(view.chats[who].messages, view.seen[who]);
-    const st = buddyChatAvaState(who), label = view.people?.[who]?.label || (st === "busy" ? "工作中" : st === "idle" ? "休息中" : "");
+    const st = buddyChatAvaState(who);
+    const label = buddyAgent(who) ? currentBuddyAgent(person)?.label || (st === "idle" ? "已连接" : "未连接") :
+      view.people?.[who]?.label || (st === "busy" ? "工作中" : st === "idle" ? "休息中" : "");
     const title = buddyChatName(who) + (label ? " · " + label : "");
     return `<button type="button" role="tab" id="buddy-chat-tab-${person}" class="buddy-chat-tab" aria-selected="${on}" aria-controls="buddy-chat-log" ` +
       `title="${e(title)}" data-action="buddy-chat-who" data-who="${who}"><span class="buddy-chat-ava" data-state="${st}">` +
@@ -413,7 +433,8 @@ function buddyChatPaintTop(root) {
   const menu = root.querySelector("#buddy-chat-menu");
   if (menu) { menu.hidden = !view.menuOpen; buddyChatSet(root, "buddy-chat-menu", buddyChatMenuHtml()); }
 }
-export function syncBuddyChatOverview({people, pendingCount} = {}) {
+export function syncBuddyChatOverview({people, pendingCount, paintHero} = {}) {
+  buddyChatView.paintHero = paintHero;
   buddyChatView.people = people || null;
   buddyChatView.pendingTasks = Number(pendingCount) || 0;
   const root = buddyChatRoot();
@@ -435,6 +456,7 @@ function buddyChatPaint({bottom = false, draft = false} = {}) {
     if (lastSeen && lastSeen > view.seen[who]) { view.seen[who] = lastSeen; buddyChatRemember(); }
   }
   root.dataset.who = who;
+  view.paintHero?.(root);
   buddyChatPaintTop(root);
   const bannerChanged = buddyChatSet(root, "buddy-chat-banner", buddyChatBannerHtml());
   buddyChatKeepBottom(log);
