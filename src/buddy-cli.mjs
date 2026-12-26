@@ -4,6 +4,13 @@ import {bodyFor,fail} from './security.mjs';
 import {storeFor} from './storage.mjs';
 
 const models=['cli-astra','cli-sol','cli-opus','cli-sonnet','cli-neon','cli-carbon'];
+// agent-* 固定对话身份，engine 才是每次提交时选中的模型。两种接单台互不认领。
+const identities=['agent-aya','agent-erha'];
+export const agentDeskId=owner=>'agent:desk:'+owner;
+export function agentCapabilities(row,device,now){
+  const meta=live(row,now)&&rowMeta(row);
+  return meta&&meta.generation===device.generation?meta.agents:{};
+}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const iso=ms=>new Date(ms).toISOString(),ttl=240000;
 const reply=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
@@ -13,20 +20,21 @@ const rowMeta=row=>JSON.parse(row.meta_json);
 const deskId=owner=>'cli:desk:'+owner;
 const thread="user_id=? AND who='-' AND json_extract(meta_json,'$.model')=?";
 const epochSql="COALESCE((SELECT epoch FROM matrix_buddy_chat WHERE "+thread+" AND role='mark' ORDER BY created_at DESC,rowid DESC LIMIT 1),0)";
-const openSql="EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE "+thread+" AND created_at>? AND state IN ('cli-queued','cli-taken'))";
+const openSql="EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE "+thread+" AND created_at>? AND state IN ('cli-queued','cli-taken','agent-queued','agent-taken'))";
 const stampSql="INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)";
 const live=(row,now)=>row&&now-Date.parse(row.updated_at)<95000;
 const recent=(now)=>iso(now-ttl);
 const modelReady=(row,model,device,now)=>live(row,now)&&rowMeta(row).generation===device.generation&&rowMeta(row).models.includes(model);
 function visible(row,now) {
-  const meta=rowMeta(row),id=row.id.slice(4),at=row.created_at,epoch=row.epoch;
+  const meta=rowMeta(row),id=row.id.slice(row.id.indexOf(':')+1),at=row.created_at,epoch=row.epoch;
   if(row.role==='mark')return [{id,at,epoch,role:'mark',text:''}];
-  let state=row.state.slice(4),why=meta.why;
+  let state=row.state.slice(row.state.indexOf('-')+1),why=meta.why;
   if(['queued','taken'].includes(state)&&at<=recent(now)){state='failed';why='timeout';}
-  const me={id,at,epoch,text:row.text,role:'me',kind:'say',state,why,cli:true};
+  const selected=meta.engine?{model:meta.engine,effort:meta.effort}:{};
+  const me={...selected,id,at,epoch,text:row.text,role:'me',kind:'say',state,why,cli:true};
   if(state==='taken')me.stage='working';
   if(state!=='done')return [me];
-  return [me,{id:id+':answer',at:row.updated_at,epoch,text:meta.answer,role:'buddy',tag:'said',to:id}];
+  return [me,{...selected,id:id+':answer',at:row.updated_at,epoch,text:meta.answer,role:'buddy',tag:'said',to:id}];
 }
 async function page(db,owner,model,url,device,now) {
   const before=url.searchParams.get('before');
@@ -41,15 +49,18 @@ async function page(db,owner,model,url,device,now) {
     const {results}=await query.all();
     return reply({who:model,more:results.length>size,messages:history(results)});
   }
+  const agent=identities.includes(model);
   const [desk,marks,rows]=await db.batch([
-    db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)),
+    db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(agent?agentDeskId(owner):deskId(owner)),
     db.prepare('SELECT '+epochSql+' AS epoch').bind(...args),query]);
-  const epoch=marks.results[0].epoch,ready=modelReady(desk.results[0],model,device,now);
-  return reply({now:iso(now),model,device:'allowed',grant:device.tag,desk:{on:{[model]:ready?'all':'off'}},
+  const agents=agent?agentCapabilities(desk.results[0],device,now):undefined;
+  const epoch=marks.results[0].epoch,ready=agent?agents[model]:modelReady(desk.results[0],model,device,now);
+  return reply({now:iso(now),agents,model,device:'allowed',grant:device.tag,desk:{on:{[model]:ready?'all':'off'}},
     can:{[model]:ready?'':'cli-offline'},chats:{[model]:{epoch,more:rows.results.length>size||epoch>0,messages:history(rows.results)}}});
 }
 export async function cliChat(db,request,owner,model,action,device,sayInput) {
-  if(!models.includes(model))throw bad();
+  const agent=identities.includes(model),prefix=agent?'agent':'cli';
+  if(!agent&&!models.includes(model))throw bad();
   const now=Date.now(),at=iso(now),args=[owner,model],grant=chatGrantArgs(device,owner);
   if(request.method==='GET')return page(db,owner,model,new URL(request.url),device,now);
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','聊天授权已变化');
@@ -59,7 +70,7 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
     // 已经取走只能停止，不能对用户声称没有投递。
     const result=await db.prepare("UPDATE matrix_buddy_chat SET state=?,updated_at=?,meta_json=json_set(meta_json,'$.why','stopped') WHERE "+
       thread+" AND id=? AND state=? AND "+chatGrantGuard)
-      .bind(body.stop?'cli-failed':'cli-cancelled',at,...args,'cli:'+body.id,body.stop?'cli-taken':'cli-queued',...grant).run();
+      .bind(prefix+(body.stop?'-failed':'-cancelled'),at,...args,prefix+':'+body.id,prefix+(body.stop?'-taken':'-queued'),...grant).run();
     if(!result.meta.changes)throw gone();
     return reply({cancelled:true});
   }
@@ -68,25 +79,32 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
   if(action==='reset'){
     if(Object.keys(body).join()!=='epoch'||!Number.isSafeInteger(body.epoch)||body.epoch<0)throw bad();
     const next=body.epoch+1;
-    const result=await db.prepare(stampSql+" SELECT ?,?,'-',?,'mark','cli-reset','',?,?,? WHERE "+chatGrantGuard+
+    const result=await db.prepare(stampSql+" SELECT ?,?,'-',?,'mark',?,'',?,?,? WHERE "+chatGrantGuard+
       ' AND '+epochSql+'=? AND NOT '+openSql+' ON CONFLICT(id) DO NOTHING')
-      .bind('cli:mark:'+owner+':'+model+':'+next,owner,next,JSON.stringify({model}),at,at,...grant,...args,body.epoch,...args,recent(now)).run();
+      .bind(prefix+':mark:'+owner+':'+model+':'+next,owner,next,prefix+'-reset',JSON.stringify({model}),at,at,...grant,...args,body.epoch,...args,recent(now)).run();
     if(!result.meta.changes)throw busy();
     return reply({started:true});
   }
-  const msg=sayInput(body);
+  const {model:engine,effort,...message}=body;
+  const msg=sayInput(agent?message:body);
   if(msg.kind!=='say')throw bad();
-  const id='cli:'+msg.id;
-  const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)).first();
-  if(!modelReady(desk,model,device,now))throw fail(409,'CHAT_OFFLINE','这个模型暂时未连接，草稿已保留。');
+  const id=prefix+':'+msg.id;
+  const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(agent?agentDeskId(owner):deskId(owner)).first();
+  if(agent){
+    if(!models.includes(engine)||typeof effort!=='string')throw bad();
+    if(!agentCapabilities(desk,device,now)[model]?.[engine]?.includes(effort))
+      throw fail(409,'CHAT_OFFLINE','这位助手的模型或强度暂时不可用，草稿已保留。');
+    Object.assign(details,{engine,effort,instance:rowMeta(desk).instance});
+  }else if(!modelReady(desk,model,device,now))throw fail(409,'CHAT_OFFLINE','这个模型暂时未连接，草稿已保留。');
   const [written,found]=await db.batch([
-    db.prepare(stampSql+" SELECT ?,?,'-',?,'me','cli-queued',?,?,?,? WHERE "+chatGrantGuard+
+    db.prepare(stampSql+" SELECT ?,?,'-',?,'me',?,?,?,?,? WHERE "+chatGrantGuard+
       ' AND '+epochSql+'=? AND NOT '+openSql+
       " AND (SELECT COUNT(*) FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND role='me' AND created_at>?)<120 ON CONFLICT(id) DO NOTHING")
-      .bind(id,owner,msg.epoch,msg.text,JSON.stringify(details),at,at,...grant,...args,msg.epoch,...args,recent(now),owner,iso(now-3600000)),
+      .bind(id,owner,msg.epoch,prefix+'-queued',msg.text,JSON.stringify(details),at,at,...grant,...args,msg.epoch,...args,recent(now),owner,iso(now-3600000)),
     db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=? AND '+thread).bind(id,...args)]);
   const row=found.results[0];
-  if(!written.meta.changes&&(!row||row.text!==msg.text||row.epoch!==msg.epoch||rowMeta(row).grant!==device.grant))throw busy();
+  if(!written.meta.changes&&(!row||row.text!==msg.text||row.epoch!==msg.epoch||rowMeta(row).grant!==device.grant||
+    (agent&&(rowMeta(row).engine!==engine||rowMeta(row).effort!==effort))))throw busy();
   return reply({message:visible(row,now)[0]});
 }
 
@@ -103,38 +121,78 @@ async function cliPull(db,owner,input,env,stamp) {
       .bind(owner,recent(now))]);
   return reply({items:rows.results.filter(r=>input.models.includes(r.model)).map(r=>({id:r.id.slice(4),model:r.model}))});
 }
+function validateAgents(agents){
+  if(!agents||Array.isArray(agents)||typeof agents!=='object')throw bad();
+  for(const [who,caps] of Object.entries(agents)){
+    if(!identities.includes(who)||!caps||typeof caps!=='object'||Array.isArray(caps)||!Object.keys(caps).length)throw bad();
+    for(const [engine,levels] of Object.entries(caps)){
+      if(!models.includes(engine)||!Array.isArray(levels)||!levels.length||levels.length>4||
+        levels.some(v=>!['low','medium','high','xhigh'].includes(v)))throw bad();
+    }
+  }
+}
+async function agentPull(db,owner,input,env,stamp){
+  const {agents,instance}=input;
+  if(Object.keys(input).sort().join()!=='agents,instance,op'||typeof instance!=='string'||!uuid.test(instance))throw bad();
+  validateAgents(agents);
+  const at=iso(stamp),info=JSON.stringify({agents,instance,generation:chatGeneration(env)});
+  const [,rows]=await db.batch([
+    db.prepare(stampSql+" VALUES(?,?,'-',0,'state','agent-live','',?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json "+
+      'WHERE updated_at<excluded.updated_at AND (updated_at<? OR meta_json<>excluded.meta_json)')
+      .bind(agentDeskId(owner),owner,info,at,at,iso(stamp-40000)),
+    db.prepare(`SELECT id,json_extract(meta_json,'$.model') AS model,json_extract(meta_json,'$.engine') AS engine,
+      json_extract(meta_json,'$.effort') AS effort FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND created_at>? AND state='agent-queued'
+      AND json_extract(meta_json,'$.instance')=? ORDER BY created_at LIMIT 8`).bind(owner,recent(Date.now()),instance)]);
+  return reply({items:rows.results.filter(r=>agents[r.model]?.[r.engine]?.includes(r.effort)).map(r=>({...r,id:r.id.slice(6)}))});
+}
+// 保留最新完整问答，避免把长回复截在半句或把上一轮对话带进来。
+function agentHistory(rows){
+  let size=0;
+  const result=[];
+  for(const r of rows){
+    size+=r.text.length+r.answer.length;
+    if(size>64000)break;
+    result.push(r);
+  }
+  return result.reverse();
+}
 async function cliWork(db,owner,input,env) {
-  const {id,model,op,turn}=input,now=Date.now(),at=iso(now),key='cli:'+id;
-  if(!models.includes(model)||!uuid.test(id)||!uuid.test(turn))throw bad();
-  const keys=Object.keys(input).sort().join();
-  if(op==='cliFinish'?!['answer,id,model,op,turn','id,model,op,turn,why'].includes(keys):keys!=='id,model,op,turn')throw bad();
+  const agent=input.op.startsWith('agent'),prefix=agent?'agent':'cli';
+  const {instance,...ref}=input;
+  const {id,model,op,turn}=ref,now=Date.now(),at=iso(now),key=prefix+':'+id;
+  const take=op===prefix+'Take';
+  if(agent?(typeof instance!=='string'||!uuid.test(instance)):'instance' in input)throw bad();
+  if(!(agent?identities:models).includes(model)||typeof id!=='string'||!uuid.test(id)||typeof turn!=='string'||!uuid.test(turn))throw bad();
+  const keys=Object.keys(ref).sort().join();
+  if(op===prefix+'Finish'?!['answer,id,model,op,turn','id,model,op,turn,why'].includes(keys):keys!=='id,model,op,turn')throw bad();
   const row=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=? AND '+thread+' AND created_at>?').bind(key,owner,model,recent(now)).first();
-  if(!row||row.state!==(op==='cliTake'?'cli-queued':'cli-taken'))throw gone();
+  if(!row||row.state!==prefix+(take?'-queued':'-taken'))throw gone();
   const m=rowMeta(row);
-  if(op!=='cliTake'&&m.turn!==turn)throw gone();
+  if((agent&&m.instance!==instance)||(!take&&m.turn!==turn))throw gone();
   const device=(await chatDevicesAllowed(storeFor(db),owner,env)).get(m.device);
   if(!device||device.grant!==m.grant){
-    await db.prepare("UPDATE matrix_buddy_chat SET state='cli-failed',meta_json=json_set(meta_json,'$.why','revoked'),updated_at=? WHERE id=? AND state=?").bind(at,key,row.state).run();
+    await db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.why','revoked'),updated_at=? WHERE id=? AND state=?").bind(prefix+'-failed',at,key,row.state).run();
     throw gone();
   }
   const guard=chatGrantArgs({...device,id:m.device},owner);
-  if(op==='cliTake'){
+  if(take){
     const [claim,history]=await db.batch([
-      db.prepare("UPDATE matrix_buddy_chat SET state='cli-taken',meta_json=json_set(meta_json,'$.turn',?),updated_at=? WHERE id=? AND state='cli-queued' AND "+chatGrantGuard)
-        .bind(turn,at,key,...guard),
+      db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.turn',?),updated_at=? WHERE id=? AND state=? AND "+chatGrantGuard)
+        .bind(prefix+'-taken',turn,at,key,prefix+'-queued',...guard),
       db.prepare("SELECT text,json_extract(meta_json,'$.answer') AS answer FROM matrix_buddy_chat WHERE changes()=1 AND "+thread+
-        " AND state='cli-done' AND epoch=? AND created_at<? ORDER BY created_at DESC LIMIT 6").bind(owner,model,row.epoch,row.created_at)]);
+        " AND state=? AND epoch=? AND created_at<? ORDER BY created_at DESC,rowid DESC LIMIT ?").bind(owner,model,prefix+'-done',row.epoch,row.created_at,agent?48:6)]);
     if(!claim.meta.changes)throw gone();
+    if(agent)return reply({epoch:row.epoch,text:row.text,engine:m.engine,effort:m.effort,history:agentHistory(history.results)});
     return reply({text:row.text,history:history.results.reverse().map(r=>({text:r.text,answer:r.answer.slice(0,2000)}))});
   }
-  if(op==='cliCheck')return reply({active:true});
+  if(op===prefix+'Check')return reply({active:true});
   const {answer,why}=input;
   if('answer' in input){
     if(typeof answer!=='string'||!answer.trim()||answer.length>24000||!answer.isWellFormed()||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(answer))throw bad();
   }else if(!['cli-quota','cli-login','cli-unavailable','cli-long','timeout','crashed'].includes(why))throw bad();
-  const done=await db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=?,updated_at=? WHERE id=? AND state='cli-taken' AND json_extract(meta_json,'$.turn')=? AND "+chatGrantGuard)
-    .bind(answer?'cli-done':'cli-failed',JSON.stringify({...m,answer,why}),at,key,turn,...guard).run();
+  const done=await db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=?,updated_at=? WHERE id=? AND state=? AND json_extract(meta_json,'$.turn')=? AND "+chatGrantGuard)
+    .bind(prefix+(answer?'-done':'-failed'),JSON.stringify({...m,answer,why}),at,key,prefix+'-taken',turn,...guard).run();
   if(!done.meta.changes)throw gone();
   return reply({saved:true});
 }
-export const cliDeskOps={cliPull,cliTake:cliWork,cliCheck:cliWork,cliFinish:cliWork};
+export const cliDeskOps={cliPull,cliTake:cliWork,cliCheck:cliWork,cliFinish:cliWork,agentPull,agentTake:cliWork,agentCheck:cliWork,agentFinish:cliWork};
