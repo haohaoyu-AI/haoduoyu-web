@@ -50,6 +50,35 @@ const server = createServer((req,res)=>{
   res.end(JSON.stringify({data}));
 });
 const errors=[];
+async function readStaticRelease() {
+  const live=process.env.PUBLISHED==='yes';
+  const {releaseHtml}=await import('../scripts/check-release-page.mjs');
+  const digest=b=>require('node:crypto').createHash('sha256').update(b).digest('hex');
+  const read=async path=>{
+    const response=await fetch('https://haoduoyu.xyz'+path,{redirect:'error',credentials:'omit',signal:AbortSignal.timeout(20000),headers:{'Cache-Control':'no-cache'}});
+    assert.equal(response.status,200,path);
+    return Buffer.from(await response.arrayBuffer());
+  };
+  const report={live,source:'89ace75152534afc90ca2b3658c7256178cd6932',version:candidate.config.version,assets:{}};
+  if(live){
+    const tree=ref=>execFileSync('git',['rev-parse',ref+'^{tree}'],{encoding:'utf8'}).trim();
+    assert.equal(tree('origin/main'),tree(report.source));
+    const health=JSON.parse(await read('/health'));
+    assert.equal(health.data?.status,'ok');assert.equal(health.data?.application,'haoduoyu-matrix');
+    report.healthy=true;
+  }
+  for(const path of ['/','/app.js','/workbench.css','/mobile.css','/sw.js']){
+    const url=path==='/'?'/?page=buddy':path==='/sw.js'?path:path+'?__shell='+candidate.config.version;
+    const expected=candidate.assets.get(path);
+    const bytes=live?await read(url):expected;
+    const actual=path==='/'?releaseHtml(bytes):bytes;
+    assert.equal(digest(actual),digest(expected),path+' differs from reviewed static asset');
+    candidate.assets.set(path,actual);
+    report.assets[path]=digest(actual);
+  }
+  console.log('Static release',JSON.stringify(report));
+  appendFileSync('evidence/static-release.json',JSON.stringify(report,null,2));
+}
 async function init(browser,origin){
   const ctx=await browser.newContext({viewport:{width:1445,height:908},locale:'zh-CN',timezoneId:'Asia/Shanghai'});
   await ctx.addInitScript({content:[
@@ -81,9 +110,8 @@ async function measure(page,label,shot=false){
   if(shot)await page.screenshot({path:'evidence/'+label+'.png'});
   return data;
 }
-function built(version){const build=shell(); for(const name of ['app.js','sw.js','workbench.css','index.html'])build.assets.set(name==='index.html'?'/':'/'+name,readFileSync('shells/'+version+'/'+name));build.config=JSON.parse(build.assets.get('/sw.js').toString().split('HAODUOYU_SHELL_START */ ')[1].split(' /* HAODUOYU_SHELL_END')[0]);return build;}
-const candidate=built('305');
-const rollback=built('306');
+const candidate=shell('89ace75152534afc90ca2b3658c7256178cd6932');
+const rollback=shell('1718bfba39e57647e4b1c21afb4edb4fc36391fc');
 const updateStates=[
   {phase:'latest'},{phase:'checking'},{phase:'downloading',percent:46,found:'3.11.8'},
   {phase:'ready',version:'3.11.8'},{phase:'failed',detail:'合成检查失败'}, {phase:'note',detail:'合成通知'}
@@ -243,12 +271,37 @@ async function checkUpgrade(browser,origin){
     await page.context().close();
   }
 }
+async function checkReading(browser,origin) {
+  current=candidate;chat=true;
+  const page=await init(browser,origin);
+  await page.goto(origin+'/?page=buddy');
+  await verified(page,'reading-start');
+  await page.mouse.move(760,500);await page.mouse.wheel(0,-880);await page.waitForTimeout(240);
+  assert.ok((await measure(page,'reading-manual')).gap>750);
+  await page.setViewportSize({width:702,height:460});await page.waitForTimeout(230);
+  const small=await measure(page,'reading-narrow',true);
+  assert.ok(!small.card&&small.gap>300&&small.input[1]<=460&&small.scrollY===0);
+  await page.setViewportSize({width:1445,height:908});await page.waitForTimeout(230);
+  const wide=await measure(page,'reading-wide');
+  assert.ok(!wide.card&&wide.gap>300&&wide.input[1]<=908&&wide.scrollY===0);
+  await page.mouse.move(760,500);await page.mouse.wheel(0,3300);await page.waitForTimeout(240);
+  await verified(page,'reading-bottom-again');
+  for(const name of ['todos','notes','diary','ideas','ai-reports','review']){
+    await page.goto(origin+'/?page='+name);
+    await page.locator('#page-header h1').waitFor();
+    await page.waitForTimeout(120);
+    assert.equal(await page.locator('[data-action=settings-tab],#desktop-update-settings').count(),0);
+    console.log('Non-settings page',name,await page.locator('#page-header h1').textContent());
+  }
+  await page.context().close();
+}
 async function run(){
+  await readStaticRelease();
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port;
   const browser=await chromium.launch({args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   try{
-    for(const check of [checkSizes,checkNavigation,checkUpgrade]){
+    for(const check of [checkSizes,checkNavigation,checkReading,checkUpgrade]){
       try{await check(browser,origin);console.log(check.name,'passed')}
       catch(e){console.error(check.name,e);process.exitCode=1;
         for(const ctx of browser.contexts()) for(const page of ctx.pages())await page.screenshot({path:'evidence/failure-'+check.name+'.png'}).catch(()=>{})}
