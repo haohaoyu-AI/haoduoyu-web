@@ -1596,6 +1596,8 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   position:relative; min-height:42px; padding:0 14px; margin-bottom:-1px; border:0; border-bottom:2.5px solid transparent;
   border-radius:8px 8px 0 0; background:transparent; color:var(--color-text-secondary); font-size:14.5px; font-weight:500; box-shadow:none;
 }
+/* 焦点框收在按钮内，横向滚动的容器不会把它裁掉。 */
+#content-review .review-secondary-tabs button:focus-visible { outline-offset:-3px; }
 #content-review .review-secondary-tabs button:hover:not([aria-selected="true"]) {
   background:color-mix(in srgb, var(--color-text) 4%, transparent); color:var(--color-text);
 }
@@ -1608,7 +1610,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   #content-review > .review-account-tabs { margin-bottom:12px; }
   #content-review .review-account-tabs.page-tabs > .btn { min-height:44px; }
   #content-review .review-secondary-bar:has(> .review-account-tabs) { gap:8px; margin-bottom:8px; }
-  #content-review .review-secondary-tabs button { min-height:40px; padding:0 12px; font-size:14px; }
+  #content-review .review-secondary-tabs button { min-height:44px; padding:0 12px; font-size:14px; }
 }
 
 /* 写手排行榜：跟着顶上的账号走，一个号一张榜。电脑上排成表，手机上每位写手一张卡片，数字旁边带着名字；

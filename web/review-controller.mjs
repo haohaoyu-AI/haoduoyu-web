@@ -281,6 +281,17 @@ async function toggleReviewFullscreen() {
 }
 const aiContext = () => ({account:vm.account, playbooks:() => data.playbooks, reload:() => void reloadContentReview(),
   applyPlaybook:saved => { data = {...data, playbooks:data.playbooks.map(item => String(item.id) === String(saved.id) ? {...item, ...saved} : item)}; }});
+// 重画会换掉整排按钮。只移动页签栏，避免把阅读中的正文滚回顶部。
+function revealReviewTab(refocus = false) {
+  const tab = root()?.querySelector('.review-secondary-tabs [aria-selected="true"]');
+  if (refocus === true) tab?.focus({preventScroll:true});
+  const bar = tab?.parentElement;
+  if (!bar || bar.scrollWidth <= bar.clientWidth) return;
+  const bounds = bar.getBoundingClientRect(), item = tab.getBoundingClientRect();
+  if (item.left < bounds.left) bar.scrollLeft += item.left - bounds.left;
+  else if (item.right > bounds.right) bar.scrollLeft += item.right - bounds.right;
+}
+
 export function paintContentReviewPage() {
   const node = root(); if (!node) return;
   vm.ai = reviewAiView();
@@ -292,6 +303,7 @@ export function paintContentReviewPage() {
   const open = new Set([...node.querySelectorAll('[data-review-keep-open][open]')].map(el => el.dataset.reviewKeepOpen));
   vm.waiting = reviewParts.has(data);
   node.innerHTML = renderContentReviewContent(data,vm);
+  revealReviewTab(Boolean(focused?.dataset?.reviewSecondary));
   const writers=node.querySelector(".writer-report");
   // 写手排行榜跟着这里的账号走。状态按账号分开记（筛选、排序、展开），换登录才整份丢；
   // 离开这一栏或复盘资料重读过，回来都重新问一次榜单，问的是当前这个号。
@@ -700,6 +712,7 @@ function onReviewKeydown(event) {
 function registerEvents() {
   if (registered || typeof document === 'undefined') return;
   registered = true;
+  globalThis.window?.addEventListener?.('resize',revealReviewTab);
   watchReviewAi(() => { if (root() && !vm.loading) keepReviewPlace(paintContentReviewPage); });
   document.addEventListener('fullscreenchange', () => {
     const node = root();

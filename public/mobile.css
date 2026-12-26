@@ -112,6 +112,12 @@
   .mobile-nav:has(.library-link) .mobile-nav-item { padding-inline:1px; }
   .mobile-nav .nav-label { max-width:100%; overflow-wrap:anywhere; }
   .media-page-tabs { display:none; }
+  /* 主要页面的切换栏在手机上用满一行，按钮内容长时仍可左右滚动。 */
+  #main #daily-notes > .notes-view-tabs { margin-inline-end:0; }
+  #main .ideas-filters { width:100%; gap:4px; padding:4px; }
+  #main :is(.notes-view-tabs, .ideas-filters, .rl-kind-tabs, #ai-reports .ai-daily-tabs, #daily-todos .todo-page-tabs) > button {
+    flex:1 0 auto; min-height:44px; padding-inline:8px; font-size:14px;
+  }
   .notes-categories { display:flex; width:100%; box-sizing:border-box; margin-bottom:var(--space-16,16px); }
   .notes-categories button { flex:1; min-width:0; min-height:44px; font-size:var(--font-size-16,16px); }
   .page-head { flex-wrap:wrap; gap:var(--space-12,12px); }
@@ -404,7 +410,6 @@
     padding:0 0 14px; border-bottom:1px solid var(--color-divider); border-radius:0;
   }
   #daily-notes .notes-daycard .notes-date-controls > .btn:not(.text) { width:44px; min-width:44px; min-height:44px; }
-  #daily-notes .notes-daycard .notes-day-title { font-size:20px; text-align:center; }
   #daily-notes .notes-daycard .notes-date-label .input { height:100%; text-align:center; }
   #daily-notes .notes-daycard .notes-today-link { translate:-50% -12px; font-size:12px; }
   #daily-notes .notes-daycard #daily-score { grid-column:1; }
@@ -465,6 +470,10 @@
   position:absolute; inset:0; width:100%; height:100%; min-height:0; max-width:none; padding:0; margin:0;
   opacity:0; border:0; cursor:pointer;
 }
+/* 日期输入框本身透明，把键盘焦点画到可见的日期上。 */
+#main :is(.ui-day-label,.notes-date-label):has(> input:focus-visible) {
+  outline:2px solid var(--color-focus); outline-offset:1px; border-radius:var(--radius-8);
+}
 #main .ui-day-head .ui-today-link {
   position:absolute; left:50%; top:100%; translate:-50% -2px; min-height:0; min-width:0; padding:0 6px;
   font-size:12px; color:var(--site-accent); background:none; border:0; box-shadow:none; white-space:nowrap;
@@ -506,7 +515,10 @@
   #main .ui-day-head > [role="group"] > [data-action$="prev"], #main .ui-day-head > [role="group"] > [data-notes-action="previous"] { grid-column:1; grid-row:1; }
   #main .ui-day-head .ui-day-label { grid-column:2; grid-row:1; }
   #main .ui-day-head > [role="group"] > [data-action$="next"], #main .ui-day-head > [role="group"] > [data-notes-action="next"] { grid-column:3; grid-row:1; }
-  #main .ui-day-head .ui-day-title { font-size:20px; text-align:center; }
+  /* 最窄屏也给日期两旁各留 44px 的点击区域。 */
+  #main .ui-day-head .ui-day-title, #main #daily-notes .notes-daycard .notes-day-title {
+    font-size:clamp(16px,calc(6.25vw - 4px),20px); padding-inline:0; text-align:center;
+  }
   #main .ui-day-head .ui-today-link { position:static; translate:none; grid-column:2; grid-row:2; min-height:24px; }
   #daily-todos .todo-daycard { grid-template-columns:minmax(0,1fr); gap:12px; }
   #daily-todos .todo-daycard > #todo-date-bar { padding:0 0 12px; border-bottom:1px solid var(--color-divider); }
@@ -719,6 +731,7 @@
 #main #ai-reports .ai-report-panel > [data-ai-daily-panel] :is(.review-panel, .ai-today, .notes-tl-day) { box-shadow:none; }
 @media (max-width:767px) {
   #main #ai-reports .ai-report-panel > .ai-panel-head > .ai-daily-tabs { display:flex; width:100%; }
+  #main #ai-reports .ai-report-panel .ai-calendar-step { width:44px; min-width:44px; min-height:44px; font-size:22px; }
   #main #ai-reports .ai-report-panel > [data-ai-daily-panel]:not([hidden]) { padding:14px 16px; }
 }
 #main #ai-reports [data-ai-daily-panel] :is(.review-weekly-latest, .review-weekly-week, .review-weekly-body) {
