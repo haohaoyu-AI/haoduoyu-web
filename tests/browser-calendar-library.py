@@ -116,8 +116,16 @@ def check(width):
             shot('calendar-return')
             page.go_forward()
             expect(page.locator('.dj-read')).to_contain_text('来源：旅行笔记')
+            if width>=1100:
+                skin=page.locator('html').get_attribute('data-skin')
+                page.evaluate("document.documentElement.dataset.skin='night'")
             page.locator('.dj-back').click()
             expect(selected).to_have_attribute('aria-pressed','true')
+            if width>=1100:
+                # On long diary lists the desktop glass effect must not position the calendar against the list.
+                expect(page.locator('.dj-calendar')).to_be_in_viewport(ratio=1)
+                expect(page.locator('.dj-days [data-value="2025-09-30"]')).to_be_in_viewport(ratio=1)
+                page.evaluate("v=>{const root=document.documentElement;if(v===null)root.removeAttribute('data-skin');else root.dataset.skin=v}",skin)
             selected.click()
             expect(page.locator('.dj-back')).to_be_visible()
             assert page.evaluate('window.__haoduoyuBack()')
