@@ -161,7 +161,8 @@ export async function handleDiaryReplay(db,request,route,env,{userId,actor}){
   const deadline=AbortSignal.timeout(30000);
   const scope={evidence:evidence(records,4+parts.length+texts.length),texts,calls:0,denied:0,signal:deadline};
   let missing,found;
-  scope.onMissingFields=fields=>{missing=fields;};
+  // 仅此入口允许只读端完全看不到 permissionIds。东京只接受两个布尔值的 409 回执。
+  scope.dailyReplay={onMissingFields:fields=>{missing=fields;}};
   try{found=await verifyArchivedDiary(env,dir,parts,undefined,undefined,scope);}
   catch(e){
     if(missing&&e.code==='AUDIO_NOT_FOUND')return json(missing,409);
