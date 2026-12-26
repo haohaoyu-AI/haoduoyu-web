@@ -32148,7 +32148,7 @@ var init_fish_buddy = __esm({
     init_fish_buddy_tasks();
     BUDDY_IMAGES = ["/buddy-rest-1.webp", "/buddy-aya-1.webp", "/buddy-erha-1.webp", "/buddy-both-1.webp"];
     BUDDY_ALT = ["阿雅抱着二哈，都在休息", "阿雅在写日记，二哈在睡觉", "二哈戴着耳机用电脑，阿雅抱着它", "阿雅在写日记，二哈戴着耳机用电脑"];
-    BUDDY_THUMB = "/buddy-thumb-1.webp";
+    BUDDY_THUMB = "/buddy-thumb-2.webp";
     BUDDY_IDLE_MS = 12e4, BUDDY_BUSY_MS = 3e4;
     buddyView = {
       loaded: false,
@@ -36822,19 +36822,14 @@ function calendarWeeks(month) {
   const from = shiftDate(start, -offset);
   return { from, to: shiftDate(start, length - 1), offset, length };
 }
-function weekList(month, today2, summaries, status) {
-  const { from, to } = calendarWeeks(month);
-  const format = (date2) => Number(date2.slice(5, 7)) + "月" + Number(date2.slice(8)) + "日";
-  const entries = summaries.filter(({ week: week2 }) => week2 >= from && week2 <= to && week2 <= today2).sort((a3, b) => b.week.localeCompare(a3.week));
-  const list2 = entries.map(({ week: week2, preview: preview2 }) => {
-    const range2 = format(week2) + " – " + format(shiftDate(week2, 6));
-    return `<button type="button" class="dj-week-read" data-dj="weekly" data-week="${e(week2)}" aria-haspopup="dialog">
-      <b>${range2}</b><span>${e(preview2 || "查看全文")}</span></button>`;
-  }).join("");
-  const message = from > today2 ? "这个月还没到" : status === "暂无" ? "本月还没有周小结" : status === "未读取" ? "连上网站后查看周小结" : status === "未读到" ? "没读到本月周小结，点上方「周小结」重试" : "正在读取周小结…";
-  return list2 || `<p role="status">${message}</p>`;
+function sundayCell(day11, week2, today2, summaries) {
+  const row = summaries.find((item) => item.week === week2);
+  if (!row || week2 > today2) return day11;
+  const range2 = week2 + " 至 " + shiftDate(week2, 6);
+  return `<div class="dj-sunday">${day11}<button type="button" class="dj-week-tag" data-dj="weekly" data-week="${week2}"
+    aria-label="${range2} 周小结" aria-haspopup="dialog" title="${e(row.preview || range2 + " 周小结")}"><span>小结</span></button></div>`;
 }
-function calendarGrid(rows2, month, yearView, today2, selected, { weeks = false, summaries = [], weekStatus = "暂无", heartDates: heartDates2 = [], canOpenEmpty = false, scoreFor = () => void 0, titleFor = () => void 0 } = {}) {
+function calendarGrid(rows2, month, yearView, today2, selected, { summaries = [], weekStatus = "暂无", heartDates: heartDates2 = [], canOpenEmpty = false, scoreFor = () => void 0, titleFor = () => void 0 } = {}) {
   const year = Number(month.slice(0, 4)), m = Number(month.slice(5));
   const totals = Array(12).fill(0), days2 = /* @__PURE__ */ new Set(), titles = /* @__PURE__ */ new Map(), rated = [];
   const scores = /* @__PURE__ */ new Map();
@@ -36850,15 +36845,13 @@ function calendarGrid(rows2, month, yearView, today2, selected, { weeks = false,
   const title = yearView ? year + " 年" : year + " 年 " + m + " 月";
   let cells = "";
   const decade = yearView === "decade", first = year - year % 10;
-  if (weeks) {
-    cells = weekList(month, today2, summaries, weekStatus);
-  } else if (decade) {
+  if (decade) {
     cells = Array.from({ length: 10 }, (_2, i) => button2(first + i, `${first + i} 年`, chosen(year === first + i))).join("");
   } else if (yearView) {
     cells = totals.map((n, i) => button2(i + 1, `${i + 1} 月<small>${count3(n)}</small>`, chosen(m === i + 1))).join("");
   } else {
     cells = [..."一二三四五六日"].map((s) => "<span>周" + s + "</span>").join("");
-    const { offset, length } = calendarWeeks(month);
+    const { from, offset, length } = calendarWeeks(month);
     cells += "<i></i>".repeat(offset);
     for (let i = 1; i <= length; i++) {
       const date2 = month + "-" + String(i).padStart(2, "0");
@@ -36869,18 +36862,25 @@ function calendarGrid(rows2, month, yearView, today2, selected, { weeks = false,
       if (valid3) rated.push([date2, score]);
       const badge = valid3 ? `<b class="dj-rating">${score}</b>` : `<i>${has || hasHeart ? "●" : "·"}</i>`;
       const label = date2 + (has ? " 有日记" : hasHeart ? " 有心灵交流" : "") + (valid3 ? " " + score + "分" : "");
-      cells += button2(date2, `<span>${i}</span>` + badge, `${chosen(date2 === selected)} aria-label="${label}"
+      const day11 = button2(date2, `<span>${i}</span>` + badge, `${chosen(date2 === selected)} aria-label="${label}"
         class="${has || hasHeart ? "has-entry" : ""}" ${valid3 ? 'data-points="' + score + '"' : ""} ${availability}`);
+      const remaining2 = (7 - (offset + i) % 7) % 7;
+      if (!remaining2 || i === length) {
+        const monday = shiftDate(from, Math.floor((offset + i - 1) / 7) * 7);
+        if (remaining2) cells += day11 + "<i></i>".repeat(remaining2 - 1);
+        cells += sundayCell(remaining2 ? "" : day11, monday, today2, summaries);
+      } else cells += day11;
     }
   }
-  const heading2 = weeks ? title : decade ? `${first} – ${first + 9} 年` : button2(
+  const heading2 = decade ? `${first} – ${first + 9} 年` : button2(
     yearView ? "decade" : "months",
     title + "<small>" + count3(yearView ? totals.reduce((a3, b) => a3 + b, 0) : totals[m - 1]) + "</small>",
     `class="dj-calendar-title" aria-label="${title}，选择${yearView ? "年份" : "月份"}"`
   );
-  const summary3 = weeks ? "" : scoreSummary(rated, titles, titleFor, title);
-  const body4 = weeks ? "dj-weeks" : decade ? "dj-months dj-decade" : yearView ? "dj-months" : "dj-days";
-  const tabs = button2("month", "月历", chosen(!yearView && !weeks)) + button2("year", "全年", chosen(Boolean(yearView))) + button2("weeks", "周小结", chosen(weeks));
+  const summary3 = scoreSummary(rated, titles, titleFor, title);
+  const body4 = decade ? "dj-months dj-decade" : yearView ? "dj-months" : "dj-days";
+  const tabs = button2("month", "月历", chosen(!yearView)) + button2("year", "全年", chosen(Boolean(yearView)));
+  const warning = !yearView && weekStatus === "未读到" ? '<p class="dj-week-error" role="status">周小结暂未读到，请重新打开月历。</p>' : "";
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
     <header><button data-dj="unpick" aria-label="关闭日历">×</button>
       <div>${tabs}</div>${button2(today2, "今天")}</header>
@@ -36888,7 +36888,7 @@ function calendarGrid(rows2, month, yearView, today2, selected, { weeks = false,
     <header>${button2("prev", "‹", 'aria-label="上一页"')}
       <strong aria-live="polite">${heading2}</strong>
       ${button2("next", "›", 'aria-label="下一页"')}</header>
-    <div class="${body4}">${cells}</div></section>`;
+    <div class="${body4}">${cells}</div>${warning}</section>`;
 }
 var chosen, button2, weekday3;
 var init_diary_calendar = __esm({
@@ -39489,7 +39489,7 @@ function weeklySaved(row) {
   for (const listener of weeklyWatchers) listener();
 }
 async function openWeekly(week2, known3 = null) {
-  openModal("周总结 · " + weeklyRange(week2), '<div id="weekly">正在读取…</div>');
+  openModal("周小结 · " + weeklyRange(week2), '<div id="weekly">正在读取…</div>');
   const box = document.querySelector("#weekly"), epoch = runtime.sessionEpoch;
   const active6 = () => box.isConnected && epoch === runtime.sessionEpoch;
   if (weeklyUnsavedEpoch !== epoch) {
@@ -40679,7 +40679,7 @@ function renderCalendar(view4) {
   const c = view4.calendar, sheet = $(".dj-sheet", view4.root);
   c.book = currentBook();
   const month = c.month, { from, to } = calendarWeeks(month);
-  const canRead = c.weeks && state.me?.login && !state.me.offlineIdentity && from <= view4.today;
+  const canRead = !c.year && state.me?.login && !state.me.offlineIdentity && from <= view4.today;
   const summaries = canRead ? weeklyBetween(from, to) : [];
   const loaded = canRead && weekliesLoaded(from, to);
   const askWeeks = canRead && !loaded && c.failed !== month && c.asking !== month;
@@ -40691,10 +40691,10 @@ function renderCalendar(view4) {
     c.year,
     view4.today,
     view4.jump,
-    { weeks: c.weeks, summaries, weekStatus, heartDates: heartDates(view4), canOpenEmpty: canReadHeart(view4), scoreFor: knownScore, titleFor: knownTitle }
+    { summaries, weekStatus, heartDates: heartDates(view4), canOpenEmpty: canReadHeart(view4), scoreFor: knownScore, titleFor: knownTitle }
   );
   clearTimeout(c.timer);
-  if (!c.year && (c.weeks ? askWeeks : c.scored !== month)) c.timer = setTimeout(() => {
+  if (!c.year && (c.scored !== month || askWeeks)) c.timer = setTimeout(() => {
     const visible3 = () => active5(view4) && view4.calendar === c && !c.year && c.month === month;
     const refresh2 = () => {
       if (!visible3()) return;
@@ -40711,7 +40711,7 @@ function renderCalendar(view4) {
         refresh2();
       });
     }
-    if (!c.weeks && c.scored !== month) {
+    if (c.scored !== month) {
       c.scored = month;
       void readMonthScores(month, view4.today, view4.signal).then(refresh2, () => {
       });
@@ -40733,10 +40733,8 @@ function calendarAction(view4, value) {
   const c = view4.calendar;
   if (value) c.focus = value;
   c.failed = "";
-  if (["year", "months", "month", "weeks"].includes(value)) {
-    c.weeks = value === "weeks";
-    c.year = value === "year" || value === "months";
-  } else if (value === "decade") c.year = "decade";
+  if (value === "year" || value === "months" || value === "month") c.year = value !== "month";
+  else if (value === "decade") c.year = "decade";
   else if (c.year === "decade" && /^\d{4}$/.test(value)) {
     c.month = value + c.month.slice(4);
     c.year = true;

@@ -162,6 +162,17 @@ test('头像是五张小图：能长期缓存；别的名字读不到',async t=>
     assert.ok(bytes.length<(name==='thumb'?3000:20000),name+' '+bytes.length);total+=bytes.length;
   }
   assert.ok(total<60000,'头像一共 '+total+' 字节');
+  const pictures=[];
+  for (const file of ['buddy-thumb-2.webp','buddy-avatar-aya.webp','buddy-avatar-erha.webp']) {
+    const response=await worker.fetch(new Request(s.origin+'/'+file),s.env);
+    assert.equal(response.status,200,file);
+    assert.equal(response.headers.get('content-type'),'image/webp');
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    assert.ok(bytes.length>256&&bytes.length<(file.includes('thumb')?3000:6000));
+    if(file.includes('thumb'))assert.match(response.headers.get('cache-control'),/immutable/);
+    pictures.push(bytes);
+  }
+  assert.notDeepEqual(pictures[1],pictures[2]);
   for(const path of ['/buddy-rest-2.webp','/buddy-rest-1.png','/buddy'])assert.equal((await worker.fetch(new Request(s.origin+path),s.env)).status,404,path);
 });
 

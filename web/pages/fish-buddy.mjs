@@ -16,7 +16,7 @@ import { BUDDY_PEOPLE, BUDDY_TEXT_MAX, buddyAskState, buddyFadesIn, buddyPerson,
 // 四种同框各一张图，进到哪种才下载哪张；小头像另有一张 1KB 的。文件名带版本号，换图就换名字。
 const BUDDY_IMAGES = ["/buddy-rest-1.webp", "/buddy-aya-1.webp", "/buddy-erha-1.webp", "/buddy-both-1.webp"];
 const BUDDY_ALT = ["阿雅抱着二哈，都在休息", "阿雅在写日记，二哈在睡觉", "二哈戴着耳机用电脑，阿雅抱着它", "阿雅在写日记，二哈戴着耳机用电脑"];
-export const BUDDY_THUMB = "/buddy-thumb-1.webp";
+export const BUDDY_THUMB = "/buddy-thumb-2.webp";
 const BUDDY_IDLE_MS = 120000, BUDDY_BUSY_MS = 30000;
 // unreachable：最近一次没读到网站。device 一开始是「正在核对」，读过才知道。
 const buddyView = {loaded: false, error: "", unreachable: false, signal: null, notes: [], offset: 0, who: "aya", drafts: {}, device: "checking",

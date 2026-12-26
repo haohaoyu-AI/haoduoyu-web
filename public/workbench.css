@@ -2564,7 +2564,7 @@ body.dj-picking { overflow:hidden; }
 }
 .buddy-entry:hover { background:var(--accent-weak); }
 .buddy-entry:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-.buddy-entry img { display:block; width:32px; height:32px; border-radius:50%; object-fit:cover; }
+.buddy-entry img { display:block; width:32px; height:32px; object-fit:contain; }
 .buddy-entry-icon { display:block; width:21px; height:21px; flex:none; }
 .buddy-entry.active { color:var(--accent); background:var(--accent-weak); }
 @media (max-width:767px) { #page-header .buddy-entry { display:none; } }
