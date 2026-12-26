@@ -7,8 +7,7 @@
 //   三、和接单台对接。接单台不用登录 cookie（它和二哈的浏览器共用一份登录），只认它自己那把私钥的签名；网站只有公钥。
 //       接单台公钥与独立批准端公钥必须分别配置，缺一个就是整个关着。
 // 回信只当文字存、当文字显示，从不当成主人的话再送出去。谁的回信归谁，由库里那句话自己的 who 决定，接单台改不了。
-import {chatGeneration,chatDeviceState,chatDevicesAllowed,chatGrantGuard as grantGuard,chatGrantArgs as grantArgs,
-  viewingId,markChatViewing} from './ayah-devices.mjs';
+import {chatGeneration,chatDeviceState,chatDevicesAllowed} from './ayah-devices.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {bodyFor,fail,requireOrigin} from './security.mjs';
 import {storeFor} from './storage.mjs';
@@ -187,6 +186,11 @@ function sayInput(input) {
 }
 const UNAVAILABLE={paused:'接单台现在是暂停的，这句没有发出。等它恢复再发。',silent:'现在联系不上接单台，这句没有发出。过一会儿再发。',
   off:'这一位的聊天现在没有打开，这句没有发出。'};
+// 审批与撤销按同一审计表的提交顺序裁定；会话只作 SQL 参数，绝不保存在聊天表。
+const grantGuard=`(SELECT id FROM matrix_audit WHERE entity_id='buddy-chat-devices'
+    AND json_extract(detail_json,'$.device')=? ORDER BY rowid DESC LIMIT 1)=?
+  AND EXISTS(SELECT 1 FROM matrix_sessions WHERE token_hash=? AND user_id=? AND julianday(expires_at)>julianday('now'))`;
+const grantArgs=(device,owner)=>[device.id,device.grant,device.session,owner];
 async function say(db,request,owner,who,device) {
   const input=sayInput(await bodyFor(request)),now=Date.now(),at=new Date(now).toISOString(),hour=new Date(now-3600000).toISOString();
   const one=id=>db.prepare(`SELECT ${COLUMNS},user_id FROM matrix_buddy_chat WHERE id=?`).bind(id);
@@ -327,7 +331,7 @@ function expired(row,allowed,now) {
 const failRow=(db,id,why,at,from)=>db.prepare(`UPDATE matrix_buddy_chat SET state='failed',meta_json=json_set(meta_json,'$.why',?),updated_at=? WHERE id=? AND state=?`)
   .bind(why,at,id,from);
 
-async function deskPull(db,owner,input,env,stamp,acceptViewing) {
+async function deskPull(db,owner,input,env,stamp) {
   if(exact(input,'on','slots')) {
     if(!input.slots||Object.keys(input.slots).sort().join()!=='aya,erha'||!WHO.every(who=>{
       const list=input.slots[who];
@@ -336,14 +340,14 @@ async function deskPull(db,owner,input,env,stamp,acceptViewing) {
   } else if(!exact(input,'on'))throw fail(400,'VALIDATION_ERROR','格式不对');
   if(!input.on||typeof input.on!=='object'||!exact({op:1,...input.on},'aya','erha')||!MODES.includes(input.on.aya)||!MODES.includes(input.on.erha))
     throw fail(400,'VALIDATION_ERROR','格式不对');
-  const now=Date.now(),at=new Date(stamp).toISOString(),generation=chatGeneration(env),on=JSON.stringify({on:input.on,slots:input.slots,generation});
+  const now=Date.now(),at=new Date(stamp).toISOString(),on=JSON.stringify({on:input.on,slots:input.slots,generation:chatGeneration(env)});
   // 报到时间只能向前推进。只有赢得这次写入的请求才能读取同一事务里的索引。
   const [tick,desk,open]=await db.batch([
     db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at) VALUES(?,?,'-',0,'state','-','',?,?,?)
       ON CONFLICT(id) DO UPDATE SET meta_json=excluded.meta_json,updated_at=excluded.updated_at WHERE excluded.updated_at>matrix_buddy_chat.updated_at`)
       .bind(deskId(owner),owner,on,at,at),
-    db.prepare('SELECT who,state,meta_json,updated_at FROM matrix_buddy_chat WHERE changes()=1 AND id IN (?,?,?)')
-      .bind(switchId(owner,'aya'),switchId(owner,'erha'),acceptViewing?viewingId(owner):null),
+    db.prepare('SELECT who,state,meta_json,updated_at FROM matrix_buddy_chat WHERE changes()=1 AND id IN (?,?)')
+      .bind(switchId(owner,'aya'),switchId(owner,'erha')),
     db.prepare(`SELECT id,who,state,meta_json,created_at FROM matrix_buddy_chat WHERE changes()=1 AND state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT 40`).bind(owner)]);
   if(!tick.meta.changes)throw fail(409,'CHAT_REPLAY','已收到相同或更新的报到');
   const checks=desk.results.filter(x=>x.state==='checking'&&now-Date.parse(x.updated_at)<30000)
@@ -362,10 +366,7 @@ async function deskPull(db,owner,input,env,stamp,acceptViewing) {
     if(why)dead.push(failRow(db,row.id,why,at,'queued'));else items.push({id:row.id,who:row.who,state:'queued'});
   }
   if(dead.length)await db.batch(dead);
-  // 老接单台会把 viewing 当成真实消息，只有明确支持 3 秒预热的版本才给它这个字段。
-  const viewing=acceptViewing&&desk.results.some(row=>row.who==='-'&&meta(row).generation===generation&&
-    Date.parse(row.updated_at)<=now&&now-Date.parse(row.updated_at)<180000);
-  return reply({now:at,items,checks,revoked,...(acceptViewing?{viewing}:{})});
+  return reply({now:at,items,checks,revoked});
 }
 async function deskClaim(db,owner,input,env) {
   if(!exact(input,'id','turn')||!UUID.test(input.id)||!UUID.test(input.turn))throw fail(400,'VALIDATION_ERROR','格式不对');
@@ -491,7 +492,7 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
     const {input,stamp}=await deskBody(request,env,origin);
     if(!Object.hasOwn(DESK_OPS,input.op))throw fail(400,'VALIDATION_ERROR','格式不对');
     await ensureSchema(db);
-    return DESK_OPS[input.op](db,owner,input,env,stamp,request.headers.get('X-Buddy-Accept-Viewing')==='1');
+    return DESK_OPS[input.op](db,owner,input,env,stamp);
   }
   // 只给浏览器里直接登录着的主人。MCP、助理钥匙、后台钥匙、老凭证都没有 session，进不来。
   const session=admitted?.session;
@@ -510,7 +511,6 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   // 设备查询卡住时从聊天这边复核，不读聊天表，也不给投递权。
   if(read&&!url.search&&request.headers.get('X-Buddy-Check')==='1')return reply({device:'allowed',grant:device.tag});
   await ensureSchema(db);
-  if(read&&!url.search)await markChatViewing(db,request,origin,env,session.userId,device);
   if(read)return url.search?older(db,session.userId,url):
     await unchanged(db,session.userId,device,request.headers.get('X-Buddy-Seen'))||snapshot(db,session.userId,device);
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','授权已变化，请核对后重新操作');
