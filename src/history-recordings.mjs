@@ -232,7 +232,8 @@ async function resultRows(store,args,catalog) {
     if(sha)hashes.add(sha);
   }
   for(const row of rows) {
-    row.item=conflicts.has(row.key)||conflicts.has(row.file?.approvedSha256)?null:matchResult(catalog,row);
+    row.duplicate=conflicts.has(row.key)||conflicts.has(row.file?.approvedSha256);
+    row.item=row.duplicate?null:matchResult(catalog,row);
   }
   return rows;
 }
@@ -244,7 +245,13 @@ async function previewResults(store,args,catalog) {
     ready:0,needs_review:0,missing_audio:0,kept_title:0,unmatched:0,aliases:catalog.aliases.size,linked:0};
   const targets=new Map();
   for(const row of rows) {
-    if(!row.item){stats.unmatched++;continue;}
+    if(!row.item){
+      stats.unmatched++;
+      const wanted=catalog.byKey.get(row.key);
+      const reason=row.duplicate?'duplicate':!wanted?'unknown_source':wanted.baseline!==row.fingerprint?'changed_baseline':'audio_mismatch';
+      stats[reason]=(stats[reason]||0)+1;
+      continue;
+    }
     targets.set(row.key,row.id);
     stats.matched++;
     stats[row.item.state]++;
@@ -282,9 +289,13 @@ async function resultPage(store,args,catalog,params,q,offset,enabled) {
 }
 
 async function detail(store,args,env,session,play) {
-  const query=`SELECT ${cardColumns} FROM matrix_drive_archive WHERE id='history:'||? AND ${historyWhere}
-    AND json_extract(audio_json,'$[0].playId')=?`;
-  const row=await store.get(query,play,...args,play);
+  const query=`SELECT ${cardColumns} FROM matrix_drive_archive AS selected WHERE id='history:'||? AND ${historyWhere}
+    AND json_extract(audio_json,'$[0].playId')=? AND NOT EXISTS(
+      SELECT 1 FROM matrix_drive_archive WHERE ${historyWhere} AND id<>selected.id AND
+        (json_extract(body,'$.key')=json_extract(selected.body,'$.key') OR
+         json_extract(audio_json,'$[0].approvedSha256')=json_extract(selected.audio_json,'$[0].approvedSha256')))`;
+  const lookup=[play,...args,play,...args];
+  const row=await store.get(query,...lookup);
   if(!row||row.status==='missing_audio')missing();
   const access=await historyIndex(env,session.userId,{detail:true});
   const item=matchResult(access?.catalog,{...row,file:JSON.parse(row.audio)});
@@ -292,9 +303,16 @@ async function detail(store,args,env,session,play) {
   const content=await resultText(access,item);
   // Drive 往返期间可能退出、撤下或更正，交付前再次确认同一会话、同一条主卡。
   const current=await store.get(query+` AND EXISTS(SELECT 1 FROM sessions WHERE
-    token_hash=? AND user_id=? AND expires_at>?)`,play,...args,play,session.hash,session.userId,new Date().toISOString());
+    token_hash=? AND user_id=? AND expires_at>?)`,...lookup,session.hash,session.userId,new Date().toISOString());
   if(!current||JSON.stringify(current)!==JSON.stringify(row))missing();
   return json({result_version:1,detail_id:play,result_status:'ready',...content});
+}
+
+async function sessionIndex(store,env,session,preview=false) {
+  const catalog=await historyIndex(env,session.userId,{preview});
+  if(!await store.get('SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND expires_at>?',
+    session.hash,session.userId,new Date().toISOString()))throw fail(401,'LOGIN_REQUIRED','请先登录');
+  return catalog;
 }
 
 export async function handleHistory(db,request,route,env,session,verifyOwner) {
@@ -308,7 +326,7 @@ export async function handleHistory(db,request,route,env,session,verifyOwner) {
     throw fail(403,'FORBIDDEN','请由主人登录');
   const store=storeFor(db),args=[HISTORY_CATEGORY,digest(owner)];
   if(route==='/history-recordings/results-preview')
-    return previewResults(store,args,await historyIndex(env,owner,{preview:true}));
+    return previewResults(store,args,await sessionIndex(store,env,session,true));
   const selected=/^\/history-recordings\/details\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(route);
   if(selected)return detail(store,args,env,session,selected[1]);
   const match=/^\/history-recordings\/audio\/([a-f0-9-]{36})$/.exec(route);
@@ -341,7 +359,7 @@ export async function handleHistory(db,request,route,env,session,verifyOwner) {
   if(params.get('pending')==='1')where.push('date IS NULL');
   const enabled=audioConfigs(env).has('haoduoyu');
   if(params.get('results')==='1')
-    return resultPage(store,args.slice(0,2),await historyIndex(env,owner),params,q,offset,enabled);
+    return resultPage(store,args.slice(0,2),await sessionIndex(store,env,session),params,q,offset,enabled);
   let rows,next;
   if(byClue)({rows,next}=await cluePage(store,where,args,params,offset));
   else {

@@ -363,6 +363,12 @@ test('历史录音 v1 轻量清单、只读预览、原题搜索、点击才有�
     transcript:result.transcription.transcript,ai_summary:result.ai_summary});
   assert.equal(calls.filter(x=>x==='read-result0').length,1);
   const id='history:'+ready.play;
+  await db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,title,drive_path,audio_json,fingerprint,category,visibility,body)
+    SELECT 'history:conflict',kind,source,title,drive_path,audio_json,fingerprint,category,visibility,body
+    FROM matrix_drive_archive WHERE id=?`).bind(id).run();
+  assert.equal((await data(await get(preview))).duplicate,2);
+  assert.equal((await get(path)).status,404);
+  await db.prepare("DELETE FROM matrix_drive_archive WHERE id='history:conflict'").run();
   await db.prepare("UPDATE matrix_drive_archive SET title='手改' WHERE id=?").bind(id).run();
   const manual=(await data(await get(page+'&q=样例11'))).items[0];
   assert.equal(manual.title,'手改');
@@ -401,6 +407,8 @@ test('同名清单、目录移走、编号重复、原声冲突、正文空缺�
   const {files,send,manifest,result,bodies,save}=resultDrive([item]);
   const env={DRIVE_ARCHIVE_AUDIO:config};
   const fetchIndex=()=>historyIndex(env,'owner',{send,detail:true});
+  assert.throws(()=>parseResults({...manifest,items:[{...item,transcript:'不进目录'}]},'owner'));
+  assert.throws(()=>parseResults({...manifest,items:[{...item,suggested:'不正确的日期20260230'}]},'owner'));
   for(const extra of [{...item,file:'other',sha:digest('b')},{...item,id:'second',file:'other'}])
     assert.throws(()=>parseResults({...manifest,items:[item,extra]},'owner'));
   files.copy={...files.catalog,id:'another'};

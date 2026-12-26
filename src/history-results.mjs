@@ -97,14 +97,15 @@ export async function historyIndex(env,owner,{preview=false,detail=false,send=fe
     const data=await reader.json(where.index,512*1024);
     const catalog=parseResults(data,owner);
     if(detail)return {catalog,where,reader};
-    return {...catalog,preview:where.index.name===draftName};
+    return {...catalog,preview:where.index.name===draftName,stamp:where.stamp};
   }
   try{
     const catalog=await Promise.race([load(),timeout]);
     if(list)held={key,send,catalog,until:Date.now()+30000};
+    else if(held?.catalog?.stamp!==(detail?catalog.where.stamp:catalog.stamp))held=null;
     return catalog;
   }catch(e){
-    held=null;
+    held=list&&e.status!==404?{key,send,catalog:null,until:Date.now()+5000}:null;
     if(list)return null;
     throw e.status===404?fail(404,'RESULT_UNAVAILABLE','阅读清单暂不可用'):unavailable();
   }finally{clearTimeout(timer);}
