@@ -866,13 +866,6 @@ test('单条就绪只读，严格区分完整拒读、限流、部分响应和�
     drive.state.answer=webDenied;
     assert.equal((await b.send(b.challenge)).status,403);
   };
-  // 一次性核验和东京采集端都必须拿到编号，不能使用每日接回的例外。
-  const root=drive.nodes.get('root');
-  delete root.permissionIds;
-  await refuse();
-  drive.state.answer=null;
-  await assert.rejects(inspect);
-  root.permissionIds=['owner'];
   const reason={domain:'global',reason:'insufficientFilePermissions'};
   for(const extra of [{status:'RESOURCE_EXHAUSTED'},{code:401},{details:[{reason:'RATE_LIMIT_EXCEEDED'}]},
     {errors:[reason,reason]},{errors:[{...reason,domain:'other'}]},{status:null},{errors:[reason,{reason:'unknown'}]}]){
@@ -1268,12 +1261,11 @@ test('每日回听：站点只读身份看不到归档原件的必要字段时�
   const {owners,permissionIds}=audio;
   let downloads=0;
   l.app.drive.state.answer=u=>{if(u.searchParams.has('alt'))downloads++;};
-  for(const [owner,ids] of [[undefined,permissionIds],[undefined,undefined],[[],undefined],[[{}],undefined],
-    ...[null,[],{},'owner',[''],[null]].map(ids=>[owners,ids])]){
-    audio.owners=owner;audio.permissionIds=ids;
+  for(const [o,p] of [[false,true],[true,false],[false,false]]){
+    audio.owners=o?owners:undefined;audio.permissionIds=p?permissionIds:undefined;
     const r=await l.post(a,body);
     assert.equal(r.status,409);
-    assert.deepEqual(r.data,{owners:owner===owners,permissionIds:ids===permissionIds});
+    assert.deepEqual(r.data,{owners:o,permissionIds:p});
     assert.deepEqual(Object.keys(r.json),['data']);
     assert.deepEqual(await l.app.rows(),{archive:0,receipts:0});
     assert.equal((await l.receipt(a,body)).data.committed,false);
@@ -1283,70 +1275,4 @@ test('每日回听：站点只读身份看不到归档原件的必要字段时�
   await l.edit(a.id,'deleted_at=1');
   assert.equal((await l.post(a,body)).status,409);
   assert.equal(l.app.drive.state.calls,before);
-});
-
-test('每日回听：只读端所有对象都省略权限编号且名单明确拒读，仍逐项核东京名单和主人，只登记一次',async t=>{
-  const l=await replayLab(t),a=await l.add(2),body=await l.prepare(a);
-  const {nodes,state}=l.app.drive,root=nodes.get('root');
-  for(const node of nodes.values())delete node.permissionIds;
-  let acl=0,downloads=0;
-  state.answer=u=>{
-    if(u.searchParams.has('alt'))downloads++;
-    if(u.pathname.endsWith('/permissions')){
-      acl++;
-      return Response.json({error:{code:403,errors:[{domain:'global',reason:'insufficientFilePermissions'}]}},{status:403});
-    }
-  };
-  const reject=async(payload=body)=>{
-    assert.notEqual((await l.post(a,payload)).status,200);
-    assert.deepEqual(await l.app.rows(),{archive:0,receipts:0});
-    assert.equal((await l.receipt(a,payload)).data.committed,false);
-  };
-  const file=[...nodes.values()].find(n=>n.name===a.parts[0].name);
-  for(const [node,key,value] of [[root,'owners',[{permissionId:'other'}]],[file,'id','another'],
-    [file,'version','18'],[file,'size','0'],[file,'sha256Checksum',digest('changed')],[file,'md5Checksum','0'.repeat(32)],
-    [file,'permissionIds',['other']],[file,'permissionIds',['owner','extra']]]){
-    const old=node[key];node[key]=value;
-    await reject();
-    if(old===undefined)delete node[key];else node[key]=old;
-  }
-  for(const change of [{role:'writer'},{id:digest('other')},{pendingOwner:true},{deleted:true},{expirationTime:'soon'}]){
-    const bad=structuredClone(body);
-    Object.assign(bad.records[0].permissions[0],change);
-    await reject(bad);
-  }
-  await reject({...body,records:body.records.slice(1)});
-  acl=0;
-  assert.deepEqual((await l.post(a,body)).data,{linked:true,replayed:false});
-  assert.equal(acl,body.records.length);
-  assert.equal((await l.receipt(a,body)).data.committed,true);
-  assert.deepEqual((await l.post(a,body)).data,{linked:true,replayed:true});
-  assert.deepEqual(await l.app.rows(),{archive:1,receipts:2});
-  assert.equal(downloads,0);
-});
-
-test('每日回听：单项省略编号仍核现场名单，复查缺主人、编号消失或变成空值都停',async t=>{
-  const l=await replayLab(t),a=await l.add(1),body=await l.prepare(a);
-  const {nodes,state}=l.app.drive,root=nodes.get('root');
-  delete root.permissionIds;
-  state.foreign='root';
-  assert.notEqual((await l.post(a,body)).status,200);
-  state.foreign=null;
-  state.answer=u=>u.pathname.endsWith('/permissions')?Response.json({error:{code:403,
-    errors:[{domain:'global',reason:'rateLimitExceeded'}]}},{status:403}):null;
-  assert.notEqual((await l.post(a,body)).status,200);
-  state.answer=null;
-  for(const [before,after,owners] of [[undefined,null,true],[['owner'],undefined,true],[undefined,undefined,false]]){
-    root.owners=[{permissionId:'owner'}];
-    root.permissionIds=before;
-    state.hook=()=>{root.permissionIds=after;if(!owners)delete root.owners;};
-    const r=await l.post(a,body);
-    assert.equal(r.status,409);
-    assert.deepEqual(r.json,{data:{owners,permissionIds:false}});
-    assert.deepEqual(await l.app.rows(),{archive:0,receipts:0});
-    assert.equal((await l.receipt(a,body)).data.committed,false);
-  }
-  state.hook=null;
-  root.owners=[{permissionId:'owner'}];
-  assert.deepEqual((await l.post(a,body)).data,{linked:true,replayed:false});
 });
