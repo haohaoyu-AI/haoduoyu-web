@@ -50,6 +50,8 @@ try{
     const mobile=width<500;
     const p=await browser.newPage({viewport:{width,height:mobile?844:940},isMobile:mobile,hasTouch:mobile});
     const shot=name=>p.screenshot({path:dir+width+'-'+name+'.png',animations:'disabled'});
+    // Emulate the API surface of older Android WebViews, including the standalone entry.
+    if(mobile)await p.addInitScript(()=>{delete AbortSignal.any; delete AbortSignal.timeout;});
     p.setDefaultTimeout(26000);
     p.on('pageerror',e=>errors.push(e.message));
     p.on('request',req=>{

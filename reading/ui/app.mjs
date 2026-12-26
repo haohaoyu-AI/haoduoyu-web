@@ -42,23 +42,38 @@ function lock(){
   page.replaceChildren(el('h2','请先登录好多鱼，再打开书房。'),button('返回工作台',home,'primary'));
   page.className='locked';
 }
-async function request(path,options={}){
-  const signal=AbortSignal.any([ui.signal,options.signal,AbortSignal.timeout(options.signal?45000:9000)].filter(Boolean));
-  const response=await fetch('/api/reading/'+path,{...options,signal,credentials:'same-origin',cache:'no-store',
-    headers:{...(path.startsWith('public/')?{'X-Reading-Layout':'local'}:{}),...(session?{'X-Reading-Owner':session.scope}:{}),
-      ...(options.body?{'Content-Type':'application/json','X-CSRF-Token':session.csrf}:{})}});
-  if(response.status===401||response.status===403||(path==='session'&&response.status===404)){
-    if(!locked)lock();
-    throw new Error('登录状态已变化');
+// Some Android WebViews support AbortController but not AbortSignal.any.
+// Keep cancellation and the timeout active until the entire response has been read.
+async function request(path,options={},consume){
+  const controller=new AbortController();
+  const cancel=()=>controller.abort();
+  const sources=[ui.signal,options.signal].filter(Boolean);
+  const timer=setTimeout(()=>controller.abort(new DOMException('读取超时','TimeoutError')),options.signal?45000:9000);
+  try{
+    for(const source of sources){
+      if(source.aborted)throw new DOMException('已取消','AbortError');
+      source.addEventListener('abort',cancel,{once:true});
+    }
+    const response=await fetch('/api/reading/'+path,{...options,signal:controller.signal,credentials:'same-origin',cache:'no-store',
+      headers:{...(path.startsWith('public/')?{'X-Reading-Layout':'local'}:{}),...(session?{'X-Reading-Owner':session.scope}:{}),
+        ...(options.body?{'Content-Type':'application/json','X-CSRF-Token':session.csrf}:{})}});
+    if(response.status===401||response.status===403||(path==='session'&&response.status===404)){
+      if(!locked)lock();
+      throw new Error('登录状态已变化');
+    }
+    if(locked)throw new Error('请重新登录');
+    return await consume(response);
+  }finally{
+    clearTimeout(timer);
+    for(const source of sources)source.removeEventListener('abort',cancel);
   }
-  if(locked)throw new Error('请重新登录');
-  return response;
 }
 async function remote(path,options){
-  const response=await request(path,options);
-  if(response.status===409)return {...await response.json(),conflict:true};
-  if(!response.ok)throw new Error('暂时无法同步，请稍后再试');
-  return response.json();
+  return request(path,options,async response=>{
+    if(response.status===409)return {...await response.json(),conflict:true};
+    if(!response.ok)throw new Error('暂时无法同步，请稍后再试');
+    return response.json();
+  });
 }
 function label(book){
   if(book.id.startsWith('local-'))return '本机 · '+book.format.toUpperCase();
@@ -169,18 +184,19 @@ async function obtain(book,signal){
     return blob;
   }
   const endpoint=book.id.startsWith('lib-')?'public/':'drive/';
-  const response=await request(endpoint+book.id,{signal});
-  if(!response.ok)throw new Error(response.status===404?'此版本暂不可用，请刷新书库':'书源暂时没有响应，请稍后重试');
-  if(endpoint==='public/'&&response.headers.get('X-Reading-Layout')==='local'){
-    const {formatBook,fingerprint}=await import('../library/edition.mjs');
-    const {fingerprints}=await import('../library/fingerprints.mjs');
-    const number=Number(book.id.slice(4));
-    const text=(await response.text()).replace(/\r\n?/g,'\n').normalize('NFC');
-    if(await fingerprint(text)!==fingerprints[number])throw new Error('书源版本不符，请重试');
-    signal.throwIfAborted();
-    return new Blob([formatBook(text,number)],{type:'text/plain;charset=utf-8'});
-  }
-  return response.blob();
+  return request(endpoint+book.id,{signal},async response=>{
+    if(!response.ok)throw new Error(response.status===404?'此版本暂不可用，请刷新书库':'书源暂时没有响应，请稍后重试');
+    if(endpoint==='public/'&&response.headers.get('X-Reading-Layout')==='local'){
+      const {formatBook,fingerprint}=await import('../library/edition.mjs');
+      const {fingerprints}=await import('../library/fingerprints.mjs');
+      const number=Number(book.id.slice(4));
+      const text=(await response.text()).replace(/\r\n?/g,'\n').normalize('NFC');
+      if(await fingerprint(text)!==fingerprints[number])throw new Error('书源版本不符，请重试');
+      signal.throwIfAborted();
+      return new Blob([formatBook(text,number)],{type:'text/plain;charset=utf-8'});
+    }
+    return response.blob();
+  });
 }
 function choosePosition(row){
   return new Promise(resolve=>{
