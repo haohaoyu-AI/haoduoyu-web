@@ -15,6 +15,7 @@ export function djPlaceKeep(scope, place, now = Date.now()) {
     scroll:Math.max(0, Math.round(Number(place.scroll) || 0)), limit:Math.max(0, Math.round(Number(place.limit) || 0)),
     date:djPlaceDate(place.date) ? place.date : '', id:typeof place.id === 'string' ? place.id.slice(0,80) : '',
     jump:djPlaceDate(place.jump) ? place.jump : ''};
+  if (place.fromCalendar && saved.jump && saved.jump.startsWith(saved.month+'-')) saved.fromCalendar = true;
   try { store.setItem(DJ_PLACE_KEY, JSON.stringify(saved)); return true; } catch { return false; }
 }
 /** 这次打开页面是不是「刷新、后退回来、被系统收走后重开」；重新输网址、点书签这种新打开的不算。 */
@@ -37,7 +38,7 @@ export function djPlaceTake(scope, step, now = Date.now(), {opened = 0, reopened
   // 从搜索结果点开的：搜的字没存，回去时改成那一天所在的月份，把那一天摆在中间。
   const searched = saved.mode === 'search', date = djPlaceDate(saved.date) ? saved.date : '';
   if (searched && !date) return null;
-  return {step, mode:'list', query:'', month:searched ? date.slice(0,7) : saved.month,
+  return {...(saved.fromCalendar === true ? {fromCalendar:true} : {}),step, mode:'list', query:'', month:searched ? date.slice(0,7) : saved.month,
     scroll:searched ? null : Math.max(0, Number(saved.scroll) || 0), limit:searched ? 0 : Math.max(0, Number(saved.limit) || 0),
     date, id:typeof saved.id === 'string' ? saved.id : '', jump:searched ? date : djPlaceDate(saved.jump) ? saved.jump : ''};
 }

@@ -9,13 +9,13 @@
 // 回信只当文字存、当文字显示，从不当成主人的话再送出去。谁的回信归谁，由库里那句话自己的 who 决定，接单台改不了。
 import {chatGeneration,chatDeviceState,chatDevicesAllowed,chatGrantGuard as grantGuard,chatGrantArgs as grantArgs,
   viewingId,markChatViewing} from './ayah-devices.mjs';
-import {cliChat,cliDeskOps} from './buddy-cli.mjs';
+import {cliChat,cliDeskOps,agentDeskId,agentCapabilities} from './buddy-cli.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {bodyFor,fail,requireOrigin} from './security.mjs';
 import {storeFor} from './storage.mjs';
 
 const BASE='/buddy/chat',DESK=BASE+'/desk',SIGNAL_ROW='fish-buddy:signal';
-const ROUTE=/^\/buddy\/chat(?:\/(desk|(aya|erha|cli-(?:astra|sol|opus|sonnet|neon|carbon))(?:\/(cancel|reset))?))?$/;
+const ROUTE=/^\/buddy\/chat(?:\/(desk|(aya|erha|agent-(?:aya|erha)|cli-(?:astra|sol|opus|sonnet|neon|carbon))(?:\/(cancel|reset))?))?$/;
 const WHO=['aya','erha'],UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const CHAT_LIMITS=Object.freeze({
   text:2000,        // 主人一句话最长
@@ -129,16 +129,17 @@ function glanceSql(db,owner) {
   return [one(stateId(owner,'aya')),one(stateId(owner,'erha')),one(deskId(owner)),db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(SIGNAL_ROW),
     db.prepare('SELECT MAX(rowid) AS top FROM matrix_buddy_chat'),
     db.prepare(`SELECT id,who,epoch,role,state,'' AS text,meta_json,created_at,updated_at FROM matrix_buddy_chat
-      WHERE state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT ?`).bind(owner,GLANCE_OPEN)];
+      WHERE state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT ?`).bind(owner,GLANCE_OPEN),one(agentDeskId(owner))];
 }
-async function glance([aya,erha,deskRow,signal,top,open],owner,device,now) {
+async function glance([aya,erha,deskRow,signal,top,open,agentDesk],owner,device,now) {
   const epoch={aya:aya.results[0]?.epoch||0,erha:erha.results[0]?.epoch||0},link=reach(deskRow.results[0],signal.results[0],now,device.generation);
   const can={aya:available(link,'aya',now,epoch.aya),erha:available(link,'erha',now,epoch.erha)};
   // 没办完的多到一次看不全（正常不会）：不给版本号，每次都整份读。
-  const parts=[owner,device.tag,epoch,can,link.paused,link.desk?.on||null,link.desk?.slots||null,top.results[0]?.top||0,
+  const agents=agentCapabilities(agentDesk.results[0],device,now);
+  const parts=[owner,agents,device.tag,epoch,can,link.paused,link.desk?.on||null,link.desk?.slots||null,top.results[0]?.top||0,
     open.results.map(row=>[shown(row,now),row.updated_at])];
   const bytes=open.results.length<GLANCE_OPEN&&new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(parts))));
-  return {epoch,link,can,tag:bytes?[...bytes.slice(0,16)].map(byte=>byte.toString(16).padStart(2,'0')).join(''):''};
+  return {epoch,link,can,agents,tag:bytes?[...bytes.slice(0,16)].map(byte=>byte.toString(16).padStart(2,'0')).join(''):''};
 }
 const TAG=/^[0-9a-f]{32}$/;
 /** 页面带着上次的版本号来问：没变就只回一句「没变」，不读聊天。变了、没带、带的不像样，都返回 null，由整份那条路回。 */
@@ -158,10 +159,10 @@ async function snapshot(db,owner,device,expire=true) {
     await db.batch(stale.map(r=>failRow(db,r.id,'stale',new Date(now).toISOString(),'queued')));
     return snapshot(db,owner,device,false);
   }
-  const {epoch,link,can,tag}=await glance(rest,owner,device,now);
+  const {epoch,link,can,agents,tag}=await glance(rest,owner,device,now);
   const chat=(rows,at)=>({epoch:at,more:rows.results.length>CHAT_LIMITS.page||at>0,
     messages:rows.results.slice(0,CHAT_LIMITS.page).reverse().map(row=>shown(row,now))});
-  return reply({now:new Date(now).toISOString(),device:'allowed',grant:device.tag,desk:link.desk,paused:link.paused,can,tag,
+  return reply({now:new Date(now).toISOString(),device:'allowed',grant:device.tag,desk:link.desk,paused:link.paused,can,agents,tag,
     chats:{aya:chat(aya,epoch.aya),erha:chat(erha,epoch.erha)}});
 }
 /** 往前翻：这一位更早的话，含以前的对话（中间有「新对话」的分隔）。 */
@@ -498,13 +499,13 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   const session=admitted?.session;
   if(!session||String(session.userId).toLowerCase()!==owner)throw fail(403,'FORBIDDEN','请由主人在网站上登录后使用');
   if(admitted.state?.initialized!==1)throw fail(503,'SETUP_REQUIRED','请先完成管理员初始化');
-  const url=new URL(request.url),read=request.method==='GET';
+  const url=new URL(request.url),read=request.method==='GET',direct=who?.startsWith('cli-')||who?.startsWith('agent-');
   if(!read) {
     if(request.method!=='POST'||!who)throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
     if(url.search)throw fail(400,'VALIDATION_ERROR','不支持的参数');
     requireOrigin(request,origin);
     if(request.headers.get('x-public-business')!=='1'||request.headers.get('x-buddy-chat')!=='1')throw fail(403,'CSRF','请从网站页面操作');
-  } else if(part&&(!who?.startsWith('cli-')||action))throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
+  } else if(part&&(!direct||action))throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
   // 读历史也一样要开通过的设备：撤销、退出、改密码以后，连以前的话都读不到。
   const device=await chatDeviceState(storeFor(db),session.userId,session.hash,env);
   if(device.state!=='allowed')throw Object.assign(fail(403,'CHAT_DEVICE','这台设备还没有开通鱼搭子聊天'),{device:device.state});
@@ -512,7 +513,7 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   if(read&&!url.search&&request.headers.get('X-Buddy-Check')==='1')return reply({device:'allowed',grant:device.tag});
   await ensureSchema(db);
   if(read&&!url.search)await markChatViewing(db,request,origin,env,session.userId,device);
-  if(who?.startsWith('cli-'))return cliChat(db,request,session.userId,who,action,device,sayInput);
+  if(direct)return cliChat(db,request,session.userId,who,action,device,sayInput);
   if(read)return url.search?older(db,session.userId,url):
     await unchanged(db,session.userId,device,request.headers.get('X-Buddy-Seen'))||snapshot(db,session.userId,device);
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','授权已变化，请核对后重新操作');

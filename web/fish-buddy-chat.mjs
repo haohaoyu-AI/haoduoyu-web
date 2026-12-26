@@ -5,8 +5,23 @@ export const BUDDY_CLI = Object.freeze({
   "cli-opus": "Claude · Opus", "cli-sonnet": "Claude · Sonnet",
   "cli-neon": "反重力 · Gemini Neon", "cli-carbon": "反重力 · Gemini Carbon"
 });
+export const BUDDY_AGENTS = Object.freeze({"agent-aya": "aya", "agent-erha": "erha"});
+export const BUDDY_EFFORT = Object.freeze({low: "低", medium: "中", high: "高", xhigh: "极高"});
+export const buddyAgent = who => Object.hasOwn(BUDDY_AGENTS, who);
+export const buddyDirect = who => buddyAgent(who) || Object.hasOwn(BUDDY_CLI, who);
+export const buddyChatSelection = (model, effort) => typeof model === "string" && typeof effort === "string" &&
+  Object.hasOwn(BUDDY_CLI, model) && Object.hasOwn(BUDDY_EFFORT, effort) ?
+  {model, effort} : null;
+export function buddyAgentOptions(agents, who) {
+  if (!buddyAgent(who)) return [];
+  return Object.keys(BUDDY_CLI).flatMap(model => {
+    const levels = agents?.[who]?.[model];
+    return Array.isArray(levels) ? Object.keys(BUDDY_EFFORT).filter(effort => levels.includes(effort)).map(effort => ({model, effort})) : [];
+  });
+}
 export const BUDDY_CHAT_PEOPLE = Object.freeze({
   ...Object.fromEntries(Object.entries(BUDDY_CLI).map(([key, name]) => [key, Object.freeze({name})])),
+  "agent-aya": Object.freeze({name: "阿雅"}), "agent-erha": Object.freeze({name: "二哈"}),
   aya: Object.freeze({name: "阿雅"}), erha: Object.freeze({name: "二哈"})
 });
 export const BUDDY_CHAT_WHO = Object.freeze(["aya", "erha"]);
@@ -120,7 +135,9 @@ export function buddyChatApply(view, data, seq) {
   view.offset = Number.isFinite(now) ? now - Date.now() : view.offset;
   view.desk = data.desk || null; view.paused = data.paused === true;
   view.tag = typeof data.tag === "string" ? data.tag : "";
-  for (const who of Object.hasOwn(BUDDY_CLI, data.model) ? [data.model] : BUDDY_CHAT_WHO) {
+  if (!Object.hasOwn(BUDDY_CLI, data.model)) view.agents = data.agents || {};
+  view.agentActivity = buddyAgent(data.model) ? data.agentActivity || {} : {};
+  for (const who of buddyDirect(data.model) ? [data.model] : BUDDY_CHAT_WHO) {
     const chat = data.chats[who] || {}, before = view.chats[who];
     // 开了新对话：往前翻出来的旧话不再接在这一屏上面。
     if (before.epoch !== (chat.epoch || 0)) { view.older[who] = []; view.olderMore[who] = null; }
@@ -150,6 +167,7 @@ export function buddyChatGate({device, can, mode, name, unreachable = false}) {
     return {blocked: true, why: "device", go: true, text: "这台设备还没开通鱼搭子聊天，所以这里既不能发，也看不到以前的话。"};
   if (device !== "allowed") return {blocked: true, why: "unknown", text: "没读到这台设备开没开通，过一会儿再试。"};
   if (unreachable) return {blocked: true, why: "offline", text: "现在连不上网站。写的话留着，连上后再发。"};
+  if (can === "agent-option") return {blocked: true, why: "off", text: "原来的模型或强度暂不可用，请重新选择。"};
   if (can === "cli-offline") return {blocked: true, why: "off", text: name + "暂时未连接，草稿已保留。"};
   if (can === "paused") return {blocked: true, why: "paused", text: "接单台现在是暂停的，发了也没人接。写的话留着，等它恢复。"};
   // 接单台没来过（或太久没来）时，开没开通根本不知道，先说联系不上，别错怪成没开通。
@@ -160,6 +178,7 @@ export function buddyChatGate({device, can, mode, name, unreachable = false}) {
 }
 export function buddyChatScope(who, mode) {
   const person = BUDDY_CHAT_PEOPLE[who];
+  if (buddyAgent(who)) return "切换模型从下一条消息生效。同一助手最多参考当前对话最近 48 轮，长对话会减少轮数。只可查阅已配置的资料。";
   if (Object.hasOwn(BUDDY_CLI, who)) return person.name + " 只聊天，最多参考本对话最近 6 轮。切换后可把上个问题放进草稿，再自行发送。";
   if (mode === "all") return "当前连着" + person.name + "本人对话，可直接聊天和交办。发布、删除、付款、对外发送、改权限仍先在聊天里问你。";
   return person.name + "本人的聊天还没开通。";
@@ -276,6 +295,7 @@ export function buddyChatBanner({device, loaded, can, mode, name, unreachable = 
   if (device !== "allowed" || !loaded) return null;
   if (unreachable) return {tone: "bad", why: "offline", text: "现在连不上网站，写的话留着，连上后再发。"};
   if (can === "checking") return null;
+  if (can === "agent-option") return {tone: "warn", why: "off", text: "原来的模型或强度暂不可用，请重新选择。"};
   if (can === "cli-offline") return {tone: "warn", why: "off", text: name + "暂时未连接，请稍后再试或换个模型。"};
   if (can === "paused") return {tone: "warn", why: "paused", text: "接单台已暂停，恢复后会继续处理。"};
   if (can && can !== "off") return {tone: "warn", why: "silent", text: "现在联系不上接单台，过一会儿再试。"};

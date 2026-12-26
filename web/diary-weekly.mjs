@@ -46,6 +46,11 @@ export function weeklyBetween(from,to) {
   weeklySession();
   return [...weeklyRows.values()].filter(row=>row.week>=from&&row.week<=to).sort((a,b)=>b.week.localeCompare(a.week));
 }
+// 只有成功读过这段日期，才能把空白显示成「暂无」。
+export function weekliesLoaded(from,to) {
+  weeklySession();
+  return Boolean(weeklyCovered && Date.now()-weeklyCovered.at<WEEKLY_FRESH_MS && weeklyCovered.from<=from && weeklyCovered.to>=to);
+}
 /** 保存以后、读到新的以后叫一声，日记列表跟着重画。返回取消。 */
 export function onWeeklyChange(listener) {
   weeklyWatchers.add(listener);
@@ -56,7 +61,7 @@ export function onWeeklyChange(listener) {
 export function readWeeklies(from,to) {
   weeklySession();
   const epoch=runtime.sessionEpoch,had=weeklyCovered&&Date.now()-weeklyCovered.at<WEEKLY_FRESH_MS?weeklyCovered:null;
-  if(had&&had.from<=from&&had.to>=to)return Promise.resolve(false);
+  if(weekliesLoaded(from,to))return Promise.resolve(false);
   if(weeklyAsking)return weeklyAsking.then(()=>readWeeklies(from,to));
   const grow=had&&had.to>=to&&from<had.from&&to>=shiftDate(had.from,-1);
   const end=grow?shiftDate(had.from,-1):to,before=JSON.stringify([...weeklyRows]);
@@ -84,7 +89,7 @@ function weeklySaved(row) {
 // 从日记列表点开的那一条周总结：先看全文，点「编辑」能改。known 是列表已经读到的那一版，有它就不再问网站。
 // 写周总结、挑往期的面板 2026-12-20 起不放在网页上，助理走接口。
 export async function openWeekly(week,known=null) {
-  openModal('周总结 · '+weeklyRange(week),'<div id="weekly">正在读取…</div>');
+  openModal('周小结 · '+weeklyRange(week),'<div id="weekly">正在读取…</div>');
   const box=document.querySelector('#weekly'),epoch=runtime.sessionEpoch;
   const active=()=>box.isConnected&&epoch===runtime.sessionEpoch;
   if(weeklyUnsavedEpoch!==epoch) { weeklyUnsaved.clear(); weeklyUnsavedEpoch=epoch; }

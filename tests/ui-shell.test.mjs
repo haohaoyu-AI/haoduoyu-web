@@ -134,7 +134,7 @@ test('登录后手机和电脑顶栏都直接显示鱼搭子头像和名称，�
   const mobile=html.split('<header class="mobile-bar">')[1].split('</header>')[0];
   const desktop=c.run('renderPageHeader()');
   for (const header of [mobile.split('</details>')[1],desktop]) {
-   assert.equal(/<a class="buddy-entry" href="\?page=buddy" data-nav="buddy"[^>]*><img [^>]*src="\/buddy-thumb-1.webp"[^>]*><span>鱼搭子<\/span><\/a>/.test(header),login);
+   assert.equal(/<a class="buddy-entry" href="\?page=buddy" data-nav="buddy"[^>]*><img [^>]*src="\/buddy-thumb-2\.webp"[^>]*><span>鱼搭子<\/span><\/a>/.test(header),login);
   }
   const menu=mobile.split('</details>')[0];
   assert.doesNotMatch(menu,/data-nav="buddy"|鱼搭子/);

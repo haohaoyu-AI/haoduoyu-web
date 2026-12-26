@@ -1596,6 +1596,8 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   position:relative; min-height:42px; padding:0 14px; margin-bottom:-1px; border:0; border-bottom:2.5px solid transparent;
   border-radius:8px 8px 0 0; background:transparent; color:var(--color-text-secondary); font-size:14.5px; font-weight:500; box-shadow:none;
 }
+/* 焦点框收在按钮内，横向滚动的容器不会把它裁掉。 */
+#content-review .review-secondary-tabs button:focus-visible { outline-offset:-3px; }
 #content-review .review-secondary-tabs button:hover:not([aria-selected="true"]) {
   background:color-mix(in srgb, var(--color-text) 4%, transparent); color:var(--color-text);
 }
@@ -1608,7 +1610,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   #content-review > .review-account-tabs { margin-bottom:12px; }
   #content-review .review-account-tabs.page-tabs > .btn { min-height:44px; }
   #content-review .review-secondary-bar:has(> .review-account-tabs) { gap:8px; margin-bottom:8px; }
-  #content-review .review-secondary-tabs button { min-height:40px; padding:0 12px; font-size:14px; }
+  #content-review .review-secondary-tabs button { min-height:44px; padding:0 12px; font-size:14px; }
 }
 
 /* 写手排行榜：跟着顶上的账号走，一个号一张榜。电脑上排成表，手机上每位写手一张卡片，数字旁边带着名字；
@@ -1618,6 +1620,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .content-review .writer-report h3 { margin:var(--space-20) 0 var(--space-8); }
 .writer-head { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:var(--space-8) var(--space-16); }
 .content-review .writer-head h2 { margin:0; }
+.writer-head > .writer-filters { min-width:0; }
 .content-review .writer-head .review-note { margin:var(--space-4) 0 0; }
 .content-review .writer-totals { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--space-4) var(--space-16); margin:0; color:var(--color-text-secondary); font-size:14px; }
 .writer-total b { font-size:16px; }
@@ -1626,13 +1629,21 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .writer-filters .input { min-width:0; width:100%; color:var(--color-text); }
 .writer-filters .btn { min-height:40px; }
 .writer-filters-more { padding:var(--space-12); border:1px solid var(--color-divider); border-radius:var(--radius-12); }
+.writer-highlight { padding:var(--space-16); margin-bottom:var(--space-12); border-radius:var(--radius-12); background:color-mix(in srgb,var(--color-primary) 8%,var(--color-surface)); overflow-wrap:anywhere; }
+.writer-highlight strong { display:block; font-size:20px; line-height:1.45; text-wrap:balance; }
+.content-review .writer-highlight .review-note { margin:var(--space-4) 0 0; }
+.writer-place { display:inline-block; margin-right:var(--space-8); color:var(--color-text-secondary); font-weight:600; font-size:13px; }
+.writer-row.is-first .writer-place { color:var(--color-primary); }
+.writer-table.has-head .writer-figs > :first-child button { font-weight:650; }
+.writer-report .writer-who small button[data-cell] { font-size:12px; color:var(--color-text-secondary); font-weight:400; min-height:24px; }
+.writer-table .writer-fig button { max-width:100%; overflow-wrap:anywhere; }
 .content-review .writer-rank-note { margin:var(--space-8) 0 0; }
 .writer-total { white-space:nowrap; }
 .writer-report button[data-cell] { min-width:24px; min-height:32px; padding:4px 0; border:0; background:transparent; color:var(--color-primary); font:inherit; font-variant-numeric:tabular-nums; text-align:inherit; cursor:pointer; }
 .writer-report button[data-cell]:disabled { color:var(--color-text-secondary); cursor:default; }
 .writer-report button[data-cell]:not(:disabled):hover { text-decoration:underline; }
 .writer-table { container-type:inline-size; overflow:hidden; border:1px solid var(--color-divider); border-radius:var(--radius-12); background:var(--color-surface); }
-.writer-row { display:grid; grid-template-columns:minmax(140px,1.4fr) repeat(7,minmax(80px,1fr)) 76px; align-items:center; gap:var(--space-4) var(--space-8); padding:var(--space-12) var(--space-16); border-top:1px solid var(--color-divider); }
+.writer-row { display:grid; grid-template-columns:minmax(160px,1.6fr) 1.2fr repeat(2,1fr) 76px; align-items:center; gap:var(--space-4) var(--space-8); padding:var(--space-12) var(--space-16); border-top:1px solid var(--color-divider); }
 .writer-row:first-child { border-top:0; }
 .writer-figs { display:contents; }
 .writer-row-head { padding-block:var(--space-8); background:var(--color-surface-muted); color:var(--color-text-secondary); font-size:13px; }
@@ -1661,8 +1672,8 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 @container (max-width:879px) {
   .writer-row-head { display:none; }
   .writer-table .writer-row { grid-template-columns:minmax(0,1fr) auto; gap:var(--space-4) var(--space-8); padding:var(--space-12); }
-  .writer-table .writer-figs { display:grid; grid-column:1 / -1; grid-template-columns:repeat(7,minmax(0,1fr)); gap:var(--space-4) var(--space-8); }
-  .writer-who small { display:inline; margin-left:var(--space-8); }
+  .writer-table .writer-figs { display:grid; grid-column:1 / -1; grid-template-columns:minmax(0,1.3fr) repeat(2,minmax(0,1fr)); gap:var(--space-4) var(--space-8); }
+  .writer-who small { display:inline-block; margin-left:var(--space-8); }
   .writer-toggle { grid-column:2; grid-row:1; }
   .writer-fig { text-align:left; }
   .writer-fig small { display:block; }
@@ -1727,8 +1738,9 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .writer-detail-title a { white-space:nowrap; }
 .writer-mark { display:inline-block; margin-left:var(--space-8); padding:0 var(--space-8); border:1px solid var(--color-divider); border-radius:999px; background:var(--color-surface-muted); font-size:12px; font-weight:600; }
 @media (max-width:760px) {
-  /* 手机首屏：四个总数排一行；时间和主笔一行，排序、方向、更多筛选一行。 */
-  .content-review .writer-totals { display:grid; grid-template-columns:repeat(4,auto); justify-content:space-between; width:100%; gap:var(--space-4) var(--space-8); }
+  /* 手机上时间和筛选按钮放在同一行。 */
+  .writer-head > .writer-filters { width:100%; }
+  .content-review .writer-totals { justify-content:space-between; width:100%; gap:var(--space-4) var(--space-8); }
   .writer-filters label { flex:1 1 132px; }
   .writer-filters label:has([name="sort"]) { flex-basis:112px; min-width:112px; }
   .writer-filters .btn { flex:0 0 auto; padding-inline:var(--space-6); }

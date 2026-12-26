@@ -9,14 +9,14 @@ import { isRequestAbort } from "../core/requests.mjs";
 import { state as buddySite } from "../core/state.mjs";
 import { openModal } from "../ui/modal.mjs";
 import { toast } from "../ui/toast.mjs";
-import { loadBuddyChat, renderBuddyChat, syncBuddyChatOverview } from "./fish-buddy-chat.mjs";
+import { currentBuddyAgent, loadBuddyChat, renderBuddyChat, syncBuddyChatOverview } from "./fish-buddy-chat.mjs";
 import { BUDDY_PEOPLE, BUDDY_TEXT_MAX, buddyAskState, buddyFadesIn, buddyPerson, buddyPose, buddySend, buddySignalNote,
   buddyTasks } from "../fish-buddy-tasks.mjs";
 
 // 四种同框各一张图，进到哪种才下载哪张；小头像另有一张 1KB 的。文件名带版本号，换图就换名字。
 const BUDDY_IMAGES = ["/buddy-rest-1.webp", "/buddy-aya-1.webp", "/buddy-erha-1.webp", "/buddy-both-1.webp"];
 const BUDDY_ALT = ["阿雅抱着二哈，都在休息", "阿雅在写日记，二哈在睡觉", "二哈戴着耳机用电脑，阿雅抱着它", "阿雅在写日记，二哈戴着耳机用电脑"];
-export const BUDDY_THUMB = "/buddy-thumb-1.webp";
+export const BUDDY_THUMB = "/buddy-thumb-2.webp";
 const BUDDY_IDLE_MS = 120000, BUDDY_BUSY_MS = 30000;
 // unreachable：最近一次没读到网站。device 一开始是「正在核对」，读过才知道。
 const buddyView = {loaded: false, error: "", unreachable: false, signal: null, notes: [], offset: 0, who: "aya", drafts: {}, device: "checking",
@@ -59,22 +59,26 @@ const buddyMarks = '<svg class="buddy-mark buddy-zzz" viewBox="0 0 887 887" aria
   '<path class="buddy-trace buddy-trace-wide" d="M393 1081q16 -12 11 -4t17 -2q7 -6 5 1t13 1q7 -6 7 0t20 -1"/>' +
   '<path class="buddy-tap buddy-tap-2 buddy-tap-pen buddy-tap-wide" d="M284 842l-30 -14"/>' +
   '<path class="buddy-tap buddy-tap-pen buddy-tap-wide" d="M308 810l-14 -32"/></svg>';
-function buddyPeopleNow() {
+function buddyPeopleNow(withAgent = true) {
   // 每次画都按信号自己的时间重算：连不上网站、没有新回包时，满 5 分钟也会变成无信号。
   const now = buddyNow(), lost = buddyView.unreachable;
-  const aya = buddyPerson(buddyView.signal, "aya", now, lost), erha = buddyPerson(buddyView.signal, "erha", now, lost);
+  const active = key => withAgent && buddyView.chat && currentBuddyAgent(key);
+  const first = active("aya"), second = active("erha");
+  const aya = first || buddyPerson(buddyView.signal, "aya", now, lost), erha = second || buddyPerson(buddyView.signal, "erha", now, lost);
   // 没信号、没启用时不摆任何姿势的动效：画面停在休息那张，文字照实说。
   const known = [aya, erha].every(person => ["busy", "idle"].includes(person.state));
-  return {aya, erha, pose: buddyPose(aya, erha), known};
+  const note = first || second ? "" : buddySignalNote(buddyView.signal, now, lost);
+  return {aya, erha, pose: buddyPose(aya, erha), known, note};
 }
-function buddyHero() {
-  const {aya, erha, pose, known} = buddyPeopleNow();
-  const note = buddyView.loaded ? buddySignalNote(buddyView.signal, buddyNow(), buddyView.unreachable) : "";
+function buddyHero({compact = false} = {}) {
+  const {aya, erha, pose, known, note: signalNote} = buddyPeopleNow(false);
+  const note = buddyView.loaded ? signalNote : "";
   const one = person => `<span class="buddy-person" data-who="${person.key}" data-state="${person.state}"><i aria-hidden="true"></i>${
     e(person.name)} <small>${e(buddyView.loaded ? person.label : "读取中")}</small></span>`;
   const images = BUDDY_IMAGES.map((src, index) => `<img class="buddy-img" data-pose-img="${index}" alt="" width="384" height="384" ` +
     `decoding="async" ${index === pose ? `src="${src}"` : `data-src="${src}"`}>`).join("");
-  return `<div class="buddy-hero" data-pose="${pose}" data-known="${known}" data-aya="${aya.state}" data-erha="${erha.state}">
+  return `<div class="buddy-hero${compact ? " buddy-hero-compact" : ""}" aria-label="阿雅和二哈的状态" ` +
+    `data-pose="${pose}" data-known="${known}" data-aya="${aya.state}" data-erha="${erha.state}">
 <div class="buddy-portrait" role="img" aria-label="${e(BUDDY_ALT[pose])}"><div class="buddy-face"><div class="buddy-frame">${images}${buddyMarks}</div></div>
 <span class="buddy-ring" aria-hidden="true"></span></div>
 <p class="buddy-pair">${one(aya)}${one(erha)}</p>
@@ -150,14 +154,15 @@ export function renderBuddy() {
 <div class="buddy-records">${buddyRecords()}</div>`;
   if (!buddyView.chat) return `<section class="buddy-page" id="fish-buddy" data-chat="false">${buddyHero()}
 ${old}</section>`;
-  // 极简聊天：主屏只留气泡流与输入框；头像状态点与旧交办记录收进顶栏胶囊和右上角「⋯」。
-  syncBuddyChatOverview({people: buddyPeopleNow(), pendingCount: buddyPendingCount()});
-  return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${renderBuddyChat({enter: true})}</section>`;
+  // 四态同框放在聊天内的小状态栏，滚动消息时仍能看见，输入框保留原有位置。
+  syncBuddyChatOverview({people: buddyPeopleNow(false), pendingCount: buddyPendingCount(), paintHero: buddyPaintHero});
+  const chat = renderBuddyChat({enter: true, companion: buddyHero({compact: true})});
+  return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${chat}</section>`;
 }
 
 // ---- 只换变了的那一块：头像不重画就不闪，正在打的字不丢 ----
 function buddyPaintHero(root) {
-  const hero = root.querySelector(".buddy-hero"), {aya, erha, pose, known} = buddyPeopleNow();
+  const hero = root.querySelector(".buddy-hero"), {aya, erha, pose, known, note: text} = buddyPeopleNow();
   if (!hero) return;
   const image = hero.querySelector(`[data-pose-img="${pose}"]`);
   if (image && !image.getAttribute("src")) image.setAttribute("src", image.dataset.src);
@@ -169,7 +174,7 @@ function buddyPaintHero(root) {
     node.dataset.state = person.state;
     if (label.textContent !== person.label) label.textContent = person.label;
   }
-  const note = hero.querySelector(".buddy-note"), text = buddySignalNote(buddyView.signal, buddyNow(), buddyView.unreachable);
+  const note = hero.querySelector(".buddy-note");
   if (note) { note.hidden = !text; if (note.textContent !== text) note.textContent = text; }
 }
 function buddyPaint({form = false} = {}) {
@@ -180,8 +185,8 @@ function buddyPaint({form = false} = {}) {
     if (buddyView.chat) void loadBuddyChat().catch(() => {});
     return;
   }
-  if (buddyView.chat) syncBuddyChatOverview({people: buddyPeopleNow(), pendingCount: buddyPendingCount()});
-  else buddyPaintHero(root);
+  if (buddyView.chat) syncBuddyChatOverview({people: buddyPeopleNow(false), pendingCount: buddyPendingCount(), paintHero: buddyPaintHero});
+  buddyPaintHero(root);
   const scope = buddyScopeRoot();
   if (!scope) return;
   const records = scope.querySelector(".buddy-records"), html = buddyRecords();

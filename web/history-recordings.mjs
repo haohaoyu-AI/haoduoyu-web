@@ -5,20 +5,120 @@ function historyStatusLabel(status) {
     case 'duration_anomaly': return '时长异常 · 保留原件';
     case 'missing_audio': return '未取得原声';
     case 'suspected_duplicate': return '疑似重复待核';
-    default: return '原声已归档';
+    default: return '';
   }
+}
+
+export function historyMonthRange(year, month) {
+  const prefix = String(year).padStart(4,'0') + '-' + String(month).padStart(2,'0');
+  const last = new Date(prefix + '-01T00:00:00Z');
+  last.setUTCMonth(month,0);
+  return [prefix + '-01', last.toISOString().slice(0,10)];
 }
 
 function paintHistoryForm(root) {
   root.innerHTML = `<form>
-    <input class="input" type="search" placeholder="搜历史录音标题" name="q" maxlength="200" aria-label="搜历史录音标题">
-    <label>从 <input class="input" type="date" name="from"></label>
-    <label>至 <input class="input" type="date" name="to"></label>
-    <label><input type="checkbox" name="pending" value="1"> 日期待核</label>
-    <label><input type="checkbox" name="conflict" value="1"> 线索冲突</label>
-    <button type="submit" class="btn">筛选</button>
-    <button type="reset" class="btn text">清空</button></form>
+    <input class="input" type="search" placeholder="搜标题或原题" name="q" maxlength="200" aria-label="搜历史录音标题或原题">
+    <button type="submit" class="btn">查询</button>
+    <button type="button" class="btn rl-month-choice" aria-expanded="false">全部月份</button>
+    <button type="button" class="btn rl-range-choice" aria-expanded="false">更多筛选</button>
+    <button type="reset" class="btn text">清空</button>
+    <div class="rl-month-menu" hidden></div>
+    <div class="rl-range" hidden>
+      <label>从 <input class="input" type="date" name="from" max="9999-12-31"></label>
+      <label>至 <input class="input" type="date" name="to" max="9999-12-31"></label>
+      <label><input type="checkbox" name="pending" value="1"> 日期待核</label>
+      <label><input type="checkbox" name="conflict" value="1"> 线索冲突</label>
+      <button type="submit" class="btn">应用筛选</button>
+    </div>
+    <div class="rl-history-conditions rl-note" hidden></div></form>
     <div class="rl-history-list"></div><span role="status" class="rl-note"></span><button type="button" class="btn" hidden>加载更多</button>`;
+}
+
+function monthGrid(year, years, selected) {
+  const start = year - year % 10;
+  const cells = Array.from({length:years ? 10 : 12}, (_,i) => {
+    const value = years ? start + i : i + 1;
+    const on = years ? value === year : historyMonthRange(year,value)[0] === selected;
+    return `<button type="button" data-value="${value}" aria-pressed="${on}" ${value ? '' : 'disabled'}>${value}${years ? '' : '月'}</button>`;
+  });
+  const title = years ? start + ' – ' + (start + 9) : year + '年';
+  return `<div class="rl-month-nav">
+    <button type="button" data-step="-1" aria-label="上${years?'十年':'一年'}" ${(years ? !start : year===1)?'disabled':''}>‹</button>
+    ${years ? '<strong>' + title + '</strong>' : '<button type="button" data-years aria-label="' + title + '，选择年份">' + title + ' ▾</button>'}
+    <button type="button" data-step="1" aria-label="下${years?'十年':'一年'}" ${(years ? start===9990 : year===9999)?'disabled':''}>›</button>
+    </div><div class="rl-month-grid">${cells.join('')}</div>
+    <button type="button" data-all>全部月份</button>`;
+}
+
+function setupHistoryFilters(form, load) {
+  const choice = form.querySelector('.rl-month-choice'), more = form.querySelector('.rl-range-choice');
+  const menu = form.querySelector('.rl-month-menu'), range = form.querySelector('.rl-range');
+  const conditions = form.querySelector('.rl-history-conditions');
+  const {from,to,pending,conflict} = form.elements;
+  let year, years, selected;
+  function show(open) {
+    menu.hidden = open !== menu;
+    range.hidden = open !== range;
+    choice.setAttribute('aria-expanded',String(!menu.hidden));
+    more.setAttribute('aria-expanded',String(!range.hidden));
+  }
+  function draw() {
+    menu.innerHTML = monthGrid(year,years,selected);
+  }
+  choice.onclick = () => {
+    if (!menu.hidden) return show();
+    year = Number((from.value || to.value).slice(0,4)) || new Date().getFullYear();
+    years = false;
+    draw();
+    show(menu);
+    menu.querySelector('[data-years]').focus();
+  };
+  more.onclick = () => show(range.hidden ? range : null);
+  form.onkeydown = event => {
+    if (event.key !== 'Escape' || (menu.hidden && range.hidden)) return;
+    (menu.hidden ? more : choice).focus();
+    show();
+  };
+  menu.onclick = event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const {step,value,all} = button.dataset;
+    if (all != null || (value && !years)) {
+      [from.value,to.value] = value ? historyMonthRange(year, Number(value)) : ['',''];
+      choice.focus();
+      apply();
+      return;
+    }
+    if (step) year = Math.max(1,year + Number(step) * (years ? 10 : 1));
+    else if (value) { year = Number(value); years = false; }
+    else years = true;
+    draw();
+    const target = step ? menu.querySelector('[data-step="' + step + '"]:enabled') : null;
+    (target || menu.querySelector('[aria-pressed=true], [data-years]')).focus();
+  };
+  function apply() {
+    if (from.value && to.value && from.value > to.value) {
+      show(range);
+      from.setCustomValidity('开始日期不能晚于结束日期');
+      from.reportValidity();
+      from.setCustomValidity('');
+      return;
+    }
+    show();
+    const y = Number(from.value.slice(0,4)), m = Number(from.value.slice(5,7));
+    selected = y && m && historyMonthRange(y,m).join() === [from.value,to.value].join() ? from.value : '';
+    choice.textContent = selected ? y + '年' + m + '月' : from.value || to.value ? '自选日期' : '全部月份';
+    const interval = !selected && (from.value || to.value) ? (from.value || '不限') + ' 至 ' + (to.value || '不限') : '';
+    conditions.textContent = [interval, pending.checked && '日期待核', conflict.checked && '线索冲突'].filter(Boolean).join(' · ');
+    conditions.hidden = !conditions.textContent;
+    void load(true);
+  }
+  form.onsubmit = event => { event.preventDefault(); apply(); };
+  form.addEventListener('invalid', () => show(range), true);
+  // 浏览器完成默认的清空动作后再读表单。
+  form.onreset = () => setTimeout(() => { if (form.isConnected) apply(); });
+  apply();
 }
 
 // 标题里就写明待核，不让人把线索月份当成录音日期。
@@ -62,7 +162,7 @@ function historyReader(api,active,close,denied) {
     if (selected) {
       selected.controller.abort();
       selected.toggle.setAttribute('aria-expanded','false');
-      selected.toggle.lastElementChild.textContent = '查看总结和全文';
+      selected.toggle.lastElementChild.textContent = selected.label;
       selected.panel.remove();
       selected = null;
     }
@@ -73,7 +173,7 @@ function historyReader(api,active,close,denied) {
     close();
     if (same) return;
     const panel = document.createElement('div'), controller = new AbortController();
-    selected = {panel,toggle,controller};
+    selected = {panel,toggle,controller,label:toggle.lastElementChild.textContent};
     toggle.setAttribute('aria-expanded','true');
     toggle.lastElementChild.textContent = '收起';
     panel.className = 'rl-reading';
@@ -103,51 +203,95 @@ function historyReader(api,active,close,denied) {
   return {read,collapse};
 }
 
-function historyCard(row, {esc,recClock,toast,wholeAudio}, list, active, read) {
+// 只有服务端把原题替换成 AI 建议标题时，末尾才约定是 YYYYMMDD。
+// 这个后缀不能充当录音日期，也不拿它分组、筛选或改下载名。
+export function historyHeading(row) {
+  const suggested = row.result_status === 'ready' && row.original_title && row.download_title === row.original_title
+    && row.title !== row.original_title;
+  const match = suggested && /^(.+?)(\d{4})(\d{2})(\d{2})$/u.exec(row.title);
+  const suffix = match && [match[2],match[3],match[4]].join('-');
+  const title = match ? match[1].trim() : row.title;
+  const date = row.date || (row.group === 'conflict' ? '日期冲突待核' : '日期待核') +
+    (row.clue_dates?.length ? ' · ' + row.clue_dates.join(' / ') : '');
+  const source = [
+    row.original_title && row.original_title !== title && '原题 · ' + row.original_title,
+    !row.date && row.raw_date_hint && '日期线索 · ' + row.raw_date_hint,
+    suffix && suffix !== row.date && !row.clue_dates?.includes(suffix) && '建议标题中的日期（待核） · ' + suffix,
+  ].filter(Boolean);
+  return {title,date,source};
+}
+
+function historyPlayer(card, row, list, active, {toast,wholeAudio}) {
+  const audio = document.createElement('audio'), play = document.createElement('button'), download = document.createElement('button');
+  audio.controls = true;
+  audio.hidden = true;
+  audio.preload = 'none';
+  audio.src = '/api/v1/history-recordings/audio/' + encodeURIComponent(row.play);
+  audio.onplay = () => {
+    list.querySelectorAll('audio').forEach(other => {
+      if (other !== audio) { other.pause(); other.hidden = true; }
+    });
+    play.textContent = '暂停';
+  };
+  audio.onpause = () => { play.textContent = '回听'; };
+  audio.onerror = () => { if (active()) toast('无法播放，可下载原件后尝试其他播放器', true); };
+  play.type = download.type = 'button';
+  play.className = 'btn rl-listen';
+  play.textContent = '回听';
+  play.onclick = () => {
+    if (!audio.paused) return audio.pause();
+    audio.hidden = false;
+    void audio.play().catch(error => {
+      if (active() && audio.isConnected && !audio.error && error.name !== 'AbortError') toast('请点播放器重试',true);
+    });
+  };
+  download.className = 'btn text';
+  download.textContent = '下载原件';
+  download.onclick = async () => {
+    download.disabled = true;
+    download.textContent = '正在下载…';
+    try {
+      const link = document.createElement('a');
+      link.href = await wholeAudio(audio.src);
+      link.download = (row.download_title || row.title) + row.extension;
+      if (active() && download.isConnected) link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    } catch { if (active()) toast('原声没有下载完，请稍后重试', true); }
+    finally { download.disabled = false; download.textContent = '下载原件'; }
+  };
+  card.querySelector('.rl-history-actions').append(play,download);
+  card.append(audio);
+}
+
+function historyCard(row, options, list, active, read) {
+  const {esc,recClock} = options;
   const card = document.createElement('article');
   card.className = 'rl-item';
-  const waiting = row.date ? '' : row.group === 'conflict' ? '日期冲突待核' : '日期待核';
-  const length = row.duration_ms ? recClock(row.duration_ms) : '';
-  const labels = [row.date || row.raw_date_hint, waiting, length, historyStatusLabel(row.status)];
+  const {title,date,source} = historyHeading(row);
+  card.setAttribute('aria-label',title);
+  const length = row.duration_ms ? '时长 ' + recClock(row.duration_ms) : '时长未知';
+  const labels = [historyStatusLabel(row.status)];
   if (row.review && row.status !== 'suspected_duplicate') labels.push('疑似重复待核');
   if (!row.play && row.status !== 'missing_audio') labels.push('暂不能回听');
   if (row.result_status === 'needs_review') labels.push('待回听');
   if (row.result_status === 'unavailable') labels.push('文字暂不可用');
-  const ready = row.result_status === 'ready' && typeof row.detail_id === 'string' && row.detail_id || row.copy_id;
-  const heading = ready ? `<button type="button" class="rl-read-toggle" aria-expanded="false">
-      <span class="rl-title">${esc(row.title)}</span><span>查看总结和全文</span></button>`
-    : `<div class="rl-title">${esc(row.title)}</div>`;
-  card.innerHTML = `${heading}
-    ${row.original_title && row.original_title !== row.title ? '<div class="rl-note">原题 · ' + esc(row.original_title) + '</div>' : ''}
-    <div class="rl-note">${esc(labels.filter(Boolean).join(' · '))}</div>`;
-  if (ready) {
-    const toggle = card.firstElementChild;
-    toggle.onclick = () => void read(card,toggle,ready);
+  const ready = row.result_status === 'ready' && typeof row.detail_id === 'string' && row.detail_id;
+  const readId = ready || row.copy_id;
+  card.innerHTML = `<div class="rl-history-main">
+      <div class="rl-title">${esc(title)}</div>
+      <div class="rl-history-meta"><span class="${row.date ? '' : 'rl-pending-date'}">${esc(date)}</span>
+        <span>${esc(length)}</span>${labels.filter(Boolean).map(label => '<span>' + esc(label) + '</span>').join('')}</div>
+      ${source.length ? '<details><summary>' +
+        (source[0].startsWith('原题') ? (source.length > 1 ? '原题与日期线索' : '原题') : '日期线索') +
+        '</summary>' + source.map(text => '<div>' + esc(text) + '</div>').join('') + '</details>' : ''}
+    </div>
+    <section class="rl-history-actions">${readId ? `<button type="button" class="rl-read-toggle" aria-expanded="false">
+      <span>${ready ? 'AI 总结与全文' : '查看助理稿'}</span></button>` : ''}</section>`;
+  if (readId) {
+    const toggle = card.querySelector('.rl-read-toggle');
+    toggle.onclick = () => void read(card,toggle,readId);
   }
-  if (row.play) {
-    const audio = document.createElement('audio'), download = document.createElement('button');
-    audio.controls = true;
-    audio.preload = 'none';
-    audio.src = '/api/v1/history-recordings/audio/' + encodeURIComponent(row.play);
-    audio.onplay = () => list.querySelectorAll('audio').forEach(other => { if (other !== audio) other.pause(); });
-    audio.onerror = () => { if (active()) toast('无法播放，可下载原件后尝试其他播放器', true); };
-    download.type = 'button';
-    download.className = 'btn';
-    download.textContent = '下载原件';
-    download.onclick = async () => {
-      download.disabled = true;
-      download.textContent = '正在下载…';
-      try {
-        const link = document.createElement('a');
-        link.href = await wholeAudio(audio.src);
-        link.download = (row.download_title || row.title) + row.extension;
-        if (active() && download.isConnected) link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-      } catch { if (active()) toast('原声没有下载完，请稍后重试', true); }
-      finally { download.disabled = false; download.textContent = '下载原件'; }
-    };
-    card.append(audio,download);
-  }
+  if (row.play) historyPlayer(card,row,list,active,options);
   list.append(card);
 }
 
@@ -218,8 +362,5 @@ export function showHistory(root, options) {
     }
   }
   more.onclick = () => load(false);
-  form.onsubmit = event => { event.preventDefault(); void load(true); };
-  // reset 事件先于真正清空，要等清空完再读，不然还是按旧条件查。
-  form.onreset = () => setTimeout(() => { if (active()) void load(true); });
-  void load(true);
+  setupHistoryFilters(form,load);
 }
