@@ -54,13 +54,15 @@ let buddyChatTimer = 0, buddyChatAccessTimer = 0, buddyChatListening = false, bu
 
 const buddyChatRoot = () => globalThis.document?.querySelector?.("#buddy-chat");
 const buddyChatHere = () => Boolean(buddyChatRoot()) && buddyChatSite.page === "buddy";
+// 浏览器用单调时钟。没有高精度计时器的环境也能载入页面、核对授权和按时暂停。
+const buddyChatClock = () => globalThis.performance?.now?.() ?? Date.now();
 // 进入前台随首次聊天读取报到，此后每分钟搭一次原有的设备复核。后台和备用核对都不续期。
-let buddyChatViewDue = 0, buddyChatAccessAt = 0, buddyChatLastUse = performance.now();
+let buddyChatViewDue = 0, buddyChatAccessAt = 0, buddyChatLastUse = buddyChatClock();
 const buddyChatSpeaking = () => Boolean(buddyChatVoice && !buddyChatVoice.cancelled);
 function buddyChatViewing(renew = false) {
   if (!buddyChatHere() || document.hidden || buddyChatReady() !== renew) return {};
-  if (renew && performance.now() < buddyChatViewDue) return {};
-  buddyChatViewDue = performance.now() + 60000;
+  if (renew && buddyChatClock() < buddyChatViewDue) return {};
+  buddyChatViewDue = buddyChatClock() + 60000;
   return {"X-Buddy-Viewing": "1", ...(renew ? {"X-Buddy-Grant": buddyChatView.grant} : {})};
 }
 const buddyChatNow = () => Date.now() + buddyChatView.offset;
@@ -91,7 +93,7 @@ function buddyChatRemember() {
 function buddyChatRecall() {
   const owner = buddyChatOwner();
   if (buddyChatView.owner === owner && buddyChatView.session === buddyRuntime.sessionEpoch) return;
-  buddyChatLastUse = performance.now();
+  buddyChatLastUse = buddyChatClock();
   buddyChatForget();
   Object.assign(buddyChatView, {session: buddyRuntime.sessionEpoch, reading: null, error: "", unreachable: false});
   if (buddyChatView.owner === owner) return;
@@ -423,7 +425,7 @@ function buddyChatClose(device = "checking") {
 }
 // 每次重新进页面，组装第一帧之前就清掉旧记录和在途请求。两位各自的草稿和未确认的发送编号留在本机。
 function buddyChatEnter() {
-  buddyChatLastUse = performance.now();
+  buddyChatLastUse = buddyChatClock();
   if (buddyChatReady()) { buddyChatKeepDraft(); buddyChatRemember(); }
   buddyChatForget();
   Object.assign(buddyChatView, {reading: null, error: "", unreachable: false, again: false, tries: 0});
@@ -502,14 +504,14 @@ async function buddyChatRead() {
 // 已开通的聊天闲置十分钟后，先清屏再停查。定时概览、自动滚到底部和迟到的旧回包都不能续期或唤醒。
 function buddyChatRest() {
   if (buddyChatView.device === "idle") return true;
-  if (!buddyChatReady() || performance.now() - buddyChatLastUse < 600000) return false;
+  if (!buddyChatReady() || buddyChatClock() - buddyChatLastUse < 600000) return false;
   if (buddyChatSpeaking() && buddyChatVoice.phase !== "asking") return false;
   buddyChatClose("idle");
   return true;
 }
 function buddyChatActivity() {
   if (!buddyChatHere() || document.hidden) return;
-  buddyChatLastUse = performance.now();
+  buddyChatLastUse = buddyChatClock();
   if (buddyChatView.device !== "idle") return;
   buddyChatEnter();
   void loadBuddyChat().catch(() => {});
@@ -559,7 +561,7 @@ function buddyChatWatchAccess() {
   if (!buddyChatHere() || document.hidden || !watching()) return;
   // 普通查看每十秒复核。等待首读、开麦、录音或转写缩到两秒，只能提前，不能推迟已有的复核。
   const delay = buddyChatView.device === "checking" || buddyChatSpeaking() ? 2000 : 10000;
-  const due = performance.now() + delay;
+  const due = buddyChatClock() + delay;
   if (buddyChatAccessTimer && buddyChatAccessAt <= due) return;
   clearTimeout(buddyChatAccessTimer);
   buddyChatAccessAt = due;

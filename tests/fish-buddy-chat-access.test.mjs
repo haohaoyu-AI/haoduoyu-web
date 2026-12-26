@@ -605,3 +605,27 @@ test('闲置页切回前台重新核对，旧授权和旧画面都不能先放�
   p.data.text='重新核实';fresh.resolve(p.snapshot());await tick();
   assert.match(p.log.innerHTML,/重新核实/);assert.equal(p.field.value,'本人草稿');
 });
+
+test('没有 performance 也能载入聊天、核对授权、闲置暂停和重新验权',async t=>{
+  // 先初始化 Node 的原生响应对象，避免其内部首次载入依赖全局计时器。
+  Response.json({});
+  const original=Object.getOwnPropertyDescriptor(globalThis,'performance');
+  Object.defineProperty(globalThis,'performance',{configurable:true,value:undefined});
+  try {
+    let now=Date.now();t.mock.method(Date,'now',()=>now);
+    const p=await page(t);
+    now+=2000;await p.timer(2000).fn();
+    const check=p.timer(10000),n=p.calls.length;
+    now+=598000;await check.fn();
+    assert.equal(p.calls.length,n);p.locked();assert.match(p.log.innerHTML,/继续聊天/);
+    const fresh=p.hold('chat');p.events.pointerdown();await tick();
+    assert.equal(p.calls.length,n+1);p.locked();
+    const headers=new Headers(p.calls.at(-1).opts.headers);
+    assert.equal(headers.get('X-Buddy-Viewing'),'1');assert.equal(headers.get('X-Buddy-Seen'),null);
+    fresh.resolve(p.snapshot());await tick();assert.equal(p.form.hidden,false);assert.equal(p.field.value,'本人草稿');
+    assert.ok(!p.calls.some(c=>c.opts.method==='POST'));
+  } finally {
+    if(original)Object.defineProperty(globalThis,'performance',original);
+    else delete globalThis.performance;
+  }
+});

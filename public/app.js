@@ -29728,8 +29728,8 @@ async function buddyChatRequest(path3, options3 = {}, who2) {
 }
 function buddyChatViewing(renew = false) {
   if (!buddyChatHere() || document.hidden || buddyChatReady() !== renew) return {};
-  if (renew && performance.now() < buddyChatViewDue) return {};
-  buddyChatViewDue = performance.now() + 6e4;
+  if (renew && buddyChatClock() < buddyChatViewDue) return {};
+  buddyChatViewDue = buddyChatClock() + 6e4;
   return { "X-Buddy-Viewing": "1", ...renew ? { "X-Buddy-Grant": buddyChatView.grant } : {} };
 }
 function buddyChatRemember() {
@@ -29748,7 +29748,7 @@ function buddyChatRemember() {
 function buddyChatRecall() {
   const owner3 = buddyChatOwner();
   if (buddyChatView.owner === owner3 && buddyChatView.session === runtime.sessionEpoch) return;
-  buddyChatLastUse = performance.now();
+  buddyChatLastUse = buddyChatClock();
   buddyChatForget();
   Object.assign(buddyChatView, { session: runtime.sessionEpoch, reading: null, error: "", unreachable: false });
   if (buddyChatView.owner === owner3) return;
@@ -30085,7 +30085,7 @@ function buddyChatClose(device = "checking") {
   });
 }
 function buddyChatEnter() {
-  buddyChatLastUse = performance.now();
+  buddyChatLastUse = buddyChatClock();
   if (buddyChatReady()) {
     buddyChatKeepDraft();
     buddyChatRemember();
@@ -30184,14 +30184,14 @@ async function buddyChatRead() {
 }
 function buddyChatRest() {
   if (buddyChatView.device === "idle") return true;
-  if (!buddyChatReady() || performance.now() - buddyChatLastUse < 6e5) return false;
+  if (!buddyChatReady() || buddyChatClock() - buddyChatLastUse < 6e5) return false;
   if (buddyChatSpeaking() && buddyChatVoice.phase !== "asking") return false;
   buddyChatClose("idle");
   return true;
 }
 function buddyChatActivity() {
   if (!buddyChatHere() || document.hidden) return;
-  buddyChatLastUse = performance.now();
+  buddyChatLastUse = buddyChatClock();
   if (buddyChatView.device !== "idle") return;
   buddyChatEnter();
   void loadBuddyChat().catch(() => {
@@ -30242,7 +30242,7 @@ function buddyChatWatchAccess() {
   const watching = () => buddyChatReady() || buddyChatView.device === "checking" && buddyChatView.reading && buddyChatView.owner === buddyChatOwner() && buddyChatView.session === runtime.sessionEpoch;
   if (!buddyChatHere() || document.hidden || !watching()) return;
   const delay = buddyChatView.device === "checking" || buddyChatSpeaking() ? 2e3 : 1e4;
-  const due = performance.now() + delay;
+  const due = buddyChatClock() + delay;
   if (buddyChatAccessTimer && buddyChatAccessAt <= due) return;
   clearTimeout(buddyChatAccessTimer);
   buddyChatAccessAt = due;
@@ -30868,7 +30868,7 @@ async function buddyChatTranscribe(voice) {
   }
   toast("已转成文字，核对后再点发送。");
 }
-var BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, BUDDY_CHAT_AVATAR, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatAccessTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatViewDue, buddyChatAccessAt, buddyChatLastUse, buddyChatSpeaking, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyChatMicIcon, buddyChatSized, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, reloadBuddyChat, buddyChatRevokedHere, buddyChatMicProblem, buddyChatVoiceCancel;
+var BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, BUDDY_CHAT_AVATAR, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatAccessTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatClock, buddyChatViewDue, buddyChatAccessAt, buddyChatLastUse, buddyChatSpeaking, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyChatMicIcon, buddyChatSized, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, reloadBuddyChat, buddyChatRevokedHere, buddyChatMicProblem, buddyChatVoiceCancel;
 var init_fish_buddy_chat2 = __esm({
   "web/pages/fish-buddy-chat.mjs"() {
     init_api();
@@ -30927,7 +30927,8 @@ var init_fish_buddy_chat2 = __esm({
     buddyChatTimer = 0, buddyChatAccessTimer = 0, buddyChatListening = false, buddyChatVoice = null;
     buddyChatRoot = () => globalThis.document?.querySelector?.("#buddy-chat");
     buddyChatHere = () => Boolean(buddyChatRoot()) && state.page === "buddy";
-    buddyChatViewDue = 0, buddyChatAccessAt = 0, buddyChatLastUse = performance.now();
+    buddyChatClock = () => globalThis.performance?.now?.() ?? Date.now();
+    buddyChatViewDue = 0, buddyChatAccessAt = 0, buddyChatLastUse = buddyChatClock();
     buddyChatSpeaking = () => Boolean(buddyChatVoice && !buddyChatVoice.cancelled);
     buddyChatNow = () => Date.now() + buddyChatView.offset;
     buddyChatName = (who2) => BUDDY_CHAT_PEOPLE[who2].name;
