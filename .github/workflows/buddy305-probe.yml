@@ -23,7 +23,7 @@ jobs:
           echo '6e3fdf3e62c2eaf0f4ec2fb8a6cc7f423c5a15216c42cdc27e0c93dd012072f0  Settings.cs' | sha256sum -c -
           npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
           mkdir evidence
-          PUBLISHED=no NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/buddy305-probe.cjs
+          PUBLISHED=yes NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/buddy305-probe.cjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
