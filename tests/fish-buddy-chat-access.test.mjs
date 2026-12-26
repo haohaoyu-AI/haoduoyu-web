@@ -629,3 +629,27 @@ test('没有 performance 也能载入聊天、核对授权、闲置暂停和重�
     else delete globalThis.performance;
   }
 });
+
+test('直聊切换保留草稿，上一模型迟到不覆盖，显式对照只填草稿不自动发',async t=>{
+  const p=await page(t);
+  const modelView=(model,text)=>ok({model,device:'allowed',grant:p.data.grant,can:{[model]:''},
+    desk:{on:{[model]:'all'}},chats:{[model]:{epoch:0,messages:[row(model,text,'done')]}}});
+  const late=p.hold('cli-astra');
+  p.chat.buddyChatChoose('cli-astra');
+  p.once('cli-neon',modelView('cli-neon','对照问题'));
+  p.chat.buddyChatChoose('cli-neon');await tick();
+  late.resolve(modelView('cli-astra','迟到的记录'));await tick();
+  assert.equal(p.form.dataset.who,'cli-neon');
+  assert.match(p.log.innerHTML,/对照问题/);assert.doesNotMatch(p.log.innerHTML,/迟到的记录/);
+  p.type('单独草稿');
+  p.once('cli-sonnet',modelView('cli-sonnet','另一个模型'));
+  p.chat.buddyChatChoose('cli-sonnet');await tick();
+  assert.equal(p.field.value,'');
+  p.chat.buddyCompareQuestion();assert.equal(p.field.value,'对照问题');
+  p.once('cli-neon',modelView('cli-neon','对照问题'));
+  p.chat.buddyChatChoose('cli-neon');await tick();
+  assert.equal(p.field.value,'单独草稿');
+  p.chat.buddyChatChoose('aya');await tick();
+  assert.equal(p.field.value,'本人草稿');
+  assert.equal(p.calls.filter(c=>c.opts.method==='POST').length,0);
+});

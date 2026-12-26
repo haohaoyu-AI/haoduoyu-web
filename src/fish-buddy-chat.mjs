@@ -9,12 +9,13 @@
 // 回信只当文字存、当文字显示，从不当成主人的话再送出去。谁的回信归谁，由库里那句话自己的 who 决定，接单台改不了。
 import {chatGeneration,chatDeviceState,chatDevicesAllowed,chatGrantGuard as grantGuard,chatGrantArgs as grantArgs,
   viewingId,markChatViewing} from './ayah-devices.mjs';
+import {cliChat,cliDeskOps} from './buddy-cli.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {bodyFor,fail,requireOrigin} from './security.mjs';
 import {storeFor} from './storage.mjs';
 
 const BASE='/buddy/chat',DESK=BASE+'/desk',SIGNAL_ROW='fish-buddy:signal';
-const ROUTE=/^\/buddy\/chat(?:\/(desk|(aya|erha)(?:\/(cancel|reset))?))?$/;
+const ROUTE=/^\/buddy\/chat(?:\/(desk|(aya|erha|cli-(?:astra|sol|opus|sonnet|neon|carbon))(?:\/(cancel|reset))?))?$/;
 const WHO=['aya','erha'],UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const CHAT_LIMITS=Object.freeze({
   text:2000,        // 主人一句话最长
@@ -482,7 +483,7 @@ async function deskHistory(db,owner,input) {
     ORDER BY created_at DESC,rowid DESC LIMIT 12`).bind(owner,input.who,input.epoch,at).all()).results;
   return reply({messages:rows.reverse().filter(row=>row.role==='buddy'||row.state==='done').map(row=>({role:row.role,text:row.text.slice(0,1200)}))});
 }
-const DESK_OPS={pull:deskPull,claim:deskClaim,permit:deskPermit,commit:deskCommit,verify:deskVerify,stage:deskStage,reply:deskReply,fail:deskFail,settle:deskSettle,history:deskHistory};
+const DESK_OPS={...cliDeskOps,pull:deskPull,claim:deskClaim,permit:deskPermit,commit:deskCommit,verify:deskVerify,stage:deskStage,reply:deskReply,fail:deskFail,settle:deskSettle,history:deskHistory};
 
 export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   if(!chatEnabled(env))throw fail(404,'BUDDY_CHAT_CLOSED','鱼搭子的聊天还没有打开');
@@ -503,7 +504,7 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
     if(url.search)throw fail(400,'VALIDATION_ERROR','不支持的参数');
     requireOrigin(request,origin);
     if(request.headers.get('x-public-business')!=='1'||request.headers.get('x-buddy-chat')!=='1')throw fail(403,'CSRF','请从网站页面操作');
-  } else if(part)throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
+  } else if(part&&(!who?.startsWith('cli-')||action))throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
   // 读历史也一样要开通过的设备：撤销、退出、改密码以后，连以前的话都读不到。
   const device=await chatDeviceState(storeFor(db),session.userId,session.hash,env);
   if(device.state!=='allowed')throw Object.assign(fail(403,'CHAT_DEVICE','这台设备还没有开通鱼搭子聊天'),{device:device.state});
@@ -511,6 +512,7 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   if(read&&!url.search&&request.headers.get('X-Buddy-Check')==='1')return reply({device:'allowed',grant:device.tag});
   await ensureSchema(db);
   if(read&&!url.search)await markChatViewing(db,request,origin,env,session.userId,device);
+  if(who?.startsWith('cli-'))return cliChat(db,request,session.userId,who,action,device,sayInput);
   if(read)return url.search?older(db,session.userId,url):
     await unchanged(db,session.userId,device,request.headers.get('X-Buddy-Seen'))||snapshot(db,session.userId,device);
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','授权已变化，请核对后重新操作');

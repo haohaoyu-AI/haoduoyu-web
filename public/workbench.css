@@ -2965,3 +2965,25 @@ body.dj-picking { overflow:hidden; }
   .rl-kind-tabs:has([data-mode=history]) { flex-basis:100%; }
   .rl-kind-tabs button[data-mode=history] { flex:1.5; }
 }
+
+/* 模型选择与两位助手并列，原生选择框在手机和桌面都可操作。 */
+#buddy-model { min-width:0; margin-right:auto; }
+.buddy-model-pick {
+  position:relative; display:flex; align-items:center; gap:8px; height:36px; padding:0 12px;
+  border:1px solid var(--line,#ebe6dc); border-radius:999px; font-size:14px;
+  color:var(--ink-2,#6d685f); background:var(--buddy-chat-card); cursor:pointer;
+}
+.buddy-model-pick[data-active=true] { color:var(--buddy-chat-tone); background:var(--buddy-chat-mine); border-color:transparent; font-weight:600; }
+.buddy-model-pick span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.buddy-model-pick::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:translateY(-2px) rotate(45deg); flex:none; }
+.buddy-model-pick:focus-within { outline:2px solid var(--buddy-chat-tone); outline-offset:2px; }
+#buddy-model-select { position:absolute; inset:0; width:100%; height:100%; min-width:0; opacity:0; font-size:16px; cursor:pointer; }
+@media (max-width:440px) {
+  #buddy-chat .buddy-chat-head { gap:5px; padding-inline:8px; }
+  #buddy-chat .buddy-chat-tab { padding-inline:3px 7px; gap:3px; white-space:nowrap; }
+  .buddy-model-pick { padding-inline:9px; font-size:13px; gap:5px; }
+}
+@media (max-width:355px) {
+  #buddy-chat .buddy-chat-tab .buddy-chat-ava { display:none; }
+  #buddy-chat .buddy-chat-tab { padding-inline:7px; }
+}
