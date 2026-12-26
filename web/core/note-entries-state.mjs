@@ -3,6 +3,7 @@ import {verifiedPut} from '../offline/drafts.mjs';
 import {documentState, documentValue, isLocalDocument} from '../offline/document.mjs';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const recordingId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const blocked = item => ['conflict', 'unknown'].includes(item.phase);
 const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const noteValue = value => isLocalDocument(value) ? documentValue(value) : value;
@@ -197,6 +198,7 @@ function createEntryReadingActions(context) {
         if (!isLocalDocument(raw)) item.phase = 'saved';
       }
       else if (!item.pending && item.writeEpoch === epochs.get(item.id)) merge(item, raw);
+      if (!isLocalDocument(raw)) item.recordingCopies = (Array.isArray(raw.recording_copies) ? raw.recording_copies : []).filter(id => recordingId.test(id));
     }
     const retained = current.ids.filter(id => {
       const item = entry(id);

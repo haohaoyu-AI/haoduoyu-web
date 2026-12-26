@@ -49,6 +49,18 @@ export const RECORDING_DDL=Object.freeze([
   ');',
 ]);
 export const RECORDING_TABLES=Object.freeze(['matrix_recordings','matrix_recording_segments']);
+// 老库由网站首次使用录音时建表。只读入口只在报指定表缺失、并查实确实未建时视站内部分为空。
+export async function missingSiteRecordings(store,error) {
+  return /\bno such table:\s*(?:main\.)?matrix_recordings\b/i.test(String(error?.message))&&
+    !await store.get("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='matrix_recordings'");
+}
+export async function siteRecordingRows(store,sql,...args) {
+  try {return await store.all(sql,...args);}
+  catch(error) {
+    if(await missingSiteRecordings(store,error))return [];
+    throw error;
+  }
+}
 // Transient phone preview, not a transcript, archive or backup-format field.
 // Cascade on purge. The authoritative audio and its existing backup stay unchanged.
 const CAPTION_DDL=`CREATE TABLE IF NOT EXISTS matrix_lecture_previews (
