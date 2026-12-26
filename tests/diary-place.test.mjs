@@ -91,3 +91,15 @@ test('接线：点开某一天、换月份、切到后台时记；重新摆页�
   assert.match(diary,/djPlaceTake\(placeScope\(\),step,Date\.now\(\),\{opened:globalThis\.performance\?\.timeOrigin \|\| 0, reopened:djPlaceReopened\(\)\}\)/);
   assert.match(controller,/forgetSession\(\);\s*forgetDiaryPlace\(\);/);
 });
+
+test('从月历进入保留日历标记，翻到别的日子后仍选中原点的日期',t=>{
+  withStore(t);
+  const source=place({fromCalendar:true,jump:'2025-09-01'});
+  djPlaceKeep('o',source,NOW);
+  const back=djPlaceTake('o',source.step,NOW);
+  assert.equal(back.fromCalendar,true);
+  assert.equal(back.jump,'2025-09-01');
+  assert.equal(back.date,'2025-09-15');
+  djPlaceKeep('o',{...source,fromCalendar:false},NOW);
+  assert.ok(!djPlaceTake('o',source.step,NOW).fromCalendar);
+});

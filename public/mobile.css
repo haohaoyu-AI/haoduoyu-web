@@ -1042,7 +1042,18 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 .dj-stats > div:first-child small { color:var(--dj-ink,#4c382a); }
 .dj-calendar .dj-months,.dj-days { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; text-align:center; }
 .dj-calendar .dj-months button { background:var(--dj-seg,#f1e9dc); min-height:clamp(68px,11dvh,94px); font-size:17px; font-weight:600; }
-.dj-days { grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; }
+/* 年月标题逐层选月、选年。周小结与周一到周日对齐。 */
+.dj-calendar .dj-calendar-title { position:relative; padding:2px 22px; }
+.dj-calendar-title::after { content:""; position:absolute; right:6px; top:9px; width:7px; height:7px; transform:rotate(45deg);
+  border:solid var(--dj-accent,#a6491a); border-width:0 1.5px 1.5px 0; }
+.dj-calendar .dj-decade { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.dj-calendar .dj-decade button { min-height:clamp(48px,9dvh,78px); }
+.dj-days { grid-template-columns:repeat(7,minmax(0,1fr)) minmax(54px,1.85fr); gap:6px; }
+.dj-days .dj-week-empty { display:grid; place-items:center; }
+.dj-days button.dj-week-read { padding:3px; background:var(--dj-seg,#f1e9dc); color:var(--dj-accent,#89411c); font-weight:600; }
+.dj-week-read span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; line-height:1.45; }
+/* 周小结的全文弹窗要盖在月历之上。 */
+body.dj-picking .modal-backdrop:has(#weekly) { z-index:111; }
 .dj-days > span { color:var(--dj-muted,#795e49); font-size:13px; padding:2px 0; }
 .dj-days button { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0; gap:2px;
   min-height:clamp(54px,9dvh,88px); min-width:0; font-size:13px; box-shadow:inset 0 0 0 1px var(--dj-line,#e9dac7); color:var(--dj-muted,#816a54); }
@@ -1077,7 +1088,7 @@ body > .app-voice-button:not(.is-floating) { display:none; }
   .dj-stats > div + div small { white-space:normal; }
   .dj-stats small span { white-space:nowrap; }
   .dj-stats b { font-size:36px; }
-  .dj-days { gap:4px; }
+  .dj-days { gap:4px 3px; }
   .dj-days button { min-height:clamp(50px,7.4dvh,72px); border-radius:9px; font-size:12px; }
   .dj-days .dj-rating { font-size:22px; }
   .dj-calendar header { margin-bottom:10px; }

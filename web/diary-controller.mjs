@@ -1,4 +1,4 @@
-import {calendarGrid} from './diary-calendar.mjs';
+import {calendarGrid,calendarWeeks} from './diary-calendar.mjs';
 import {api,apiNetwork} from './core/api.mjs';
 import {$, e, icon} from './core/dom.mjs';
 import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
@@ -23,7 +23,7 @@ import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, rea
   waiting, watchShown} from './diary-meta.mjs';
 import {dayLineBlock, dayLineRow, dayRest, diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton,
   pickerSheet} from './pages/diary.mjs';
-import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween} from './diary-weekly.mjs';
+import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween,weekliesLoaded} from './diary-weekly.mjs';
 import {readHeart,readHeartDates} from './diary-heart.mjs';
 import {dayLineSource,readDayLine,writeDayLine} from './diary-line.mjs';
 import {djPlaceForget,djPlaceKeep,djPlaceReopened,djPlaceTake} from './diary-place.mjs';
@@ -580,13 +580,13 @@ function leaveList(view) {
 }
 let diaryStep = Date.now();
 // 浏览器只保存不透明的步骤编号，查询词和日期仅在本页内存保留。
-function openDiaryDay(view,date,id='') {
+function openDiaryDay(view,date,id='',fromCalendar=false) {
   if (view.mode !== 'day' && typeof history !== 'undefined' && history.pushState && history.replaceState) {
     const route = history.state || {};
     // 重新打开后还站在「某一天」那一条上（或从那一天直接换成了列表）：接着用它，不再叠一条。
     const again = Boolean(route.detail && route.diaryStep), step = again ? route.diaryStep : ++diaryStep;
     view.restore = null;
-    view.trail = {step, mode:view.mode, scroll:window.scrollY, limit:view.limit, query:view.query};
+    view.trail = {step, mode:view.mode, scroll:window.scrollY, limit:view.limit, query:view.query, fromCalendar};
     if (!again) {
       history.replaceState({...route, diaryStep:step, detail:false},'');
       history.pushState({...route, diaryStep:step, detail:true},'');
@@ -625,6 +625,7 @@ export function restoreDiaryStep() {
   // 页面要重新摆的（从碎碎念、设置回到日记，或者这一步不是这次打开里记的）：交给 mountDiary 按记下的位置摆。
   if (!trail || history.state?.diaryStep !== trail.step || !active(view)) return false;
   if (history.state.detail) {
+    if (view.calendar) closePicker(view,true);
     void showDay(view,trail.date,trail.id);
   } else backToList(view,trail);
   return true;
@@ -633,7 +634,9 @@ export function restoreDiaryStep() {
 function backToList(view, trail) {
   Object.assign(view,{mode:trail.mode, query:trail.query, date:'', id:'', limit:trail.limit || PAGE, keepLimit:true, restore:trail.scroll});
   if (trail.mode === 'search') view.field.value = trail.query;
-  return paint(view);
+  const done = paint(view);
+  if (trail.fromCalendar && view.jump) calendarAction(view);
+  return done;
 }
 // 重新摆日记页时，历史里现在这一步是不是日记自己记过的。同一次打开里的（内存里那份）优先；
 // 没有就看这个标签页存的（刷新、被系统收走重开）。都对不上返回 null：正常进日记，照旧是今天。
@@ -816,7 +819,11 @@ export function mountDiary(signal) {
     if (view.scoring === date && !view.hold && !view.pressed && view.results.querySelector('.dj-range')) paintParts(view);
     else redraw(view);
   });
-  const stopWeekly = onWeeklyChange(() => { if (active(view)) redraw(view); });
+  const stopWeekly = onWeeklyChange(() => {
+    if (!active(view)) return;
+    redraw(view);
+    if (view.calendar) renderCalendar(view);
+  });
   signal.addEventListener('abort', () => {
     stopMeta();
     stopWeekly();
@@ -941,42 +948,70 @@ function markWheel(wheel) {
 function renderCalendar(view) {
   const c = view.calendar, sheet = $('.dj-sheet',view.root);
   c.book = currentBook();
-  sheet.innerHTML = calendarGrid(c.book?.rows,c.month,c.year,view.today,view.jump,
-    {heartDates:heartDates(view),canOpenEmpty:canReadHeart(view),scoreFor:knownScore,titleFor:knownTitle});
-  const month = c.month;
+  const month = c.month, {from,to} = calendarWeeks(month);
+  const canRead = !c.year && state.me?.login && !state.me.offlineIdentity && from <= view.today;
+  const summaries = canRead ? weeklyBetween(from,to) : [];
+  const loaded = canRead && weekliesLoaded(from,to);
+  const askWeeks = canRead && !loaded && c.failed !== month && c.asking !== month;
+  const weekStatus = !canRead ? '未读取' : loaded ? '暂无' : c.failed === month ? '未读到' : '读取中';
+  const top = $('.dj-calendar',sheet)?.scrollTop || 0;
+  sheet.innerHTML = calendarGrid(c.book?.rows,month,c.year,view.today,view.jump,
+    {summaries,weekStatus,heartDates:heartDates(view),canOpenEmpty:canReadHeart(view),scoreFor:knownScore,titleFor:knownTitle});
   clearTimeout(c.timer);
-  if (!c.year && c.scored !== month) c.timer = setTimeout(async () => {
+  if (!c.year && (c.scored !== month || askWeeks)) c.timer = setTimeout(() => {
     const visible = () => active(view) && view.calendar === c && !c.year && c.month === month;
+    const refresh = () => {
+      if (!visible()) return;
+      c.focus = document.activeElement?.dataset.value || c.focus;
+      renderCalendar(view);
+    };
     if (!visible()) return;
-    c.scored = month;
-    try { await readMonthScores(month,view.today,view.signal); } catch { return; }
-    if (!visible()) return;
-    c.focus = document.activeElement?.dataset.value || c.focus;
-    renderCalendar(view);
+    if (askWeeks) {
+      c.asking = month;
+      void readWeeklies(from,to).then(() => {
+        if (c.asking === month) c.asking = '';
+        if (!visible()) return;
+        c.failed = weekliesLoaded(from,to) ? '' : month;
+        refresh();
+      });
+    }
+    if (c.scored !== month) {
+      c.scored = month;
+      void readMonthScores(month,view.today,view.signal).then(refresh,()=>{});
+    }
   },180);
   sheet.hidden = false;
   document.body.classList.add('dj-picking');
   const buttons = [...sheet.querySelectorAll('button')];
-  (buttons.find(b => b.dataset.value === c.focus) || buttons[0]).focus({preventScroll:true});
+  $('.dj-calendar',sheet).scrollTop = top;
+  if ($('#weekly')) return;
+  const focus = buttons.find(b => b.dataset.value === c.focus && b.closest('.dj-days')) ||
+    buttons.find(b => b.dataset.value === c.focus) || buttons[0];
+  focus.focus({preventScroll:true});
+  if (focus.closest('.dj-days')) focus.scrollIntoView({block:'nearest'});
 }
 function calendarAction(view,value) {
   if (!value) {
-    view.calendar = {month:/^\d{4}-\d{2}$/.test(view.month) ? view.month : view.today.slice(0,7), year:false};
+    view.calendar = {month:/^\d{4}-\d{2}$/.test(view.month) ? view.month : view.today.slice(0,7), year:false, focus:view.jump};
   } else if (!view.calendar) return;
   const c = view.calendar;
-  c.focus = value;
-  if (value === 'year' || value === 'month') c.year = value === 'year';
-  else if (value === 'prev' || value === 'next') {
+  if (value) c.focus = value;
+  c.failed = '';
+  if (value === 'year' || value === 'months' || value === 'month') c.year = value !== 'month';
+  else if (value === 'decade') c.year = 'decade';
+  else if (c.year === 'decade' && /^\d{4}$/.test(value)) {
+    c.month = value + c.month.slice(4);
+    c.year = true;
+  } else if (value === 'prev' || value === 'next') {
     const d = new Date(c.month+'-01T00:00:00Z');
-    d.setUTCMonth(d.getUTCMonth() + (value === 'prev' ? -1 : 1)*(c.year ? 12 : 1));
+    d.setUTCMonth(d.getUTCMonth() + (value === 'prev' ? -1 : 1)*(c.year === 'decade' ? 120 : c.year ? 12 : 1));
     if (d.getUTCFullYear() >= 1000 && d.getUTCFullYear() <= 9999) c.month = d.toISOString().slice(0,7);
   } else if (value && validDailyNotesDate(value)) {
     closePicker(view);
     view.month = value.slice(0,7);
-    if (canReadHeart(view) && !rowsOfDay(value).length && value !== view.today && !hasVoiceDay(value)) return openDiaryDay(view,value);
     view.jump = value;
     view.jumped = false;
-    return showList(view,null,{mark:true});
+    return openDiaryDay(view,value,'',true);
   } else if (value && Number(value) >= 1 && Number(value) <= 12) {
     c.month = c.month.slice(0,5) + value.padStart(2,'0');
     c.year = false;
@@ -1012,7 +1047,11 @@ function openPicker(view) {
   }
   $('.dj-ok', sheet).focus({preventScroll:true});
 }
-function closePicker(view) {
+function closePicker(view,forward=false) {
+  if (!forward && view.calendar && view.trail?.fromCalendar) {
+    view.trail.fromCalendar = false;
+    keepPlace(view);
+  }
   const sheet = $('.dj-sheet', view.root);
   sheet.hidden = true;
   sheet.innerHTML = '';

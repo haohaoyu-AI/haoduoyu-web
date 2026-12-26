@@ -136,7 +136,7 @@ function dayHead(view, data) {
   const nav = date ? `<button class="dj-icon" data-dj="day" data-date="${shiftDate(date,-1)}" aria-label="前一天">‹</button>
     <button class="dj-icon" data-dj="day" data-date="${shiftDate(date,1)}" aria-label="后一天"${now ? ' disabled' : ''}>›</button>` : '';
   const menu = data.dayMenu ? `<button class="dj-icon" data-dj="daymenu" ${tipAttrs('更多')}>${dots}</button>` : '';
-  return `<div class="dj-dayhead"><button class="dj-icon dj-back" data-dj="back" ${tipAttrs('回到列表')}>${icon('arrow',20)}</button>
+  return `<div class="dj-dayhead"><button class="dj-icon dj-back" data-dj="back" ${tipAttrs(view.trail?.fromCalendar ? '回到日历' : '回到列表')}>${icon('arrow',20)}</button>
     <strong>${label}</strong><span class="dj-sp"></span>${menu}${nav}</div>`;
 }
 function playButton(item, index) {
