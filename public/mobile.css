@@ -1064,10 +1064,9 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 .dj-days { grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; }
 .dj-sunday { position:relative; min-width:0; }
 .dj-sunday > button[data-value] { width:100%; height:100%; }
-.dj-sunday > button[data-value] > span { transform:translateX(-4px); }
-.dj-days button.dj-week-tag { position:absolute; left:calc(50% + 6px); top:calc(50% - 30px); width:38px;
-  min-height:0; height:28px; padding:0; box-shadow:none; background:transparent; }
-.dj-week-tag span { white-space:nowrap; font-size:12px; font-weight:600; line-height:20px; padding:0 4px; border-radius:6px;
+.dj-days button.dj-week-tag { position:absolute; right:-21px; top:-3px; width:38px;
+  min-height:0; height:28px; padding:0; box-shadow:none; background:transparent; justify-content:flex-start; }
+.dj-week-tag span { white-space:nowrap; font-size:12px; font-weight:600; line-height:20px; padding:0 4px; border-radius:6px 6px 6px 1px;
   color:#20584b; background:#dff1e9; box-shadow:0 0 0 1px var(--dj-bg,#faf6ef); }
 .dj-days .dj-week-tag:focus-visible span,.dj-days .dj-week-tag:hover span { outline:1.5px solid #267557; }
 :root[data-skin="night"] .dj-week-tag span { background:#244e45; color:#dbfaea; }
@@ -1121,7 +1120,7 @@ body > .app-voice-button:not(.is-floating) { display:none; }
   .dj-sheet:has(.dj-calendar .dj-days) { padding-inline:8px; }
   .dj-calendar:has(.dj-days) { padding-inline:8px 28px; }
   .dj-calendar:has(.dj-days) :is(header,.dj-stats) { margin-inline:6px -14px; }
-  .dj-days button.dj-week-tag { left:calc(50% + 5px); top:calc(50% - 26px); width:34px; height:26px; }
+  .dj-days button.dj-week-tag { right:-23px; top:-3px; width:34px; height:27px; }
   .dj-days .dj-week-tag span { font-size:10.5px; line-height:17px; }
   .dj-calendar header div { display:flex; }
   .dj-calendar header div button { padding-inline:clamp(7px,2.7vw,16px); white-space:nowrap; }

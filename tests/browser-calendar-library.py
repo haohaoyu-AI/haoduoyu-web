@@ -69,7 +69,9 @@ def check(width):
             weekly=grid.locator('.dj-week-tag[data-week="2025-09-29"]')
             expect(weekly).to_contain_text('小结')
             expect(weekly).to_have_attribute('aria-label','2025-09-29 至 2025-10-05 周小结')
-            assert abs(weekly.bounding_box()['y']-grid.locator('[data-value="2025-09-30"]').bounding_box()['y']) < 22
+            row=grid.locator('[data-value="2025-09-30"]').bounding_box()
+            tag=weekly.locator('span').bounding_box()
+            assert abs(tag['y']-row['y']) <= 4 and tag['x']<box['x']+box['width']<tag['x']+tag['width']
             weekly.click()
             expect(page.locator('#weekly')).to_contain_text('树叶开始变黄')
             if width<=767:
