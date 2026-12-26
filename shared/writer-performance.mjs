@@ -247,6 +247,8 @@ function median(sorted) {
   return n ? (sorted[Math.floor(n / 2)] + sorted[Math.floor((n - 1) / 2)]) / 2 : null;
 }
 
+export const writerEligible = (g) => g.writer !== unknown && g.m.有效.value >= 10;
+
 // One group per actual writer. A breakdown partitions the same article set, never per-account aggregates.
 export function compareWriters(rows, { axis, sort = '阅读中位数', direction = -1 } = {}) {
   const groups = new Map();
@@ -264,7 +266,7 @@ export function compareWriters(rows, { axis, sort = '阅读中位数', direction
     return x == null || y == null ? Number(x == null) - Number(y == null) : (x - y) * direction;
   });
   // Rank only the default reading metric. Ties share a position. No aggregate score.
-  const eligible = result.filter((g) => g.writer !== unknown && g.m.有效.value >= 10);
+  const eligible = result.filter(writerEligible);
   if (!axis && sort === '阅读中位数' && direction === -1)
     eligible.forEach((g, i) => {
       g.rank = i && g.m[sort].value === eligible[i - 1].m[sort].value ? eligible[i - 1].rank : i + 1;

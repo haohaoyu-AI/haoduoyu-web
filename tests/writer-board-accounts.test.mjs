@@ -150,11 +150,12 @@ test('核数：每个号各算各的总数、有效、缺样本、名次和筛�
   assert.equal(claude(v).最高阅读.value,7777);
   assert.equal(z.groups.find(g=>g.writer==='反重力').m.全部稿件.list.some(row=>row.sample?.reads===333),true);
   // 筛选候选、榜上的名字只来自当前账号。
-  const html=account=>writerBoardHtml(board(all,account),writerView({},account,new Date(NOW)),[]);
+  const html=account=>writerBoardHtml(board(all,account),{...writerView({},account,new Date(NOW)),more:true},[]);
   assert.match(html('Z极客'),/<option value="只在极客写的人"/);
   assert.doesNotMatch(html('V字'),/只在极客写的人/);
-  assert.match(html('V字'),/<option value="待核实"/);
-  assert.doesNotMatch(html('Z极客'),/<option value="待核实"/,'Z极客 没有待核实的稿，候选里就没有');
+  const choices=account=>html(account).match(/name="writer">(.+?)<\/select>/)[1];
+  assert.match(choices('V字'),/<option value="待核实"/);
+  assert.doesNotMatch(choices('Z极客'),/<option value="待核实"/,'Z极客 没有待核实的稿，候选里就没有');
   assert.match(html('V字'),/<h2>写手排行榜 · V字<\/h2>/);
   assert.doesNotMatch(html('V字'),/两号合榜|Z极客/);
   // 筛选后、换时间范围后同样只在这个号里算。
@@ -180,7 +181,7 @@ test('明细：榜上每个能点的数字，点开的文章数、分母、分�
   const median=list=>{const s=[...list].sort((a,b)=>a-b),n=s.length;return n?(s[Math.floor(n/2)]+s[Math.floor((n-1)/2)])/2:null;};
   for(const account of writerAccounts) {
     const view=writerView({},account,new Date(NOW));
-    for(const id of ['cross','edit','risk'])view.sections.add(id);
+    for(const id of ['cross','edit','risk','unranked'])view.sections.add(id);
     const model=board(all,account),links=[];
     for(const g of model.groups)view.open.add(JSON.stringify(['main',g.writer,g.category]));
     const html=writerBoardHtml(model,view,links);
@@ -276,7 +277,7 @@ test('切号和迟到的回话：各号各记各的筛选；切走就收掉明�
   assert.deepEqual(await old,{rows:[row('Z极客','Gemini网页版')]});
 });
 
-test('页面：写手排行榜和驾驶舱、文章详情用同一条账号切换；首屏七列，其余指标展开能看到',()=>{
+test('页面：写手排行榜和驾驶舱、文章详情用同一条账号切换；首屏三列，其余指标展开能看到',()=>{
   for(const account of writerAccounts) {
     const html=renderContentReviewContent({articles:[]},{account,secondary:'writers',filters:{}});
     const tabs=[...html.matchAll(/<button[^>]*data-review-account="([^"]+)"[^>]*aria-pressed="(true|false)"/g)].map(m=>[m[1],m[2]]);
@@ -286,15 +287,43 @@ test('页面：写手排行榜和驾驶舱、文章详情用同一条账号切�
     const cockpit=renderContentReviewContent({articles:[]},{account,secondary:'cockpit',filters:{}});
     assert.deepEqual([...cockpit.matchAll(/data-review-account="([^"]+)"/g)].map(m=>m[1]),writerAccounts);
   }
-  assert.deepEqual(writerLead,['阅读中位数','有效','缺样本','爆文率%','扑文率%','估算阅读率%','总展现']);
+  assert.deepEqual(writerLead,['阅读中位数','爆文率%','扑文率%']);
   const rows=[{account:'V字',writer:'Claude',time:'2026-12-20 10:00',delivery:'2026-12-20',sample:{reads:10,impressions:100,likes:1,comments:0,age_hours:30},risks:null}];
   const model=writerBoardModel(rows,'V字',{...writerDefaults(new Date('2026-12-24T00:00:00Z'))}),view=writerView({},'V字');
   const closed=writerBoardHtml(model,view,[]);
   assert.doesNotMatch(closed,/class="writer-all"/);
   view.open.add(JSON.stringify(['main','Claude','']));view.sections.add('proof');
-  const open=writerBoardHtml(model,view,[]);
-  for(const key of Object.keys(model.groups[0].m).slice(1))assert.ok(open.includes('<small>'+key+'</small>')||open.includes('>'+key+'<'),'展开后看得到：'+key);
+  const links=[],open=writerBoardHtml(model,view,links);
+  const keys=links.filter(link=>link.scope==='main').map(link=>link.key);
+  assert.deepEqual(keys.sort(),Object.keys(model.groups[0].m).sort(),'展开后所有指标都能对应到稿件');
   assert.match(open,/<dialog class="writer-detail"/);
   assert.match(open,/补到 <strong>V字<\/strong> 名下/);
   assert.match(open,/<input type="hidden" name="account" value="V字">/);
+});
+
+test('榜首按中位数列出并列者，样本不足和待核实单列，其他排序不授名次',()=>{
+  const make=(writer,n,reads)=>Array.from({length:n},(_,i)=>({account:'V字',writer,time:'2026-12-20 10:00',
+    sample:{reads,age_hours:25},verdict:i<2?'爆':'中',risks:null}));
+  const rows=[...make('甲',10,1234),...make('乙',10,1234),...make('丙',10,0),...make('丁',9,9000),...make('待核实',12,9999)];
+  const show=(filters={},expanded=false)=>{
+    const view=writerView({},'V字',new Date('2026-12-24T00:00:00Z'));
+    if(expanded)view.sections.add('unranked');
+    return writerBoardHtml(writerBoardModel(rows,'V字',{...view.filters,...filters}),view);
+  };
+  const html=show();
+  assert.match(html,/甲、乙 · 并列第一.*阅读中位数 1,234/);
+  assert.match(html,/第 3 名/);
+  assert.match(html,/有效 10 篇/);
+  assert.match(html,/>20%<\/button>/);
+  assert.match(html,/未参评 · 2 组/);
+  assert.doesNotMatch(html,/丁|9,999|name="writer"/);
+  assert.match(show({},true),/主笔待核实 · 有效 12 篇/);
+  assert.match(show({},true),/样本少 · 有效 9 篇/);
+  assert.match(show({writer:'甲'}),/仅此一位达标/);
+  assert.match(show({writer:'丁'}),/当前没有符合排名条件的写手/);
+  for(const filters of [{sort:'最高阅读'},{direction:1},{writer:'待核实'}]){
+    const sorted=show(filters);
+    assert.doesNotMatch(sorted,/· 第一|writer-place|is-first/);
+    if(filters.sort)assert.match(sorted,/按最高阅读从高到低查看/);
+  }
 });
