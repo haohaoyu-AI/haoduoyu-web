@@ -38,7 +38,7 @@ import {paintSettingsBadge, renderSettingsTab, settingsAbout, settingsSlot} from
 import {renderAiReports} from "./pages/ai-reports.mjs";
 import {loadAiReports} from "./ai-reports-controller.mjs";
 import {loadIdeas, renderIdeas} from "./pages/ideas.mjs";
-import {buddyAvailable, BUDDY_THUMB, loadBuddy, renderBuddy} from "./pages/fish-buddy.mjs";
+import {buddyAvailable, loadBuddy, renderBuddy} from "./pages/fish-buddy.mjs";
 import {forgetDataCenter, paintDataCenterAlert} from "./pages/data-center.mjs";
 import {renderContentReview} from "./pages/content-review.mjs";
 const reviewHomeHref = "?page=review&account=V%E5%AD%97";
@@ -66,11 +66,11 @@ export function syncLibraryHeading(open) {
   if (h1 && h1.textContent !== title) h1.textContent = title;
   if (sub && sub.textContent !== subtitle) sub.textContent = subtitle;
 }
-// 两端都直接显示头像和名称。这里只导航，进入鱼搭子页面后才读状态。
+// 简洁线条图标与名称用于导航，进入鱼搭子后再显示人物和工作状态。
 function buddyEntry() {
   return buddyAvailable() ? `<a class="buddy-entry${state.page === "buddy" ? " active" : ""}" href="?page=buddy" data-nav="buddy" ` +
-    `aria-label="鱼搭子" title="鱼搭子：阿雅和二哈"${state.page === "buddy" ? ' aria-current="page"' : ""}><img src="${BUDDY_THUMB}" alt="" ` +
-    `width="32" height="32" decoding="async"><span>鱼搭子</span></a>` : "";
+    `aria-label="鱼搭子" title="鱼搭子：阿雅和二哈"${state.page === "buddy" ? ' aria-current="page"' : ""}>` +
+    '<svg class="buddy-entry-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12c3-5 8-7 13-3l5-3v12l-5-3c-5 4-10 2-13-3Z"/><circle cx="8" cy="11" r=".8" fill="currentColor" stroke="none"/></svg><span>鱼搭子</span></a>' : "";
 }
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;

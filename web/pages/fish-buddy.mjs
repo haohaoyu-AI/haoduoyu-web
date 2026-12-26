@@ -67,14 +67,14 @@ function buddyPeopleNow() {
   const known = [aya, erha].every(person => ["busy", "idle"].includes(person.state));
   return {aya, erha, pose: buddyPose(aya, erha), known};
 }
-function buddyHero() {
+function buddyHero({compact = false} = {}) {
   const {aya, erha, pose, known} = buddyPeopleNow();
   const note = buddyView.loaded ? buddySignalNote(buddyView.signal, buddyNow(), buddyView.unreachable) : "";
   const one = person => `<span class="buddy-person" data-who="${person.key}" data-state="${person.state}"><i aria-hidden="true"></i>${
     e(person.name)} <small>${e(buddyView.loaded ? person.label : "读取中")}</small></span>`;
   const images = BUDDY_IMAGES.map((src, index) => `<img class="buddy-img" data-pose-img="${index}" alt="" width="384" height="384" ` +
     `decoding="async" ${index === pose ? `src="${src}"` : `data-src="${src}"`}>`).join("");
-  return `<div class="buddy-hero" data-pose="${pose}" data-known="${known}" data-aya="${aya.state}" data-erha="${erha.state}">
+  return `<div class="buddy-hero${compact ? " buddy-hero-compact" : ""}" aria-label="阿雅和二哈的状态" data-pose="${pose}" data-known="${known}" data-aya="${aya.state}" data-erha="${erha.state}">
 <div class="buddy-portrait" role="img" aria-label="${e(BUDDY_ALT[pose])}"><div class="buddy-face"><div class="buddy-frame">${images}${buddyMarks}</div></div>
 <span class="buddy-ring" aria-hidden="true"></span></div>
 <p class="buddy-pair">${one(aya)}${one(erha)}</p>
@@ -150,9 +150,9 @@ export function renderBuddy() {
 <div class="buddy-records">${buddyRecords()}</div>`;
   if (!buddyView.chat) return `<section class="buddy-page" id="fish-buddy" data-chat="false">${buddyHero()}
 ${old}</section>`;
-  // 极简聊天：主屏只留气泡流与输入框；头像状态点与旧交办记录收进顶栏胶囊和右上角「⋯」。
+  // 四态同框放在聊天内的小状态栏，滚动消息时仍能看见，输入框保留原有位置。
   syncBuddyChatOverview({people: buddyPeopleNow(), pendingCount: buddyPendingCount()});
-  return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${renderBuddyChat({enter: true})}</section>`;
+  return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${renderBuddyChat({enter: true, companion: buddyHero({compact: true})})}</section>`;
 }
 
 // ---- 只换变了的那一块：头像不重画就不闪，正在打的字不丢 ----
@@ -181,7 +181,7 @@ function buddyPaint({form = false} = {}) {
     return;
   }
   if (buddyView.chat) syncBuddyChatOverview({people: buddyPeopleNow(), pendingCount: buddyPendingCount()});
-  else buddyPaintHero(root);
+  buddyPaintHero(root);
   const scope = buddyScopeRoot();
   if (!scope) return;
   const records = scope.querySelector(".buddy-records"), html = buddyRecords();
