@@ -14437,6 +14437,27 @@ var init_note_label_pins = __esm({
   }
 });
 
+// web/recording-copy.mjs
+function recordingCopy(copy, title = "") {
+  if (!copy || !Number.isSafeInteger(copy.revision)) return "";
+  const notice2 = copy.source_changed ? "来源已更新，请对照原件核对这份稿子。" : copy.summary_outdated ? "转写已更新，总结待核对。" : "";
+  const text = copy.transcript;
+  const label = copy.operation === "retranscribe" ? "重新转写" : "转写全文";
+  return `<section class="recording-copy">
+    <header><strong>助理稿</strong><span>第 ${copy.revision} 版</span></header>
+    ${title ? `<h3>${e(title)}</h3>` : ""}
+    ${notice2 ? `<small>${notice2}</small>` : ""}
+    ${copy.summary ? `<h4>总结</h4><p>${e(copy.summary)}</p>` : ""}
+    ${text ? `<details${copy.summary ? "" : " open"}><summary>${label}</summary><p>${e(text)}</p></details>` : ""}
+    ${!text && !copy.summary ? "<small>已找回空白版本，原件保留。</small>" : ""}
+  </section>`;
+}
+var init_recording_copy = __esm({
+  "web/recording-copy.mjs"() {
+    init_dom();
+  }
+});
+
 // web/history-recordings.mjs
 function historyStatusLabel(status) {
   switch (status) {
@@ -14473,7 +14494,12 @@ function closeHistory(root2, clear = false) {
   readers.get(root2)?.(clear);
 }
 function paintReading(panel2, content3) {
-  panel2.innerHTML = `<div class="rl-reading-tabs">
+  const copy = recordingCopy(content3.recording_copy);
+  if (content3.result_status === "copy") {
+    panel2.innerHTML = copy;
+    return;
+  }
+  panel2.innerHTML = copy + `<div class="rl-reading-tabs">
     <button type="button" aria-pressed="true">AI 总结</button>
     <button type="button" aria-pressed="false">转写全文</button></div>
     <div class="rl-reading-text" tabindex="0"></div>`;
@@ -14519,7 +14545,7 @@ function historyReader(api2, active6, close, denied) {
         { cache: "no-store", signal: controller.signal }
       );
       if (!current4()) return;
-      if (data2?.result_version !== 1 || data2.detail_id !== id2 || data2.result_status !== "ready" || ![data2.transcript, data2.ai_summary].every((value) => typeof value === "string" && value.trim())) {
+      if (data2?.result_version !== 1 || data2.detail_id !== id2 || !(data2.result_status === "copy" && data2.recording_copy || data2.result_status === "ready" && [data2.transcript, data2.ai_summary].every((value) => typeof value === "string" && value.trim()))) {
         panel2.textContent = "这条录音的文字不完整，请刷新列表或回听原声。";
         return;
       }
@@ -14549,7 +14575,7 @@ function historyCard(row, { esc: esc2, recClock: recClock2, toast: toast3, whole
   if (!row.play && row.status !== "missing_audio") labels5.push("暂不能回听");
   if (row.result_status === "needs_review") labels5.push("待回听");
   if (row.result_status === "unavailable") labels5.push("文字暂不可用");
-  const ready = row.result_status === "ready" && typeof row.detail_id === "string" && row.detail_id;
+  const ready = row.result_status === "ready" && typeof row.detail_id === "string" && row.detail_id || row.copy_id;
   const heading2 = ready ? `<button type="button" class="rl-read-toggle" aria-expanded="false">
       <span class="rl-title">${esc2(row.title)}</span><span>查看总结和全文</span></button>` : `<div class="rl-title">${esc2(row.title)}</div>`;
   card4.innerHTML = `${heading2}
@@ -14557,7 +14583,7 @@ function historyCard(row, { esc: esc2, recClock: recClock2, toast: toast3, whole
     <div class="rl-note">${esc2(labels5.filter(Boolean).join(" · "))}</div>`;
   if (ready) {
     const toggle = card4.firstElementChild;
-    toggle.onclick = () => void read3(card4, toggle, row.detail_id);
+    toggle.onclick = () => void read3(card4, toggle, ready);
   }
   if (row.play) {
     const audio = document.createElement("audio"), download = document.createElement("button");
@@ -14677,6 +14703,7 @@ function showHistory(root2, options3) {
 var readers;
 var init_history_recordings = __esm({
   "web/history-recordings.mjs"() {
+    init_recording_copy();
     readers = /* @__PURE__ */ new WeakMap();
   }
 });
@@ -17611,6 +17638,7 @@ function paintPane() {
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
     <div class="rl-labels">${labelEditor(detail)}</div>
     ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>' : audio ? playerHtml(detail) : draft3 ? "" : '<p class="rl-note">暂无原声</p>'}
+    ${recordingCopy(detail.recording_copy)}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail)}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === "partial" ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ""}
@@ -21130,6 +21158,7 @@ async function openRecording({ id: id2 } = {}) {
 var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, KIND_TABS, libraryTabs, kindFilters, importButton, localPlayer, recordingOrigin, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
+    init_recording_copy();
     init_history_recordings();
     init_caption_scroll();
     init_native_lecture();
@@ -21237,7 +21266,15 @@ var init_recording_library = __esm({
     recordingListHtml = "";
     labelChips = (item) => item.mode === "long" ? labelsOf2(item.id).map((name) => `<span class="rl-label-chip">${esc(name)}</span>`).join("") : "";
     canLabel = (item) => Boolean(state.me?.login) && item.mode === "long" && !item.deleted_at && !item.pendingKind && !item.phone && !onDevice(item);
-    paneKeyOf = (detail) => [detail?.id || "", ui.tab, detail?.version || "", detail?.status || "", wide() ? "w" : "m"].join(":");
+    paneKeyOf = (detail) => [
+      detail?.id || "",
+      ui.tab,
+      detail?.version || "",
+      detail?.status || "",
+      wide() ? "w" : "m",
+      detail?.recording_copy?.revision,
+      detail?.recording_copy?.source_changed
+    ].join(":");
     findable = (detail) => Boolean(detail && (detail.readOnly || detail.status === "done") && !detail.deleted_at && !detail.pendingKind && [...String(detail.transcript || "").trim()].length >= 4 && noteReadingEnabled());
     todoKey = (detail) => "recording:" + detail.id;
     selection = null;
@@ -28598,7 +28635,7 @@ function siteLoginAccountHtml(account2) {
 }
 function siteLoginConnectorsHtml(account2) {
   const connectors = Array.isArray(account2?.connectors) ? account2.connectors : [];
-  return `<section class="card panel site-login-connectors"><h2>${CONNECTORS_TITLE}</h2><p class="hint">这里管谁能读写网站，和上面的钥匙无关。</p><p>在助理里添加 MCP 连接器，地址 <code>https://haoduoyu.xyz/mcp</code></p><h3>已连接</h3><p class="hint">不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
+  return `<section class="card panel site-login-connectors"><h2>${CONNECTORS_TITLE}</h2><p class="hint">这里管谁能读写网站，和上面的钥匙无关。</p><p>在助理里添加 MCP 连接器，地址 <code>https://haoduoyu.xyz/mcp</code></p><p class="hint">新旧 MCP 助理都能按条读取站内、口述日记、得到和有道历史录音的原声及文字，另存转写、改稿和总结，找回旧版。原件保留，不开放任意云盘文件。</p><h3>已连接</h3><p class="hint">不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
 }
 async function siteLoginAccountTab(context) {
   const [account2, buddy, ayah] = await Promise.all([api("/auth/account", { context }), buddyDeviceCard(context), ayahDeviceCard(context)]);
@@ -36475,7 +36512,7 @@ function otherDays(live4, date2) {
   return [...days2.values()];
 }
 function todayCopy(date2, { recordings: recordings2, input, others = [] }) {
-  return { date: date2, input, recordings: recordings2.filter((item) => !fromArchive(item)), others };
+  return { date: date2, input, recordings: recordings2.filter((item) => !fromArchive(item)).map(({ recording_copy, ...rest }) => rest), others };
 }
 var diaries, shiftDate, inputPath, fromArchive;
 var init_diary_data = __esm({
@@ -38888,7 +38925,8 @@ function dayLineRow(line) {
 }
 function dayRest(view4, data2) {
   const now = view4.date === view4.today;
-  const content3 = orderedDayBody(view4, data2, data2.parts || daySegments(data2, now)) + heartDialogue(data2.heart);
+  const copies = (data2.recordings || []).map((row, i) => recordingCopy(row.recording_copy, row.title || "录音 " + (i + 1))).join("");
+  const content3 = copies + orderedDayBody(view4, data2, data2.parts || daySegments(data2, now)) + heartDialogue(data2.heart);
   const emptyMessage = data2.pending ? `<p class="muted hdy-wait">${now ? "正在看今天写过的内容…" : "正在看这天有没有内容…"}</p>` : `<p class="dj-empty">${now ? "今天还没录" : "这天还没有日记"}</p>`;
   const empty3 = !content3.trim() && (data2.pending || !dayLineBlock(data2.line)) && !data2.heartUnavailable && !data2.warnings?.length ? emptyMessage : "";
   const player = (data2.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : "";
@@ -38940,6 +38978,7 @@ function pickerSheet({ years, year, month, hasUndated }) {
 var week, dayLabel, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, djVoiceMark, djWeekDay, djWeekDot, NOTES_META, withVoices, voiceSource, startMs, plainTime, voiceTexts, archiveText, writtenMemo, heading;
 var init_diary = __esm({
   "web/pages/diary.mjs"() {
+    init_recording_copy();
     init_dom();
     init_summary_markdown();
     init_diary_data();

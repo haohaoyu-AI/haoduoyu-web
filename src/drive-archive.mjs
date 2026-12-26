@@ -1,3 +1,4 @@
+import {editionIds,recordingSource,websiteEdition} from './recording-editions.mjs';
 import {pairOnce} from './diary-pair-once.mjs';
 import {diaryReader,reconcileBodies} from './diary-body.mjs';
 import {applyDiaryIndex} from './muse-corrections.mjs';
@@ -385,7 +386,7 @@ async function diaryTexts(store,ids,visible) {
   })});
 }
 
-async function list(store,kind,params,visible,players,access) {
+async function list(store,kind,params,visible,players,access,owner) {
   const filters=[visible,'kind=?'],args=[...access,kind];
   const year=params.get('year'),month=params.get('month'),pending=params.get('pending'),q=params.get('q');
   const limit=Number(params.get('limit')??50),offset=Number(params.get('offset')??0);
@@ -434,12 +435,12 @@ async function list(store,kind,params,visible,players,access) {
   // 原文够长、存过整理版的再带上整理版（按原文算编号，和网站录的日记录音同一套）。不排队、不问 AI。
   const text=params.get('text');
   check(text===null||text==='1'&&kind==='recording'&&date!==null);
-  const extra=kind==='diary'?'substr(body,1,1280) AS opening':'drive_path,audio_json'+(text?',transcript,organized':'');
+  const extra=kind==='diary'?'substr(body,1,1280) AS opening':'drive_path,audio_json'+(text?',transcript,organized,fingerprint':'');
   const rows=await store.all(`SELECT ${summary},${hits},${extra}
     FROM matrix_drive_archive${search} WHERE ${filters.join(' AND ')} ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`,
     ...args,limit+1,offset);
   const sums=text?await archiveVoiceSummaries(store,rows.slice(0,limit)):null;
-  const items=rows.slice(0,limit).map(({context,opening,audio_json,...item})=>{
+  const items=rows.slice(0,limit).map(({context,opening,audio_json,fingerprint,...item})=>{
     const audio=kind==='diary'?[]:playable(item.id,JSON.parse(audio_json),players.has(item.source));
     const voice=sums?.get(item.id);
     const contentHash=text&&kind==='recording'&&item.source==='dedao'&&item.date&&item.category!=='03-历史录音'&&typeof item.transcript==='string'
@@ -448,6 +449,11 @@ async function list(store,kind,params,visible,players,access) {
       ...(kind==='diary'?{summary:diarySummary(opening)}:{audio}),...(voice?{voice_summary:voice}:{}),
       ...(contentHash?{content_hash:contentHash}:{})};
   });
+  if(text&&owner){
+    const ids=await editionIds(store,owner,'dedao',items.filter(r=>r.source==='dedao').map(r=>r.id));
+    for(const [i,item] of items.entries())if(ids.has(item.id))
+      Object.assign(item,await websiteEdition(store,owner,recordingSource('dedao',rows[i],item.voice_summary)));
+  }
   return json({items,next:rows.length>limit?offset+limit:null});
 }
 
@@ -484,7 +490,7 @@ export async function handleDriveArchive(db,request,route,env) {
     !includeReflections
     ?"visibility='public' AND instr(drive_path,'/反思/')=0":"visibility='public'";
   const ownerArgs=kind==='recording'?access.args:[];
-  if(!id)return list(store,kind,params,visible,kind==='recording'?audioConfigs(env):null,ownerArgs);
+  if(!id)return list(store,kind,params,visible,kind==='recording'?audioConfigs(env):null,ownerArgs,env.verifiedLoginUserId);
   if(kind==='diary'&&id==='catalog'&&part===undefined)
     return diaryCatalog(store,params.get('version'),visible,includeReflections);
   if(kind==='diary'&&id==='texts'&&part===undefined)return diaryTexts(store,params.get('ids'),visible);
@@ -506,10 +512,14 @@ export async function handleDriveArchive(db,request,route,env) {
     if(response.ok&&(await store.get(lookup,id,...ownerArgs,part))?.segment!==row.segment)notFound();
     return response;
   }
-  const row=await store.get(`SELECT ${summary},drive_path,body,transcript,organized,audio_json
+  const row=await store.get(`SELECT ${summary},drive_path,body,transcript,organized,audio_json,fingerprint
     FROM matrix_drive_archive WHERE ${visible} AND kind=? AND id=?`,...ownerArgs,kind,id);
   if(!row)notFound();
-  const {audio_json,...detail}=row,audio=JSON.parse(audio_json);
+  const {audio_json,fingerprint,...detail}=row,audio=JSON.parse(audio_json);
+  if(env.verifiedLoginUserId&&kind==='recording'&&row.source==='dedao'){
+    const voice=row.category===voiceCategory?(await archiveVoiceSummaries(store,[row])).get(id):null;
+    Object.assign(detail,await websiteEdition(store,env.verifiedLoginUserId,recordingSource('dedao',row,voice)));
+  }
   const contentHash=kind==='diary'&&!row.id.startsWith('local_')&&row.date&&typeof row.body==='string'
     ?originalTextHash('diary',row.id,row.date,row.body)
     :kind==='recording'&&row.source==='dedao'&&row.date&&row.category!=='03-历史录音'&&typeof row.transcript==='string'

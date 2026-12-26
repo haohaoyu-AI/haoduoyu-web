@@ -1,3 +1,4 @@
+import {recordingCopy} from './recording-copy.mjs';
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
 import { showHistory, closeHistory } from './history-recordings.mjs';
 import { captionWindow, observePhoneCaptions } from './caption-scroll.mjs';
@@ -937,7 +938,8 @@ function cardHtml(item, desktop) {
     ${item.deleted_at ? `<div class="rl-actions"><button class="btn" type="button" data-rl-action="restore" data-id="${esc(item.id)}">找回</button></div>` : ''}
   </article>`;
 }
-const paneKeyOf = detail => [detail?.id || '', ui.tab, detail?.version || '', detail?.status || '', wide() ? 'w' : 'm'].join(':');
+const paneKeyOf = detail => [detail?.id || '', ui.tab, detail?.version || '', detail?.status || '', wide() ? 'w' : 'm',
+  detail?.recording_copy?.revision, detail?.recording_copy?.source_changed].join(':');
 function paintPane() {
   const pane = libraryRoot()?.querySelector('.rl-pane');
   if (!pane) return;
@@ -976,6 +978,7 @@ function paintPane() {
     <div class="rl-labels">${labelEditor(detail)}</div>
     ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>'
       : audio ? playerHtml(detail) : draft ? '' : '<p class="rl-note">暂无原声</p>'}
+    ${recordingCopy(detail.recording_copy)}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail)}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === 'partial' ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ''}
