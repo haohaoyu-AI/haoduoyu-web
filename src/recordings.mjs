@@ -1,4 +1,3 @@
-import {recordingSource,websiteEdition} from './recording-editions.mjs';
 import {QUEUED,queuedLong,completeLong} from './long-transcription.mjs';
 import {museGrant} from './muse.mjs';
 import {diaryOwner,loginRequired} from './site-login.mjs';
@@ -223,9 +222,6 @@ async function linkedDetail(db,request,owner,env,{row,segments}) {
   if(organize)item.organize=organize;
   if(row.status==='done'&&!row.deleted_at&&typeof row.transcript==='string'&&row.business_day)
     item.content_hash=originalTextHash('recording',row.id,row.business_day,row.transcript);
-  if(env.verifiedLoginUserId===owner&&!row.deleted_at&&['done','failed'].includes(row.status)){
-    Object.assign(item,await websiteEdition(storeFor(db),owner,recordingSource('site',row,voice)));
-  }
   return json(uploadReceipt(request,voice?{...item,voice_summary:voice}:item));
 }
 async function load(db,owner,id,seq) {

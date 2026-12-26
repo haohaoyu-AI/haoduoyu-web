@@ -1,7 +1,5 @@
 # 录音库（第 1 步）
 
-有关已授权助理的重听、另存转写和总结、找回历史版本，见 [MCP 录音操作说明](mcp-recordings.md)。
-
 开关 `RECORDING_LIBRARY=1` 才打开。默认关。关着的时候只有 `GET /api/v1/recordings/enabled` 返回 `{enabled:false}`，其余 `/recordings` 和 `/recording-sync` 都是 404。这个开关不放进 `/auth/me`。
 
 入口只在碎碎念页加第四个标签「录音」。其他页面、导航、底栏不动。开关开着时，大按钮和开关关着时一样：按住说话松手存，点一下开始录、边说边出字、再点一下存。边说边出字用 OpenAI 的 gpt-live-transcribe：麦克风接上连接时，页面请 OpenAI 把这次会话换成它；换不成就留在服务器建的原会话，停顿约半秒后才出字（网站侧开关 `VOICE_LIVE_MODEL_ENABLED`，在 `web/app-voice-button.mjs`）。原声同时存进录音库。按下不到 400 毫秒就切到后台，这段丢掉、不保存。日记和长录音（以及没有大按钮的网页）在录音库里点「录一段」。手机上从「录一段」存好随手记后，碎碎念页马上重读，不等自动同步。

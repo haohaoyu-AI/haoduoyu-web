@@ -96,5 +96,5 @@ export function otherDays(live, date) {
 // 今天这页存一份在手机里，下次打开先显示它。归档录音随时可能撤下，文字和播放地址都不存。
 const fromArchive = item => item.id.startsWith('archive:');
 export function todayCopy(date, {recordings, input, others = []}) {
-  return {date, input, recordings:recordings.filter(item => !fromArchive(item)).map(({recording_copy,...rest}) => rest), others};
+  return {date, input, recordings:recordings.filter(item => !fromArchive(item)), others};
 }

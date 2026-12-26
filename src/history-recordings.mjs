@@ -1,4 +1,3 @@
-import {editionIds,recordingSource,websiteEdition} from './recording-editions.mjs';
 import {createHmac} from 'node:crypto';
 import {bodyFor,digest,equalSecret,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
@@ -220,7 +219,7 @@ async function cluePage(store,where,args,params,offset) {
 const cardColumns=`id,title,date,duration_ms,fingerprint,json_extract(body,'$.key') AS key,
   json_extract(body,'$.raw_date_hint') AS hint,json_extract(body,'$.review') AS review,
   json_extract(body,'$.status') AS status,json_extract(audio_json,'$[0]') AS audio`;
-export async function resultRows(store,args,catalog) {
+async function resultRows(store,args,catalog) {
   const rows=await store.all(`SELECT ${cardColumns} FROM matrix_drive_archive WHERE ${historyWhere}
     ORDER BY date DESC,id DESC`,...args);
   const keys=new Set(),hashes=new Set(),conflicts=new Set();
@@ -269,7 +268,7 @@ async function previewResults(store,args,catalog) {
   return json(stats);
 }
 
-async function resultPage(store,args,catalog,params,q,offset,enabled,owner) {
+async function resultPage(store,args,catalog,params,q,offset,enabled) {
   const byClue=params.get('group')==='clue',needle=q.toLowerCase();
   const found=new Map();
   for(const row of await resultRows(store,args,catalog)) {
@@ -283,18 +282,14 @@ async function resultPage(store,args,catalog,params,q,offset,enabled,owner) {
     found.set(id,{id,date,hint,card:{...fields,date,duration_ms,status,review,raw_date_hint:hint,...audio}});
   }
   const rows=byClue?orderedClues([...found.values()],params):[...found.values()];
-  const page=rows.slice(offset,offset+25);
-  const copies=await editionIds(store,owner,'history',page.map(row=>row.id.slice(8)));
-  const items=page.map(({id,group,clue_dates})=>{
-    const card=found.get(id).card;
-    return {...card,...(byClue?{group,clue_dates}:{}),
-      ...(card.result_status==='needs_review'&&copies.has(id.slice(8))?{copy_id:id.slice(8)}:{})};
-  });
+  const items=rows.slice(offset,offset+25).map(({id,group,clue_dates})=>({
+    ...found.get(id).card,...(byClue?{group,clue_dates}:{})
+  }));
   return json({result_version:1,items,next:rows.length>offset+25?offset+25:null});
 }
 
-export async function historyCard(store,args,play) {
-  const query=`SELECT ${cardColumns},drive_path,category,source FROM matrix_drive_archive AS selected WHERE id='history:'||? AND ${historyWhere}
+async function detail(store,args,env,session,play) {
+  const query=`SELECT ${cardColumns} FROM matrix_drive_archive AS selected WHERE id='history:'||? AND ${historyWhere}
     AND json_extract(audio_json,'$[0].playId')=? AND NOT EXISTS(
       SELECT 1 FROM matrix_drive_archive WHERE ${historyWhere} AND id<>selected.id AND
         (json_extract(body,'$.key')=json_extract(selected.body,'$.key') OR
@@ -302,27 +297,15 @@ export async function historyCard(store,args,play) {
   const lookup=[play,...args,play,...args];
   const row=await store.get(query,...lookup);
   if(!row||row.status==='missing_audio')missing();
-  return {row,query,lookup};
-}
-
-// 助理和网页共用主卡、原声摘要、阅读清单和内容核验。待回听的只允许从原声另起稿，不交付未审核的文件。
-export async function historyContent(env,owner,row) {
-  const access=await historyIndex(env,owner,{detail:true});
+  const access=await historyIndex(env,session.userId,{detail:true});
   const item=matchResult(access?.catalog,{...row,file:JSON.parse(row.audio)});
-  if(item?.state==='needs_review')return {ready:false,content:{transcript:'',ai_summary:''}};
   if(item?.state!=='ready')missing();
-  return {ready:true,content:await resultText(access,item)};
-}
-async function detail(store,args,env,session,play) {
-  const {row,query,lookup}=await historyCard(store,args,play);
-  const {content,ready}=await historyContent(env,session.userId,row);
-  const copy=await websiteEdition(store,session.userId,recordingSource('history',{...row,...content,id:play,file:JSON.parse(row.audio)}));
-  if(!ready&&!copy.recording_copy)missing();
+  const content=await resultText(access,item);
   // Drive 往返期间可能退出、撤下或更正，交付前再次确认同一会话、同一条主卡。
   const current=await store.get(query+` AND EXISTS(SELECT 1 FROM sessions WHERE
     token_hash=? AND user_id=? AND expires_at>?)`,...lookup,session.hash,session.userId,new Date().toISOString());
   if(!current||JSON.stringify(current)!==JSON.stringify(row))missing();
-  return json({result_version:1,detail_id:play,result_status:ready?'ready':'copy',...content,...copy});
+  return json({result_version:1,detail_id:play,result_status:'ready',...content});
 }
 
 async function sessionIndex(store,env,session,preview=false) {
@@ -376,7 +359,7 @@ export async function handleHistory(db,request,route,env,session,verifyOwner) {
   if(params.get('pending')==='1')where.push('date IS NULL');
   const enabled=audioConfigs(env).has('haoduoyu');
   if(params.get('results')==='1')
-    return resultPage(store,args.slice(0,2),await sessionIndex(store,env,session),params,q,offset,enabled,owner);
+    return resultPage(store,args.slice(0,2),await sessionIndex(store,env,session),params,q,offset,enabled);
   let rows,next;
   if(byClue)({rows,next}=await cluePage(store,where,args,params,offset));
   else {

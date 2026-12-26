@@ -63,7 +63,6 @@ function siteLoginConnectorsHtml(account) {
   return `<section class="card panel site-login-connectors"><h2>${CONNECTORS_TITLE}</h2>` +
     `<p class="hint">这里管谁能读写网站，和上面的钥匙无关。</p>` +
     `<p>在助理里添加 MCP 连接器，地址 <code>https://haoduoyu.xyz/mcp</code></p>` +
-    `<p class="hint">新旧 MCP 助理都能按条读取站内、口述日记、得到和有道历史录音的原声及文字，另存转写、改稿和总结，找回旧版。原件保留，不开放任意云盘文件。</p>` +
     `<h3>已连接</h3><p class="hint">不认识的就撤销。</p>` +
     (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) +
     `</section>`;
