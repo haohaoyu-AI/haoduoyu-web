@@ -2671,7 +2671,7 @@ body.dj-picking { overflow:hidden; }
   --buddy-chat-mine:#d9ede1; --buddy-chat-tone:#256349; --buddy-chat-stream:#f6f5f0; --buddy-chat-input:#faf9f6;
   /* 站上默认的「素描」皮肤里 --surface 是灰的；聊天照效果图用白底，夜航皮肤在下面另配。 */
   --buddy-chat-card:#fff; --buddy-chat-soft:#f1efe9; --buddy-chat-word:var(--buddy-chat-tone);
-  display:flex; flex-direction:column; width:100%; min-width:0; height:calc(100dvh - 160px); min-height:460px;
+  display:flex; flex-direction:column; width:100%; min-width:0; height:calc(100dvh - 160px); min-height:300px;
   border:1px solid var(--line,#e4dfd6); border-radius:18px; background:var(--buddy-chat-stream);
   overflow:hidden; box-shadow:0 2px 14px rgba(32,42,38,.045);
 }

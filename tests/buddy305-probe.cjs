@@ -81,8 +81,9 @@ async function measure(page,label,shot=false){
   if(shot)await page.screenshot({path:'evidence/'+label+'.png'});
   return data;
 }
-const candidate=shell('ba13fb37bcf395f3aefbdcc2452d94677c5934f1');
-const rollback=shell('be10fbb94b2adb20ce1f21742dc616c416fca52e');
+function built(version){const build=shell(); for(const name of ['app.js','sw.js','workbench.css','index.html'])build.assets.set(name==='index.html'?'/':'/'+name,readFileSync('shells/'+version+'/'+name));build.config=JSON.parse(build.assets.get('/sw.js').toString().split('HAODUOYU_SHELL_START */ ')[1].split(' /* HAODUOYU_SHELL_END')[0]);return build;}
+const candidate=built('305');
+const rollback=built('306');
 const updateStates=[
   {phase:'latest'},{phase:'checking'},{phase:'downloading',percent:46,found:'3.11.8'},
   {phase:'ready',version:'3.11.8'},{phase:'failed',detail:'合成检查失败'}, {phase:'note',detail:'合成通知'}
@@ -107,7 +108,7 @@ async function checkSizes(browser,origin){
       const w=Math.round(width*100/percent),h=Math.round(height*100/percent);
       await page.setViewportSize({width:w,height:h});
       await page.waitForTimeout(120);
-      await verified(page,'305-'+width+'x'+height+'-zoom'+percent,width===1445&&height===908&&percent>=125,h>=560);
+      await verified(page,'305-'+width+'x'+height+'-zoom'+percent,width===1445&&height===908&&percent>=125,true);
     }
   }
   await page.setViewportSize({width:1445,height:908});
