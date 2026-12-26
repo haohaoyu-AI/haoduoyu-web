@@ -17,7 +17,7 @@ async function page(t) {
   const part=()=>({querySelector:()=>null,setAttribute(){}});
   const log=part(),menu=part(),banner=part(),voice=part(),waits=[];
   const nodes={'#buddy-chat-problem':{textContent:''},'#buddy-chat-log':log,'#buddy-chat-menu':menu,'#buddy-chat-banner':banner,
-    '#buddy-chat-more':part(),'#buddy-chat-tabs':part(),'#buddy-chat-form':form,'#buddy-chat-voice':voice,'#buddy-chat-foot':part(),
+    '#buddy-model':part(),'#buddy-chat-more':part(),'#buddy-chat-tabs':part(),'#buddy-chat-form':form,'#buddy-chat-voice':voice,'#buddy-chat-foot':part(),
     '.buddy-chat-text':field,'.buddy-chat-mic':mic,'.buddy-chat-send':send};
   const root={dataset:{},contains:()=>true,querySelector:q=>nodes[q]};
   const install=(key,value)=>{
@@ -77,7 +77,7 @@ async function page(t) {
   };
   // 最后排的那次「过一会儿再看」：看它等多久，或者马上让它到点。
   const next5=()=>waits.filter(w=>w.ms>=3000&&w.ms<=20000).at(-1);
-  return {timer:ms=>waits.filter(w=>w.ms===ms).at(-1),next5,waits,events,voice,banner,foot:nodes['#buddy-chat-foot'],chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,menu,calls,once,hold,open,locked,type,tracks};
+  return {model:nodes['#buddy-model'],tabs:nodes['#buddy-chat-tabs'],stored,send,timer:ms=>waits.filter(w=>w.ms===ms).at(-1),next5,waits,events,voice,banner,foot:nodes['#buddy-chat-foot'],chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,menu,calls,once,hold,open,locked,type,tracks};
 }
 
 test('未开通先返回，后发的读取仍在途或断网，都不能保留旧记录和开麦',async t=>{
@@ -652,4 +652,86 @@ test('直聊切换保留草稿，上一模型迟到不覆盖，显式对照只�
   p.chat.buddyChatChoose('aya');await tick();
   assert.equal(p.field.value,'本人草稿');
   assert.equal(p.calls.filter(c=>c.opts.method==='POST').length,0);
+});
+
+const agentWho='agent-aya';
+const agentCaps={[agentWho]:{'cli-astra':['medium','high'],'cli-opus':['high'],'cli-invalid':['bad']},'agent-erha':{'cli-neon':['high']}};
+function agentView(p,agents=agentCaps,messages=[row('old','固定助手的上文','done')],epoch=2){
+  return ok({model:agentWho,agents,grant:p.data.grant,device:'allowed',desk:{on:{[agentWho]:agents[agentWho]?'all':'off'}},
+    can:{[agentWho]:agents[agentWho]?'':'cli-offline'},chats:{[agentWho]:{epoch,messages}}});
+}
+const chooseOption=(p,value,id='buddy-model-select')=>p.events.change({target:{id,value}});
+test('首开优先同名固定助手，保留两个入口；只展示实际能力，掉线或档位撤下不会改投',async t=>{
+  const p=await page(t);
+  p.type('');
+  p.chat.renderBuddyChat({enter:true});
+  const base=(await p.snapshot().json()).data;
+  base.chats.aya.messages=[];
+  p.once('chat',ok({...base,agents:agentCaps}));
+  p.once(agentWho,agentView(p));
+  await p.chat.loadBuddyChat();await tick();
+  assert.equal(p.form.dataset.who,agentWho);
+  assert.equal(p.tabs.innerHTML.match(/role="tab"/g).length,2);
+  assert.match(p.tabs.innerHTML,/buddy-avatar-aya.webp/);
+  assert.match(p.tabs.innerHTML,/data-who="agent-erha"/);
+  assert.match(p.model.innerHTML,/cli-astra:medium/);
+  assert.doesNotMatch(p.model.innerHTML,/cli-invalid|cli-neon|cli-astra:xhigh/);
+  p.type('这份只给阿雅');
+  chooseOption(p,'cli-opus:high');
+  assert.equal(p.field.value,'这份只给阿雅');
+  p.once(agentWho,agentView(p,{[agentWho]:{'cli-astra':['high']}}));
+  await p.chat.loadBuddyChat();
+  assert.equal(p.send.disabled,true);
+  assert.match(p.banner.innerHTML,/重新选择/);
+  chooseOption(p,'cli-astra:high');
+  assert.equal(p.send.disabled,false);
+  p.once(agentWho,agentView(p,{}));
+  await p.chat.loadBuddyChat();
+  assert.equal(p.send.disabled,true);
+  assert.equal(p.form.dataset.who,agentWho);
+  assert.equal(p.field.value,'这份只给阿雅');
+  assert.match(p.log.innerHTML,/固定助手的上文/);
+  assert.match(p.menu.innerHTML,/buddy-history-select/);
+  chooseOption(p,'aya','buddy-history-select');await tick();
+  assert.equal(p.form.dataset.who,'aya');
+  assert.equal(p.field.value,'');
+  assert.match(p.log.innerHTML,/原会话/);
+  p.once(agentWho,agentView(p));
+  p.chat.buddyChatChoose(agentWho);await tick();
+  assert.equal(p.field.value,'这份只给阿雅');
+  assert.equal(p.calls.filter(c=>c.opts.method==='POST').length,0);
+});
+test('切换模型不切换固定助手。未收回执的原话带原模型、强度和对话编号重试，后续发送使用新设置',async t=>{
+  const p=await page(t);
+  p.once(agentWho,agentView(p));
+  p.chat.buddyChatChoose(agentWho);await tick();
+  p.type('接着聊');
+  const pending=p.hold(agentWho);
+  const sent=p.chat.submitBuddyChat({form:p.form});await tick();
+  const writes=()=>p.calls.filter(c=>c.opts.method==='POST').map(c=>({path:c.path,body:JSON.parse(c.opts.body)}));
+  const first=writes()[0],id=first.body.id;
+  assert.deepEqual(first,{path:agentWho,body:{text:'接着聊',epoch:2,id,model:'cli-astra',effort:'medium'}});
+  chooseOption(p,'cli-opus:high');
+  const kept=JSON.parse([...p.stored.values()][0]);
+  assert.equal(kept.outbox[agentWho][0].model,'cli-astra');
+  assert.equal(kept.choices[agentWho].model,'cli-opus');
+  pending.reject(new TypeError('offline'));await sent;await tick();
+  assert.match(p.log.innerHTML,/固定助手的上文/);
+  p.once(agentWho,agentView(p));
+  const retried=p.chat.buddyChatRetry(id);await retried;await tick();
+  assert.deepEqual(writes()[1],first);
+  p.type('用新档位继续');
+  await p.chat.submitBuddyChat({form:p.form});await tick();
+  assert.equal(writes()[2].body.model,'cli-opus');
+  assert.equal(writes()[2].body.effort,'high');
+  assert.equal(writes()[2].body.epoch,2);
+  assert.equal(writes()[2].path,agentWho);
+  p.once(agentWho,agentView(p,agentCaps,[],3));
+  await p.chat.buddyChatRetry(id);await tick();
+  assert.equal(writes().length,3);
+  p.once(agentWho,denied());
+  await p.chat.loadBuddyChat();await tick();
+  assert.equal(p.form.hidden,true);
+  assert.equal(p.model.innerHTML,'');
+  assert.doesNotMatch(p.log.innerHTML,/固定助手的上文|接着聊/);
 });
