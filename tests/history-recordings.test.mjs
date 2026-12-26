@@ -439,3 +439,16 @@ test('同名清单、目录移走、编号重复、原声冲突、正文空缺�
   await assert.rejects(resultText(index,item),{status:404});
   assert.equal(await historyIndex(env,'owner',{send:async()=>{throw new Error('offline');}}),null);
 });
+
+test('Drive 不答时列表三秒回退，核对接口超时只报告暂不可用',async t=>{
+  const {historyIndex}=await import('../src/history-results.mjs');
+  t.mock.timers.enable({apis:['setTimeout']});
+  const stalled=()=>new Promise(()=>{});
+  const read=preview=>historyIndex({DRIVE_ARCHIVE_AUDIO:config},'owner',{preview,send:stalled});
+  const list=read(false);
+  t.mock.timers.tick(3000);
+  assert.equal(await list,null);
+  const preview=read(true);
+  t.mock.timers.tick(15000);
+  await assert.rejects(preview,{status:503,code:'RESULT_RETRY'});
+});

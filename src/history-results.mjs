@@ -90,7 +90,8 @@ export async function historyIndex(env,owner,{preview=false,detail=false,send=fe
   const signal=detail?AbortSignal.any([stop.signal,AbortSignal.timeout(25000)]):stop.signal;
   let timer;
   const timeout=new Promise((_,reject)=>{
-    timer=setTimeout(()=>{stop.abort();reject(unavailable());},list?3000:15000);
+    // fail() 会直接抛错。定时器必须拒绝当前 Promise，让列表能走原题回退。
+    timer=setTimeout(()=>{stop.abort();reject(new Error('Drive timeout'));},list?3000:15000);
   });
   async function load() {
     const reader=await historyDriveReader(env,signal,send),where=await location(reader,preview);
