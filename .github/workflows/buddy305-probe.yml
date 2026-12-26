@@ -1,0 +1,31 @@
+name: Buddy 305 isolated desktop evidence
+on:
+  push:
+    branches: [codex/probe-buddy305]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: mcr.microsoft.com/playwright:v1.56.0-noble@sha256:35246d87a7c88ea9b771c65d33171b2611b02a8253b4b12ce6f94376c55f99f2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          curl -fLsS --retry 3 https://raw.githubusercontent.com/haohaoyu-AI/haoduoyu-desktop/25ff5690d2f9ca632ebd499e09e9f827aebfcea4/desktop/original-web-workbench/src/Host/OriginalUiWindow.WebsiteSettings.cs -o Settings.cs
+          echo '6e3fdf3e62c2eaf0f4ec2fb8a6cc7f423c5a15216c42cdc27e0c93dd012072f0  Settings.cs' | sha256sum -c -
+          npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
+          mkdir evidence
+          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/buddy305-probe.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: buddy305
+          path: evidence/
