@@ -5,70 +5,53 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
-    needs: bundle
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    container: mcr.microsoft.com/playwright:v1.56.0-noble@sha256:35246d87a7c88ea9b771c65d33171b2611b02a8253b4b12ce6f94376c55f99f2
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+          fetch-depth: 0
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          node-version: '24'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+          repository: haohaoyu-AI/haoduoyu-desktop
+          ref: 25ff5690d2f9ca632ebd499e09e9f827aebfcea4
+          persist-credentials: false
+          path: client
+      - uses: actions/setup-dotnet@v4
         with:
-          name: shells
-          path: shells/
-      - run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          curl -fLsS --retry 3 https://raw.githubusercontent.com/haohaoyu-AI/haoduoyu-desktop/25ff5690d2f9ca632ebd499e09e9f827aebfcea4/desktop/original-web-workbench/src/Host/OriginalUiWindow.WebsiteSettings.cs -o Settings.cs
-          echo '6e3fdf3e62c2eaf0f4ec2fb8a6cc7f423c5a15216c42cdc27e0c93dd012072f0  Settings.cs' | sha256sum -c -
-          npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
-          mkdir evidence
-          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/buddy305-probe.cjs
+          global-json-file: client/desktop/original-web-workbench/global.json
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {throw 'Ephemeral Windows runner required'}
+          $msi="$env:RUNNER_TEMP\setup.msi"
+          curl.exe --fail -LsS --retry 3 'https://github.com/haohaoyu-AI/haoduoyu-desktop/releases/download/v3.11.7/Haoduoyu.Desktop-3.11.7-win-x64.msi' -o $msi
+          if((Get-FileHash $msi).Hash -ine '80bbc252723a0f949da96ba83e61c81d3c29143ff6346a110d3be0a0a6b02245'){throw 'Installer digest mismatch'}
+          Add-Content "$env:SystemRoot/System32/drivers/etc/hosts" -Encoding ascii -Value "`r`n127.0.0.1 haoduoyu.xyz`r`n::1 haoduoyu.xyz"
+          ipconfig /flushdns | Out-Null
+          if(@([Net.Dns]::GetHostAddresses('haoduoyu.xyz') | Where-Object {!([Net.IPAddress]::IsLoopback($_))}).Count){throw 'Not isolated'}
+          $p=Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
+          if($p.ExitCode){throw "msiexec failed: $($p.ExitCode)"}
+          $activation=(Get-Item 'HKCU:\Software\Classes\haoduoyudesktop\shell\open\command').GetValue('')
+          if ($activation -notmatch '^"([^"]+Haoduoyu\.OriginalUi\.exe)"') {throw 'No stable executable'}
+          $appDir=Split-Path -Parent $Matches[1]
+          $root="$env:GITHUB_WORKSPACE/client/desktop/original-web-workbench"
+          Copy-Item tests/buddy305-windows.cs "$root/tests/WindowEvidence/Buddy305Evidence.cs" -Force
+          $entry="$root/tests/WindowEvidence/Program.cs"
+          (Get-Content $entry -Raw).Replace("LatestWebsiteEvidence.Run","Buddy305Evidence.Run") | Set-Content $entry
+          foreach ($build in @('303','305')){
+            $ref=if($build -eq '303'){'a19b3fb6cca98fb368271b95500eac9652245069'}else{'44163cd5fb6d6502d40f5502ce5eeaa15b050f7f'}
+            git archive -o "$env:RUNNER_TEMP/web$build.zip" $ref public
+            Expand-Archive "$env:RUNNER_TEMP/web$build.zip" "$env:RUNNER_TEMP/web$build"
+          }
+          cd $root
+          dotnet run --project tests/WindowEvidence -c Release "-p:AppDir=$appDir" -- $appDir latest-website "$env:GITHUB_WORKSPACE/win-evidence" "$env:RUNNER_TEMP/unused"
+          if($LASTEXITCODE){throw 'Installed 3.11.7 walkthrough failed'}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: buddy305
-          path: evidence/
-  bundle:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24'
-      - run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run check:web
-          for version in 305 306; do
-            if [ "$version" = 306 ]; then
-              git restore --source a19b3fb6cca98fb368271b95500eac9652245069 -- web tests/settings-layout.test.mjs public
-            fi
-            sed -i 's/haoduoyu-web-build" content="303"/haoduoyu-web-build" content="'$((version-1))'"/' public/index.html
-            node scripts/frontend-build.mjs
-            npm run build
-            grep -F "haoduoyu-web-build\" content=\"$version\"" public/index.html
-            mkdir -p "shells/$version"
-            cp public/{app.js,sw.js,index.html,workbench.css} "shells/$version/"
-            node --input-type=module - "$version" <<'NODE'
-          import {readFileSync,writeFileSync} from 'node:fs';
-          import {createHash} from 'node:crypto';
-          const pins=JSON.parse(readFileSync('.ci/public-assets.json','utf8'));
-          for(const name of ['app.js','index.html','sw.js','workbench.css'])pins.files[name]=createHash('sha256').update(readFileSync('public/'+name)).digest('hex');
-          writeFileSync('shells/'+process.argv[2]+'/public-assets.json',JSON.stringify(pins,null,2)+'\n');
-          NODE
-            node --test tests/settings-layout.test.mjs
-          done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: shells
-          path: shells/
+          name: windows-buddy305
+          path: win-evidence/
