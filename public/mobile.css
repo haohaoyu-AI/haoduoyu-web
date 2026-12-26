@@ -1034,7 +1034,8 @@ body > .app-voice-button:not(.is-floating) { display:none; }
   padding:18px 32px 28px; background:var(--dj-bg,#faf6ef); color:var(--dj-ink,#382e27); border-radius:26px; box-shadow:0 20px 64px #0002; color-scheme:light; }
 /* 夜航：月历跟着换成皮肤的颜色；浅色皮肤没有这几个变量，用后面写着的原色。 */
 :root[data-skin="night"] .dj-calendar { color-scheme:dark; --dj-bg:var(--skin-page); --dj-ink:var(--skin-ink); --dj-muted:var(--skin-muted);
-  --dj-seg:var(--skin-field); --dj-on:var(--skin-card); --dj-line:var(--skin-line); --dj-accent:var(--skin-accent); }
+  --dj-seg:var(--skin-field); --dj-on:var(--skin-card); --dj-line:var(--skin-line); --dj-accent:var(--skin-accent);
+  --dj-week-bg:#244e45; --dj-week-ink:#dbfaea; }
 .dj-calendar header { display:flex; justify-content:space-between; align-items:center; text-align:center; margin-bottom:14px; }
 .dj-calendar header div { background:var(--dj-seg,#eee8df); padding:3px; border-radius:14px; }
 .dj-calendar button { background:transparent; border:0; border-radius:12px; min-width:40px; min-height:40px; cursor:pointer; font:inherit; color:inherit; }
@@ -1067,9 +1068,8 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 .dj-days button.dj-week-tag { position:absolute; right:-21px; top:-3px; width:38px;
   min-height:0; height:28px; padding:0; box-shadow:none; background:transparent; justify-content:flex-start; }
 .dj-week-tag span { white-space:nowrap; font-size:12px; font-weight:600; line-height:20px; padding:0 4px; border-radius:6px 6px 6px 1px;
-  color:#20584b; background:#dff1e9; box-shadow:0 0 0 1px var(--dj-bg,#faf6ef); }
-.dj-days .dj-week-tag:focus-visible span,.dj-days .dj-week-tag:hover span { outline:1.5px solid #267557; }
-:root[data-skin="night"] .dj-week-tag span { background:#244e45; color:#dbfaea; }
+  color:var(--dj-week-ink,#20584b); background:var(--dj-week-bg,#dff1e9); box-shadow:0 0 0 1px var(--dj-bg,#faf6ef); }
+.dj-days .dj-week-tag:focus-visible span,.dj-days .dj-week-tag:hover span { outline:1.5px solid var(--dj-week-focus,#267557); }
 .dj-week-error { text-align:center; font-size:13px; color:var(--dj-muted,#795e49); margin:10px 0 0; }
 /* 周小结单独占用整个可视区，长文只滚动正文，保留关闭键与月历原位置。 */
 #overlay .modal-backdrop:has(#weekly) { z-index:111; padding:0; align-items:stretch; }
