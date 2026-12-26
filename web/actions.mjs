@@ -118,8 +118,6 @@ const actions = {
   "buddy-preset": ({ target }) => buddyUsePreset(target.dataset.index),
   "buddy-row": ({ target }) => buddyToggleRow(target.dataset.id),
   "buddy-reload": () => reloadBuddy(),
-  // Windows 3.11.7 会把任意 settings-tab（包括隐藏菜单里的按钮）认成设置页，插入桌面更新卡。
-  "buddy-security": actionSettingsTab,
   "buddy-chat-who": ({ target }) => buddyChatChoose(target.dataset.who),
   "buddy-chat-menu": () => buddyChatMenu(),
   "buddy-chat-tasks": () => { buddyChatCloseMenu(); openBuddyTasksModal(); },

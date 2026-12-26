@@ -270,7 +270,7 @@ function buddyChatMenuHtml() {
   const scope = usable && view.loaded ? buddyChatScope(who, view.desk?.on?.[who]) :
     "开通后可直接和阿雅、二哈聊天和交办。发布、删除、付款、对外发送、改权限仍先在聊天里问你。";
   return `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-chat-tasks"><span>碎碎念交办记录</span>${pending}</button>` +
-    `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-security" data-tab="security">` +
+    `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="settings-tab" data-tab="security">` +
     `<span>聊天设备管理</span><span class="buddy-chat-menu-sub">${e(count)}</span></button>${newItem}` +
     `<div class="buddy-chat-popover-sep" role="separator"></div><p class="buddy-chat-popover-meta">${e(scope)}</p>`;
 }
@@ -652,22 +652,15 @@ function buddyChatViewportResize() {
 let buddyChatSized = null;
 function buddyChatKeepBottom(log) {
   if (!log || typeof ResizeObserver !== "function" || log === buddyChatSized?.log) return;
-  buddyChatSized?.stop();
-  let height = log.clientHeight, width = log.clientWidth;
-  const resized = () => height !== log.clientHeight || width !== log.clientWidth;
-  const nearEnd = () => log.scrollHeight - log.scrollTop - height < 80;
-  let pinned = nearEnd();
-  // WebView2 放大时可能先改变滚动位置，再通知尺寸变化。只在尺寸稳定时记位置，不把自动滚动算作聊天操作。
-  const remember = () => { if (!resized()) pinned = nearEnd(); };
-  log.addEventListener("scroll", remember, {passive: true});
+  buddyChatSized?.watch.disconnect();
+  let height = log.clientHeight;
   const watch = new ResizeObserver(() => {
-    if (!resized()) return;
-    height = log.clientHeight; width = log.clientWidth;
-    if (pinned) log.scrollTop = log.scrollHeight;
-    remember();
+    const was = height;
+    height = log.clientHeight;
+    if (height !== was && log.scrollHeight - log.scrollTop - was < 80) log.scrollTop = log.scrollHeight;
   });
   watch.observe(log);
-  buddyChatSized = {log, stop() { watch.disconnect(); log.removeEventListener("scroll", remember); }};
+  buddyChatSized = {log, watch};
 }
 function buddyChatTyped(event) {
   buddyChatActivity();
