@@ -20,7 +20,7 @@ async function route(request,env) {
   const token = /(?:^|;\s*)matrix_session=([a-f0-9]{64})(?:;|$)/.exec(request.headers.get('cookie')||'')?.[1];
   if (!token || !equalSecret(session.hash,digest(token))) return problem(401);
   if (path === 'session' && request.method === 'GET') {
-    return Response.json({scope, csrf:csrfFor(token)}, {headers: cookie ? {'Set-Cookie':cookie} : {}});
+    return Response.json({scope, csrf:csrfFor(token),sync:!!env.READING_DB,drive:!!env.READING_DRIVE}, {headers: cookie ? {'Set-Cookie':cookie} : {}});
   }
   if (!equalSecret(request.headers.get('x-reading-owner'),scope)) return problem(403);
   if (request.method !== 'GET') {
@@ -28,7 +28,9 @@ async function route(request,env) {
     if (request.method !== 'PUT' || !equalSecret(request.headers.get('x-csrf-token'),csrfFor(token))) return problem(403);
   }
   const match = /^public\/(lib-[a-z0-9-]{1,68})$/.exec(path);
-  if (match && request.method === 'GET') return getPublicBook(match[1],{signal:request.signal});
+  if (match && request.method === 'GET') return getPublicBook(match[1],{
+    signal:request.signal,localLayout:request.headers.get('x-reading-layout')==='local'
+  });
   return handleReading(request, env, {ownerId});
 }
 export async function handleReadingAPI(request,env) {

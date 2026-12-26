@@ -1,4 +1,5 @@
 import { forgetSession } from "./core/saved-session.mjs";
+import {openReading, dismissReading} from "./reading-room.mjs";
 import {openFloatingWorkbench} from "./floating-workbench.mjs";
 import {deleteUnscheduledTodo,pickUnscheduledTodoDate,quickScheduleUnscheduledTodo,scheduleUnscheduledTodo} from "./pages/unscheduled-todos.mjs";
 import {setUnscheduledTodoDue,setUnscheduledTodoPeriod,setUnscheduledTodoRepeat,toggleUnscheduledTodoPanel} from "./pages/unscheduled-todos.mjs";
@@ -70,6 +71,7 @@ function actionKeyHelp({ target }) {
 }
 async function actionLogout({}) {
   await api("/auth/logout", { method: "POST" });
+  dismissReading();
   // 退出了就别再按这个身份先画页面（controller 的 openFromPhone）。
   forgetSession();
   state.me = null;
@@ -173,6 +175,7 @@ const actions = {
   "todo-today": () => selectTodoDate(bjtDate()),
   "todo-reload": refreshTodos,
   "site-search": openSiteSearch,
+  "open-reading": openReading,
   "search-result": openSearchResult,
   "search-elsewhere": openSearchElsewhere,
   "search-expand": expandSearchGroup,

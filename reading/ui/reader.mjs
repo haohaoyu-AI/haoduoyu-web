@@ -1,8 +1,9 @@
-import {$,el,button,panel,notify} from './common.mjs';
+import {el,button} from './common.mjs';
 const clamp=(n,max=1)=>Math.max(0,Math.min(n,max));
 const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 
-export function createReader({sync,settings,leave,saveSettings}){
+export function createReader({ui,sync,settings,leave,back,saveSettings}){
+  const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const prefs={size:20,zoom:100,theme:'paper',line:1.95,script:'original',...settings};
   let converter;
@@ -16,7 +17,7 @@ export function createReader({sync,settings,leave,saveSettings}){
   const show=value=>prefs.script==='cn'&&converter?converter(value):value;
   let current,rendering,timer,reflow,touch;
   function theme(){
-    document.body.dataset.theme=prefs.theme;
+    app.dataset.theme=prefs.theme;
     text.style.fontSize=prefs.size+'px';
     text.style.lineHeight=String(prefs.line);
   }
@@ -68,7 +69,7 @@ export function createReader({sync,settings,leave,saveSettings}){
     text.replaceChildren();
     $('panel').close();
     $('panel-body').replaceChildren();
-    delete document.body.dataset.theme;
+    delete app.dataset.theme;
     if(restore)leave();
   }
   function completion(){
@@ -219,7 +220,7 @@ export function createReader({sync,settings,leave,saveSettings}){
     }
     panel('阅读设置',controls);
   }
-  $('back').onclick=()=>history.back();
+  $('back').onclick=back;
   $('save').onclick=()=>{
     const id=current.book.id,saved=!sync.read(id).saved;
     if(!sync.change(id,{saved}))return;
@@ -245,20 +246,20 @@ export function createReader({sync,settings,leave,saveSettings}){
     if(Math.abs(x)>75&&Math.abs(x)>Math.abs(y)*2)go(current.index-Math.sign(x));
     touch=null;
   },{passive:true});
-  document.addEventListener('keydown',e=>{
+  ui.root.addEventListener('keydown',e=>{
     if(!current||root.hidden||$('panel').open||e.metaKey||e.altKey||e.ctrlKey||e.target===seek)return;
-    if(e.key==='Escape')history.back();
+    if(e.key==='Escape'&&!e.isComposing&&!e.repeat){e.preventDefault();back();}
     if(['ArrowLeft','ArrowRight'].includes(e.key)&&view.scrollWidth<=view.clientWidth){
       e.preventDefault();
       go(current.index+(e.key==='ArrowLeft'?-1:1));
     }
-  });
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();});
-  window.addEventListener('pagehide',remember);
+  },{signal});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();},{signal});
+  window.addEventListener('pagehide',remember,{signal});
   window.addEventListener('resize',()=>{
     clearTimeout(reflow);
     if(current?.doc.renderPage)reflow=setTimeout(()=>{if(current)go(current.index,position().offset,false);},150);
     else if(current?.ready)meter();
-  });
+  },{signal});
   return {open,exit,prepare,active:()=>current?.book.id,destroy:()=>exit(false)};
 }

@@ -74,3 +74,22 @@ test('真正的冲突保留两份进度，只有明确选本机才会提交新�
   assert.equal(sync.read(id).saved,true);
   assert.equal(puts,2);
 });
+test('仅本机书架在关闭重开后保留进度，且不向未接入的同步库读写',async()=>{
+  const records=new Map();
+  const store={get:async()=>[...records.values()],put:async([[_,key,value]])=>records.set(key,structuredClone(value))};
+  let requests=0;
+  const start=()=>createSync({store,cloud:false,remote:async()=>{requests++;},notify:assert.fail,redraw:()=>{}});
+  const a=start();
+  await a.init();
+  a.change(id,{chapter:8,offset:.42,progress:7,saved:true});
+  await a.flush(id);
+  a.stop();
+  const b=start();
+  await b.init();
+  await b.refresh();
+  b.retry();
+  assert.equal(b.read(id).chapter,8);
+  assert.equal(b.read(id).offset,.42);
+  assert.equal(b.read(id).saved,true);
+  assert.equal(requests,0);
+});

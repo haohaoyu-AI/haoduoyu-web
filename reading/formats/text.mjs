@@ -51,6 +51,8 @@ const englishChapter = /^(?:chapter|part|book)\s+(?:[ivxlcdm]+|\d+)\b|^(?:prolog
 
 function isHeading(line) {
   if (line.length > 96) return false
+  // A verse coda inside a chapter can have a complete stanza on the same line.
+  if (/^尾[声聲][：:].+[。！？!?]/u.test(line)) return false
   const title = line.replace(/^[【［\[《]/u, '')
   if (/[。！？!?]$/u.test(title) && !/[：:\s]/u.test(title)) return false
   return chapterNumber.test(title) || namedChapter.test(title) || englishChapter.test(title)

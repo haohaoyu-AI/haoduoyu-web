@@ -7,7 +7,7 @@ import { catalog } from './index.mjs'
 import { getPublicBook } from './source.mjs'
 
 const expectedChapters = new Map([
-  ['lib-24264', 120], ['lib-23950', 120], ['lib-23962', 100], ['lib-23863', 71],
+  ['lib-24264', 120], ['lib-23950', 120], ['lib-23962', 100], ['lib-23863', 71], ['lib-23835', 100],
   ['lib-51828', 496], ['lib-25192', 4], ['lib-52323', 320], ['lib-23839', 20],
   ['lib-25501', 69], ['lib-23873', 305], ['lib-25225', 222]
 ])

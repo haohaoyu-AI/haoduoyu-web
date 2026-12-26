@@ -137,3 +137,19 @@ test('each mirror has a timeout and errors remain local', async t => {
   assert.equal(response.status, 504)
   assert.match(await response.text(), /超时/)
 })
+test('诗曲尾声留在本回，单独的尾声标题仍可分章',async()=>{
+  const bytes=new TextEncoder().encode('第一回 故事\n上篇\n尾声：一只小舟，随风飘摇。天已明。\n第二回 新篇\n下篇\n尾声\n结束')
+  const {chapters}=await openText(bytes,'合成测试')
+  assert.equal(chapters.length,3)
+  assert.equal(chapters[0].paragraphs[1],'尾声：一只小舟，随风飘摇。天已明。')
+  assert.equal(chapters[2].title,'尾声')
+})
+test('分离排版时只取回经过字节核对的正文范围，镜像换版不会显示未核对的内容',async()=>{
+  const {verifiedSlice}=await import('../library/source.mjs')
+  const body=Buffer.from('合成篇目\r\n这是一段测试。')
+  const bytes=Buffer.concat([Buffer.from('PRE'),body,Buffer.from('END')])
+  const correct=[3,body.length,createHash('sha256').update(body).digest('hex')]
+  assert.equal(Buffer.from(await verifiedSlice(bytes,[[3,99,correct[2]],correct])).toString(),body.toString())
+  bytes[5]^=1
+  assert.equal(await verifiedSlice(bytes,[correct]),undefined)
+})

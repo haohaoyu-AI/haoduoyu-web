@@ -1381,6 +1381,12 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
 }
 
 /* 手机的直达入口与「更多」并排。版本信息按剩余宽度缩短，保留计时、搜索和设置。 */
+@media (max-width:767px), (pointer:coarse) {
+  .shell:has(.nav-record) #page-header .reading-entry { display:none; }
+}
+@media (max-width:767px) {
+  #page-header .reading-entry { display:none; }
+}
 .mobile-bar:has(.buddy-entry) .site-back { margin-inline-end:0; }
 .mobile-bar:has(.buddy-entry) :is(.module-menu,.focus-chip) { flex:none; }
 @media (max-width:767px) {
@@ -1392,7 +1398,7 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
     .mobile-bar .mobile-build-info[data-short]::before { content:attr(data-short); font-size:12px; }
   }
   /* 返回箭头旁只剩 48～52px 时，三位网站号用小一号字，不挤两边按钮。 */
-  @container (width < 53px) {
+  @container (width < 56px) {
     .mobile-bar:has(.site-back:not([hidden])) .mobile-build-info[data-short] { letter-spacing:0; }
     .mobile-bar:has(.site-back:not([hidden])) .mobile-build-info[data-short]::before { font-size:11px; }
   }
@@ -1426,6 +1432,23 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
   .mobile-bar .buddy-entry { gap:3px; padding-inline:2px 6px; font-size:13px; }
   .mobile-bar .buddy-entry img { width:24px; height:24px; }
   .mobile-bar:has(.buddy-entry) .focus-chip:not(.is-idle) { padding-inline:4px; font-size:12px; }
+}
+@media (max-width:560px) {
+  .mobile-bar .reading-entry { min-width:40px; padding:0 5px; }
+  .mobile-bar .reading-entry svg,.mobile-bar:has(.reading-entry) .module-menu > summary svg { display:none; }
+  .mobile-bar:has(.reading-entry) .module-menu > summary { min-width:40px; padding-inline:2px; }
+  .shell .mobile-bar:has(.reading-entry) { gap:2px; padding-inline:max(6px,env(safe-area-inset-left)) max(6px,env(safe-area-inset-right)); }
+  .mobile-bar:has(.reading-entry) .buddy-entry { gap:3px; padding-inline:2px 6px; }
+}
+@media (max-width:389px) {
+  .shell .mobile-bar:has(.reading-entry):has(.site-back:not([hidden])) { gap:1px; }
+  .mobile-bar:has(.reading-entry) .buddy-entry img { width:24px; height:24px; }
+  .mobile-bar:has(.reading-entry) :is(.mobile-settings-trigger,.mobile-search-trigger) { min-width:38px; width:38px; }
+}
+@media (max-width:339px) {
+  .shell .mobile-bar:has(.reading-entry):has(.site-back:not([hidden])) { gap:0; }
+  .mobile-bar:has(.reading-entry) .buddy-entry { padding-inline:2px; }
+  .mobile-bar .reading-entry { font-size:13px; padding-inline:3px; min-width:36px; }
 }
 
 /* 鱼搭子极简一屏聊天：手机上藏掉顶栏版本号，聊天区铺满顶栏与底栏之间，键盘弹出/收起与语音条互不遮挡。 */

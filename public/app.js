@@ -36020,6 +36020,136 @@ var init_review_controller = __esm({
   }
 });
 
+// web/reading-room.mjs
+function readingEntry() {
+  if (state.me?.login !== true) return "";
+  return `<button type="button" class="reading-entry" data-action="open-reading" aria-haspopup="dialog" aria-label="书房">
+    <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+    <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>书房</span></button>`;
+}
+async function readingModule() {
+  const path3 = "/reading/app.js" + (moduleAttempt ? "?retry=" + moduleAttempt : "");
+  try {
+    return await import(path3);
+  } catch (error2) {
+    moduleAttempt++;
+    throw error2;
+  }
+}
+async function readingMarkup(signal) {
+  const response = await fetch("/reading/", { signal, credentials: "same-origin", cache: "no-store" });
+  if (!response.ok) throw new Error("书房暂时无法打开");
+  const template = document.createElement("template");
+  template.innerHTML = await response.text();
+  const app = template.content.querySelector("#reading-app");
+  if (!app) throw new Error("书房暂时无法打开");
+  return app;
+}
+function readingStyle(root2) {
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = "/reading/style.css";
+  return new Promise((resolve, reject) => {
+    link.onload = resolve;
+    link.onerror = reject;
+    root2.append(link);
+  });
+}
+async function loadRoom(current4) {
+  const { dialog, status } = current4;
+  const host = document.createElement("div");
+  const root2 = host.attachShadow({ mode: "open" });
+  dialog.append(host);
+  status.textContent = "正在打开书房…";
+  const controller = new AbortController();
+  current4.load = controller;
+  const timer = setTimeout(() => controller.abort(), 2e4);
+  try {
+    const [app, module] = await Promise.race([
+      Promise.all([readingMarkup(controller.signal), readingModule(), readingStyle(root2)]),
+      new Promise((_2, reject) => controller.signal.addEventListener("abort", reject, { once: true }))
+    ]);
+    if (room !== current4) return;
+    root2.append(app);
+    current4.view = module.mountReading(root2, readingBack);
+    status.parentElement.hidden = true;
+    root2.getElementById("return-home").focus({ preventScroll: true });
+  } catch {
+    host.remove();
+    if (room !== current4) return;
+    status.textContent = "书房暂时无法打开，请检查网络后重试。";
+    const retry = document.createElement("button");
+    retry.className = "btn";
+    retry.textContent = "重试";
+    retry.onclick = () => {
+      retry.remove();
+      void loadRoom(current4);
+    };
+    status.after(retry);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function openReading() {
+  if (room || state.me?.login !== true) return;
+  const dialog = document.createElement("dialog");
+  dialog.className = "reading-room";
+  dialog.setAttribute("aria-label", "书房");
+  dialog.innerHTML = '<div class="reading-wait"><p role="status"></p><button class="btn" type="button">返回工作台</button></div>';
+  dialog.querySelector("button").onclick = readingBack;
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    readingBack();
+  });
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "BrowserBack" || event.altKey && event.key === "ArrowLeft") return;
+    event.stopPropagation();
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  room = { dialog, status: dialog.querySelector("p") };
+  if (!history.state?.readingRoom) pushRoom();
+  void loadRoom(room);
+}
+function pushRoom() {
+  history.pushState({ ...history.state, readingRoom: true }, "");
+}
+function dismissReading() {
+  if (!room) return;
+  const { dialog, load: load2, view: view4 } = room;
+  room = null;
+  load2.abort();
+  view4?.destroy();
+  dialog.close();
+  dialog.remove();
+}
+function readingBack() {
+  if (!room) return false;
+  if (!room.closing && !room.view?.back()) {
+    if (history.state?.readingRoom) {
+      room.closing = true;
+      history.back();
+    } else dismissReading();
+  }
+  return true;
+}
+function readingPopstate() {
+  if (!room) {
+    if (!history.state?.readingRoom) return false;
+    openReading();
+  } else if (!room.closing && room.view?.back()) pushRoom();
+  else dismissReading();
+  return true;
+}
+var room, moduleAttempt, readingOpen;
+var init_reading_room = __esm({
+  "web/reading-room.mjs"() {
+    init_state();
+    room = null, moduleAttempt = 0;
+    readingOpen = () => Boolean(room);
+  }
+});
+
 // web/controller.mjs
 var controller_exports = {};
 __export(controller_exports, {
@@ -36047,7 +36177,7 @@ function buddyEntry() {
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
   const title = defaultTitle, subtitle = defaultSub;
-  const actions2 = `<div class="head-actions">${focusChip()}${buddyEntry()}</div>`;
+  const actions2 = `<div class="head-actions">${focusChip()}${readingEntry()}${buddyEntry()}</div>`;
   return `<div class="heading-left">${backButton()}<div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions2}`;
 }
 function availableSettingsTabs() {
@@ -36096,7 +36226,7 @@ function renderShell() {
   }
   $("#app").innerHTML = `<div class="shell" data-session="${runtime.sessionEpoch}" data-user="${e(state.me.id)}"><aside id="site-nav" class="sidebar" aria-label="主要导航"><div class="sidebar-brand"><a href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}" class="brand" data-nav="review"><span class="brand-mark" aria-hidden="true"></span><span class="brand-title">好多鱼工作台</span></a><button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
     "close"
-  )}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
+  )}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}${readingEntry()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
   paintSyncStatus();
   paintDataCenterAlert();
@@ -36297,6 +36427,7 @@ async function readVisiblePage({ behind = false } = {}) {
   }
 }
 function syncBusy() {
+  if (readingOpen()) return true;
   if (state.page === "todos") return todosSyncBusy() || editingOutsideTodos();
   return editingCurrentPage();
 }
@@ -36480,6 +36611,7 @@ async function readAgain() {
 }
 function reopen() {
   if (!state.me) return;
+  dismissReading();
   runtime.identityLost = null;
   forgetSession();
   resetSessionIndexes();
@@ -36663,6 +36795,7 @@ var init_controller = __esm({
     init_focus_controller();
     init_recording_hooks();
     init_history_recordings();
+    init_reading_room();
     init_touch_feedback();
     reviewHomeHref = "?page=review&account=V%E5%AD%97";
     PAGE_HEADERS = {
@@ -36687,6 +36820,7 @@ var init_controller = __esm({
     openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
     stillUsable = (error2) => error2?.status === 429 || error2?.status >= 500 || error2?.notFromSite === true;
     runtime.loginLost = ({ fromTab = false, me: me2 = null } = {}) => runtime.siteLoginLeaving ||= (async () => {
+      dismissReading();
       const painted = Boolean(document.getElementById("page-content")), who2 = voiceOwner(me2 || state.me);
       siteLoginVeil(true, { over: true });
       state.me = null;
@@ -42576,6 +42710,7 @@ function searchKey(event) {
 
 // web/actions.mjs
 init_saved_session();
+init_reading_room();
 init_unscheduled_todos();
 init_unscheduled_todos();
 init_unscheduled_todos();
@@ -42636,6 +42771,7 @@ function actionKeyHelp({ target }) {
 }
 async function actionLogout({}) {
   await api("/auth/logout", { method: "POST" });
+  dismissReading();
   forgetSession();
   state.me = null;
   renderLogin();
@@ -42740,6 +42876,7 @@ var actions = {
   "todo-today": () => selectTodoDate(bjtDate()),
   "todo-reload": refreshTodos,
   "site-search": openSiteSearch,
+  "open-reading": openReading,
   "search-result": openSearchResult,
   "search-elsewhere": openSearchElsewhere,
   "search-expand": expandSearchGroup,
@@ -46011,9 +46148,11 @@ init_daily_notes_controller();
 init_daily_notes_state();
 init_workbench();
 init_recording_hooks();
+init_reading_room();
 init_touch_feedback();
 var writerDetail = () => $("dialog.writer-detail[open]");
 function workbenchBack() {
+  if (readingBack()) return true;
   const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
   const collapse = $('#rl-rec-layer [data-rl-action="collapse"]');
   if (cancel) cancel.click();
@@ -46224,6 +46363,7 @@ function handlePopstate() {
     syncBackButtons();
     return;
   }
+  if (readingPopstate()) return;
   const modal = $("#overlay")?.firstChild;
   if ((modal || runtime.activePopover || writerDetail()) && undoRouteStep()) {
     if (runtime.activePopover) closePopover();

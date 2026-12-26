@@ -40,7 +40,7 @@ function wasApplied(item,attempt){
   return attempt && item.revision===attempt.revision+1 &&
     ['chapter','offset','progress','saved'].every(k=>item[k]===attempt[k]);
 }
-export function createSync({store,remote,notify,redraw}){
+export function createSync({store,remote,notify,redraw,cloud=true}){
   const items=new Map(), sending=new Map();
   let active=null, stopped=false;
   const read=id=>items.get(id)||empty(id);
@@ -56,6 +56,13 @@ export function createSync({store,remote,notify,redraw}){
     redraw();
   }
   async function refresh() {
+    if(!cloud){
+      const rows=await store.get('progress');
+      if(stopped)return;
+      for(const row of rows)if(row.id!==active&&row.updatedAt>read(row.id).updatedAt)items.set(row.id,row);
+      redraw();
+      return;
+    }
     const {items:records}=await remote('state');
     if(stopped)return;
     for(const row of records){
@@ -88,6 +95,7 @@ export function createSync({store,remote,notify,redraw}){
     }
   }
   function flush(id){
+    if(!cloud)return;
     if(sending.has(id))return sending.get(id);
     if(!read(id).pending||stopped)return;
     const work=send(id).finally(()=>sending.delete(id));
@@ -113,6 +121,7 @@ export function createSync({store,remote,notify,redraw}){
   }
   async function init(){
     for(const row of await store.get('progress'))items.set(row.id,row);
+    if(!cloud)return;
     try{await refresh();}catch{notify('暂时无法同步，正在使用本机进度');}
   }
   return {init,change,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
