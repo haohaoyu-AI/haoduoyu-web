@@ -12,6 +12,11 @@ let available=true;
 const sample={title:'合成云盘文集',id:'drive-'+'8'.repeat(64),author:'演示',format:'txt'};
 const wake=()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
 try{
+  // This preview uses a synthetic drive. Advertise its availability before listing it.
+  await page.route('**/api/reading/session',async route=>{
+    const response=await route.fetch();
+    return route.fulfill({response,json:{...await response.json(),drive:true}});
+  });
   await page.route('**/api/reading/drive',route=>route.fulfill({json:{enabled:true,books:available?[sample]:[]}}));
   await page.route('**/api/reading/drive/*',route=>route.fulfill({body:'第一章 云中\n这是模拟书的正文。\n'.repeat(3)}));
   await page.goto(origin+'/reading/');
