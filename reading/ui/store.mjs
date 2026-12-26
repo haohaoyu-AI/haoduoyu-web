@@ -1,0 +1,119 @@
+function done(tx){
+  return new Promise((resolve,reject)=>{
+    tx.oncomplete=resolve;
+    tx.onabort=()=>reject(tx.error||new Error('本机存储不可用'));
+  });
+}
+export async function openStore(scope){
+  const db=await new Promise((resolve,reject)=>{
+    const req=indexedDB.open('hdy-reading-'+scope,1);
+    req.onupgradeneeded=()=>{
+      for(const name of ['books','blobs','progress','prefs'])req.result.createObjectStore(name);
+    };
+    req.onerror=()=>reject(req.error);
+    req.onsuccess=()=>resolve(req.result);
+  });
+  return {
+    close:()=>db.close(),
+    async put(entries) {
+      const tx=db.transaction([...new Set(entries.map(([table])=>table))],'readwrite');
+      for (const [table,key,value] of entries)tx.objectStore(table).put(value,key);
+      await done(tx);
+    },
+    async get(table,key){
+      const tx=db.transaction(table,'readonly');
+      const store=tx.objectStore(table);
+      const req=key===undefined?store.getAll():store.get(key);
+      await done(tx);
+      return req.result;
+    }
+  };
+}
+export async function fileID(file){
+  if(file.size>128*1024*1024)throw new Error('单本文件不能超过 128 MB');
+  const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+  return 'local-'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+export const empty = id=>({id,saved:false,chapter:0,offset:0,progress:0,updatedAt:0,revision:0});
+const payload=({saved,chapter,offset,progress,revision})=>({saved,chapter,offset,progress,revision});
+function wasApplied(item,attempt){
+  return attempt && item.revision===attempt.revision+1 &&
+    ['chapter','offset','progress','saved'].every(k=>item[k]===attempt[k]);
+}
+export function createSync({store,remote,notify,redraw}){
+  const items=new Map(), sending=new Map();
+  let active=null, stopped=false;
+  const read=id=>items.get(id)||empty(id);
+  function accept(item){
+    if(stopped)return;
+    items.set(item.id,item);
+    void store.put([['progress',item.id,item]]).catch(()=>notify('设备空间不足，本机进度未保存'));
+  }
+  function conflict(row,local){
+    const recovery=payload(local.recovery||local);
+    accept({...row,recovery});
+    notify('另一台设备已更新，重新打开这本书时可选择进度');
+    redraw();
+  }
+  async function refresh() {
+    const {items:records}=await remote('state');
+    if(stopped)return;
+    for(const row of records){
+      const old=read(row.id);
+      if(old.pending||sending.has(row.id)||row.revision<=old.revision)continue;
+      if(row.id===active||old.recovery)conflict(row,old);
+      else accept(row);
+    }
+    redraw();
+    retry();
+  }
+  async function send(id){
+    while(!stopped&&read(id).pending){
+      const snapshot=read(id);
+      // Keep the unacknowledged request stable even while new scrolls arrive.
+      const attempt=snapshot.attempt||payload(snapshot);
+      if(!snapshot.attempt)accept({...snapshot,attempt});
+      let result;
+      try{
+        result=await remote('state/'+id,{method:'PUT',body:JSON.stringify(attempt),keepalive:true});
+      }catch{
+        if(!stopped)notify('进度暂存在本机，联网后再同步');
+        return;
+      }
+      if(stopped)return;
+      const latest=read(id);
+      if(result.conflict&&!wasApplied(result.item,attempt))return conflict(result.item,latest);
+      if(wasApplied(result.item,payload(latest)))accept(result.item);
+      else accept({...latest,revision:result.item.revision,attempt:null});
+    }
+  }
+  function flush(id){
+    if(sending.has(id))return sending.get(id);
+    if(!read(id).pending||stopped)return;
+    const work=send(id).finally(()=>sending.delete(id));
+    sending.set(id,work);
+    return work;
+  }
+  function change(id,values) {
+    if(stopped)return false;
+    if(read(id).recovery){
+      notify('进度有变化，请重新打开这本书选择进度');
+      return false;
+    }
+    accept({...read(id),...values,updatedAt:Date.now(),pending:true});
+    void flush(id);
+    return true;
+  }
+  function retry(){for(const id of items.keys())if(read(id).pending)void flush(id);}
+  function choose(id,local){
+    const {recovery,...cloud}=read(id);
+    if(!recovery)return;
+    accept(cloud);
+    if(local)change(id,{...recovery,revision:cloud.revision,saved:cloud.saved});
+  }
+  async function init(){
+    for(const row of await store.get('progress'))items.set(row.id,row);
+    try{await refresh();}catch{notify('暂时无法同步，正在使用本机进度');}
+  }
+  return {init,change,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
+}
