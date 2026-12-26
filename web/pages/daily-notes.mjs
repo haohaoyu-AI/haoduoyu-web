@@ -6,7 +6,6 @@ import {noteSendWaiting} from '../core/note-entries-state.mjs';
 import {paintNoteSuggestion} from './note-suggest.mjs';
 import {renderNotesMonthMarkup} from '../notes-month-controller.mjs';
 import {dockVoiceButton} from '../voice-dock.mjs';
-import {noteRecordingCopies} from '../recording-copy.mjs';
 
 function legacyEditorMarkup() {
   return '<article id="notes-legacy-card" class="note-entry note-entry-editing notes-legacy-card" hidden>' +
@@ -235,7 +234,6 @@ function paintSavedEntry(node, item, confirmId = '') {
   ask.hidden = confirmId !== item.id || bin.hidden;
   for (const button of ask.querySelectorAll('button')) button.disabled = busy;
   paintNoteSuggestion(node, item);
-  noteRecordingCopies(node, item, draft);
 }
 function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
   paintEntrySummary(node, item);

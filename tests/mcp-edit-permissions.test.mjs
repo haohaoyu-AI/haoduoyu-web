@@ -248,9 +248,6 @@ test('能力 3：日记正文、得到录音原文、站内录音转写「按处
   // 核对 /assistant/me 暴露完整新权限与三项入口（三代连接自动生效）
   for(const key of [duet,muse,legacy]) {
     const me=await app.api(key,'GET','/assistant/me');
-    assert.equal(me.recording_work.path,'/assistant/recording-work');
-    assert.equal(me.recording_work.short_summary,true);
-    assert.equal((await app.tool(key.token,'read_recording_text',{kind:'site',id:recId})).text,recRaw);
     assert.equal(me.permissions.note_text_edit,true);
     assert.equal(me.permissions.voice_summary_overwrite,true);
     assert.equal(me.permissions.edit_originals,'replace_only');
@@ -417,8 +414,6 @@ test('MCP initialize instructions 与 tools/list 包含三项新能力说明，�
 
   const tools=(await app.rpc(duet.token,'tools/list')).json.result.tools;
   const byName=Object.fromEntries(tools.map(item=>[item.name,item]));
-  for(const name of ['list_recording_library','read_recording_text','read_recording_audio','save_recording_text',
-    'list_recording_versions','restore_recording_version'])assert.ok(byName[name]&&instr.includes(name));
   assert.ok(byName.update_note_text);
   assert.ok(byName.replace_original_text);
   assert.ok(byName.submit_voice_summary.inputSchema.properties.expected_hash);
@@ -431,7 +426,6 @@ test('MCP initialize instructions 与 tools/list 包含三项新能力说明，�
   const openTools=(await app.rpc(open.token,'tools/list',{},{...app.env,LOGIN_REQUIRED:'0'})).json.result.tools.map(x=>x.name);
   assert.ok(openTools.includes('update_note_text'));
   assert.ok(!openTools.includes('replace_original_text'));
-  assert.ok(!openTools.includes('save_recording_text'));
 });
 
 test('回归 1：原件指纹变过后再改词不丢旧修正（改词 1 → 原件变同步 → 改词 2 → 原件再变同步，日记与得到录音均覆盖）',async t=>{

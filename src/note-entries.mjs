@@ -1,5 +1,4 @@
 import {readOwnerRequest,stampOwnerRequest} from './ayah-devices.mjs';
-import {linkedNoteCopies} from './recording-editions.mjs';
 import {museGrant,diaryActor} from './muse.mjs';
 import {bodyFor,digest,stable,fail,requireOrigin} from './security.mjs';
 import {storeFor,consistentRead,mutate} from './storage.mjs';
@@ -87,8 +86,6 @@ async function readEntries(db,request,route,owner,env,origin,initialRevision) {
         owner,category,date,NOTE_ENTRY_LIMITS.per_day+1);
       if(rows.length>NOTE_ENTRY_LIMITS.per_day)throw fail(503,'NOTES_LIMIT','该日记录超过完整读取上限，请保留草稿后核对');
       const labels=await labelsFor(store,owner,rows,aware);
-      if(env.verifiedLoginUserId===owner&&env.RECORDING_LIBRARY==='1'&&!museGrant(request))
-        await linkedNoteCopies(store,owner,rows);
       return json({category,date,...(aware?{labels_version:aware}:{}),entries:rows.map(row=>view(row,canEdit,labelsForView(row,labels,aware),aware)),can_edit:canEdit});
     }
     noteEntryQuery(query,[]);

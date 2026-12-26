@@ -1,5 +1,3 @@
-import {recordingWork} from './mcp-recordings.mjs';
-import {recordingCapabilities,recordingPath,recordingTools} from './mcp-recording-tools.mjs';
 import {addBody,withdrawBody,bodyEnabled,bodyTool} from './diary-body.mjs';
 import {transfers,transferEnabled,transferFor} from './mcp-transfer-tools.mjs';
 import {diaryTransfer,downloadDiaryAudio} from './mcp-transfer.mjs';
@@ -432,15 +430,8 @@ async function handle(request,env,trace) {
           context_fields:['context_before','context_after'],hash_field:'content_hash'};
       }
       if(mcp&&bodyEnabled(env))info.diary_body={...bodyTool,mode:'create_only'};
-      if(mcp&&transferEnabled(env))info.recording_work={...recordingCapabilities(env.HISTORY_RECORDINGS==='1'),tools:recordingTools};
       if(mcp)info.transfer_tools=transferEnabled(env)?transfers:[];
       return json(info);
-    }
-    if(route===recordingPath){
-      const grant=museGrant(request);
-      if(method!=='POST'||!grant?.mcp||internal||!transferEnabled(env)||new URL(request.url).search)
-        throw fail(403,'FORBIDDEN','仅限已授权连接');
-      return recordingWork(db,request,env,grant);
     }
     if(method==='POST'&&transferFor(route)) {
       const grant=museGrant(request);
