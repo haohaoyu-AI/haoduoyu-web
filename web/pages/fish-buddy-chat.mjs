@@ -54,14 +54,6 @@ let buddyChatTimer = 0, buddyChatAccessTimer = 0, buddyChatListening = false, bu
 
 const buddyChatRoot = () => globalThis.document?.querySelector?.("#buddy-chat");
 const buddyChatHere = () => Boolean(buddyChatRoot()) && buddyChatSite.page === "buddy";
-// 进入前台随首次聊天读取报到，此后每分钟搭一次原有的设备复核。后台和备用核对都不续期。
-let buddyChatViewDue = 0;
-function buddyChatViewing(renew = false) {
-  if (!buddyChatHere() || document.hidden || buddyChatReady() !== renew) return {};
-  if (renew && performance.now() < buddyChatViewDue) return {};
-  buddyChatViewDue = performance.now() + 60000;
-  return {"X-Buddy-Viewing": "1", ...(renew ? {"X-Buddy-Grant": buddyChatView.grant} : {})};
-}
 const buddyChatNow = () => Date.now() + buddyChatView.offset;
 const buddyChatName = who => BUDDY_CHAT_PEOPLE[who].name;
 const buddyChatPost = (who, body, more = "", grant = buddyChatView.grant) => buddyChatRequest("/buddy/chat/" + who + more,
@@ -425,7 +417,6 @@ function buddyChatEnter() {
 }
 /** 这台设备不能看了（没开通、撤销了、退出了）：页面上已经读到的聊天记录马上清掉。自己没发出去的草稿是本机的，留着。 */
 function buddyChatForget() {
-  buddyChatViewDue = 0;
   clearTimeout(buddyChatTimer); buddyChatTimer = 0;
   clearTimeout(buddyChatAccessTimer); buddyChatAccessTimer = 0;
   buddyChatAccess.abort();
@@ -442,7 +433,7 @@ async function buddyChatRead() {
   try {
     // 带上手上那份的版本号：没有新内容时网站只回一句「没变」，不重读聊天。旧版网站不认这个头，照样回整份。
     const seen = buddyChatReady() ? view.tag : "";
-    const data = await buddyChatRequest("/buddy/chat", {headers: {...buddyChatViewing(), ...(seen ? {"X-Buddy-Seen": seen} : {})}});
+    const data = await buddyChatRequest("/buddy/chat", seen ? {headers: {"X-Buddy-Seen": seen}} : {});
     if (!current()) return;
     if (data?.same === true && data.device === "allowed" && data.grant) {
       if (seq !== view.seq) return;
@@ -543,7 +534,7 @@ function buddyChatWatchAccess() {
     const signal = buddyChatAccess.signal, current = () => !signal.aborted && watching();
     const check = async (path, key) => {
       if (!current() || !buddyChatHere() || document.hidden) return;
-      const data = await buddyChatAsk("/api/v1" + path, signal, true, path === BUDDY_CHAT_DEVICES ? buddyChatViewing(true) : {});
+      const data = await buddyChatAsk("/api/v1" + path, signal, true);
       if (!current() || !data) return data;
       const grant = buddyChatView.grant || buddyChatView.checkingGrant;
       if (data[key] === "allowed" && data.grant) {
@@ -960,9 +951,9 @@ function buddyChatVoiceDenied(voice) {
   return false;
 }
 /** 返回网站的明确答复（拒绝时是空对象，一定对不上授权）；没问到（断网、超时、网站一时出错）返回 null。 */
-async function buddyChatAsk(url, signal, checkOnly = false, viewing = {}) {
+async function buddyChatAsk(url, signal, checkOnly = false) {
   try {
-    const reply = await fetch(url, {credentials: "same-origin", cache: "no-store", ...(checkOnly ? {headers: {"X-Buddy-Check": "1", ...viewing}} : {}),
+    const reply = await fetch(url, {credentials: "same-origin", cache: "no-store", ...(checkOnly ? {headers: {"X-Buddy-Check": "1"}} : {}),
       signal: AbortSignal.any([signal, AbortSignal.timeout(checkOnly ? 5000 : BUDDY_CHAT_ASK_MS)])});
     if (reply.status >= 500 || reply.status === 408 || reply.status === 429) return null;
     return reply.ok ? (await reply.json())?.data || {} : {};
