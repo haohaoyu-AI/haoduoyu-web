@@ -739,9 +739,9 @@ function paintList(withDetail = true) {
   }
   if (withDetail) paintPane();
 }
-/** 列表里的一行小字：几点、多长、从哪来。日期在上面的小标题里。 */
+/** 列表里的一行小字：几点、从哪来。日期在小标题里，时长单独靠右。 */
 function listMeta(item) {
-  return [item.started_at ? clock(item.started_at) : '', item.duration_ms == null ? '' : formatDuration(item.duration_ms),
+  return [item.started_at ? clock(item.started_at) : '',
     recordingOrigin(item) === 'import' ? '导入' : item.category ? sourceOf(item) : sourceLabel(item.source)].filter(Boolean).join(' · ');
 }
 const labelChips = item => item.mode === 'long' ? labelsOf(item.id).map(name => `<span class="rl-label-chip">${esc(name)}</span>`).join('') : '';
@@ -910,6 +910,7 @@ function classification(item) {
 // 列表里只写要留意的：正在转、没传完、出错。已经存好的不再每条都写一遍，点开详情能看到。
 function statusRow(item) {
   const tags = tagsFor(item).filter(([kind]) => kind !== 'ok' || item.deleted_at);
+  if (!item.deleted_at && item.readOnly && item.status_label === '暂无原声') tags.push(['wait','alert','暂无原声']);
   return tags.length ? `<div class="rl-status">${tagHtml(tags)}</div>` : '';
 }
 function cardHtml(item, desktop) {
@@ -925,8 +926,11 @@ function cardHtml(item, desktop) {
   return `<article class="rl-item${failed ? ' is-failed' : ''}${selected ? ' is-selected' : ''}"
     data-rl-action="open" data-id="${esc(item.id)}">
     <div class="rl-item-top">${modeChip(item.pendingKind ? 'pending' : item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span></div>
-    <div class="rl-meta"><span>${esc(listMeta(item))}</span></div>${recordingCardLabels(item)}
-    ${item.preview && !desktop && !(state.diaryPage && item.mode === 'diary' && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ''}
+    <div class="rl-meta"><span>${esc(listMeta(item))}</span>
+      ${item.duration_ms > 0 ? '<span class="rl-dur">时长 ' + esc(playerClock(item.duration_ms)) + '</span>' : ''}
+    </div>${recordingCardLabels(item)}
+    ${item.preview && item.preview !== itemTitle(item) && !desktop && !(state.diaryPage && item.mode === 'diary' && !ui.query)
+      ? `<div class="rl-preview">${esc(item.preview)}</div>` : ''}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ''}
     ${statusRow(item)}
     ${item.pendingKind ? classification(item) : ''}
