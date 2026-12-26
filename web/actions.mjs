@@ -19,7 +19,8 @@ import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
 import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
 import { buddyChooseWho, buddyToggleRow, buddyUsePreset, openBuddyTasksModal, reloadBuddy } from "./pages/fish-buddy.mjs";
-import { buddyChatApplyDevice, buddyChatCancel, buddyChatChoose, buddyChatCloseMenu, buddyChatDrop, buddyChatInspect, buddyChatMenu, buddyChatMic,
+import { buddyCompareQuestion,
+  buddyChatApplyDevice, buddyChatCancel, buddyChatChoose, buddyChatCloseMenu, buddyChatDrop, buddyChatInspect, buddyChatMenu, buddyChatMic,
   buddyChatNew, buddyChatOlder, buddyChatQuickReply, buddyChatRetry, buddyChatRevoke, buddyChatRevokedHere, buddyChatStop, buddyChatVoiceCancel,
   buddyChatVoiceDone, reloadBuddyChat } from "./pages/fish-buddy-chat.mjs";
 import { dataCenterRecheck, dataCenterReload } from "./pages/data-center.mjs";
@@ -120,6 +121,7 @@ const actions = {
   "buddy-reload": () => reloadBuddy(),
   // Windows 3.11.7 会把任意 settings-tab（包括隐藏菜单里的按钮）认成设置页，插入桌面更新卡。
   "buddy-security": actionSettingsTab,
+  "buddy-chat-compare": () => buddyCompareQuestion(),
   "buddy-chat-who": ({ target }) => buddyChatChoose(target.dataset.who),
   "buddy-chat-menu": () => buddyChatMenu(),
   "buddy-chat-tasks": () => { buddyChatCloseMenu(); openBuddyTasksModal(); },

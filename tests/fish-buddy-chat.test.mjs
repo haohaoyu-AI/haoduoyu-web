@@ -912,3 +912,47 @@ test('前台预热只给已开通设备和支持预热的接单台，保留报�
   s.env.BUDDY_CHAT_APPROVER_PUBLIC=pair().pub;
   assert.equal(await pull({at:at+4}),false,'换代后旧标记失效');
 });
+test('直聊只在选中模型内承接上下文，普通接单台不可见，重试、换轮、撤权均隔离',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true}),other=await s.device(),model='cli-astra',id=randomUUID();
+  const poll={op:'cliPull',models:[model,'cli-sonnet','cli-carbon']},key={id,model,turn:randomUUID()};
+  assert.equal((await other.chat('GET','/'+model)).status,403);
+  assert.equal((await me.say(model,'第一次',id)).status,409);
+  assert.equal((await s.desk(poll,{key:approverKeys.keys.privateKey})).status,401);
+  assert.equal((await s.desk({...poll,models:['aya']})).status,400);
+  assert.deepEqual((await s.desk(poll)).data,{items:[]});
+  const first=await me.say(model,'第一次',id);assert.equal(first.status,200,first.text);
+  assert.equal((await me.say(model,'第一次',id)).data.message.id,id);
+  assert.equal((await me.say(model,'不同内容',id)).status,409);
+  assert.equal((await me.say(model,'第二次')).status,409);
+  assert.equal((await me.chat('POST','/'+model+'/reset',{epoch:0})).status,409);
+  assert.deepEqual((await s.pull()).data.items,[]);
+  assert.deepEqual((await s.desk(poll)).data.items,[{id,model}]);
+  assert.equal((await s.desk({op:'cliTake',...key,model:'cli-sonnet'})).status,409);
+  const take=await s.desk({op:'cliTake',...key});assert.equal(take.status,200,take.text);
+  assert.deepEqual(take.data,{text:'第一次',history:[]});
+  assert.equal((await s.desk({op:'cliTake',...key})).status,409);
+  assert.equal((await s.desk({op:'cliCheck',...key})).data.active,true);
+  assert.equal((await s.desk({op:'cliFinish',...key,answer:'答案',turn:randomUUID()})).status,409);
+  assert.equal((await s.desk({op:'cliFinish',...key,answer:'答案'})).status,200);
+  const snapshot=(await me.chat('GET','/'+model)).data;
+  assert.deepEqual(snapshot.chats[model].messages.map(m=>m.text),['第一次','答案']);
+  assert.deepEqual(Object.keys(snapshot.chats),[model]);
+  assert.equal((await me.chat('GET')).text.includes('答案'),false);
+  for(const target of ['cli-sonnet',model]){
+    const task={id:randomUUID(),turn:randomUUID(),model:target};
+    assert.equal((await me.say(target,'追问',task.id)).status,200);
+    const second=await s.desk({op:'cliTake',...task});
+    assert.deepEqual(second.data.history,target===model?[{text:'第一次',answer:'答案'}]:[]);
+    assert.equal((await me.chat('POST','/'+target+'/cancel',{id:task.id,stop:true})).status,200);
+    assert.equal((await s.desk({op:'cliFinish',...task,answer:'迟到'})).status,409);
+  }
+  assert.equal((await me.chat('POST','/'+model+'/reset',{epoch:0})).data.started,true);
+  assert.equal((await me.chat('GET','/'+model)).data.chats[model].messages.length,0);
+  const next={...key,id:randomUUID()};
+  await me.chat('POST','/'+model,{id:next.id,text:'新对话',epoch:1});
+  assert.deepEqual((await s.desk({op:'cliTake',...next})).data.history,[]);
+  const devices=await me.web('GET','/auth/buddy-chat-devices');
+  assert.equal((await me.web('POST','/auth/buddy-chat-devices/revoke',{id:devices.data.devices[0].id})).status,200);
+  assert.equal((await s.desk({op:'cliFinish',...next,answer:'迟到'})).status,409);
+  assert.equal((await me.chat('GET','/'+model)).status,403);
+});
