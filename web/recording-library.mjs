@@ -1,5 +1,5 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
-import { showHistory, closeHistory } from './history-recordings.mjs';
+import { showHistory } from './history-recordings.mjs';
 import { captionWindow, observePhoneCaptions } from './caption-scroll.mjs';
 import { lectureCommand, hasLectureBridge, guardPanelTap } from './native-lecture.mjs';
 import { RECORDING_PART_BYTES, SILENCE_RMS } from '../shared/recording-level.mjs';
@@ -468,7 +468,6 @@ function clearHeader() {
 
   // 切回碎碎念时详情还在 DOM 里。只暂停，回来仍能从原位置继续。
   if (libraryRoot()?.hidden) {
-    closeHistory(libraryRoot()?.querySelector?.('.rl-history'));
     libraryRoot()?.querySelectorAll?.('.rl-history audio').forEach(node => node.pause());
     audioNode()?.pause();
     releaseLocalPlayer();
@@ -498,7 +497,6 @@ const importButton = () => state.me?.login ? `<div class="rl-import-bar">${trans
   <button type="button" class="btn primary rl-new" data-rl-action="import">${icon('plus', 16)}导入录音</button>
   <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : '';
 function paintShell(section) {
-  closeHistory(section.querySelector?.('.rl-history'), true);
   section.classList.toggle('is-wide', wide());
   section.innerHTML = `<div class="rl-lib${state.diaryPage ? ' rl-archive' : ''}">
     ${state.diaryPage ? archiveTools() : `
@@ -689,12 +687,8 @@ function paintList(withDetail = true) {
   if (history && history.hidden === (ui.filter === 'history')) {
     history.hidden = ui.filter !== 'history';
     history.parentElement.classList.toggle('show-history', !history.hidden);
-    if (history.hidden) closeHistory(history,true);
-    else {
-      const owner = voiceOwner(), epoch = runtime.sessionEpoch;
-      showHistory(history, {api, esc, recClock, wholeAudio, toast, allowed: () =>
-        state.historyRecordings && state.diaryPage && owner && owner === voiceOwner() && epoch === runtime.sessionEpoch});
-    }
+    if (history.hidden) history.replaceChildren();
+    else showHistory(history, {api, esc, recClock, wholeAudio, toast});
   }
   root.querySelectorAll('.rl-kind-tabs [data-mode]').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.mode === ui.filter));
@@ -2683,7 +2677,6 @@ async function discardRecording() {
  *  不传、不收尾、不问种类；已经切下、正在存的几段也等它们落进手机（正在传的不等，传之前已经存好了）。
  *  重新登录同一个人后照「App 被收掉重开」那样补：还没选种类的再问一次，日记、长录音补传完再收尾，随手记整条补登记、补传。 */
 async function loginKeepTake(owner = '') {
-  closeHistory(libraryRoot()?.querySelector?.('.rl-history'),true);
   if (rec && !rec.stopped) void stopRecording(false, true).catch(() => {});
   const closing = [...closingTakes];
   if (closing.length) {
