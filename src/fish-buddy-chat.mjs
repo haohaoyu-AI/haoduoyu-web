@@ -116,24 +116,51 @@ function available({desk,paused},who,now,epoch) {
 
 // ---- 浏览器这一边 ----
 
+/**
+ * 页面上那一份的「版本号」：聊天有任何变化它就跟着变，但算它只读十来行，不碰已经办完的话。
+ * 靠两件事保证不漏：凡是多出一句（我说的、回信、分隔线），表里最大的行号一定变大；改一句的状态只发生在没办完的话上，
+ * 那几句的样子（含按时间算出来的作废、超时）和更新时间都在里面，办完离开这一组也算变。以后要是新增「改已经办完的话」的写法，这里要一起改。
+ */
+const GLANCE_OPEN=40;
+function glanceSql(db,owner) {
+  const one=id=>db.prepare(`SELECT ${COLUMNS} FROM matrix_buddy_chat WHERE id=?`).bind(id);
+  return [one(stateId(owner,'aya')),one(stateId(owner,'erha')),one(deskId(owner)),db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(SIGNAL_ROW),
+    db.prepare('SELECT MAX(rowid) AS top FROM matrix_buddy_chat'),
+    db.prepare(`SELECT id,who,epoch,role,state,'' AS text,meta_json,created_at,updated_at FROM matrix_buddy_chat
+      WHERE state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT ?`).bind(owner,GLANCE_OPEN)];
+}
+async function glance([aya,erha,deskRow,signal,top,open],owner,device,now) {
+  const epoch={aya:aya.results[0]?.epoch||0,erha:erha.results[0]?.epoch||0},link=reach(deskRow.results[0],signal.results[0],now,device.generation);
+  const can={aya:available(link,'aya',now,epoch.aya),erha:available(link,'erha',now,epoch.erha)};
+  // 没办完的多到一次看不全（正常不会）：不给版本号，每次都整份读。
+  const parts=[owner,device.tag,epoch,can,link.paused,link.desk?.on||null,link.desk?.slots||null,top.results[0]?.top||0,
+    open.results.map(row=>[shown(row,now),row.updated_at])];
+  const bytes=open.results.length<GLANCE_OPEN&&new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(parts))));
+  return {epoch,link,can,tag:bytes?[...bytes.slice(0,16)].map(byte=>byte.toString(16).padStart(2,'0')).join(''):''};
+}
+const TAG=/^[0-9a-f]{32}$/;
+/** 页面带着上次的版本号来问：没变就只回一句「没变」，不读聊天。变了、没带、带的不像样，都返回 null，由整份那条路回。 */
+async function unchanged(db,owner,device,seen) {
+  if(!TAG.test(seen||''))return null;
+  const now=Date.now(),{tag}=await glance(await db.batch(glanceSql(db,owner)),owner,device,now);
+  return tag===seen?reply({now:new Date(now).toISOString(),device:'allowed',grant:device.tag,same:true,tag}):null;
+}
 async function snapshot(db,owner,device,expire=true) {
   const now=Date.now(),thread=who=>db.prepare(`SELECT ${COLUMNS} FROM matrix_buddy_chat WHERE user_id=?1 AND who=?2 AND role IN ('me','buddy')
     AND created_at>=${sinceOf(3)} AND epoch=${epochOf(3)} ORDER BY created_at DESC,rowid DESC LIMIT ?4`).bind(owner,who,stateId(owner,who),CHAT_LIMITS.page+1);
-  const one=id=>db.prepare(`SELECT ${COLUMNS} FROM matrix_buddy_chat WHERE id=?`).bind(id);
-  const [aya,erha,stateAya,stateErha,desk,signal]=await db.batch([thread('aya'),thread('erha'),one(stateId(owner,'aya')),one(stateId(owner,'erha')),
-    one(deskId(owner)),db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(SIGNAL_ROW)]);
+  // 版本号和聊天在同一批里读，说的是同一刻的样子。
+  const [aya,erha,...rest]=await db.batch([thread('aya'),thread('erha'),...glanceSql(db,owner)]);
   // 页面只在网站核对后认定超时。若认领与作废同时发生，只让一次状态转换成功，再读最终状态。
   const stale=[...aya.results,...erha.results].filter(r=>r.state==='queued'&&now-Date.parse(r.created_at)>CHAT_LIMITS.stale);
   if(expire&&stale.length) {
     await db.batch(stale.map(r=>failRow(db,r.id,'stale',new Date(now).toISOString(),'queued')));
     return snapshot(db,owner,device,false);
   }
-  const chat=(rows,state)=>({epoch:state.results[0]?.epoch||0,more:rows.results.length>CHAT_LIMITS.page||(state.results[0]?.epoch||0)>0,
+  const {epoch,link,can,tag}=await glance(rest,owner,device,now);
+  const chat=(rows,at)=>({epoch:at,more:rows.results.length>CHAT_LIMITS.page||at>0,
     messages:rows.results.slice(0,CHAT_LIMITS.page).reverse().map(row=>shown(row,now))});
-  const link=reach(desk.results[0],signal.results[0],now,device.generation);
-  return reply({now:new Date(now).toISOString(),device:'allowed',grant:device.tag,desk:link.desk,paused:link.paused,
-    can:{aya:available(link,'aya',now,stateAya.results[0]?.epoch||0),erha:available(link,'erha',now,stateErha.results[0]?.epoch||0)},
-    chats:{aya:chat(aya,stateAya),erha:chat(erha,stateErha)}});
+  return reply({now:new Date(now).toISOString(),device:'allowed',grant:device.tag,desk:link.desk,paused:link.paused,can,tag,
+    chats:{aya:chat(aya,epoch.aya),erha:chat(erha,epoch.erha)}});
 }
 /** 往前翻：这一位更早的话，含以前的对话（中间有「新对话」的分隔）。 */
 async function older(db,owner,url) {
@@ -325,16 +352,21 @@ async function deskPull(db,owner,input,env,stamp) {
   if(!tick.meta.changes)throw fail(409,'CHAT_REPLAY','已收到相同或更新的报到');
   const checks=desk.results.filter(x=>x.state==='checking'&&now-Date.parse(x.updated_at)<30000)
     .map(x=>({who:x.who,challenge:meta(x).challenge,next:meta(x).next}));
-  const rows=open.results,queued=rows.filter(row=>row.state==='queued');
-  const allowed=queued.length?await chatDevicesAllowed(storeFor(db),owner,env):new Set(),items=[],dead=[];
+  const rows=open.results;
+  const allowed=rows.length?await chatDevicesAllowed(storeFor(db),owner,env):new Map(),items=[],dead=[],revoked=[];
 
   for(const row of rows) {
-    if(row.state==='taken') {items.push({id:row.id,who:row.who,state:'taken',turn:meta(row).turn||null});continue;}
+    if(row.state==='taken') {
+      const m=meta(row),gone=m.kind!=='stop'&&(!m.grant||allowed.get(m.device)?.grant!==m.grant);
+      if(gone)revoked.push(row.id);
+      items.push({id:row.id,who:row.who,state:'taken',turn:m.turn||null,...(gone?{revoked:true}:{})});
+      continue;
+    }
     const why=expired(row,allowed,now);
     if(why)dead.push(failRow(db,row.id,why,at,'queued'));else items.push({id:row.id,who:row.who,state:'queued'});
   }
   if(dead.length)await db.batch(dead);
-  return reply({now:at,items,checks});
+  return reply({now:at,items,checks,revoked});
 }
 async function deskClaim(db,owner,input,env) {
   if(!exact(input,'id','turn')||!UUID.test(input.id)||!UUID.test(input.turn))throw fail(400,'VALIDATION_ERROR','格式不对');
@@ -479,7 +511,8 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   // 设备查询卡住时从聊天这边复核，不读聊天表，也不给投递权。
   if(read&&!url.search&&request.headers.get('X-Buddy-Check')==='1')return reply({device:'allowed',grant:device.tag});
   await ensureSchema(db);
-  if(read)return url.search?older(db,session.userId,url):snapshot(db,session.userId,device);
+  if(read)return url.search?older(db,session.userId,url):
+    await unchanged(db,session.userId,device,request.headers.get('X-Buddy-Seen'))||snapshot(db,session.userId,device);
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','授权已变化，请核对后重新操作');
   if(action==='cancel')return cancel(db,request,session.userId,who,device);
   if(action==='reset')return reset(db,request,session.userId,who,device);

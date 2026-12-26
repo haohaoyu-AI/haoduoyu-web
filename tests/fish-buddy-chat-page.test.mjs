@@ -1,8 +1,9 @@
 // 鱼搭子聊天页面的纯计算：状态怎么说、能不能发、两位各归各的、发一句的过程。全部合成数据，不连网。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {BUDDY_CHAT_STALE_MS, BUDDY_CHAT_WHO, buddyChatApply, buddyChatGate, buddyChatIsOpen, buddyChatMerge, buddyChatScope, buddyChatSend, buddyChatSettled,
-  buddyChatStatus, buddyChatTag, buddyChatTimeMark, buddyChatUnread} from '../web/fish-buddy-chat.mjs';
+import {BUDDY_CHAT_STALE_MS, BUDDY_CHAT_WHO, buddyChatApply, buddyChatBanner, buddyChatCanReset, buddyChatConfirmActions, buddyChatGate,
+  buddyChatGroupMessages, buddyChatIsOpen, buddyChatMerge, buddyChatPollDelay, buddyChatProgressLabel, buddyChatSame, buddyChatScope, buddyChatSend,
+  buddyChatSettled, buddyChatStatus, buddyChatTag, buddyChatTimeMark, buddyChatTypingState, buddyChatUnread} from '../web/fish-buddy-chat.mjs';
 
 const NOW = Date.parse('2026-12-24T04:00:00Z'), at = (ago = 0) => new Date(NOW - ago).toISOString();
 const mine = (state, more = {}) => ({id: 'm1', role: 'me', kind: 'say', text: '在吗', at: at(60000), state, ...more});
@@ -50,7 +51,7 @@ test('能不能发：设备没开通、连不上、暂停、这一位没开、�
   assert.equal(gate({can: 'off', mode: undefined}).why, 'off'); assert.equal(gate({can: 'paused', mode: undefined}).why, 'paused');
   assert.equal(gate({mode:'tasks'}).blocked,true);
   assert.equal(buddyChatScope('aya','tasks'),'阿雅本人的聊天还没开通。');
-  assert.match(buddyChatScope('erha', 'all'), /连着二哈本人的专用对话：可以聊天、直接交办、补充和追问.*等你到 Orca 里单独确认/);
+  assert.match(buddyChatScope('erha', 'all'), /当前连着二哈本人对话.*发布、删除、付款、对外发送、改权限仍先在聊天里问你/);
   assert.match(buddyChatScope('aya', 'off'), /本人的聊天还没开通/); assert.match(buddyChatScope('aya', undefined), /本人的聊天还没开通/);
 });
 
@@ -118,4 +119,87 @@ test('可能已经送达或结果不明时不给重试，停止失败也不说�
     assert.doesNotMatch(shown.text,/没有送出|没送到/);
   }
   assert.match(buddyChatStatus(mine('failed',{kind:'stop',why:'nostop'}),'阿雅').text,/可能还在办/);
+});
+
+test('网页轮询：待回第 1 分钟 1.2 秒一次，1–3 分钟 3 秒，随后阶梯退避；额度/批准等待温和退避；无待回 20 秒',()=>{
+  const delay=(messages,more={})=>buddyChatPollDelay({device:'allowed',messages,now:NOW,...more});
+  assert.equal(delay([]),20000);
+  assert.equal(delay([mine('done')]),20000);
+  assert.equal(delay([mine('queued',{at:at(10000)})]),1200);
+  assert.equal(delay([mine('taken',{stage:'working',at:at(59000)})]),1200);
+  assert.equal(delay([mine('taken',{stage:'working',at:at(60000)})]),3000);
+  assert.equal(delay([mine('taken',{stage:'working',at:at(179000)})]),3000);
+  assert.equal(delay([mine('taken',{stage:'queued',at:at(5000)})]),1200);
+  // 同时有一句旧的和一句刚发的：按最新一句算，保持 1.2 秒快速轮询
+  assert.equal(delay([mine('taken',{stage:'working',at:at(900000)}),mine('queued',{id:'m2',at:at(3000)})]),1200);
+  assert.equal(delay([mine('taken',{stage:'working',at:at(180000)})]),4000);
+  assert.equal(delay([mine('taken',{stage:'working',at:at(600000)})]),10000);
+  assert.equal(delay([mine('taken',{stage:'working',at:at(1800000)})]),20000);
+  // 全部都在等额度/批准：温和退避不白耗额度
+  assert.equal(delay([mine('taken',{stage:'hold-quota',at:at(10000)})]),6000);
+  assert.equal(delay([mine('taken',{stage:'hold-approval',at:at(700000)})]),15000);
+  // 等 6 位码和断网重连保持原有节拍
+  assert.equal(buddyChatPollDelay({device:'waiting',code:{code:'123456'}}),5000);
+  assert.equal(buddyChatPollDelay({device:'waiting',code:null}),0);
+  assert.equal(buddyChatPollDelay({device:'unknown',again:true,tries:1}),5000);
+  assert.equal(buddyChatPollDelay({device:'unknown',again:true,tries:2}),10000);
+  assert.equal(buddyChatPollDelay({device:'unknown',again:true,tries:4}),20000);
+});
+
+test('主聊天无备用槽隐藏新对话，专用支线和旧接单台保留；气泡折叠进度、确认按钮与轻提示条兼容新旧状态',()=>{
+  assert.equal(buddyChatCanReset({on:{aya:'all',erha:'all'},slots:{aya:[0],erha:[0,1]}},'aya',0),false);
+  assert.equal(buddyChatCanReset({on:{aya:'all',erha:'all'},slots:{aya:[0],erha:[0,1]}},'erha',0),true);
+  assert.equal(buddyChatCanReset({on:{aya:'all',erha:'all'}},'aya',0),true,'旧接单台未报 slots 时兼容保留');
+  assert.equal(buddyChatCanReset({on:{aya:'off',erha:'all'},slots:{aya:[0,1],erha:[0,1]}},'aya',0),false);
+
+  const m1=mine('done',{id:'m1',at:at(50000)});
+  const p1={id:'m1:r1',role:'buddy',to:'m1',tag:'progress',text:'正在翻看这周的事项记录和进度单，稍等一下。',at:at(45000)};
+  const d1={id:'m1:r2',role:'buddy',to:'m1',tag:'done',text:'看完了。',at:at(40000)};
+  const m2=mine('done',{id:'m2',at:at(30000)});
+  const n2={id:'m2:r1',role:'buddy',to:'m2',tag:'need',text:'正式发出属于对外发送，确认现在发出去吗？',at:at(25000)};
+  const live=mine('taken',{id:'m3',stage:'hold-quota',at:at(10000)});
+  const lp={id:'m3:r1',role:'buddy',to:'m3',tag:'progress',text:'二哈当前模型额度已用完，恢复后会自动接着回。',at:at(5000)};
+  const grouped=buddyChatGroupMessages([m1,p1,d1,m2,n2,live,lp]);
+  assert.equal(grouped.some(r=>r.id==='m1:r1'),false,'有正式回信时进度折进气泡');
+  assert.deepEqual(grouped.find(r=>r.id==='m1:r2').foldedProgress,[p1]);
+  assert.equal(grouped.find(r=>r.id==='m2:r1').answered,true,'后面已有新话时确认按钮不再重复显示');
+  assert.equal(grouped.find(r=>r.id==='m3:r1').isLiveProgress,true,'尚未出正式回信的进度/额度提醒保持可见');
+  // 最新一句就是 need（尚未回复）
+  const openNeed=buddyChatGroupMessages([m2,n2]);
+  assert.equal(openNeed.find(r=>r.id==='m2:r1').answered,false);
+  assert.equal(buddyChatConfirmActions(n2.text)[0].label,'确认发出');
+  assert.equal(buddyChatConfirmActions('确认删除这条记录吗？')[0].label,'确认删除');
+  // 拿不准就用通用说法：问的那句没点明动作、一句里两种动作、带否定、问了两件，都不替主人猜。
+  for(const text of ['这样改可以吗？','我删掉了三处重复。这样可以吗？','要删除旧稿再发布新稿吗？','是不是先不删除？','确认删除旧稿吗？还是先发布？','确认发布吗？确认付款吗？','',null])
+    assert.equal(buddyChatConfirmActions(text)[0].reply,'确认继续',text);
+  assert.equal(buddyChatConfirmActions('旧稿已删除备份。现在发布这一版吗？')[0].reply,'确认发布');
+  // 连着问了两件：只有最近那件带按钮
+  const twoNeeds=buddyChatGroupMessages([m2,{...n2,id:'m2:r1'},{...n2,id:'m2:r2',text:'确认付款吗？'}]);
+  assert.deepEqual(twoNeeds.filter(r=>r.tag==='need').map(r=>r.answered),[true,false]);
+  assert.match(buddyChatProgressLabel([p1]),/^正在翻看这周的事项记录/);
+  assert.match(buddyChatProgressLabel([p1,{text:'第二步整理完了。'}]),/（2 步）$/);
+
+  // 对方侧输入状态与顶栏轻提示
+  assert.equal(buddyChatTypingState([mine('queued',{id:'q1',at:at(5000)})],NOW).canCancel,true);
+  assert.equal(buddyChatTypingState([mine('taken',{id:'t1',stage:'working',at:at(5000)})],NOW).label,'正在输入');
+  assert.equal(buddyChatTypingState([mine('taken',{id:'t1',stage:'queued',at:at(5000)})],NOW).label,'排队中');
+  assert.equal(buddyChatTypingState([mine('taken',{id:'t1',stage:'hold-quota',at:at(5000)})],NOW),null);
+  assert.equal(buddyChatBanner({device:'allowed',loaded:true,can:'',mode:'all',name:'阿雅',list:[mine('taken',{stage:'working'})]}),null);
+  assert.equal(buddyChatBanner({device:'allowed',loaded:true,can:'',mode:'all',name:'阿雅',list:[mine('taken',{stage:'queued'})]}).why,'queued');
+  assert.equal(buddyChatBanner({device:'allowed',loaded:true,can:'',mode:'all',name:'二哈',list:[mine('taken',{stage:'hold-quota'})]}).why,'hold-quota');
+  assert.equal(buddyChatBanner({device:'allowed',loaded:true,can:'',mode:'all',name:'二哈',list:[mine('taken',{stage:'hold-approval'})]}).why,'hold-approval');
+  assert.equal(buddyChatBanner({device:'allowed',loaded:true,can:'paused',mode:'all',name:'阿雅'}).why,'paused');
+  assert.equal(buddyChatBanner({device:'allowed',loaded:true,can:'',mode:'all',name:'阿雅',unreachable:true}).why,'offline');
+});
+
+test('网站说没变：说的就是手上这份才算数，聊天不动；对不上、过时、授权不同都不用',()=>{
+  const view={...blank(),grant:'g',tag:''},full={now:at(),tag:'t1',desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''},chats:{aya:{epoch:0,messages:[mine('taken')]},erha:{epoch:0,messages:[]}}};
+  assert.equal(buddyChatSame(view,{now:at(),grant:'g',tag:''},1),false,'手上还没有版本号');
+  assert.equal(buddyChatApply(view,full,1),true);assert.equal(view.tag,'t1');
+  const kept=view.chats.aya.messages;
+  assert.equal(buddyChatSame(view,{now:at(),grant:'g',tag:'t1'},2),true);assert.equal(view.applied,2);assert.equal(view.chats.aya.messages,kept);
+  assert.equal(buddyChatSame(view,{now:at(),grant:'g',tag:'t1'},2),false,'过时的回话');
+  assert.equal(buddyChatSame(view,{now:at(),grant:'g',tag:'t0'},3),false);assert.equal(buddyChatSame(view,{now:at(),grant:'x',tag:'t1'},3),false);assert.equal(view.applied,2);
+  // 旧版网站不给版本号：清空，下次照旧读整份
+  assert.equal(buddyChatApply(view,{...full,tag:undefined},4),true);assert.equal(view.tag,'');
 });

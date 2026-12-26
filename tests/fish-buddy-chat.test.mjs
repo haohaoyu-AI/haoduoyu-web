@@ -764,3 +764,94 @@ test('本机未开通也能从账号安全撤销另一台。只查授权不返�
   assert.equal((await phone.chat('POST','/aya',{id:randomUUID(),text:'旧授权'},old)).code,'CHAT_GRANT');
   assert.equal((await s.desk({op:'commit',id,turn,request:randomUUID()})).code,'CHAT_GONE');
 });
+
+test('deskPull 增量返回已取走但原设备被撤销或退出的消息编号，不影响其他有效设备，重批不复活，不泄露设备号',async t=>{
+  const s=await chatSite(t),phone=await s.device({chat:true}),pc=await s.device({chat:true});
+  assert.deepEqual((await s.pull()).data.revoked,[]);
+  const mPhone=(await phone.say('aya','手机已提交')).data.message.id,tPhone=await s.take(mPhone);
+  assert.equal((await s.desk({op:'commit',id:mPhone,turn:tPhone,request:randomUUID()})).status,200);
+  const mPc=(await pc.say('erha','电脑仍在办')).data.message.id,tPc=await s.take(mPc);
+  assert.equal((await s.desk({op:'commit',id:mPc,turn:tPc,request:randomUUID()})).status,200);
+  // 均有效时 revoked 为空，item 不带 revoked 字段
+  const before=(await s.pull()).data;
+  assert.deepEqual(before.revoked,[]);
+  assert.deepEqual(before.items.find(x=>x.id===mPhone),{id:mPhone,who:'aya',state:'taken',turn:tPhone});
+  assert.deepEqual(before.items.find(x=>x.id===mPc),{id:mPc,who:'erha',state:'taken',turn:tPc});
+  // 撤销手机：pull 增量返回 revoked:[mPhone] 与 item.revoked:true；电脑那条不受影响
+  const phoneId=(await phone.web('GET','/auth/buddy-chat-devices')).data.devices.find(d=>d.current).id;
+  assert.equal((await pc.web('POST','/auth/buddy-chat-devices/revoke',{id:phoneId})).status,200);
+  const afterRevoke=await s.pull();
+  assert.deepEqual(afterRevoke.data.revoked,[mPhone]);
+  assert.equal(afterRevoke.data.items.find(x=>x.id===mPhone).revoked,true);
+  assert.equal(afterRevoke.data.items.find(x=>x.id===mPc).revoked,undefined);
+  assert.ok(!afterRevoke.text.includes(phoneId),'pull 不得泄露设备编号');
+  // 手机重批后发新话：旧消息 mPhone 仍在 revoked 中，新消息 mFresh 不在
+  await phone.open();
+  const mFresh=(await phone.say('aya','重批后新话')).data.message.id,tFresh=await s.take(mFresh);
+  const afterRenew=(await s.pull()).data;
+  assert.deepEqual(afterRenew.revoked,[mPhone]);
+  assert.equal(afterRenew.items.find(x=>x.id===mFresh).revoked,undefined);
+  // 电脑退出登录（会话删除）：电脑的 mPc 也进入 revoked
+  await s.app.db.prepare('DELETE FROM matrix_sessions WHERE token_hash=?').bind(digest(pc.cookie.split('=')[1])).run();
+  const afterLogout=(await s.pull()).data;
+  assert.deepEqual([...afterLogout.revoked].sort(),[mPc,mPhone].sort());
+  assert.equal(afterLogout.items.find(x=>x.id===mPc).revoked,true);
+  assert.equal(afterLogout.items.find(x=>x.id===mFresh).revoked,undefined);
+  // 结单后不再出现在 items 和 revoked 里
+  assert.equal((await s.desk({op:'fail',id:mPhone,turn:tPhone,why:'revoked'})).data.saved,true);
+  assert.equal((await s.desk({op:'reply',id:mPc,turn:tPc,n:1,tag:'done',text:'已完成'})).data.saved,true);
+  assert.equal((await s.desk({op:'reply',id:mFresh,turn:tFresh,n:1,tag:'done',text:'好了'})).data.saved,true);
+  const settled=(await s.pull()).data;
+  assert.deepEqual(settled.items,[]);assert.deepEqual(settled.revoked,[]);
+});
+
+test('没有新内容时读聊天只回「没变」：每一步操作后，只要整份内容变了就绝不说没变；授权不同、带的不像样都回整份',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true}),pc=await s.device({chat:true});await s.pull();
+  const read=async(who,tag)=>{const r=await s.call('/api/v1/buddy/chat',{headers:{Cookie:who.cookie,...(tag===undefined?{}:{'X-Buddy-Seen':tag})}});assert.equal(r.status,200,r.text);return r;};
+  const body=r=>{const {now,tag,desk,...rest}=r.data;return JSON.stringify([rest,desk?.on,desk?.slots]);};
+  let last=await read(me);assert.match(last.data.tag,/^[0-9a-f]{32}$/);
+  // 做一件事，再拿旧版本号去问：回「没变」当且仅当整份真的没变。changed 是预期。
+  const step=async(name,changed,work)=>{
+    const out=await work?.(),asked=await read(me,last.data.tag),whole=await read(me);
+    assert.equal(body(whole)!==body(last),changed,name+'：整份内容变没变');
+    assert.equal(asked.data.same===true,!changed,name+'：回的是不是「没变」');
+    if(asked.data.same){assert.deepEqual(Object.keys(asked.data).sort(),['device','grant','now','same','tag'],'「没变」里不带聊天');assert.ok(asked.text.length<250);}
+    else assert.equal(body(asked),body(whole),name+'：变了就给整份');
+    last=whole;return out;
+  };
+  await step('什么都没做',false);
+  await step('接单台照常报到',false,()=>s.pull());
+  const id=(await step('我发一句',true,()=>me.say('aya','合成的一句'))).data.message.id;
+  const turn=await step('被取走',true,()=>s.take(id));
+  await step('提交投递',true,()=>s.desk({op:'commit',id,turn,request:randomUUID()}));
+  await step('排队',true,()=>s.desk({op:'stage',id,turn,stage:'queued'}));
+  await step('在办',true,()=>s.desk({op:'stage',id,turn,stage:'working'}));
+  await step('进度',true,()=>s.desk({op:'reply',id,turn,n:1,tag:'progress',text:'查完了'}));
+  const stop=(await step('请求停止',true,()=>me.chat('POST','/aya',{id:randomUUID(),stop:id}))).data.message.id;
+  const stopTurn=await step('停止被取走',true,()=>s.take(stop));
+  await step('停止已转达',true,()=>s.desk({op:'settle',id:stop,turn:stopTurn}));
+  await step('没办成',true,()=>s.desk({op:'fail',id,turn,why:'stopped'}));
+  await step('办完以后才到的回信',true,()=>s.desk({op:'reply',id,turn,n:2,tag:'done',text:'迟到的回信'}));
+  await step('同一封回信再来一次',false,()=>s.desk({op:'reply',id,turn,n:2,tag:'done',text:'迟到的回信'}));
+  const other=(await step('另一台设备给二哈发一句',true,()=>pc.say('erha','电脑上发的'))).data.message.id;
+  await step('撤回',true,()=>pc.chat('POST','/erha/cancel',{id:other}));
+  // 迟到的回信写入时间比前面的还早（两台机器的钟差一点）也不能漏
+  await step('时间倒着的一句',true,()=>s.app.db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)
+    VALUES(?,?,'aya',0,'buddy','shown','钟慢了一点','{"tag":"said"}',?,?)`).bind(id+':r9',s.owner,new Date(Date.now()-60000).toISOString(),new Date(Date.now()-60000).toISOString()).run());
+  // 只是时间到了，库里没人动：排队太久作废、接单台太久没来
+  const old=(await me.say('aya','放很久')).data.message.id;last=await read(me);
+  await step('排队太久',true,()=>s.app.db.prepare('UPDATE matrix_buddy_chat SET created_at=? WHERE id=?').bind(new Date(Date.now()-31*60000).toISOString(),old).run());
+  await step('接单台说二哈没开',true,()=>s.pull({aya:'all',erha:'off'}));
+  await step('接单台太久没来',true,()=>s.app.db.prepare('UPDATE matrix_buddy_chat SET updated_at=? WHERE id=?').bind(new Date(Date.now()-4*60000).toISOString(),'desk:'+s.owner).run());
+  await s.pull();last=await read(me);
+  assert.equal((await verifiedReset(s,me)).status,200);await s.pull();
+  assert.equal((await read(me,last.data.tag)).data.same,undefined,'开了新对话');
+  // 别的设备的版本号、不像样的、撤销以后的，都拿不到「没变」
+  last=await read(me);
+  assert.equal((await read(pc,last.data.tag)).data.same,undefined);
+  for(const bad of ['','x','0'.repeat(32),last.data.tag.toUpperCase()+'0'])assert.ok((await read(me,bad)).data.chats,bad);
+  const mine=(await me.web('GET','/auth/buddy-chat-devices')).data.devices.find(d=>d.current).id;
+  assert.equal((await pc.web('POST','/auth/buddy-chat-devices/revoke',{id:mine})).status,200);
+  const gone=await s.call('/api/v1/buddy/chat',{headers:{Cookie:me.cookie,'X-Buddy-Seen':last.data.tag}});
+  assert.equal(gone.status,403);assert.ok(!gone.text.includes('same'));
+});
