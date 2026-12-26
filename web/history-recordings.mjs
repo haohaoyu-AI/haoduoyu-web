@@ -1,3 +1,4 @@
+import {recordingCopy} from './recording-copy.mjs';
 function historyStatusLabel(status) {
   switch(status) {
     case 'decode_anomaly': return '解码异常 · 保留原件';
@@ -135,7 +136,12 @@ export function closeHistory(root, clear = false) {
 
 // 使用纯文字节点，长文与总结都不裁切。只让当前打开的卡片持有正文。
 function paintReading(panel, content) {
-  panel.innerHTML = `<div class="rl-reading-tabs">
+  const copy = recordingCopy(content.recording_copy);
+  if (content.result_status === 'copy') {
+    panel.innerHTML = copy;
+    return;
+  }
+  panel.innerHTML = copy + `<div class="rl-reading-tabs">
     <button type="button" aria-pressed="true">AI 总结</button>
     <button type="button" aria-pressed="false">转写全文</button></div>
     <div class="rl-reading-text" tabindex="0"></div>`;
@@ -156,7 +162,7 @@ function historyReader(api,active,close,denied) {
     if (selected) {
       selected.controller.abort();
       selected.toggle.setAttribute('aria-expanded','false');
-      selected.toggle.lastElementChild.textContent = 'AI 总结与全文';
+      selected.toggle.lastElementChild.textContent = selected.label;
       selected.panel.remove();
       selected = null;
     }
@@ -167,7 +173,7 @@ function historyReader(api,active,close,denied) {
     close();
     if (same) return;
     const panel = document.createElement('div'), controller = new AbortController();
-    selected = {panel,toggle,controller};
+    selected = {panel,toggle,controller,label:toggle.lastElementChild.textContent};
     toggle.setAttribute('aria-expanded','true');
     toggle.lastElementChild.textContent = '收起';
     panel.className = 'rl-reading';
@@ -178,8 +184,8 @@ function historyReader(api,active,close,denied) {
       const data = await api('/history-recordings/details/' + encodeURIComponent(id),
         {cache:'no-store', signal:controller.signal});
       if (!current()) return;
-      if (data?.result_version !== 1 || data.detail_id !== id || data.result_status !== 'ready' ||
-          ![data.transcript,data.ai_summary].every(value => typeof value === 'string' && value.trim())) {
+      if (data?.result_version !== 1 || data.detail_id !== id || !(data.result_status === 'copy' && data.recording_copy ||
+          data.result_status === 'ready' && [data.transcript,data.ai_summary].every(value => typeof value === 'string' && value.trim()))) {
         panel.textContent = '这条录音的文字不完整，请刷新列表或回听原声。';
         return;
       }
@@ -270,6 +276,7 @@ function historyCard(row, options, list, active, read) {
   if (row.result_status === 'needs_review') labels.push('待回听');
   if (row.result_status === 'unavailable') labels.push('文字暂不可用');
   const ready = row.result_status === 'ready' && typeof row.detail_id === 'string' && row.detail_id;
+  const readId = ready || row.copy_id;
   card.innerHTML = `<div class="rl-history-main">
       <div class="rl-title">${esc(title)}</div>
       <div class="rl-history-meta"><span class="${row.date ? '' : 'rl-pending-date'}">${esc(date)}</span>
@@ -278,11 +285,11 @@ function historyCard(row, options, list, active, read) {
         (source[0].startsWith('原题') ? (source.length > 1 ? '原题与日期线索' : '原题') : '日期线索') +
         '</summary>' + source.map(text => '<div>' + esc(text) + '</div>').join('') + '</details>' : ''}
     </div>
-    <section class="rl-history-actions">${ready ? `<button type="button" class="rl-read-toggle" aria-expanded="false">
-      <span>AI 总结与全文</span></button>` : ''}</section>`;
-  if (ready) {
+    <section class="rl-history-actions">${readId ? `<button type="button" class="rl-read-toggle" aria-expanded="false">
+      <span>${ready ? 'AI 总结与全文' : '查看助理稿'}</span></button>` : ''}</section>`;
+  if (readId) {
     const toggle = card.querySelector('.rl-read-toggle');
-    toggle.onclick = () => void read(card,toggle,row.detail_id);
+    toggle.onclick = () => void read(card,toggle,readId);
   }
   if (row.play) historyPlayer(card,row,list,active,options);
   list.append(card);
