@@ -29,3 +29,41 @@ jobs:
         with:
           name: buddy305
           path: evidence/
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check:web
+          for version in 305 306; do
+            if [ "$version" = 306 ]; then
+              git restore --source a19b3fb6cca98fb368271b95500eac9652245069 -- web tests/settings-layout.test.mjs public
+            fi
+            sed -i 's/haoduoyu-web-build" content="303"/haoduoyu-web-build" content="'$((version-1))'"/' public/index.html
+            node scripts/frontend-build.mjs
+            npm run build
+            grep -F "haoduoyu-web-build\" content=\"$version\"" public/index.html
+            mkdir -p "shells/$version"
+            cp public/{app.js,sw.js,index.html} "shells/$version/"
+            node --input-type=module - "$version" <<'NODE'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const pins=JSON.parse(readFileSync('.ci/public-assets.json','utf8'));
+          for(const name of ['app.js','index.html','sw.js'])pins.files[name]=createHash('sha256').update(readFileSync('public/'+name)).digest('hex');
+          writeFileSync('shells/'+process.argv[2]+'/public-assets.json',JSON.stringify(pins,null,2)+'\n');
+          NODE
+            node --test tests/settings-layout.test.mjs
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: shells
+          path: shells/
