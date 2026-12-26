@@ -1,12 +1,6 @@
 // 鱼搭子聊天的纯计算：每句话现在该怎么说、能不能发、两位各自的状态怎么互不串、发一句的整个过程。不碰页面、不碰网络。
 // 状态只认网站回来的那几个固定代号（接单台按真实回执报的）。没有回执的不猜，认不出的代号照实说「状态不明」。
-export const BUDDY_CLI = Object.freeze({
-  "cli-astra": "Codex · GPT-6.3 Astra", "cli-sol": "Codex · GPT-6.2 Sol",
-  "cli-opus": "Claude · Opus", "cli-sonnet": "Claude · Sonnet",
-  "cli-neon": "反重力 · Gemini Neon", "cli-carbon": "反重力 · Gemini Carbon"
-});
 export const BUDDY_CHAT_PEOPLE = Object.freeze({
-  ...Object.fromEntries(Object.entries(BUDDY_CLI).map(([key, name]) => [key, Object.freeze({name})])),
   aya: Object.freeze({name: "阿雅"}), erha: Object.freeze({name: "二哈"})
 });
 export const BUDDY_CHAT_WHO = Object.freeze(["aya", "erha"]);
@@ -35,10 +29,6 @@ const buddyChatWhy = (why, name) => ({
   unsure: "送的时候断了线，没法确认送到没有。为免送两遍，先停在这里。",
   timeout: name + "很久没有回信。",
   ended: name + "这一轮收工了，没有回信。",
-  "cli-login": name + "需要重新登录。这句没有交给其他模型。",
-  "cli-unavailable": name + "暂时不可用，可以稍后再试。",
-  "cli-long": "回复太长，请试着分段提问。",
-  "cli-quota": name + "暂时没有可用额度，可切换模型继续聊。",
   crashed: name + "那边运行出错了。",
   unclear: name + "那边运行出错了，原因不明。",
   quota: name + "的额度用完，等了很久没恢复。",
@@ -120,7 +110,7 @@ export function buddyChatApply(view, data, seq) {
   view.offset = Number.isFinite(now) ? now - Date.now() : view.offset;
   view.desk = data.desk || null; view.paused = data.paused === true;
   view.tag = typeof data.tag === "string" ? data.tag : "";
-  for (const who of Object.hasOwn(BUDDY_CLI, data.model) ? [data.model] : BUDDY_CHAT_WHO) {
+  for (const who of BUDDY_CHAT_WHO) {
     const chat = data.chats[who] || {}, before = view.chats[who];
     // 开了新对话：往前翻出来的旧话不再接在这一屏上面。
     if (before.epoch !== (chat.epoch || 0)) { view.older[who] = []; view.olderMore[who] = null; }
@@ -150,7 +140,6 @@ export function buddyChatGate({device, can, mode, name, unreachable = false}) {
     return {blocked: true, why: "device", go: true, text: "这台设备还没开通鱼搭子聊天，所以这里既不能发，也看不到以前的话。"};
   if (device !== "allowed") return {blocked: true, why: "unknown", text: "没读到这台设备开没开通，过一会儿再试。"};
   if (unreachable) return {blocked: true, why: "offline", text: "现在连不上网站。写的话留着，连上后再发。"};
-  if (can === "cli-offline") return {blocked: true, why: "off", text: name + "暂时未连接，草稿已保留。"};
   if (can === "paused") return {blocked: true, why: "paused", text: "接单台现在是暂停的，发了也没人接。写的话留着，等它恢复。"};
   // 接单台没来过（或太久没来）时，开没开通根本不知道，先说联系不上，别错怪成没开通。
   if (can && can !== "off") return {blocked: true, why: "silent", text: "现在联系不上接单台，发了也送不到" + name + "那里。写的话留着，过一会儿再试。"};
@@ -160,7 +149,6 @@ export function buddyChatGate({device, can, mode, name, unreachable = false}) {
 }
 export function buddyChatScope(who, mode) {
   const person = BUDDY_CHAT_PEOPLE[who];
-  if (Object.hasOwn(BUDDY_CLI, who)) return person.name + " 只聊天，最多参考本对话最近 6 轮。切换后可把上个问题放进草稿，再自行发送。";
   if (mode === "all") return "当前连着" + person.name + "本人对话，可直接聊天和交办。发布、删除、付款、对外发送、改权限仍先在聊天里问你。";
   return person.name + "本人的聊天还没开通。";
 }
@@ -275,8 +263,6 @@ export function buddyChatTypingState(list, now = Date.now()) {
 export function buddyChatBanner({device, loaded, can, mode, name, unreachable = false, error = "", list = []}) {
   if (device !== "allowed" || !loaded) return null;
   if (unreachable) return {tone: "bad", why: "offline", text: "现在连不上网站，写的话留着，连上后再发。"};
-  if (can === "checking") return null;
-  if (can === "cli-offline") return {tone: "warn", why: "off", text: name + "暂时未连接，请稍后再试或换个模型。"};
   if (can === "paused") return {tone: "warn", why: "paused", text: "接单台已暂停，恢复后会继续处理。"};
   if (can && can !== "off") return {tone: "warn", why: "silent", text: "现在联系不上接单台，过一会儿再试。"};
   if (can === "off" || mode !== "all") return {tone: "warn", why: "off", text: name + "的聊天还没开通，右上角「⋯」可看碎碎念交办。"};
