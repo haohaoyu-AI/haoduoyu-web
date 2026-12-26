@@ -40,7 +40,7 @@ const server = createServer((req,res)=>{
   if(path.endsWith('/auth/me'))data.publicBusiness=true;
   if(path.endsWith('/buddy'))data={chat,tasks:[],now:new Date().toISOString()};
   if(path.endsWith('/auth/ayah-devices'))data={state:'none',devices:[]};
-  if(path.endsWith('/auth/buddy-chat-devices'))data={state:'allowed',grant:'demo',devices:[{id:'self',label:'合成设备',current:true}]};
+  if(path.endsWith('/auth/buddy-chat-devices'))data={state:'allowed',grant:'demo',devices:[{id:'self',allowed_at:'2026-12-20T04:00:00Z',label:'合成设备',current:true}]};
   if(path.endsWith('/buddy/chat')){
     const history=who=>({epoch:0,messages:Array.from({length:34},(_,n)=>({id:who+n,role:n%2?'buddy':'me',state:'done',
       text:n===33?'最新一条合成回复 · 34':(n%2?'示例回复 · ':'测试消息 · ')+(n+1),at:new Date(Date.now()-(33-n)*10000).toISOString()}))});
@@ -55,7 +55,8 @@ async function init(browser,origin){
   await ctx.addInitScript({content:[
     "window.chrome ??= {}; window.messages=[]; chrome.webview=Object.assign(new EventTarget(),{postMessage(m){messages.push(m);if(m==='desktop-settings/update-read')queueMicrotask(()=>setUpdate({phase:'latest'}))}});",
     "window.setUpdate=s=>chrome.webview.dispatchEvent(new MessageEvent('message',{data:{kind:'desktop-update',current:'3.11.7',checkedAt:'12月26日 13:46',...s}}));",
-    installed.replace('https://haoduoyu.xyz',origin)
+    installed.replace('https://haoduoyu.xyz',origin),
+    "window.misplaced=0;new MutationObserver(()=>{if(document.querySelector('#fish-buddy')&&document.querySelector('#desktop-update-settings'))misplaced++}).observe(document,{subtree:true,childList:true})"
   ].join('\n')});
   const page=await ctx.newPage();
   page.setDefaultTimeout(9000);
@@ -80,25 +81,179 @@ async function measure(page,label,shot=false){
   if(shot)await page.screenshot({path:'evidence/'+label+'.png'});
   return data;
 }
+const candidate=shell('ba13fb37bcf395f3aefbdcc2452d94677c5934f1');
+const rollback=shell('be10fbb94b2adb20ce1f21742dc616c416fca52e');
+const updateStates=[
+  {phase:'latest'},{phase:'checking'},{phase:'downloading',percent:46,found:'3.11.8'},
+  {phase:'ready',version:'3.11.8'},{phase:'failed',detail:'合成检查失败'}, {phase:'note',detail:'合成通知'}
+];
+async function verified(page,label,shot=false,strict=true) {
+  const m=await measure(page,label,shot);
+  assert.equal(m.build,'305');
+  assert.equal(m.card,null);
+  assert.ok(Math.abs(m.gap)<2);
+  const visible=m.latest[0]>=m.log[0]&&m.latest[1]<=m.log[1]&&m.input[1]<=m.view[1]&&m.send[1]<=m.view[1];
+  if(strict)assert.ok(visible,label);
+  else if(!visible)console.log('Short viewport clipped:',label);
+  if(m.view[0]>=768)assert.equal(m.chat[0]-m.header[1],10);
+}
+async function checkSizes(browser,origin){
+  current=candidate;
+  const page=await init(browser,origin);
+  await page.goto(origin+'/?page=buddy');
+  await verified(page,'305-cold',true);
+  for(const [width,height] of [[1445,908],[1366,768],[1280,720],[1445,876],[1920,1080]]){
+    for(const percent of [75,85,100,110,125,150,175,200]){
+      const w=Math.round(width*100/percent),h=Math.round(height*100/percent);
+      await page.setViewportSize({width:w,height:h});
+      await page.waitForTimeout(120);
+      await verified(page,'305-'+width+'x'+height+'-zoom'+percent,width===1445&&height===908&&percent>=125,h>=560);
+    }
+  }
+  await page.setViewportSize({width:1445,height:908});
+  await page.waitForTimeout(200);
+  await page.mouse.move(760,500);
+  await page.mouse.wheel(0,-550);await page.waitForTimeout(240);
+  const up=await measure(page,'305-reading');
+  assert.ok(up.gap>=500&&up.scrollY===0);
+  await page.evaluate(()=>setUpdate({phase:'failed'}));
+  await page.waitForTimeout(200);
+  assert.equal((await measure(page,'305-reading-updates')).gap,up.gap);
+  await page.mouse.wheel(0,3200);await page.waitForTimeout(200);
+  await verified(page,'305-bottom');
+  await page.fill('.buddy-chat-text','草稿一\n草稿二\n草稿三\n草稿四');
+  await page.waitForTimeout(150);
+  await verified(page,'305-draft',true);
+  await page.click('#buddy-chat-tab-erha');await page.locator('[data-id=erha33]').waitFor();
+  await page.click('#buddy-chat-tab-aya');
+  await verified(page,'305-aya-again');
+  assert.equal(await page.evaluate(()=>misplaced),0);
+  await page.context().close();
+}
+async function checkNavigation(browser,origin){
+  current=candidate;chat=true;
+  const page=await init(browser,origin);
+  await page.goto(origin+'/?page=buddy');
+  await verified(page,'305-before-updates');
+  const absent=async()=>assert.equal(await page.locator('#desktop-update-settings').count(),0);
+  for(const state of updateStates){
+    await page.evaluate(s=>setUpdate(s),state);
+    await verified(page,'305-'+state.phase);
+  }
+  assert.equal(await page.evaluate(()=>messages.includes('desktop-settings/update-read')),false);
+  await page.click('#buddy-chat-more');
+  await page.getByRole('menuitem',{name:/聊天设备管理/}).click();
+  await page.locator('#page-header[data-settings-tab=security]').waitFor();
+  await page.locator('#buddy-devices').waitFor();
+  await absent();
+  await page.screenshot({path:'evidence/305-security.png'});
+  await page.click('[data-action=settings-tab][data-tab=about]');
+  await page.locator('[data-client-slot=about] > #desktop-update-settings').waitFor();
+  assert.equal(await page.locator('#desktop-update-settings').count(),1);
+  await page.click('#desktop-update');
+  assert.ok(await page.evaluate(()=>messages.includes('desktop-settings/check-update')));
+  assert.ok(await page.isDisabled('#desktop-update'));
+  for(const state of updateStates){
+    await page.evaluate(s=>setUpdate(s),state);
+    const line=await page.textContent('#desktop-update-line');
+    console.log('Settings',state.phase,line);
+    if(state.phase==='ready'){
+      assert.ok(await page.isVisible('#desktop-update-install'));
+      await page.screenshot({path:'evidence/305-about-available.png'});
+    }
+    if(state.phase==='failed'){
+      assert.ok(await page.isVisible('#desktop-update-retry'));
+      await page.click('#desktop-update-retry');
+      assert.equal(await page.evaluate(()=>messages.filter(m=>m==='desktop-settings/check-update').length),2);
+    }
+  }
+  await page.goBack();
+  await verified(page,'305-back-from-about',true);
+  await page.click('#site-nav [data-nav=settings]');
+  await page.locator('#page-header[data-settings-tab]').waitFor();
+  await page.click('[data-action=settings-tab][data-tab=about]');
+  await page.locator('#desktop-update').waitFor();
+  await page.click('#page-header .buddy-entry');
+  await verified(page,'305-from-about');
+  await page.click('#buddy-chat-more');
+  await page.click('[data-action=buddy-chat-tasks]');
+  await page.click('#buddy-tasks-modal summary');
+  await page.locator('#buddy-tasks-modal [data-action=buddy-security]').waitFor();
+  await absent();
+  await page.click('#buddy-tasks-modal [data-action=buddy-security]');
+  await page.locator('#page-header[data-settings-tab=security]').waitFor();
+  await page.locator('#ayah-device').waitFor();
+  await absent();
+  assert.equal(await page.evaluate(()=>misplaced),0);
+  await page.context().close();
+  chat=false;
+  const oldForm=await init(browser,origin);
+  await oldForm.goto(origin+'/?page=buddy');
+  await oldForm.locator('#fish-buddy[data-chat=false] [data-action=buddy-security]').waitFor();
+  assert.equal(await oldForm.locator('#desktop-update-settings').count(),0);
+  await oldForm.screenshot({path:'evidence/305-legacy-ask.png'});
+  await oldForm.getByRole('button',{name:/去「账号安全」开通/}).click();
+  await oldForm.locator('#page-header[data-settings-tab=security]').waitFor();
+  await oldForm.locator('#ayah-device').waitFor();
+  assert.equal(await oldForm.evaluate(()=>misplaced),0);
+  chat=true;
+  await oldForm.context().close();
+}
+async function upgrade(page,build){
+  current=build;
+  await page.evaluate(async () => {const registration=await navigator.serviceWorker.ready;await registration.update();});
+  await waitForWorker(page,async target=>{
+    const pins=await caches.open('haoduoyu-shell-clients-v1');
+    const active=await pins.match('/__haoduoyu_sw_internal__/active');
+    return active&&(await active.json()).version===target;
+  },build.config.version);
+  const asset=page.waitForResponse(r=>new URL(r.url()).pathname==='/app.js');
+  await page.reload();
+  const js=await asset;
+  assert.equal(js.fromServiceWorker(),true);
+  assert.deepEqual(await js.body(),build.assets.get('/app.js'));
+  assert.equal(await page.locator('meta[name=haoduoyu-shell-version]').getAttribute('content'),build.config.version);
+}
+async function checkUpgrade(browser,origin){
+  chat=true;
+  for(const [name,build] of [['301',old],['303',base]]){
+    current=build;
+    const page=await init(browser,origin);
+    await page.goto(origin+'/?page=buddy');
+    const before=await measure(page,name+'-cold',true);
+    assert.ok(before.card&&before.scrollY===0&&before.input[1]>before.view[1]);
+    await page.mouse.move(825,550);await page.mouse.wheel(0,420);await page.waitForTimeout(250);
+    assert.equal((await measure(page,name+'-wheel-log')).scrollY,0);
+    await page.mouse.move(330,400);await page.mouse.wheel(0,420);await page.waitForTimeout(250);
+    const scrolled=await measure(page,name+'-wheel-outside',true);
+    assert.ok(scrolled.scrollY>0&&scrolled.input[1]<=scrolled.view[1]);
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await waitForWorker(page,async () => (await navigator.serviceWorker.getRegistration())?.active?.state==='activated');
+    await upgrade(page,candidate);
+    await verified(page,name+'-to-305',true);
+    await page.reload();
+    await verified(page,name+'-to-305-reload');
+    if(name==='303'){
+      await upgrade(page,rollback);
+      const back=await measure(page,'305-to-306',true);
+      assert.equal(back.build,'306');assert.ok(back.card);
+      assert.deepEqual(rollback.assets.get('/app.js'),base.assets.get('/app.js'));
+    }
+    await page.context().close();
+  }
+}
 async function run(){
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port;
   const browser=await chromium.launch({args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   try{
-    for(const [name,build] of [['301',old],['303',base]]){
-      current=build;
-      const page=await init(browser,origin);
-      await page.goto(origin+'/?page=buddy');
-      const before=await measure(page,name+'-cold',true);
-      assert.ok(before.card&&before.scrollY===0&&before.input[1]>before.view[1]);
-      await page.mouse.move(825,550);await page.mouse.wheel(0,420);await page.waitForTimeout(250);
-      assert.equal((await measure(page,name+'-wheel-log')).scrollY,0);
-      await page.mouse.move(330,400);await page.mouse.wheel(0,420);await page.waitForTimeout(250);
-      const scrolled=await measure(page,name+'-wheel-outside',true);
-      assert.ok(scrolled.scrollY>0&&scrolled.input[1]<=scrolled.view[1]);
-      await page.context().close();
+    for(const check of [checkSizes,checkNavigation,checkUpgrade]){
+      try{await check(browser,origin);console.log(check.name,'passed')}
+      catch(e){console.error(check.name,e);process.exitCode=1;
+        for(const ctx of browser.contexts()) for(const page of ctx.pages())await page.screenshot({path:'evidence/failure-'+check.name+'.png'}).catch(()=>{})}
+      finally{for(const ctx of browser.contexts())await ctx.close()}
     }
     assert.deepEqual(errors,[]);
-  } finally { await browser.close();server.closeAllConnections();server.close() }
+  }finally{await browser.close();server.closeAllConnections();server.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});
