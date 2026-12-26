@@ -7,7 +7,7 @@ import {privateDiary} from './private-diary.mjs';
 import {countingDb} from './counting-d1.mjs';
 import {recordingClient,savedRecordingNote} from './mcp-recording-client.mjs';
 import {digest} from '../src/security.mjs';
-import {recordingSource} from '../src/recording-editions.mjs';
+import {recordingSource,linkedNoteCopies} from '../src/recording-editions.mjs';
 import {sourceKey} from '../src/history-results.mjs';
 import {archiveAudioChunk} from '../src/drive-archive-audio.mjs';
 import {roots} from '../shared/drive-archive.mjs';
@@ -155,4 +155,43 @@ test('碎碎念只查当页关联，往日 500 个版本不增加遍历，另一
   assert.deepEqual(linked[0].recording_copies,[first.target.id]);
   const after=report('碎碎念跨天改绑，另有 500 个旧版本');
   assert.ok(after.rows<=base.rows+12&&after.calls===base.calls&&after.sql===base.sql);
+});
+
+test('旧库首次读碎碎念不创建录音表，功能开关不影响原文，正常建表并存稿后出现关联',async t=>{
+  const {db}=await fixture(t,{migrationCount:33}),{bindings,cookie}=await privateDiary(db);
+  const env={...bindings,DB:db,SITE_ORIGIN:ORIGIN,RECORDING_LIBRARY:'1',DIARY_PAGE:'1',
+    DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex')};
+  const date=new Date(Date.now()+8*3600000).toISOString().slice(0,10),stamp=new Date().toISOString();
+  const id=randomUUID(),text='今天整理了一页读书笔记。';
+  await db.prepare(`INSERT INTO matrix_note_entries(user_id,id,category,date,text,version,change_seq,created_at,updated_at)
+    VALUES(?,?,'life',?,?,1,1,?,?)`).bind(env.DAILY_NOTES_OWNER_ID,id,date,text,stamp,stamp).run();
+  const tables=async()=>(await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'matrix_recording%'").all()).results;
+  const read=async(settings=env)=>{
+    const response=await worker.fetch(new Request(ORIGIN+'/api/v1/note-entries?category=life&date='+date,{headers:{cookie}}),settings);
+    assert.equal(response.status,200);
+    const {entries}=(await response.json()).data;
+    const first=entries.find(row=>row.id===id);
+    assert.equal(first.text,text);
+    assert.equal(first.recording_copies,undefined);
+    return entries;
+  };
+  assert.deepEqual(await tables(),[]);
+  const first=await read();
+  assert.equal(first.length,1);
+  assert.deepEqual(await read({...env,RECORDING_LIBRARY:'0'}),first);
+  assert.deepEqual(await tables(),[]);
+  const note=await savedRecordingNote(env,cookie,randomUUID());
+  assert.ok((await tables()).some(row=>row.name==='matrix_recordings'));
+  await note.save('edit','另存的合成稿。');
+  assert.deepEqual((await read()).find(row=>row.id===note.note_entry_id).recording_copies,[note.target.id]);
+  assert.ok((await read({...env,RECORDING_LIBRARY:'0'})).every(row=>!row.recording_copies));
+});
+
+test('碎碎念可选关联只跳过确实没建的录音表，其余错误继续交给原来的处理流程',async()=>{
+  const rows=[{id:randomUUID(),date:'2025-09-17'}],owner=randomUUID();
+  for(const [message,present] of [['D1 busy',false],['no such table: matrix_idempotency',false],
+    ['no such table: matrix_recordings_backup',false],['no such table: matrix_recordings',true]]) {
+    const failure=new Error(message);
+    await assert.rejects(linkedNoteCopies({all:async()=>{throw failure;},get:async()=>present},owner,rows),e=>e===failure);
+  }
 });
