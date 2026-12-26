@@ -208,6 +208,28 @@ export async function chatDeviceState(store,owner,sessionHash,env) {
   if(!here||!here.generation||here.generation!==chatGeneration(env))return {id,state:'none'};
   return {id,tag:grantTag(here),grant:here.grant,generation:here.generation,session:sessionHash,state:chatAllowed(here,here.generation)?'allowed':waiting(here)?'waiting':'none'};
 }
+// 审批与撤销按同一审计表的提交顺序裁定；会话只作 SQL 参数，绝不保存在聊天表。
+export const chatGrantGuard=`(SELECT id FROM matrix_audit WHERE entity_id='buddy-chat-devices'
+    AND json_extract(detail_json,'$.device')=? ORDER BY rowid DESC LIMIT 1)=?
+  AND EXISTS(SELECT 1 FROM matrix_sessions WHERE token_hash=? AND user_id=? AND julianday(expires_at)>julianday('now'))`;
+export const chatGrantArgs=(device,owner)=>[device.id,device.grant,device.session,owner];
+// 只记主人最近一次前台浏览的时间和本代配置。标记不能证明设备身份，也不授予收发权。
+export const viewingId=owner=>'view:'+owner;
+export async function markChatViewing(db,request,origin,env,owner,device) {
+  const h=request.headers;
+  if(h.get('X-Buddy-Viewing')!=='1'||device.state!=='allowed'||owner!==String(env.DAILY_NOTES_OWNER_ID).toLowerCase()||
+    (h.has('Origin')&&h.get('Origin')!==origin)||(h.has('Sec-Fetch-Site')&&h.get('Sec-Fetch-Site')!=='same-origin'))return;
+  const now=Date.now(),at=new Date(now).toISOString();
+  // 同一位主人所有标签页共用一行。刷新、重进或多台同时看，45 秒内只写一次。
+  try {
+    await db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)
+      SELECT ?,?,'-',0,'state','-','',?,?,? WHERE ${chatGrantGuard}
+      ON CONFLICT(id) DO UPDATE SET meta_json=excluded.meta_json,updated_at=excluded.updated_at
+      WHERE matrix_buddy_chat.updated_at<=? OR matrix_buddy_chat.meta_json<>excluded.meta_json`)
+      .bind(viewingId(owner),owner,JSON.stringify({generation:device.generation}),at,at,...chatGrantArgs(device,owner),new Date(now-45000).toISOString()).run();
+  } catch {} // 预热失败时照常返回原本的授权核对或聊天读取结果。
+}
+
 /** 现在还开通着聊天的设备编号（登录还在、没撤销、没满 400 天）。接单台来取话时再核一遍用。 */
 export async function chatDevicesAllowed(store,owner,env) {
   const generation=chatGeneration(env);
@@ -225,6 +247,8 @@ export async function handleAyahDevices(db,request,route,origin,session,env) {
     // 前台聊天复核只需要本次授权，不读设备说明、不返回其他设备。
     if(book===CHAT_LEDGER&&request.headers.get('X-Buddy-Check')==='1') {
       const device=await chatDeviceState(storeFor(db),owner,session.hash,env);
+      if(device.state==='allowed'&&request.headers.get('X-Buddy-Grant')===device.tag)
+        await markChatViewing(db,request,origin,env,owner,device);
       return reply({state:device.state,...(device.state==='allowed'?{grant:device.tag}:{})});
     }
     const {devices}=await ledger(storeFor(db),owner,book,{labels:true}),here=book===CHAT_LEDGER&&(!generation||devices.get(mine)?.generation!==generation)?null:devices.get(mine);

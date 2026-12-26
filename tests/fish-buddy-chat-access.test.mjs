@@ -518,3 +518,31 @@ test('没有新内容时只问一句：带版本号去问，回「没变」就�
   document.hidden=true;p.events.visibilitychange();document.hidden=false;p.events.visibilitychange();await tick();
   assert.equal(seen().at(-1),null);
 });
+
+test('前台首读报到，续期搭设备复核，不增请求，隐藏和备用核对不续',async t=>{
+  let now=1;
+  t.mock.method(performance,'now',()=>now);
+  const p=await page(t),hint=call=>new Headers(call.opts?.headers).get('X-Buddy-Viewing');
+  assert.equal(hint(p.calls.find(c=>c.path==='chat')),'1');
+  const start=p.calls.length;
+  await p.timer(2000).fn();
+  assert.equal(p.calls.length,start+1);
+  assert.equal(hint(p.calls.at(-1)),null);
+  now+=60000;
+  await p.timer(2000).fn();
+  assert.equal(p.calls.length,start+2);
+  const call=p.calls.at(-1);
+  assert.equal(call.path,'buddy-chat-devices');assert.equal(hint(call),'1');
+  assert.equal(call.opts.headers['X-Buddy-Grant'],'one');
+  assert.equal(call.opts.headers['X-Buddy-Check'],'1');
+  now+=60000;
+  const slow=p.hold('buddy-chat-devices'),pending=p.timer(2000).fn();await tick();
+  assert.equal(hint(p.calls.at(-1)),'1');
+  await p.timer(500).fn();assert.equal(hint(p.calls.at(-1)),null);
+  slow.resolve(p.list());await pending;
+  document.hidden=true;p.events.visibilitychange();now+=60000;
+  const n=p.calls.length;
+  await p.timer(2000).fn();assert.equal(p.calls.length,n);
+  document.hidden=false;p.events.visibilitychange();await tick();
+  assert.equal(hint(p.calls.slice(n).find(c=>c.path==='chat')),'1');
+});
