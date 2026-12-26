@@ -802,8 +802,7 @@ function finishTitle(view, save) {
   if (view.rollLater) rollover(view);
 }
 export function mountDiary(signal) {
-  const lines = current && sameOwner(current) ? current.lines : new Map();
-  const previous = current;
+  const previous = current, lines = current && sameOwner(current) ? current.lines : new Map();
   current?.player?.dispose();
   current?.request?.abort();
   const root = $('#diary'), today = dailyNotesToday();

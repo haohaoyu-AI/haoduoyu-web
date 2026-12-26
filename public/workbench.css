@@ -2562,7 +2562,8 @@ body.dj-picking { overflow:hidden; }
   color:var(--ink-2); background:transparent; border:1px solid var(--line); border-radius:999px;
   font-size:14px; font-weight:500; line-height:1.3; white-space:nowrap; text-decoration:none;
 }
-.buddy-entry:hover, .buddy-entry:focus-visible, .buddy-entry.active { box-shadow:0 0 0 2px var(--accent); }
+.buddy-entry:hover { background:var(--accent-weak); }
+.buddy-entry:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .buddy-entry img { display:block; width:32px; height:32px; border-radius:50%; object-fit:cover; }
 .buddy-entry-icon { display:block; width:21px; height:21px; flex:none; }
 .buddy-entry.active { color:var(--accent); background:var(--accent-weak); }

@@ -74,7 +74,8 @@ function buddyHero({compact = false} = {}) {
     e(person.name)} <small>${e(buddyView.loaded ? person.label : "读取中")}</small></span>`;
   const images = BUDDY_IMAGES.map((src, index) => `<img class="buddy-img" data-pose-img="${index}" alt="" width="384" height="384" ` +
     `decoding="async" ${index === pose ? `src="${src}"` : `data-src="${src}"`}>`).join("");
-  return `<div class="buddy-hero${compact ? " buddy-hero-compact" : ""}" aria-label="阿雅和二哈的状态" data-pose="${pose}" data-known="${known}" data-aya="${aya.state}" data-erha="${erha.state}">
+  return `<div class="buddy-hero${compact ? " buddy-hero-compact" : ""}" aria-label="阿雅和二哈的状态" ` +
+    `data-pose="${pose}" data-known="${known}" data-aya="${aya.state}" data-erha="${erha.state}">
 <div class="buddy-portrait" role="img" aria-label="${e(BUDDY_ALT[pose])}"><div class="buddy-face"><div class="buddy-frame">${images}${buddyMarks}</div></div>
 <span class="buddy-ring" aria-hidden="true"></span></div>
 <p class="buddy-pair">${one(aya)}${one(erha)}</p>
@@ -152,7 +153,8 @@ export function renderBuddy() {
 ${old}</section>`;
   // 四态同框放在聊天内的小状态栏，滚动消息时仍能看见，输入框保留原有位置。
   syncBuddyChatOverview({people: buddyPeopleNow(), pendingCount: buddyPendingCount()});
-  return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${renderBuddyChat({enter: true, companion: buddyHero({compact: true})})}</section>`;
+  const chat = renderBuddyChat({enter: true, companion: buddyHero({compact: true})});
+  return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${chat}</section>`;
 }
 
 // ---- 只换变了的那一块：头像不重画就不闪，正在打的字不丢 ----

@@ -54,6 +54,7 @@ async function check(browser, width, height) {
     stale = true;
     await page.reload();
     await page.locator('.buddy-hero-compact[data-known="false"]').waitFor();
+    await page.waitForFunction(()=>document.querySelector('.buddy-pair')?.textContent.includes('无信号'));
     assert.match(await page.locator('.buddy-pair').textContent(),/无信号/);
     assert.equal(await page.locator('.buddy-zzz').evaluate(el=>getComputedStyle(el).opacity),'0');
     assert.deepEqual(errors,[]);

@@ -17,7 +17,7 @@ const BUDDY_CHAT_VOICE_MS = 55000, BUDDY_CHAT_VOICE_WAIT_MS = 70000;
 // 录音时问一次授权最多等多久；上传前、收字后一时问不到，最多接着问多久。
 const BUDDY_CHAT_ASK_MS = 15000, BUDDY_CHAT_ASK_FOR_MS = 20000;
 const BUDDY_CHAT_UNVERIFIED = "无法核实本次聊天授权，请重新读取。";
-const BUDDY_CHAT_AVATAR = {aya: "/buddy-aya-1.webp", erha: "/buddy-erha-1.webp"};
+const BUDDY_CHAT_AVATAR = {aya: "/buddy-avatar-aya.webp", erha: "/buddy-avatar-erha.webp"};
 const buddyTargets = [...BUDDY_CHAT_WHO, ...Object.keys(BUDDY_CLI)];
 const buddyIsCli = who => Object.hasOwn(BUDDY_CLI, who);
 const buddyFields = make => Object.fromEntries(buddyTargets.map(who => [who, make()]));

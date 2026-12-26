@@ -127,7 +127,8 @@ function writerHighlight(groups,f) {
 const writerMetric = (key,c) => writerFmt(c.value)+(key.endsWith('%')&&c.value!=null?'%':'');
 /** 一位写手一行：电脑上排成表，手机上每行是一张卡片，数字旁边带着名字，不用横着拖。 */
 function writerRows(groups,cols,cell,{scope,head=false,f,open,extra}) {
-  const sortable=k=>`<button type="button" data-sort="${e(k)}" aria-label="按${e(k)}排序">${e(k.replace(/%$/,''))}${f.sort===k?(f.direction===1?' ↑':' ↓'):''}</button>`;
+  const sortable=k=>`<button type="button" data-sort="${e(k)}" aria-label="按${e(k)}排序">${e(k.replace(/%$/,''))}` +
+    `${f.sort===k?(f.direction===1?' ↑':' ↓'):''}</button>`;
   const body=groups.map(g=>{
     const id={scope,writer:g.writer,category:g.category},key=JSON.stringify([scope,g.writer,g.category]),shown=open?.has(key);
     const name=cell({...id,key:'全部稿件'},g.m.全部稿件,e(g.writer)+(scope==='part'?' <span class="writer-part">'+e(g.category)+'</span>':''));
