@@ -14469,64 +14469,174 @@ function historyPeriod(row) {
   if (row.group === "conflict") return "日期线索冲突 · 待核";
   return row.group === "clue" ? month(row.clue_dates[0]) + " · 待核" : "日期待核";
 }
-function showHistory(root2, { api: api2, esc: esc2, recClock: recClock2, wholeAudio: wholeAudio2, toast: toast3 }) {
+function closeHistory(root2, clear = false) {
+  readers.get(root2)?.(clear);
+}
+function paintReading(panel2, content3) {
+  panel2.innerHTML = `<div class="rl-reading-tabs">
+    <button type="button" aria-pressed="true">AI 总结</button>
+    <button type="button" aria-pressed="false">转写全文</button></div>
+    <div class="rl-reading-text" tabindex="0"></div>`;
+  const body4 = panel2.lastElementChild;
+  const buttons = panel2.querySelectorAll("button");
+  const select = (index) => {
+    buttons.forEach((button3, i) => button3.setAttribute("aria-pressed", String(index === i)));
+    body4.textContent = index ? content3.transcript : content3.ai_summary;
+    body4.scrollTop = 0;
+  };
+  buttons.forEach((button3, i) => {
+    button3.onclick = () => select(i);
+  });
+  select(0);
+}
+function historyReader(api2, active6, close, denied) {
+  let selected;
+  function collapse() {
+    if (selected) {
+      selected.controller.abort();
+      selected.toggle.setAttribute("aria-expanded", "false");
+      selected.toggle.lastElementChild.textContent = "查看总结和全文";
+      selected.panel.remove();
+      selected = null;
+    }
+  }
+  async function read3(card4, toggle, id2) {
+    if (!active6()) return;
+    const same3 = selected?.toggle === toggle;
+    close();
+    if (same3) return;
+    const panel2 = document.createElement("div"), controller = new AbortController();
+    selected = { panel: panel2, toggle, controller };
+    toggle.setAttribute("aria-expanded", "true");
+    toggle.lastElementChild.textContent = "收起";
+    panel2.className = "rl-reading";
+    panel2.innerHTML = '<span class="rl-note" role="status">正在读取总结和全文…</span>';
+    card4.append(panel2);
+    const current4 = () => active6() && selected?.panel === panel2 && panel2.isConnected;
+    try {
+      const data2 = await api2(
+        "/history-recordings/details/" + encodeURIComponent(id2),
+        { cache: "no-store", signal: controller.signal }
+      );
+      if (!current4()) return;
+      if (data2?.result_version !== 1 || data2.detail_id !== id2 || data2.result_status !== "ready" || ![data2.transcript, data2.ai_summary].every((value) => typeof value === "string" && value.trim())) {
+        panel2.textContent = "这条录音的文字不完整，请刷新列表或回听原声。";
+        return;
+      }
+      paintReading(panel2, data2);
+    } catch (error2) {
+      if (!current4() || denied(error2)) return;
+      if (error2?.status === 404) {
+        panel2.textContent = "这条录音的文字暂时不可用，请刷新列表。";
+        return;
+      }
+      panel2.innerHTML = '<span class="rl-note" role="status">暂时没读到文字。</span> <button type="button" class="btn text">重试</button>';
+      panel2.lastElementChild.onclick = () => {
+        close();
+        void read3(card4, toggle, id2);
+      };
+    }
+  }
+  return { read: read3, collapse };
+}
+function historyCard(row, { esc: esc2, recClock: recClock2, toast: toast3, wholeAudio: wholeAudio2 }, list2, active6, read3) {
+  const card4 = document.createElement("article");
+  card4.className = "rl-item";
+  const waiting2 = row.date ? "" : row.group === "conflict" ? "日期冲突待核" : "日期待核";
+  const length = row.duration_ms ? recClock2(row.duration_ms) : "";
+  const labels5 = [row.date || row.raw_date_hint, waiting2, length, historyStatusLabel(row.status)];
+  if (row.review && row.status !== "suspected_duplicate") labels5.push("疑似重复待核");
+  if (!row.play && row.status !== "missing_audio") labels5.push("暂不能回听");
+  if (row.result_status === "needs_review") labels5.push("待回听");
+  if (row.result_status === "unavailable") labels5.push("文字暂不可用");
+  const ready = row.result_status === "ready" && typeof row.detail_id === "string" && row.detail_id;
+  const heading2 = ready ? `<button type="button" class="rl-read-toggle" aria-expanded="false">
+      <span class="rl-title">${esc2(row.title)}</span><span>查看总结和全文</span></button>` : `<div class="rl-title">${esc2(row.title)}</div>`;
+  card4.innerHTML = `${heading2}
+    ${row.original_title && row.original_title !== row.title ? '<div class="rl-note">原题 · ' + esc2(row.original_title) + "</div>" : ""}
+    <div class="rl-note">${esc2(labels5.filter(Boolean).join(" · "))}</div>`;
+  if (ready) {
+    const toggle = card4.firstElementChild;
+    toggle.onclick = () => void read3(card4, toggle, row.detail_id);
+  }
+  if (row.play) {
+    const audio = document.createElement("audio"), download = document.createElement("button");
+    audio.controls = true;
+    audio.preload = "none";
+    audio.src = "/api/v1/history-recordings/audio/" + encodeURIComponent(row.play);
+    audio.onplay = () => list2.querySelectorAll("audio").forEach((other) => {
+      if (other !== audio) other.pause();
+    });
+    audio.onerror = () => {
+      if (active6()) toast3("无法播放，可下载原件后尝试其他播放器", true);
+    };
+    download.type = "button";
+    download.className = "btn";
+    download.textContent = "下载原件";
+    download.onclick = async () => {
+      download.disabled = true;
+      download.textContent = "正在下载…";
+      try {
+        const link = document.createElement("a");
+        link.href = await wholeAudio2(audio.src);
+        link.download = (row.download_title || row.title) + row.extension;
+        if (active6() && download.isConnected) link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 6e4);
+      } catch {
+        if (active6()) toast3("原声没有下载完，请稍后重试", true);
+      } finally {
+        download.disabled = false;
+        download.textContent = "下载原件";
+      }
+    };
+    card4.append(audio, download);
+  }
+  list2.append(card4);
+}
+function showHistory(root2, options3) {
+  const { api: api2, esc: esc2, allowed: allowed2 = () => true } = options3;
+  closeHistory(root2, true);
   paintHistoryForm(root2);
   const form = root2.querySelector("form"), list2 = root2.querySelector(".rl-history-list");
   const info = root2.querySelector("[role=status]"), more2 = root2.lastElementChild;
-  let month = "", request2 = 0, next = 0, query;
-  const active6 = () => form.isConnected && root2.contains(form);
+  let month = "", request2 = 0, next = 0, query, listRequest;
+  const active6 = () => form.isConnected && root2.contains(form) && allowed2();
+  function close(clear) {
+    reader.collapse();
+    if (clear) {
+      ++request2;
+      listRequest?.abort();
+      list2.querySelectorAll("audio").forEach((audio) => {
+        audio.pause();
+        audio.removeAttribute("src");
+      });
+      root2.replaceChildren();
+      readers.delete(root2);
+    }
+  }
+  readers.set(root2, close);
+  function denied(error2) {
+    if (![401, 403].includes(error2?.status)) return false;
+    close(true);
+    root2.textContent = "已停止读取，请重新登录或确认权限。";
+    return true;
+  }
+  const reader = historyReader(api2, active6, close, denied);
   function append(row) {
     const period = historyPeriod(row);
     if (period !== month) {
       month = period;
       list2.insertAdjacentHTML("beforeend", '<div class="rl-month">' + esc2(month) + "</div>");
     }
-    const card4 = document.createElement("article");
-    card4.className = "rl-item";
-    const waiting2 = row.date ? "" : row.group === "conflict" ? "日期冲突待核" : "日期待核";
-    const length = row.duration_ms ? recClock2(row.duration_ms) : "";
-    const labels5 = [row.date || row.raw_date_hint, waiting2, length, historyStatusLabel(row.status)];
-    if (row.review && row.status !== "suspected_duplicate") labels5.push("疑似重复待核");
-    if (!row.play && row.status !== "missing_audio") labels5.push("暂不能回听");
-    card4.innerHTML = `<div class="rl-title">${esc2(row.title)}</div>
-      <div class="rl-note">${esc2(labels5.filter(Boolean).join(" · "))}</div>`;
-    if (row.play) {
-      const audio = document.createElement("audio"), download = document.createElement("button");
-      audio.controls = true;
-      audio.preload = "none";
-      audio.src = "/api/v1/history-recordings/audio/" + encodeURIComponent(row.play);
-      audio.onplay = () => list2.querySelectorAll("audio").forEach((other) => {
-        if (other !== audio) other.pause();
-      });
-      audio.onerror = () => {
-        if (active6()) toast3("无法播放，可下载原件后尝试其他播放器", true);
-      };
-      download.type = "button";
-      download.className = "btn";
-      download.textContent = "下载原件";
-      download.onclick = async () => {
-        download.disabled = true;
-        download.textContent = "正在下载…";
-        try {
-          const link = document.createElement("a");
-          link.href = await wholeAudio2(audio.src);
-          link.download = row.title + row.extension;
-          if (download.isConnected) link.click();
-          setTimeout(() => URL.revokeObjectURL(link.href), 6e4);
-        } catch {
-          if (active6()) toast3("原声没有下载完，请稍后重试", true);
-        } finally {
-          download.disabled = false;
-          download.textContent = "下载原件";
-        }
-      };
-      card4.append(audio, download);
-    }
-    list2.append(card4);
+    historyCard(row, options3, list2, active6, reader.read);
   }
   async function load2(reset) {
+    listRequest?.abort();
+    listRequest = new AbortController();
     const current4 = ++request2;
     if (reset) {
+      close();
+      list2.querySelectorAll("audio").forEach((audio) => audio.pause());
       list2.replaceChildren();
       month = "";
       next = 0;
@@ -14535,15 +14645,20 @@ function showHistory(root2, { api: api2, esc: esc2, recClock: recClock2, wholeAu
     info.textContent = "正在读取历史录音…";
     more2.hidden = true;
     try {
-      const page = await api2("/history-recordings?group=clue&" + query + "&offset=" + next, { cache: "no-store" });
+      const page = await api2(
+        "/history-recordings?group=clue&results=1&" + query + "&offset=" + next,
+        { cache: "no-store", signal: listRequest.signal }
+      );
       if (!active6() || current4 !== request2) return;
       page.items.forEach(append);
       info.textContent = list2.children.length ? "" : "没有找到这样的历史录音。";
       next = page.next;
       more2.hidden = next == null;
       more2.textContent = "加载更多";
-    } catch {
-      if (!active6() || current4 !== request2) return;
+    } catch (error2) {
+      if (!active6() || current4 !== request2 || denied(error2)) return;
+      close();
+      if (error2?.status === 404) list2.replaceChildren();
       info.textContent = "历史录音暂时没读出来。";
       more2.hidden = false;
       more2.textContent = "重试";
@@ -14559,8 +14674,10 @@ function showHistory(root2, { api: api2, esc: esc2, recClock: recClock2, wholeAu
   });
   void load2(true);
 }
+var readers;
 var init_history_recordings = __esm({
   "web/history-recordings.mjs"() {
+    readers = /* @__PURE__ */ new WeakMap();
   }
 });
 
@@ -17003,6 +17120,7 @@ function clearHeader() {
   detailController?.abort();
   transferClose();
   if (libraryRoot()?.hidden) {
+    closeHistory(libraryRoot()?.querySelector?.(".rl-history"));
     libraryRoot()?.querySelectorAll?.(".rl-history audio").forEach((node4) => node4.pause());
     audioNode()?.pause();
     releaseLocalPlayer();
@@ -17021,6 +17139,7 @@ function archiveTools() {
     <div class="rl-toolbar">${kindFilters()}${importButton()}</div>`;
 }
 function paintShell(section) {
+  closeHistory(section.querySelector?.(".rl-history"), true);
   section.classList.toggle("is-wide", wide());
   section.innerHTML = `<div class="rl-lib${state.diaryPage ? " rl-archive" : ""}">
     ${state.diaryPage ? archiveTools() : `
@@ -17213,8 +17332,11 @@ function paintList(withDetail = true) {
   if (history2 && history2.hidden === (ui.filter === "history")) {
     history2.hidden = ui.filter !== "history";
     history2.parentElement.classList.toggle("show-history", !history2.hidden);
-    if (history2.hidden) history2.replaceChildren();
-    else showHistory(history2, { api, esc, recClock, wholeAudio, toast: toast2 });
+    if (history2.hidden) closeHistory(history2, true);
+    else {
+      const owner3 = voiceOwner(), epoch = runtime.sessionEpoch;
+      showHistory(history2, { api, esc, recClock, wholeAudio, toast: toast2, allowed: () => state.historyRecordings && state.diaryPage && owner3 && owner3 === voiceOwner() && epoch === runtime.sessionEpoch });
+    }
   }
   root2.querySelectorAll(".rl-kind-tabs [data-mode]").forEach((button3) => {
     button3.setAttribute("aria-pressed", String(button3.dataset.mode === ui.filter));
@@ -19302,6 +19424,7 @@ async function discardRecording() {
   toast2(await marked ? "没删掉，录音还在这台设备上，下次打开会再删。" : "没删掉，录音还在这台设备上，下次打开会再问一次。", true);
 }
 async function loginKeepTake(owner3 = "") {
+  closeHistory(libraryRoot()?.querySelector?.(".rl-history"), true);
   if (rec && !rec.stopped) void stopRecording(false, true).catch(() => {
   });
   const closing = [...closingTakes];
@@ -23634,7 +23757,7 @@ function markUnlabel(element, row, date2) {
   element.dataset.unlabelId = row.entity_id;
   element.dataset.unlabelDate = date2;
 }
-function historyCard(row, date2) {
+function historyCard2(row, date2) {
   const article = node2("article", "notes-read-entry");
   markUnlabel(article, row, date2);
   const head = node2("div", "notes-read-head");
@@ -23672,7 +23795,7 @@ function paintTimeline(list2, shown2, order, open, backTo = "时间轴", days2 =
     back.type = "button";
     back.dataset.historyBack = "1";
     const hint2 = rows2.some((row) => row.source === "note_entry" && cardLabels(row).length) ? [node2("p", "notes-read-hint", "标签加错了？长按那一条（电脑上右键）可以去掉标签。")] : [];
-    list2.replaceChildren(back, node2("h3", "notes-read-title", dayLine(open, rows2.length)), ...hint2, ...rows2.map((row) => historyCard(row, open)));
+    list2.replaceChildren(back, node2("h3", "notes-read-title", dayLine(open, rows2.length)), ...hint2, ...rows2.map((row) => historyCard2(row, open)));
     return rows2;
   }
   const sources = [[historyMonth, historyDays], ...more2 ? historyOlder : []];
@@ -35707,6 +35830,7 @@ function paintDiaryEntrance() {
   }
 }
 function closeDiary(keepCopies = false) {
+  closeHistory(document.querySelector(".rl-history"), true);
   state.historyRecordings = false;
   state.diaryPage = false;
   allowBook(false);
@@ -35715,6 +35839,7 @@ function closeDiary(keepCopies = false) {
   if (state.page === "diary") navigate("review");
 }
 function prepareRecordingFlag(me2) {
+  closeHistory(document.querySelector(".rl-history"), true);
   if (state.recordingLibrary !== true) state.recordingLibrary = null;
   const saved = savedSession();
   state.historyRecordings = false;
@@ -35762,6 +35887,7 @@ function loadRecordingFlag(initEpoch) {
         if (stopped || !active6() || controller.signal.aborted) return;
       }
       state.historyRecordings = verified && flag.historyRecordings === true;
+      if (!state.historyRecordings) closeHistory(document.querySelector(".rl-history"), true);
       state.diaryPage = verified;
       if (verified) void restoreMeta();
       allowBook(verified && flag.diaryArchive === true, verified && flag.diaryScope);
@@ -36047,6 +36173,7 @@ var init_controller = __esm({
     init_review_controller();
     init_focus_controller();
     init_recording_hooks();
+    init_history_recordings();
     init_touch_feedback();
     reviewHomeHref = "?page=review&account=V%E5%AD%97";
     PAGE_HEADERS = {
