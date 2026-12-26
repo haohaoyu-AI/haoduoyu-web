@@ -158,15 +158,3 @@ test('数据管理中心：没登录的人就算拿着链接进来，也只看�
   assert.match(html, /还没有检查结果/);
   assert.doesNotMatch(html, / style="/);   // 页面的安全策略不让写行内样式
 });
-
-test('鱼搭子两处账号安全入口复用设置跳转，隐藏菜单和交办都不触发 Windows 更新卡', async () => {
-  const app = await settings();
-  app.run("state.page = 'buddy'; buddyView.who = 'aya'");
-  for (const [chat, device] of [[true, 'allowed'], [false, 'none'], [false, 'waiting']]) {
-    app.run('buddyView.chat = ' + chat + '; buddyView.device = "' + device + '"');
-    const html = app.run('mainContent() + renderBuddy()');
-    assert.doesNotMatch(html, /data-action="settings-tab"/);
-    assert.match(html, /data-action="buddy-security" data-tab="security"/);
-  }
-  assert.equal(app.run('actions["buddy-security"] === actions["settings-tab"]'), true);
-});

@@ -270,7 +270,7 @@ function buddyChatMenuHtml() {
   const scope = usable && view.loaded ? buddyChatScope(who, view.desk?.on?.[who]) :
     "开通后可直接和阿雅、二哈聊天和交办。发布、删除、付款、对外发送、改权限仍先在聊天里问你。";
   return `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-chat-tasks"><span>碎碎念交办记录</span>${pending}</button>` +
-    `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-security" data-tab="security">` +
+    `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="settings-tab" data-tab="security">` +
     `<span>聊天设备管理</span><span class="buddy-chat-menu-sub">${e(count)}</span></button>${newItem}` +
     `<div class="buddy-chat-popover-sep" role="separator"></div><p class="buddy-chat-popover-meta">${e(scope)}</p>`;
 }
