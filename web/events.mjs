@@ -29,12 +29,14 @@ import {registerAppVoiceButton} from "./app-voice-button.mjs";
 import { registerCloudCaptions } from "./cloud-captions.mjs";
 import {installRecordingLibrary} from "./recording-hooks.mjs";
 import {backToResults, returningToResults, searchKey} from "./site-search.mjs";
+import {readingBack, readingPopstate} from "./reading-room.mjs";
 import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
 // 安卓返回键、Windows 侧键和页面上的返回箭头都走这里：先关盖在上面的，再回这一页的主界面，再回打开它的那一页，
 // 最后回首页。已经在首页就返回 false，由 App 自己决定离开。
 // 写手排行榜点开的明细：返回先收它，榜单、筛选和位置都不动。
 const writerDetail = () => $('dialog.writer-detail[open]');
 function workbenchBack() {
+  if (readingBack()) return true;
   const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
   const collapse = $('#rl-rec-layer [data-rl-action="collapse"]');
   if (cancel) cancel.click();
@@ -227,6 +229,7 @@ function handleResize() {
 }
 function handlePopstate() {
   if (settleRoute()) { syncBackButtons(); return; }
+  if (readingPopstate()) return;
   // 弹窗、小菜单开着时，浏览器的返回只关它，页面不换。
   const modal = $("#overlay")?.firstChild;
   if ((modal || runtime.activePopover || writerDetail()) && undoRouteStep()) {

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <rect width="48" height="48" rx="11" fill="#FAF7EF"/>
+  <clipPath id="fishBody"><path d="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17 L17 26Z"/></clipPath>
+  <path clip-path="url(#fishBody)" d="M16 24 C24 33 31 16 41 20 V38 H16Z" fill="#ed7543"/>
+  <path d="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17" fill="none" stroke="#282725" stroke-linecap="round" stroke-width="3.5"/>
+</svg>

@@ -46,6 +46,7 @@ import {loadContentReview, paintContentReviewPage, prefetchContentReview, syncRe
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
 import {loginKeepRecordings, recordingLibraryHooks, voiceOwner} from "./recording-hooks.mjs";
 import {closeHistory} from "./history-recordings.mjs";
+import {readingEntry, readingOpen, dismissReading} from "./reading-room.mjs";
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
@@ -77,7 +78,7 @@ function renderPageHeader() {
   const title = defaultTitle, subtitle = defaultSub;
   // 2026-12-16：V字 / Z极客 改成内容复盘页里的顶部标签；AI 日报不再切账号。
   // No login button anywhere: the owner signs in only by opening ?page=login directly.
-  const actions = `<div class="head-actions">${focusChip()}${buddyEntry()}</div>`;
+  const actions = `<div class="head-actions">${focusChip()}${readingEntry()}${buddyEntry()}</div>`;
   return `<div class="heading-left">${backButton()}<div class="page-head-titles"><h1>${e(title)}</h1>\
 <p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
 }
@@ -141,7 +142,7 @@ aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span 
 <nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div \
 class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div>\
 </aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">\
-${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}\
+${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}${readingEntry()}\
 <span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
 <small class="sync-status"></small></span>${focusChip()}\
 <button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button>\
@@ -349,6 +350,7 @@ async function readVisiblePage({behind = false} = {}) {
 }
 // Typing, an open menu or dialog, or a half-written draft: never repaint under it.
 export function syncBusy() {
+  if (readingOpen()) return true;
   if (state.page === "todos") return todosSyncBusy() || editingOutsideTodos();
   return editingCurrentPage();
 }
@@ -545,6 +547,7 @@ const stillUsable = error => error?.status === 429 || error?.status >= 500 || er
 // 页面已经在用，后台核实才发现换了人或登录失效：旧页面马上停写，忘掉上次的身份，重开页面。没传完的仍留在原来那个人名下。
 function reopen() {
   if (!state.me) return;
+  dismissReading();
   runtime.identityLost = null;
   forgetSession(); resetSessionIndexes(); state.me = null;
   location.reload();
@@ -571,6 +574,7 @@ async function siteLoginForgetLocal() {
 // 不会因为登录没了丢原声、也不标成不要了，同一个人登录回来照常补传。同时来的几次（几个请求一起 401、点退出时别处也退了）只办一次。
 // me：听到 401 的地方已经先清了身份，带着清之前的那个人来（点退出、别的标签页退出时身份还在）。
 runtime.loginLost = ({fromTab = false, me = null} = {}) => runtime.siteLoginLeaving ||= (async () => {
+  dismissReading();
   const painted = Boolean(document.getElementById("page-content")), who = voiceOwner(me || state.me);
   siteLoginVeil(true, {over: true});
   state.me = null; closeModal();

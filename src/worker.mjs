@@ -1,3 +1,4 @@
+import {readingSite} from '../reading/site.mjs';
 import {recordingWork} from './mcp-recordings.mjs';
 import {recordingCapabilities,recordingPath,recordingTools} from './mcp-recording-tools.mjs';
 import {addBody,withdrawBody,bodyEnabled,bodyTool} from './diary-body.mjs';
@@ -329,6 +330,7 @@ async function protectedWrite(db,request,route,env,origin,trace,publicActor=null
 async function handle(request,env,trace) {
   const url=new URL(request.url),path=url.pathname,method=request.method;
   trace.route=traceRoute(path);
+  if(path==='/reading'||path.startsWith('/reading/')||path.startsWith('/api/reading/'))return readingSite(request,env,path);
   if(path==='/health'&&method==='GET') return json({status:'ok',application:'haoduoyu-matrix'});
   if(path==='/mcp/diary-audio')return downloadDiaryAudio(request,env);
   if(MCP_PATHS.includes(path)) {
