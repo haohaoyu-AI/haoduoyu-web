@@ -158,3 +158,32 @@ test('数据管理中心：没登录的人就算拿着链接进来，也只看�
   assert.match(html, /还没有检查结果/);
   assert.doesNotMatch(html, / style="/);   // 页面的安全策略不让写行内样式
 });
+
+test('鱼搭子两处账号安全入口复用设置跳转，隐藏菜单和交办都不触发 Windows 更新卡', async () => {
+  const app = await settings();
+  app.run("state.page = 'buddy'; buddyView.who = 'aya'");
+  for (const [chat, device] of [[true, 'allowed'], [false, 'none'], [false, 'waiting']]) {
+    app.run('buddyView.chat = ' + chat + '; buddyView.device = "' + device + '"');
+    const html = app.run('mainContent() + renderBuddy()');
+    assert.doesNotMatch(html, /data-action="settings-tab"/);
+    assert.match(html, /data-action="buddy-security" data-tab="security"/);
+  }
+  assert.equal(app.run('actions["buddy-security"] === actions["settings-tab"]'), true);
+});
+
+test('鱼搭子跨布局缩放先触发滚动时，原先贴底才跟随最新消息', async () => {
+  const app = await settings();
+  app.run('globalThis.ResizeObserver = class { constructor(fn) { shared.resize = fn; } observe() {} disconnect() {} };');
+  const log = Object.assign(new EventTarget(), {clientHeight: 400, clientWidth: 760, scrollTop: 600, scrollHeight: 1000});
+  app.shared.log = log;
+  app.run('buddyChatKeepBottom(shared.log)');
+  Object.assign(log, {clientHeight: 200, clientWidth: 600, scrollTop: 500, scrollHeight: 1200});
+  log.dispatchEvent(new Event('scroll'));
+  app.shared.resize();
+  assert.equal(log.scrollTop, log.scrollHeight);
+  log.scrollTop = 320;
+  log.dispatchEvent(new Event('scroll'));
+  log.clientWidth = 720;
+  app.shared.resize();
+  assert.equal(log.scrollTop, 320);
+});

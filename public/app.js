@@ -29920,7 +29920,7 @@ function buddyChatMenuHtml() {
   const canNew = usable2 && buddyChatCanReset(view4.desk, who2, view4.chats[who2].epoch);
   const newItem = canNew ? `<button type="button" class="buddy-chat-popover-item" role="menuitem" id="buddy-chat-new" data-action="buddy-chat-new"${Boolean(buddyChatVoice) || view4.acting.has("new") || !view4.loaded ? " disabled" : ""}><span>开新对话</span><span class="buddy-chat-menu-arrow" aria-hidden="true">›</span></button>` : "";
   const scope = usable2 && view4.loaded ? buddyChatScope(who2, view4.desk?.on?.[who2]) : "开通后可直接和阿雅、二哈聊天和交办。发布、删除、付款、对外发送、改权限仍先在聊天里问你。";
-  return `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-chat-tasks"><span>碎碎念交办记录</span>${pending}</button><button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="settings-tab" data-tab="security"><span>聊天设备管理</span><span class="buddy-chat-menu-sub">${e(count3)}</span></button>${newItem}<div class="buddy-chat-popover-sep" role="separator"></div><p class="buddy-chat-popover-meta">${e(scope)}</p>`;
+  return `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-chat-tasks"><span>碎碎念交办记录</span>${pending}</button><button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-security" data-tab="security"><span>聊天设备管理</span><span class="buddy-chat-menu-sub">${e(count3)}</span></button>${newItem}<div class="buddy-chat-popover-sep" role="separator"></div><p class="buddy-chat-popover-meta">${e(scope)}</p>`;
 }
 function buddyChatFoot() {
   const view4 = buddyChatView, who2 = view4.who;
@@ -30338,15 +30338,27 @@ function buddyChatViewportResize() {
 }
 function buddyChatKeepBottom(log) {
   if (!log || typeof ResizeObserver !== "function" || log === buddyChatSized?.log) return;
-  buddyChatSized?.watch.disconnect();
-  let height = log.clientHeight;
+  buddyChatSized?.stop();
+  let height = log.clientHeight, width = log.clientWidth;
+  const resized = () => height !== log.clientHeight || width !== log.clientWidth;
+  const nearEnd = () => log.scrollHeight - log.scrollTop - height < 80;
+  let pinned = nearEnd();
+  const remember = () => {
+    if (!resized()) pinned = nearEnd();
+  };
+  log.addEventListener("scroll", remember, { passive: true });
   const watch = new ResizeObserver(() => {
-    const was = height;
+    if (!resized()) return;
     height = log.clientHeight;
-    if (height !== was && log.scrollHeight - log.scrollTop - was < 80) log.scrollTop = log.scrollHeight;
+    width = log.clientWidth;
+    if (pinned) log.scrollTop = log.scrollHeight;
+    remember();
   });
   watch.observe(log);
-  buddyChatSized = { log, watch };
+  buddyChatSized = { log, stop() {
+    watch.disconnect();
+    log.removeEventListener("scroll", remember);
+  } };
 }
 function buddyChatTyped(event) {
   buddyChatActivity();
@@ -31286,7 +31298,7 @@ function buddyHero() {
 }
 function buddyAskGate(ask2) {
   if (!ask2.text) return "";
-  const go = ask2.go ? '<button class="btn small" type="button" data-action="settings-tab" data-tab="security">去「账号安全」开通</button>' : "";
+  const go = ask2.go ? '<button class="btn small" type="button" data-action="buddy-security" data-tab="security">去「账号安全」开通</button>' : "";
   return `<p class="buddy-gate" role="status" data-why="${e(ask2.why)}">${e(ask2.text)}${go}</p>`;
 }
 function buddyAskForm() {
@@ -41982,6 +41994,8 @@ var actions = {
   "buddy-preset": ({ target }) => buddyUsePreset(target.dataset.index),
   "buddy-row": ({ target }) => buddyToggleRow(target.dataset.id),
   "buddy-reload": () => reloadBuddy(),
+  // Windows 3.11.7 会把任意 settings-tab（包括隐藏菜单里的按钮）认成设置页，插入桌面更新卡。
+  "buddy-security": actionSettingsTab,
   "buddy-chat-who": ({ target }) => buddyChatChoose(target.dataset.who),
   "buddy-chat-menu": () => buddyChatMenu(),
   "buddy-chat-tasks": () => {
