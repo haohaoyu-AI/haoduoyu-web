@@ -5,6 +5,7 @@ import {diaryActor} from './muse.mjs';
 import {inputRisks} from '../shared/drive-archive.mjs';
 import {organizedMarkdown} from './recording-organize.mjs';
 import {summaryMarkdown} from '../shared/diary-voice.mjs';
+import {siteRecordingRows} from './recording-schema.mjs';
 
 const actor=owner=>'diary-input:'+owner;
 const keyOf=(kind,id)=>'recording-edition:'+kind+':'+id+':';
@@ -71,7 +72,7 @@ export function linkNoteEdition(store,owner,id,noteId) {
 export async function linkedNoteCopies(store,owner,rows) {
   if(!rows.length)return;
   const ids=JSON.stringify(rows.map(row=>row.id));
-  const links=await store.all(`WITH candidates(id) AS (
+  const links=await siteRecordingRows(store,`WITH candidates(id) AS (
     SELECT value FROM json_each(?)
     UNION SELECT id FROM matrix_recordings WHERE user_id=? AND business_day=? AND mode='note'
     UNION SELECT substr(k.key,-36) FROM json_each(?) n CROSS JOIN matrix_idempotency k
@@ -81,12 +82,7 @@ export async function linkedNoteCopies(store,owner,rows) {
     WHERE r.note_entry_id IN (SELECT value FROM json_each(?))
     AND r.user_id=? AND r.mode='note' AND r.status='done' AND r.deleted_at IS NULL
     ORDER BY r.started_at DESC,r.id`,ids,owner,rows[0].date,JSON.stringify(rows.map(row=>notePrefix(row.id))),
-    actor(owner),actor(owner),'recording-edition:site:',':'+revKey(1),ids,owner).catch(async error=>{
-      // 老库第一次打开录音功能才建表。只在明确报缺表且库里确实没有录音表时跳过，正常读不额外扫表结构。
-      if(/\bno such table:\s*(?:main\.)?matrix_recordings\b/i.test(String(error?.message))&&
-         !await store.get("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='matrix_recordings'"))return [];
-      throw error;
-    });
+    actor(owner),actor(owner),'recording-edition:site:',':'+revKey(1),ids,owner);
   const notes=new Map(rows.map(row=>[row.id,row]));
   for(const link of links)(notes.get(link.note_entry_id).recording_copies??=[]).push(link.id);
 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import worker from '../dist/server/index.js';
 import {fixture,ORIGIN} from './harness.mjs';
 import {privateDiary} from './private-diary.mjs';
@@ -179,10 +180,46 @@ test('旧库首次读碎碎念不创建录音表，功能开关不影响原文�
   const first=await read();
   assert.equal(first.length,1);
   assert.deepEqual(await read({...env,RECORDING_LIBRARY:'0'}),first);
+  const client=await recordingClient(env);
+  const list=(kind,settings=env)=>client.rpc('list_recording_library',{kind},settings);
+  const empty=await list('site');
+  assert.deepEqual(empty.items,[],empty.error);
+  assert.equal(empty.next,null);
+  assert.deepEqual((await client.work({action:'list',kind:'site',mode:'note'})).items,[]);
+  assert.ok((await list('site',{...env,RECORDING_LIBRARY:'0'})).error);
+  assert.ok((await list('site',{...env,DIARY_PAGE:'0'})).error);
+  const revoked=await recordingClient(env);
+  await revoked.revoke();
+  assert.equal((await revoked.rpc('list_recording_library',{kind:'site'})).error,'revoked');
+  assert.deepEqual(await tables(),[]);
+  // 归档可以已经存在，本站录音表仍未初始化。保留可见的得到条目，隐藏的和未核对关联的站内归档不得混入。
+  const schema=await readFile(new URL('../drizzle/0034_drive_archive.sql',import.meta.url),'utf8');
+  for(const sql of schema.split('--> statement-breakpoint'))await db.prepare(sql.trim()).run();
+  for(const [key,source,visibility] of [['visible','dedao','public'],['hidden','dedao','hidden'],['unlinked','haoduoyu','public']])
+    await db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,title,date,category,drive_path,transcript,audio_json,fingerprint,visibility)
+      VALUES(?,'recording',?,?,?,'01-语音速记',?,?,'[]',?,?)`)
+      .bind(key,source,key,date,roots[source]+'/01-语音速记/2025-09/'+key,'合成归档'+key,digest(key),visibility).run();
+  const archive=async suffix=>{
+    const response=await worker.fetch(new Request(ORIGIN+'/api/v1/drive-archive/recordings'+suffix,{headers:{cookie}}),env);
+    assert.equal(response.status,200);
+    return (await response.json()).data;
+  };
+  const visible=async()=>{
+    assert.deepEqual((await list('dedao')).items.map(row=>row.id),['visible']);
+    assert.deepEqual((await archive('?date='+date+'&text=1')).items.map(row=>row.id),['visible']);
+    assert.deepEqual((await archive('?source=haoduoyu')).items,[]);
+    assert.deepEqual((await archive('/days')).days,[[date,1]]);
+    assert.equal((await archive('/visible')).transcript,'合成归档visible');
+  };
+  await visible();
+  assert.deepEqual((await list('site')).items,[]);
   assert.deepEqual(await tables(),[]);
   const note=await savedRecordingNote(env,cookie,randomUUID());
   assert.ok((await tables()).some(row=>row.name==='matrix_recordings'));
   await note.save('edit','另存的合成稿。');
+  const saved=await list('site');
+  assert.deepEqual(saved.items.map(row=>[row.id,row.has_copy]),[[note.target.id,true]]);
+  await visible();
   assert.deepEqual((await read()).find(row=>row.id===note.note_entry_id).recording_copies,[note.target.id]);
   assert.ok((await read({...env,RECORDING_LIBRARY:'0'})).every(row=>!row.recording_copies));
 });

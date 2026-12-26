@@ -10,6 +10,7 @@ import {visibleRecordingFolders} from './recording-links.mjs';
 import {archiveAudioChunk,audioConfigs,playArchiveAudio} from './drive-archive-audio.mjs';
 import {audioState} from './drive-archive.mjs';
 import {requireAudioStore} from './recording-audio.mjs';
+import {siteRecordingRows} from './recording-schema.mjs';
 import {archiveVoiceSummaries} from './diary-voice.mjs';
 import {limitNoteWrites} from './public-note-access.mjs';
 
@@ -45,7 +46,7 @@ async function list(store,env,owner,{kind,offset=0,q='',mode}) {
   if(q.length>160||mode&&kind!=='site')throw invalid();
   let rows;
   if(kind==='site'){
-    rows=await store.all(`SELECT id,title,mode,business_day AS date,status,duration_ms FROM matrix_recordings
+    rows=await siteRecordingRows(store,`SELECT id,title,mode,business_day AS date,status,duration_ms FROM matrix_recordings
       WHERE user_id=? AND deleted_at IS NULL AND instr(lower(coalesce(title,'')),lower(?))>0 AND (?='' OR mode=?)
       ORDER BY business_day DESC,started_at DESC,id LIMIT 26 OFFSET ?`,owner,q,mode||'',mode||'',offset);
   }else if(kind==='dedao'){
