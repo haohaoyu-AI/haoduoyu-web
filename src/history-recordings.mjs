@@ -3,13 +3,13 @@ import {bodyFor,digest,equalSecret,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
 import {audioConfigs,playArchiveAudio} from './drive-archive-audio.mjs';
 import {recordingVisible} from './recording-links.mjs';
+import {sourceKey,historyIndex,matchResult,resultFields,resultText} from './history-results.mjs';
 import {HISTORY_ROOT,HISTORY_CATEGORY,normalizeManifestItems,detectSuspectedDuplicate,titleFeatures,historyDateGroup} from '../shared/history-recordings.mjs';
 import {validDate} from '../shared/drive-archive.mjs';
 
 const json=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
 const missing=()=>fail(404,'NOT_FOUND','历史录音未开放或不存在');
 const actor='history-youdao-link-v1';
-const sourceKey=(owner,id)=>digest(JSON.stringify(['youdao_note',owner,id]));
 // 冒号不属于普通归档目录 ID。hidden 保证即使回退网站，历史条目也不会混入普通录音列表。
 const historyWhere=`kind='recording' AND source='haoduoyu' AND category=? AND visibility='hidden'
   AND id GLOB 'history:*' AND json_extract(body,'$.owner')=?`;
@@ -187,10 +187,9 @@ async function importManifest(db,request,route,env,verifyOwner) {
 // 网页按线索年月看：先是有核实日期和线索日期的，按月从新到旧，同月里核实的在前；再是线索冲突；最后没有线索。
 // 每组内按日期从新到旧。日期筛选也认线索，冲突的有一条线索落在范围内就算。
 const groupRank={date:0,clue:0,conflict:1,none:2};
-async function cluePage(store,where,args,params,offset) {
+function orderedClues(records,params) {
   const from=params.get('from')||'',to=params.get('to')||'9999-12-31',ranged=params.has('from')||params.has('to');
-  const rows=(await store.all(`SELECT id,date,json_extract(body,'$.raw_date_hint') AS hint FROM matrix_drive_archive
-    WHERE ${where.join(' AND ')}`,...args)).map(({id,date,hint})=>{
+  const rows=records.map(({id,date,hint})=>{
     const {group,clue_dates}=historyDateGroup(date,hint),days=date?[date]:clue_dates;
     return {id,group,clue_dates,days,rank:groupRank[group],day:days[0]||'',month:group==='conflict'?'':(days[0]||'').slice(0,7)};
   }).filter(row=>(params.get('conflict')!=='1'||row.group==='conflict')&&
@@ -198,6 +197,11 @@ async function cluePage(store,where,args,params,offset) {
   const down=(a,b)=>a<b?1:a>b?-1:0;
   rows.sort((a,b)=>a.rank-b.rank||down(a.month,b.month)||(a.group===b.group?0:a.group==='date'?-1:1)||
     down(a.day,b.day)||down(a.id,b.id));
+  return rows;
+}
+async function cluePage(store,where,args,params,offset) {
+  const rows=orderedClues(await store.all(`SELECT id,date,json_extract(body,'$.raw_date_hint') AS hint FROM matrix_drive_archive
+    WHERE ${where.join(' AND ')}`,...args),params);
   const page=rows.slice(offset,offset+25);
   const found=new Map((await store.all(`SELECT id,title,date,duration_ms,body,audio_json FROM matrix_drive_archive
     WHERE ${historyWhere} AND id IN (SELECT value FROM json_each(?))`,args[0],args[1],JSON.stringify(page.map(row=>row.id))))
@@ -211,6 +215,106 @@ async function cluePage(store,where,args,params,offset) {
   }),next:rows.length>offset+25?offset+25:null};
 }
 
+// 与原导入共用来源键。只投影列表所需的元数据，不取录音正文或日记。
+const cardColumns=`id,title,date,duration_ms,fingerprint,json_extract(body,'$.key') AS key,
+  json_extract(body,'$.raw_date_hint') AS hint,json_extract(body,'$.review') AS review,
+  json_extract(body,'$.status') AS status,json_extract(audio_json,'$[0]') AS audio`;
+async function resultRows(store,args,catalog) {
+  const rows=await store.all(`SELECT ${cardColumns} FROM matrix_drive_archive WHERE ${historyWhere}
+    ORDER BY date DESC,id DESC`,...args);
+  const keys=new Set(),hashes=new Set(),conflicts=new Set();
+  for(const row of rows) {
+    row.file=JSON.parse(row.audio);
+    const sha=row.file?.approvedSha256;
+    if(keys.has(row.key))conflicts.add(row.key);
+    if(sha&&hashes.has(sha))conflicts.add(sha);
+    keys.add(row.key);
+    if(sha)hashes.add(sha);
+  }
+  for(const row of rows) {
+    row.duplicate=conflicts.has(row.key)||conflicts.has(row.file?.approvedSha256);
+    row.item=row.duplicate?null:matchResult(catalog,row);
+  }
+  return rows;
+}
+
+async function previewResults(store,args,catalog) {
+  if(!catalog)missing();
+  const rows=await resultRows(store,args,catalog);
+  const stats={preview:catalog.preview,cards:rows.length,expected:catalog.byKey.size,matched:0,
+    ready:0,needs_review:0,missing_audio:0,kept_title:0,unmatched:0,aliases:catalog.aliases.size,linked:0};
+  const targets=new Map();
+  for(const row of rows) {
+    if(!row.item){
+      stats.unmatched++;
+      const wanted=catalog.byKey.get(row.key);
+      const reason=row.duplicate?'duplicate':!wanted?'unknown_source':wanted.baseline!==row.fingerprint?'changed_baseline':'audio_mismatch';
+      stats[reason]=(stats[reason]||0)+1;
+      continue;
+    }
+    targets.set(row.key,row.id);
+    stats.matched++;
+    stats[row.item.state]++;
+    if(row.title!==row.item.original)stats.kept_title++;
+  }
+  if(stats.aliases) {
+    const receipts=await store.all('SELECT key,request_hash,response_json FROM idempotency WHERE actor=?',actor);
+    for(const receipt of receipts) {
+      const alias=catalog.aliases.get(receipt.key);
+      if(alias&&alias.sha===receipt.request_hash&&targets.has(alias.target)&&
+         JSON.stringify(targets.get(alias.target))===receipt.response_json)stats.linked++;
+    }
+  }
+  return json(stats);
+}
+
+async function resultPage(store,args,catalog,params,q,offset,enabled) {
+  const byClue=params.get('group')==='clue',needle=q.toLowerCase();
+  const found=new Map();
+  for(const row of await resultRows(store,args,catalog)) {
+    const {id,date,hint,file,title,duration_ms,status,review}=row;
+    if(params.get('pending')==='1'&&date)continue;
+    if(!byClue&&((params.has('from')&&(!date||date<params.get('from')))||
+      (params.has('to')&&(!date||date>params.get('to')))))continue;
+    const fields=resultFields(row);
+    if(needle&&![title,fields.original_title,fields.title].some(t=>t.toLowerCase().includes(needle)))continue;
+    const audio=enabled&&file?{play:file.playId,extension:file.name.slice(file.name.lastIndexOf('.'))}:{};
+    found.set(id,{id,date,hint,card:{...fields,date,duration_ms,status,review,raw_date_hint:hint,...audio}});
+  }
+  const rows=byClue?orderedClues([...found.values()],params):[...found.values()];
+  const items=rows.slice(offset,offset+25).map(({id,group,clue_dates})=>({
+    ...found.get(id).card,...(byClue?{group,clue_dates}:{})
+  }));
+  return json({result_version:1,items,next:rows.length>offset+25?offset+25:null});
+}
+
+async function detail(store,args,env,session,play) {
+  const query=`SELECT ${cardColumns} FROM matrix_drive_archive AS selected WHERE id='history:'||? AND ${historyWhere}
+    AND json_extract(audio_json,'$[0].playId')=? AND NOT EXISTS(
+      SELECT 1 FROM matrix_drive_archive WHERE ${historyWhere} AND id<>selected.id AND
+        (json_extract(body,'$.key')=json_extract(selected.body,'$.key') OR
+         json_extract(audio_json,'$[0].approvedSha256')=json_extract(selected.audio_json,'$[0].approvedSha256')))`;
+  const lookup=[play,...args,play,...args];
+  const row=await store.get(query,...lookup);
+  if(!row||row.status==='missing_audio')missing();
+  const access=await historyIndex(env,session.userId,{detail:true});
+  const item=matchResult(access?.catalog,{...row,file:JSON.parse(row.audio)});
+  if(item?.state!=='ready')missing();
+  const content=await resultText(access,item);
+  // Drive 往返期间可能退出、撤下或更正，交付前再次确认同一会话、同一条主卡。
+  const current=await store.get(query+` AND EXISTS(SELECT 1 FROM sessions WHERE
+    token_hash=? AND user_id=? AND expires_at>?)`,...lookup,session.hash,session.userId,new Date().toISOString());
+  if(!current||JSON.stringify(current)!==JSON.stringify(row))missing();
+  return json({result_version:1,detail_id:play,result_status:'ready',...content});
+}
+
+async function sessionIndex(store,env,session,preview=false) {
+  const catalog=await historyIndex(env,session.userId,{preview});
+  if(!await store.get('SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND expires_at>?',
+    session.hash,session.userId,new Date().toISOString()))throw fail(401,'LOGIN_REQUIRED','请先登录');
+  return catalog;
+}
+
 export async function handleHistory(db,request,route,env,session,verifyOwner) {
   if(env.LOGIN_REQUIRED!=='1'||env.RECORDING_LIBRARY!=='1'||env.DIARY_PAGE!=='1'||
     env.DRIVE_ARCHIVE_PRIVATE_READ!=='1'||env.HISTORY_RECORDINGS!=='1'||
@@ -221,6 +325,10 @@ export async function handleHistory(db,request,route,env,session,verifyOwner) {
      request.headers.has('X-Diary-Owner')&&request.headers.get('X-Diary-Owner')!==digest('recording-owner:'+owner))
     throw fail(403,'FORBIDDEN','请由主人登录');
   const store=storeFor(db),args=[HISTORY_CATEGORY,digest(owner)];
+  if(route==='/history-recordings/results-preview')
+    return previewResults(store,args,await sessionIndex(store,env,session,true));
+  const selected=/^\/history-recordings\/details\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(route);
+  if(selected)return detail(store,args,env,session,selected[1]);
   const match=/^\/history-recordings\/audio\/([a-f0-9-]{36})$/.exec(route);
   if(match) {
     const query=`SELECT id,drive_path,category,source,audio_json FROM matrix_drive_archive
@@ -249,6 +357,9 @@ export async function handleHistory(db,request,route,env,session,verifyOwner) {
     args.push(params.get(key));
   }
   if(params.get('pending')==='1')where.push('date IS NULL');
+  const enabled=audioConfigs(env).has('haoduoyu');
+  if(params.get('results')==='1')
+    return resultPage(store,args.slice(0,2),await sessionIndex(store,env,session),params,q,offset,enabled);
   let rows,next;
   if(byClue)({rows,next}=await cluePage(store,where,args,params,offset));
   else {
@@ -256,7 +367,6 @@ export async function handleHistory(db,request,route,env,session,verifyOwner) {
       WHERE ${where.join(' AND ')} ORDER BY date DESC,id DESC LIMIT 26 OFFSET ?`,...args,offset);
     next=rows.length>25?offset+25:null;
   }
-  const enabled=audioConfigs(env).has('haoduoyu');
   const items=rows.slice(0,25).map(({body,audio_json,...row})=>{
     const {status,review,raw_date_hint}=JSON.parse(body),[file]=JSON.parse(audio_json);
     return {...row,status,review,raw_date_hint,...(enabled&&file?{play:file.playId,extension:file.name.slice(file.name.lastIndexOf('.'))}:{})};

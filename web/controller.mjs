@@ -45,6 +45,7 @@ const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {loadContentReview, paintContentReviewPage, prefetchContentReview, syncReviewAccountLinks} from "./review-controller.mjs";
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
 import {loginKeepRecordings, recordingLibraryHooks, voiceOwner} from "./recording-hooks.mjs";
+import {closeHistory} from "./history-recordings.mjs";
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
@@ -372,6 +373,7 @@ function paintDiaryEntrance() {
 }
 // 网站明确说日记页关了：手机里存的日记一起清掉，正开着就离开这一页。
 function closeDiary(keepCopies = false) {
+  closeHistory(document.querySelector('.rl-history'),true);
   state.historyRecordings = false;
   state.diaryPage = false;
   allowBook(false);
@@ -383,6 +385,7 @@ runtime.diaryUnavailable = temporary => {
   if (state.diaryPage) { closeModal(); closeDiary(temporary); }
 };
 function prepareRecordingFlag(me) {
+  closeHistory(document.querySelector('.rl-history'),true);
   // 没问到之前先保留本机原声，只有明确关停才算关闭。日记必须重新核实身份。
   if (state.recordingLibrary !== true) state.recordingLibrary = null;
   const saved = savedSession();
@@ -432,6 +435,7 @@ function loadRecordingFlag(initEpoch) {
         if (stopped || !active() || controller.signal.aborted) return;
       }
       state.historyRecordings = verified && flag.historyRecordings === true;
+      if (!state.historyRecordings) closeHistory(document.querySelector('.rl-history'),true);
       state.diaryPage = verified;
       if (verified) void restoreMeta();
       allowBook(verified && flag.diaryArchive === true, verified && flag.diaryScope);

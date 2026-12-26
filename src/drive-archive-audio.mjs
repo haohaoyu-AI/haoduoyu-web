@@ -99,6 +99,52 @@ async function readToken(env,config,send,probe,strict=false) {
   return value;
 }
 
+// 历史录音阅读只沿用回听的只读身份。调用方负责核实目录、主人、文件名和版本。
+export async function historyDriveReader(env,signal,send=fetch) {
+  const config=audioConfigs(env).get('haoduoyu');
+  if(!config)throw unavailable();
+  const authorization=await readToken(env,config,send,undefined,true);
+  const get=async(url,media=false)=>{
+    const response=await googleRequest(send,url,{headers:{authorization},signal},media);
+    if(response.status===200)return response;
+    await response.body?.cancel();
+    if(response.status===401)held=null;
+    if([403,404].includes(response.status))throw missing();
+    throw unavailable();
+  };
+  const fields='id,name,parents,mimeType,trashed,version,owners(permissionId),size,sha256Checksum,capabilities(canDownload)';
+  return {
+    root:config.haoduoyu,
+    async info(id) {
+      if(!validRoot(id))throw missing();
+      return completeDrivePage(await get(fileUrl(id)+'?fields='+fields));
+    },
+    async list(q) {
+      const params=new URLSearchParams({q:'trashed = false and ('+q+')',pageSize:'100',
+        fields:'nextPageToken,incompleteSearch,files('+fields+')'});
+      const page=await completeDrivePage(await get('https://www.googleapis.com/drive/v3/files?'+params));
+      if(page.nextPageToken||page.incompleteSearch||!Array.isArray(page.files))throw unavailable();
+      return page.files;
+    },
+    async json(file,limit) {
+      const size=Number(file.size);
+      if(!validRoot(file.id)||!Number.isSafeInteger(size)||size<1||size>limit||
+         file.mimeType!=='application/json'||file.capabilities?.canDownload!==true||!hash64(file.sha256Checksum))throw missing();
+      const response=await get(fileUrl(file.id)+'?alt=media',true);
+      const reader=response.body.getReader(),bytes=new Uint8Array(size);
+      let offset=0;
+      for(;;) {
+        const {value,done}=await reader.read();
+        if(done)break;
+        if(offset+value.length>size){await reader.cancel();throw missing();}
+        bytes.set(value,offset);offset+=value.length;
+      }
+      if(offset!==size||digest(bytes)!==file.sha256Checksum)throw missing();
+      return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+    }
+  };
+}
+
 // 只跟随 Drive 返回的父目录，逐层核对名字和指定的根目录 ID，拒绝快捷方式和移走的文件。
 // file.folders 是放行时记下的各层目录编号，只用来同时发出查询，少等几个来回；编号不对或没记，照样按 Drive 的父目录一层层查。
 export async function playArchiveAudio(request,env,row,file,send=fetch) {
