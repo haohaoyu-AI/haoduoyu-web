@@ -100,7 +100,8 @@ test('new token asset uses the existing static GET and HEAD path without changin
 test('current reviewed Worker matches a fresh isolated deterministic build independently of old stage artifacts',async t=>{
   const copy=await mkdtemp(join(tmpdir(),'haoduoyu-stage1-build-'));
   t.after(()=>rm(copy,{recursive:true,force:true}));
-  for(const path of ['scripts','src','shared','public','web','drizzle','.openai','runtime.json','package.json'])
+  for(const path of ['scripts','src','shared','public','web','drizzle','.openai','runtime.json','package.json',
+    'reading/site.mjs','reading/site-assets.json','reading/gateway.mjs','reading/server','reading/library'])
     await cp(join(root,path),join(copy,path),{recursive:true});
   await symlink(join(root,'node_modules'),join(copy,'node_modules'),'dir');
   execFileSync(process.execPath,['scripts/build.mjs'],{cwd:copy,timeout:60000,env:{PATH:process.env.PATH},stdio:'pipe'});
