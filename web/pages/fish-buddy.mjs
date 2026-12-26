@@ -62,14 +62,12 @@ const buddyMarks = '<svg class="buddy-mark buddy-zzz" viewBox="0 0 887 887" aria
 function buddyPeopleNow(withAgent = true) {
   // 每次画都按信号自己的时间重算：连不上网站、没有新回包时，满 5 分钟也会变成无信号。
   const now = buddyNow(), lost = buddyView.unreachable;
-  const agent = withAgent && buddyView.chat && (currentBuddyAgent("aya") || currentBuddyAgent("erha"));
-  const person = key => agent?.key === key ? agent : buddyPerson(buddyView.signal, key, now, lost);
-  const aya = person("aya"), erha = person("erha");
+  const active = key => withAgent && buddyView.chat && currentBuddyAgent(key);
+  const first = active("aya"), second = active("erha");
+  const aya = first || buddyPerson(buddyView.signal, "aya", now, lost), erha = second || buddyPerson(buddyView.signal, "erha", now, lost);
   // 没信号、没启用时不摆任何姿势的动效：画面停在休息那张，文字照实说。
   const known = [aya, erha].every(person => ["busy", "idle"].includes(person.state));
-  const other = agent?.key === "aya" ? erha : aya;
-  const note = agent ? (other.state === "nosignal" ? other.name + "的 Orca 状态暂时读不到。" : "") :
-    buddySignalNote(buddyView.signal, now, lost);
+  const note = first || second ? "" : buddySignalNote(buddyView.signal, now, lost);
   return {aya, erha, pose: buddyPose(aya, erha), known, note};
 }
 function buddyHero({compact = false} = {}) {

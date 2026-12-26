@@ -21,7 +21,8 @@ async function check(browser,width,height) {
     if(/^\/[\w.-]+\.(css|js|webp|svg|webmanifest)$/.test(path))return route.fulfill({path:'public'+path});
     if(!path.startsWith('/api/v1/'))return route.abort();
     const ok=data=>route.fulfill({json:{data}});
-    const name=path.split('/').at(-1),base={device:'allowed',grant:'synthetic',agents};
+    const name=path.split('/').at(-1),agentActivity={[aya]:'idle',[erha]:name===aya?'taken':'idle'};
+    const base={agentActivity,device:'allowed',grant:'synthetic',agents};
     if(req.method()!=='GET'){
       if(!path.endsWith('/buddy/chat/'+aya)){errors.push(path);return route.abort();}
       const body=req.postDataJSON();
@@ -32,12 +33,12 @@ async function check(browser,width,height) {
       return ok({message:sent});
     }
     if(path.endsWith('/buddy'))return ok({chat:true,tasks:[],now:new Date().toISOString(),signal:{
-      at:new Date().toISOString(),desk:'ok',aya:{on:true,busy:false},erha:{on:true,busy:true}}});
+      at:new Date().toISOString(),desk:'ok',aya:{on:true,busy:false},erha:{on:true,busy:false}}});
     if(path.endsWith('/auth/buddy-chat-devices'))return ok({state:'allowed',grant:'synthetic',devices:[]});
     if(path.endsWith('/buddy/chat'))return ok({...base,desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''},
       chats:{aya:{epoch:0,messages:[msg('原来的阿雅对话')]},erha:{epoch:0,messages:[]}}});
     if(name===aya&&pending){
-      const active=pending;pending=null;
+      const active=pending;pending=null;agentActivity[aya]='taken';
       return ok({...base,model:name,can:{[name]:''},desk:{on:{[name]:'all'}},
         chats:{[name]:{epoch:1,messages:[...messages[aya].slice(0,-2),active]}}});
     }

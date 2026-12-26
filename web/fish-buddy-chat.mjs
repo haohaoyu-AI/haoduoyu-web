@@ -136,6 +136,7 @@ export function buddyChatApply(view, data, seq) {
   view.desk = data.desk || null; view.paused = data.paused === true;
   view.tag = typeof data.tag === "string" ? data.tag : "";
   if (!Object.hasOwn(BUDDY_CLI, data.model)) view.agents = data.agents || {};
+  view.agentActivity = buddyAgent(data.model) ? data.agentActivity || {} : {};
   for (const who of buddyDirect(data.model) ? [data.model] : BUDDY_CHAT_WHO) {
     const chat = data.chats[who] || {}, before = view.chats[who];
     // 开了新对话：往前翻出来的旧话不再接在这一屏上面。

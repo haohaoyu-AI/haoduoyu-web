@@ -265,18 +265,21 @@ function buddyChatLog() {
   }
   return html;
 }
-// 只有正在查看的固定助手可用当前线程判断忙闲。别把旧 Orca 信号、另一个人或未确认的本地草稿混进来。
+// 固定助手只认同一次授权快照。当前会话也能立即显示刚收到的发送回执。
 export function currentBuddyAgent(person) {
-  const view = buddyChatView, who = view.who;
-  if (!buddyChatReady() || !buddyAgent(who) || buddyPerson(who) !== person) return null;
+  const view = buddyChatView, who = "agent-" + person;
+  if (!buddyChatReady() || !buddyAgent(view.who) || !buddyAgent(who)) return null;
+  const selected = view.who === who, enabled = buddyOptions(who).length > 0;
+  if (!selected && !enabled && !view.choices[who]) return null;
   const base = {key: person, name: buddyChatName(who), busy: false};
-  if (view.unreachable || view.error || view.can[who] === "checking") {
-    return {...base, state: "nosignal", label: view.can[who] === "checking" ? "读取中" : "无信号"};
-  }
-  if (!buddyOptions(who).length || view.desk?.on?.[who] !== "all") return {...base, state: "off", label: "未连接"};
-  const pending = view.chats[who].messages.find(row => row.role === "me" && ["taken", "queued"].includes(row.state));
-  return pending ? {...base, busy: true, state: "busy", label: pending.state === "taken" ? "回复中" : "排队中"} :
-    {...base, state: "idle", label: "休息中"};
+  const reading = view.can[view.who] === "checking";
+  if (view.unreachable || view.error || reading) return {...base, state: "nosignal", label: reading ? "读取中" : "无信号"};
+  if (!enabled || (selected && view.desk?.on?.[who] !== "all")) return {...base, state: "off", label: "未连接"};
+  const pending = selected && view.chats[who].messages.find(row => row.role === "me" && ["taken", "queued"].includes(row.state));
+  const activity = pending?.state || view.agentActivity?.[who] || (selected ? "idle" : "");
+  if (activity === "taken" || activity === "queued") return {...base, busy: true, state: "busy", label: activity === "taken" ? "回复中" : "排队中"};
+  if (activity === "idle") return {...base, state: "idle", label: "休息中"};
+  return {...base, state: "nosignal", label: "未读取"};
 }
 function buddyChatAvaState(who) {
   const view = buddyChatView;
@@ -544,7 +547,8 @@ function buddyChatForget() {
   clearTimeout(buddyChatAccessTimer); buddyChatAccessTimer = 0;
   buddyChatAccess.abort();
   buddyChatAccess = new AbortController();
-  Object.assign(buddyChatView, {device: "checking", loaded: false, grant: null, checkingGrant: null, tag: "", desk: null, agents: {}, paused: false,
+  Object.assign(buddyChatView, {device: "checking", loaded: false, grant: null, checkingGrant: null, tag: "", desk: null, agents: {},
+    agentActivity: {}, paused: false,
     acting: new Set(), menuOpen: false, inspected: null, previous: null,
     can: buddyFields(() => "silent"), chats: buddyChatBlank(), older: buddyFields(() => []), olderMore: buddyFields(() => null), devices: []});
   buddyChatVoiceEnd("");

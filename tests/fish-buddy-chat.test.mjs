@@ -982,6 +982,15 @@ test('固定助手：只有签名能力上线才能发送；换模型保留本�
   assert.equal((await send(aya,{tool:'invalid'})).status,400);
   assert.equal((await send()).data.message.model,model);
   assert.equal((await send()).data.message.effort,effort);
+  const sibling=randomUUID();
+  assert.equal((await send(erha,{id:sibling,text:'另一位的原话'})).status,200);
+  const pair=await me.chat('GET','/'+aya);
+  assert.deepEqual(pair.data.agentActivity,{[aya]:'queued',[erha]:'queued'});
+  assert.ok(!pair.text.includes('另一位的原话')&&!pair.text.includes(sibling));
+  assert.equal((await chat('Take',{id:sibling,model:erha})).status,200);
+  assert.deepEqual((await me.chat('GET','/'+aya)).data.agentActivity,{[aya]:'queued',[erha]:'taken'});
+  assert.equal((await me.chat('POST','/'+erha+'/cancel',{id:sibling,stop:true})).status,200);
+  assert.deepEqual((await me.chat('GET','/'+aya)).data.agentActivity,{[aya]:'queued',[erha]:'idle'});
   assert.equal((await send(aya,{effort:'medium'})).status,409);
   assert.equal((await send(aya,{id:randomUUID(),model:'cli-opus'})).status,409);
   assert.deepEqual((await s.pull()).data.items,[]);

@@ -50,12 +50,21 @@ async function page(db,owner,model,url,device,now) {
     return reply({who:model,more:results.length>size,messages:history(results)});
   }
   const agent=identities.includes(model);
-  const [desk,marks,rows]=await db.batch([
+  // 同一快照里只多读两位固定助手未结束的状态，不带出另一人的正文、编号或模型设置。
+  const [desk,marks,rows,active]=await db.batch([
     db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(agent?agentDeskId(owner):deskId(owner)),
-    db.prepare('SELECT '+epochSql+' AS epoch').bind(...args),query]);
+    db.prepare('SELECT '+epochSql+' AS epoch').bind(...args),query,
+    ...(agent?[db.prepare(`SELECT json_extract(meta_json,'$.model') AS who,state FROM matrix_buddy_chat
+      WHERE user_id=? AND who='-' AND role='me' AND state IN ('agent-queued','agent-taken') AND created_at>?
+      ORDER BY created_at DESC,rowid DESC`).bind(owner,recent(now))]:[])]);
+
   const agents=agent?agentCapabilities(desk.results[0],device,now):undefined;
+  const agentActivity=agent?Object.fromEntries(Object.keys(agents).map(who=>{
+    const pending=active.results.find(row=>row.who===who);
+    return [who,pending?pending.state.slice(6):'idle'];
+  })):undefined;
   const epoch=marks.results[0].epoch,ready=agent?agents[model]:modelReady(desk.results[0],model,device,now);
-  return reply({now:iso(now),agents,model,device:'allowed',grant:device.tag,desk:{on:{[model]:ready?'all':'off'}},
+  return reply({now:iso(now),agents,agentActivity,model,device:'allowed',grant:device.tag,desk:{on:{[model]:ready?'all':'off'}},
     can:{[model]:ready?'':'cli-offline'},chats:{[model]:{epoch,more:rows.results.length>size||epoch>0,messages:history(rows.results)}}});
 }
 export async function cliChat(db,request,owner,model,action,device,sayInput) {
