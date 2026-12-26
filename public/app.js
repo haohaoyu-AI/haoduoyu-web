@@ -30338,15 +30338,27 @@ function buddyChatViewportResize() {
 }
 function buddyChatKeepBottom(log) {
   if (!log || typeof ResizeObserver !== "function" || log === buddyChatSized?.log) return;
-  buddyChatSized?.watch.disconnect();
-  let height = log.clientHeight;
+  buddyChatSized?.stop();
+  let height = log.clientHeight, width = log.clientWidth;
+  const resized = () => height !== log.clientHeight || width !== log.clientWidth;
+  const nearEnd = () => log.scrollHeight - log.scrollTop - height < 80;
+  let pinned = nearEnd();
+  const remember = () => {
+    if (!resized()) pinned = nearEnd();
+  };
+  log.addEventListener("scroll", remember, { passive: true });
   const watch = new ResizeObserver(() => {
-    const was = height;
+    if (!resized()) return;
     height = log.clientHeight;
-    if (height !== was && log.scrollHeight - log.scrollTop - was < 80) log.scrollTop = log.scrollHeight;
+    width = log.clientWidth;
+    if (pinned) log.scrollTop = log.scrollHeight;
+    remember();
   });
   watch.observe(log);
-  buddyChatSized = { log, watch };
+  buddyChatSized = { log, stop() {
+    watch.disconnect();
+    log.removeEventListener("scroll", remember);
+  } };
 }
 function buddyChatTyped(event) {
   buddyChatActivity();

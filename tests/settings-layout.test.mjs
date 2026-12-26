@@ -170,3 +170,20 @@ test('鱼搭子两处账号安全入口复用设置跳转，隐藏菜单和交�
   }
   assert.equal(app.run('actions["buddy-security"] === actions["settings-tab"]'), true);
 });
+
+test('鱼搭子跨布局缩放先触发滚动时，原先贴底才跟随最新消息', async () => {
+  const app = await settings();
+  app.run('globalThis.ResizeObserver = class { constructor(fn) { shared.resize = fn; } observe() {} disconnect() {} };');
+  const log = Object.assign(new EventTarget(), {clientHeight: 400, clientWidth: 760, scrollTop: 600, scrollHeight: 1000});
+  app.shared.log = log;
+  app.run('buddyChatKeepBottom(shared.log)');
+  Object.assign(log, {clientHeight: 200, clientWidth: 600, scrollTop: 500, scrollHeight: 1200});
+  log.dispatchEvent(new Event('scroll'));
+  app.shared.resize();
+  assert.equal(log.scrollTop, log.scrollHeight);
+  log.scrollTop = 320;
+  log.dispatchEvent(new Event('scroll'));
+  log.clientWidth = 720;
+  app.shared.resize();
+  assert.equal(log.scrollTop, 320);
+});
