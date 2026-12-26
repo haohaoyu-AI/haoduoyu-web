@@ -30329,18 +30329,28 @@ function buddyModelSelect() {
   const view4 = buddyChatView, who2 = view4.who;
   if (!buddyChatReady()) return "";
   if (!buddyAgent(who2)) {
-    const legacy2 = BUDDY_CLI[who2] || (buddyMain(who2) !== who2 ? buddyChatName(who2) + " · Orca" : "");
-    return legacy2 ? `<span class="buddy-legacy-label" id="buddy-chat-tab-${who2}-old">${e(legacy2)}</span>` : "";
+    if (!BUDDY_CLI[who2] && buddyMain(who2) !== who2) {
+      return `<button type="button" class="buddy-model-pick" data-action="buddy-chat-who" data-who="${buddyMain(who2)}" title="保留 Orca 原对话和草稿，打开${buddyChatName(who2)}的模型对话">切到模型对话</button>`;
+    }
+    const legacy2 = BUDDY_CLI[who2] || "Orca · 暂无可切换模型";
+    return `<span class="buddy-legacy-label" id="buddy-chat-tab-${who2}-old">${e(legacy2)}</span>`;
   }
   const options3 = buddyOptions(who2), selected = view4.choices[who2];
-  if (!options3.length) return '<span class="buddy-legacy-label">未连接</span>';
+  if (!options3.length || view4.unreachable) return '<span class="buddy-legacy-label">模型未连接</span>';
   const key = buddyChoiceKey(selected), valid3 = options3.some((pair) => buddyChoiceKey(pair) === key);
   const label = valid3 ? BUDDY_CLI[selected.model].split(" · ").at(-1).replace(/GPT-[\d.]+ |Gemini /g, "") + " · " + BUDDY_EFFORT[selected.effort] : "重新选择";
   const choices = options3.map((pair) => {
     const value = buddyChoiceKey(pair);
     return `<option value="${value}"${key === value ? " selected" : ""}>${e(BUDDY_CLI[pair.model])} · ${BUDDY_EFFORT[pair.effort]}强度</option>`;
   }).join("");
-  return `<label class="buddy-model-pick" data-active="true"><span>${e(label)}</span><select id="buddy-model-select" aria-label="${buddyChatName(who2)}下一条消息的模型和强度">${valid3 ? "" : '<option selected disabled value="">重新选择</option>'}${choices}</select></label>`;
+  return `<label class="buddy-model-pick" data-active="true" title="切换${buddyChatName(who2)}的模型和强度，下一条生效"><span>${e(label)}</span><select id="buddy-model-select" aria-label="${buddyChatName(who2)}下一条消息的模型和强度">${valid3 ? "" : '<option selected disabled value="">重新选择</option>'}${choices}</select></label>`;
+}
+function buddyDirectSelect() {
+  if (!buddyChatReady()) return "";
+  const who2 = buddyChatView.who, active6 = Object.hasOwn(BUDDY_CLI, who2);
+  const label = active6 ? "直连 · " + BUDDY_CLI[who2].split(" · ").at(-1).replace(/GPT-[\d.]+ |Gemini /g, "") : "模型直连";
+  const options3 = Object.entries(BUDDY_CLI).map(([key, name]) => `<option value="${key}"${who2 === key ? " selected" : ""}>${e(name)}</option>`).join("");
+  return `<label class="buddy-model-pick buddy-direct-pick" data-active="${active6}" title="独立模型直聊，各自保留原记录"><span>${e(label)}</span><select id="buddy-direct-select" aria-label="模型直连，打开独立对话">${active6 ? "" : '<option selected disabled value="">选择直连模型</option>'}${options3}</select></label>`;
 }
 function buddyHistorySelect() {
   const view4 = buddyChatView;
@@ -30415,7 +30425,7 @@ function renderBuddyChat({ enter = false, companion = "" } = {}) {
   return `<section class="buddy-chat" id="buddy-chat" data-who="${who2}" aria-label="和阿雅、二哈聊天">
 ${companion}
 <div class="buddy-chat-head"><div class="buddy-chat-tabs" id="buddy-chat-tabs" role="tablist" aria-label="和谁聊">${buddyChatTabs()}</div>
-<div id="buddy-model">${buddyModelSelect()}</div>
+<div id="buddy-direct">${buddyDirectSelect()}</div>
 <button type="button" class="buddy-chat-more-btn" id="buddy-chat-more" data-action="buddy-chat-menu" aria-label="更多" aria-haspopup="menu" aria-expanded="${view4.menuOpen}">⋯${dot}</button>
 <div class="buddy-chat-popover" id="buddy-chat-menu" role="menu" aria-label="聊天选项"${view4.menuOpen ? "" : " hidden"}>${buddyChatMenuHtml()}</div></div>
 <div class="buddy-chat-banner-wrap" id="buddy-chat-banner">${buddyChatBannerHtml()}</div>
@@ -30426,6 +30436,7 @@ ${companion}
 <div class="buddy-chat-row"><textarea class="buddy-chat-text" name="text" rows="1" maxlength="${BUDDY_CHAT_TEXT_MAX}"${usable2 ? "" : " readonly"} aria-label="跟${e(buddyChatName(who2))}说的话" placeholder="跟${e(buddyChatName(who2))}说…">${e(view4.drafts[who2])}</textarea>
 <button type="button" class="buddy-chat-mic" data-action="buddy-chat-mic"${usable2 ? "" : " disabled"}
  aria-label="语音输入：先转成字，核对后再发" title="语音输入：先转成字，核对后再发">${buddyChatMicIcon}</button>
+<div id="buddy-model">${buddyModelSelect()}</div>
 <button type="submit" class="buddy-chat-send"${usable2 ? "" : " disabled"}>发送</button></div>
 <p class="form-message" id="buddy-chat-problem" role="alert">${e(buddyChatProblem(who2))}</p></form></section>`;
 }
@@ -30439,6 +30450,7 @@ function buddyChatSet(root2, id2, html) {
 function buddyChatPaintTop(root2) {
   const view4 = buddyChatView;
   buddyChatSet(root2, "buddy-chat-tabs", buddyChatTabs());
+  buddyChatSet(root2, "buddy-direct", buddyDirectSelect());
   buddyChatSet(root2, "buddy-model", buddyModelSelect());
   const more2 = root2.querySelector("#buddy-chat-more");
   if (more2) {
@@ -30708,9 +30720,16 @@ async function loadBuddyChat() {
     document.addEventListener("input", buddyChatTyped);
     document.addEventListener("change", (event) => {
       const { id: id2, value } = event.target || {};
-      if (!["buddy-model-select", "buddy-history-select"].includes(id2) || !buddyChatRoot()?.contains(event.target)) return;
+      if (!["buddy-model-select", "buddy-history-select", "buddy-direct-select"].includes(id2) || !buddyChatRoot()?.contains(event.target)) return;
       buddyChatActivity();
       if (!buddyChatReady()) return;
+      if (id2 === "buddy-direct-select") {
+        if (Object.hasOwn(BUDDY_CLI, value)) {
+          buddyChatCloseMenu();
+          buddyChatChoose(value);
+        }
+        return;
+      }
       if (id2 === "buddy-history-select") {
         event.target.value = "";
         buddyChatCloseMenu();
@@ -36803,14 +36822,19 @@ function calendarWeeks(month) {
   const from = shiftDate(start, -offset);
   return { from, to: shiftDate(start, length - 1), offset, length };
 }
-function weekCell(week2, today2, summaries, status) {
-  const summary3 = summaries.find((row) => row.week === week2);
-  if (!summary3) return `<span class="dj-week-empty">${week2 > today2 ? "未到" : status}</span>`;
-  const preview2 = e(summary3.preview || "查看全文");
-  return `<button type="button" class="dj-week-read" data-dj="weekly" data-week="${week2}"
-    aria-label="${week2} 起的周小结，${preview2}" aria-haspopup="dialog"><span>${preview2}</span></button>`;
+function weekList(month, today2, summaries, status) {
+  const { from, to } = calendarWeeks(month);
+  const format = (date2) => Number(date2.slice(5, 7)) + "月" + Number(date2.slice(8)) + "日";
+  const entries = summaries.filter(({ week: week2 }) => week2 >= from && week2 <= to && week2 <= today2).sort((a3, b) => b.week.localeCompare(a3.week));
+  const list2 = entries.map(({ week: week2, preview: preview2 }) => {
+    const range2 = format(week2) + " – " + format(shiftDate(week2, 6));
+    return `<button type="button" class="dj-week-read" data-dj="weekly" data-week="${e(week2)}" aria-haspopup="dialog">
+      <b>${range2}</b><span>${e(preview2 || "查看全文")}</span></button>`;
+  }).join("");
+  const message = from > today2 ? "这个月还没到" : status === "暂无" ? "本月还没有周小结" : status === "未读取" ? "连上网站后查看周小结" : status === "未读到" ? "没读到本月周小结，点上方「周小结」重试" : "正在读取周小结…";
+  return list2 || `<p role="status">${message}</p>`;
 }
-function calendarGrid(rows2, month, yearView, today2, selected, { summaries = [], weekStatus = "暂无", heartDates: heartDates2 = [], canOpenEmpty = false, scoreFor = () => void 0, titleFor = () => void 0 } = {}) {
+function calendarGrid(rows2, month, yearView, today2, selected, { weeks = false, summaries = [], weekStatus = "暂无", heartDates: heartDates2 = [], canOpenEmpty = false, scoreFor = () => void 0, titleFor = () => void 0 } = {}) {
   const year = Number(month.slice(0, 4)), m = Number(month.slice(5));
   const totals = Array(12).fill(0), days2 = /* @__PURE__ */ new Set(), titles = /* @__PURE__ */ new Map(), rated = [];
   const scores = /* @__PURE__ */ new Map();
@@ -36826,14 +36850,16 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries = []
   const title = yearView ? year + " 年" : year + " 年 " + m + " 月";
   let cells = "";
   const decade = yearView === "decade", first = year - year % 10;
-  if (decade) {
+  if (weeks) {
+    cells = weekList(month, today2, summaries, weekStatus);
+  } else if (decade) {
     cells = Array.from({ length: 10 }, (_2, i) => button2(first + i, `${first + i} 年`, chosen(year === first + i))).join("");
   } else if (yearView) {
     cells = totals.map((n, i) => button2(i + 1, `${i + 1} 月<small>${count3(n)}</small>`, chosen(m === i + 1))).join("");
   } else {
     cells = [..."一二三四五六日"].map((s) => "<span>周" + s + "</span>").join("");
-    const { from, offset, length } = calendarWeeks(month);
-    cells += "<span>周小结</span>" + "<i></i>".repeat(offset);
+    const { offset, length } = calendarWeeks(month);
+    cells += "<i></i>".repeat(offset);
     for (let i = 1; i <= length; i++) {
       const date2 = month + "-" + String(i).padStart(2, "0");
       const has = days2.has(date2), hasHeart = heart.has(date2);
@@ -36845,27 +36871,24 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries = []
       const label = date2 + (has ? " 有日记" : hasHeart ? " 有心灵交流" : "") + (valid3 ? " " + score + "分" : "");
       cells += button2(date2, `<span>${i}</span>` + badge, `${chosen(date2 === selected)} aria-label="${label}"
         class="${has || hasHeart ? "has-entry" : ""}" ${valid3 ? 'data-points="' + score + '"' : ""} ${availability}`);
-      const remaining2 = (7 - (offset + i) % 7) % 7;
-      if (!remaining2 || i === length) {
-        const monday = shiftDate(from, Math.floor((offset + i - 1) / 7) * 7);
-        cells += "<i></i>".repeat(remaining2) + weekCell(monday, today2, summaries, weekStatus);
-      }
     }
   }
-  const heading2 = decade ? `${first} – ${first + 9} 年` : button2(
+  const heading2 = weeks ? title : decade ? `${first} – ${first + 9} 年` : button2(
     yearView ? "decade" : "months",
     title + "<small>" + count3(yearView ? totals.reduce((a3, b) => a3 + b, 0) : totals[m - 1]) + "</small>",
     `class="dj-calendar-title" aria-label="${title}，选择${yearView ? "年份" : "月份"}"`
   );
-  const summary3 = scoreSummary(rated, titles, titleFor, title);
+  const summary3 = weeks ? "" : scoreSummary(rated, titles, titleFor, title);
+  const body4 = weeks ? "dj-weeks" : decade ? "dj-months dj-decade" : yearView ? "dj-months" : "dj-days";
+  const tabs = button2("month", "月历", chosen(!yearView && !weeks)) + button2("year", "全年", chosen(Boolean(yearView))) + button2("weeks", "周小结", chosen(weeks));
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
     <header><button data-dj="unpick" aria-label="关闭日历">×</button>
-      <div>${button2("month", "月历", chosen(!yearView))}${button2("year", "全年", chosen(Boolean(yearView)))}</div>${button2(today2, "今天")}</header>
+      <div>${tabs}</div>${button2(today2, "今天")}</header>
     ${summary3}
     <header>${button2("prev", "‹", 'aria-label="上一页"')}
       <strong aria-live="polite">${heading2}</strong>
       ${button2("next", "›", 'aria-label="下一页"')}</header>
-    <div class="${decade ? "dj-months dj-decade" : yearView ? "dj-months" : "dj-days"}">${cells}</div></section>`;
+    <div class="${body4}">${cells}</div></section>`;
 }
 var chosen, button2, weekday3;
 var init_diary_calendar = __esm({
@@ -40656,7 +40679,7 @@ function renderCalendar(view4) {
   const c = view4.calendar, sheet = $(".dj-sheet", view4.root);
   c.book = currentBook();
   const month = c.month, { from, to } = calendarWeeks(month);
-  const canRead = !c.year && state.me?.login && !state.me.offlineIdentity && from <= view4.today;
+  const canRead = c.weeks && state.me?.login && !state.me.offlineIdentity && from <= view4.today;
   const summaries = canRead ? weeklyBetween(from, to) : [];
   const loaded = canRead && weekliesLoaded(from, to);
   const askWeeks = canRead && !loaded && c.failed !== month && c.asking !== month;
@@ -40668,10 +40691,10 @@ function renderCalendar(view4) {
     c.year,
     view4.today,
     view4.jump,
-    { summaries, weekStatus, heartDates: heartDates(view4), canOpenEmpty: canReadHeart(view4), scoreFor: knownScore, titleFor: knownTitle }
+    { weeks: c.weeks, summaries, weekStatus, heartDates: heartDates(view4), canOpenEmpty: canReadHeart(view4), scoreFor: knownScore, titleFor: knownTitle }
   );
   clearTimeout(c.timer);
-  if (!c.year && (c.scored !== month || askWeeks)) c.timer = setTimeout(() => {
+  if (!c.year && (c.weeks ? askWeeks : c.scored !== month)) c.timer = setTimeout(() => {
     const visible3 = () => active5(view4) && view4.calendar === c && !c.year && c.month === month;
     const refresh2 = () => {
       if (!visible3()) return;
@@ -40688,7 +40711,7 @@ function renderCalendar(view4) {
         refresh2();
       });
     }
-    if (c.scored !== month) {
+    if (!c.weeks && c.scored !== month) {
       c.scored = month;
       void readMonthScores(month, view4.today, view4.signal).then(refresh2, () => {
       });
@@ -40710,8 +40733,10 @@ function calendarAction(view4, value) {
   const c = view4.calendar;
   if (value) c.focus = value;
   c.failed = "";
-  if (value === "year" || value === "months" || value === "month") c.year = value !== "month";
-  else if (value === "decade") c.year = "decade";
+  if (["year", "months", "month", "weeks"].includes(value)) {
+    c.weeks = value === "weeks";
+    c.year = value === "year" || value === "months";
+  } else if (value === "decade") c.year = "decade";
   else if (c.year === "decade" && /^\d{4}$/.test(value)) {
     c.month = value + c.month.slice(4);
     c.year = true;

@@ -9,7 +9,7 @@ async function check(browser,width,height) {
   const origin='http://127.0.0.1:50124',page=await browser.newPage({viewport:{width,height},serviceWorkers:'block'});
   let pending=null;
   const errors=[],writes=[],aya='agent-aya',erha='agent-erha';
-  const agents={[aya]:{'cli-astra':['medium','high'],'cli-opus':['high']},[erha]:{'cli-neon':['high']}};
+  const agents={[aya]:{'cli-astra':['medium','high'],'cli-opus':['high']},[erha]:{'cli-neon':['high'],'cli-carbon':['high']}};
   const msg=(text,model='cli-astra',effort='medium')=>({id:text,role:'buddy',text,at:new Date().toISOString(),model,effort});
   const messages={[aya]:[msg('我在，今天想聊点什么？')],[erha]:[msg('我是二哈。')],'cli-opus':[msg('以前的模型直聊')]};
   page.setDefaultTimeout(10000);
@@ -24,12 +24,12 @@ async function check(browser,width,height) {
     const name=path.split('/').at(-1),agentActivity={[aya]:'idle',[erha]:name===aya?'taken':'idle'};
     const base={agentActivity,device:'allowed',grant:'synthetic',agents};
     if(req.method()!=='GET'){
-      if(!path.endsWith('/buddy/chat/'+aya)){errors.push(path);return route.abort();}
+      if(![aya,erha].includes(name)){errors.push(path);return route.abort();}
       const body=req.postDataJSON();
-      writes.push(body);
+      writes.push({...body,who:name});
       const sent={...body,at:new Date().toISOString(),role:'me',state:'taken',stage:'working',kind:'say',cli:true};
-      pending=sent;
-      messages[aya].push({...sent,state:'done'},msg('收到第 '+writes.length+' 句话。',body.model,body.effort));
+      if(name===aya)pending=sent;
+      messages[name].push({...sent,state:'done'},msg('收到第 '+writes.length+' 句话。',body.model,body.effort));
       return ok({message:sent});
     }
     if(path.endsWith('/buddy'))return ok({chat:true,tasks:[],now:new Date().toISOString(),signal:{
@@ -51,6 +51,15 @@ async function check(browser,width,height) {
     const input=page.locator('.buddy-chat-text'),select=page.locator('#buddy-model-select');
     await select.waitFor();
     assert.equal(await page.locator('.buddy-chat-tab').count(),2);
+    const placement=async person=>{
+      assert.match(await select.getAttribute('aria-label'),new RegExp(person+'下一条'));
+      const pick=await select.boundingBox(), send=await page.locator('.buddy-chat-send').boundingBox();
+      const field=await input.boundingBox();
+      assert.ok(pick.y>=field.y+field.height-1 && Math.abs(send.y-pick.y)<4);
+      assert.ok(pick.x+pick.width<=send.x && send.x-pick.x-pick.width<16 && send.y+send.height<=height);
+      assert.ok(field.width>=width*.75 || field.width>=500);
+    };
+    await placement('阿雅');
     for(const [index,value] of ['cli-astra:high','cli-opus:high'].entries()){
       await input.fill(['帮我看看这周的安排。','把刚才的安排再简化一点。'][index]);
       await select.selectOption(value);
@@ -68,11 +77,30 @@ async function check(browser,width,height) {
     await page.locator('.buddy-hero-compact[data-pose="0"]').waitFor();
     assert.equal(await select.inputValue(),'cli-neon:high');
     assert.equal(await input.inputValue(),'');
-    for(const [old,text] of [['cli-opus','以前的模型直聊'],['aya','原来的阿雅对话']]){
-      await page.locator('#buddy-chat-more').click();
-      await page.locator('#buddy-history-select').selectOption(old);
-      await page.getByText(text).waitFor();
-    }
+    await placement('二哈');
+    await input.fill('请继续刚才的计划。');
+    await select.selectOption('cli-carbon:high');
+    assert.equal(await input.inputValue(),'请继续刚才的计划。');
+    assert.equal(writes.length,2);
+    await page.locator('.buddy-chat-send').click();
+    await page.getByText('收到第 3 句话。').waitFor();
+    assert.equal(writes[2].who,erha);
+    assert.equal(writes[2].model,'cli-carbon');
+    assert.equal(writes[2].effort,'high');
+    const dir=process.env.BUG_SCREENSHOT_DIR;
+    if(dir){mkdirSync(dir,{recursive:true});await page.screenshot({path:join(dir,'erha-'+width+'.png'),animations:'disabled'});}
+    const direct=page.locator('#buddy-direct-select');
+    assert.equal(await direct.locator('option[value^=cli-]').count(),6);
+    const pos=await direct.boundingBox();
+    assert.ok(pos.x>0 && pos.x+pos.width<=width && pos.y<height/2);
+    await direct.selectOption('cli-opus');
+    await page.getByText('以前的模型直聊').waitFor();
+    assert.equal(await direct.inputValue(),'cli-opus');
+    assert.equal(writes.length,3);
+    if(dir)await page.screenshot({path:join(dir,'direct-'+width+'.png'),animations:'disabled'});
+    await page.locator('#buddy-chat-more').click();
+    await page.locator('#buddy-history-select').selectOption('aya');
+    await page.getByText('原来的阿雅对话').waitFor();
     await page.reload();
     await page.getByText('原来的阿雅对话').waitFor();
     assert.equal(await page.locator('#buddy-chat-form').getAttribute('data-who'),'aya');
@@ -82,11 +110,14 @@ async function check(browser,width,height) {
     await select.waitFor();
     assert.equal(await input.inputValue(),'阿雅的草稿');
     assert.equal(await select.inputValue(),'cli-opus:high');
-    assert.equal(writes.length,2);
+    assert.equal(writes.length,3);
     assert.deepEqual(errors,[]);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    const dir=process.env.BUG_SCREENSHOT_DIR;
     if(dir){mkdirSync(dir,{recursive:true});await page.screenshot({path:join(dir,'agents-'+width+'.png'),animations:'disabled'});}
+    await page.locator('#buddy-chat-tab-erha').click();
+    await page.getByText('收到第 3 句话。').waitFor();
+    assert.equal(await select.inputValue(),'cli-carbon:high');
+    assert.equal(writes.length,3);
   }finally{await page.close();}
 }
 (async()=>{

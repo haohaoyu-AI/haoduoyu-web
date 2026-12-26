@@ -25,17 +25,25 @@ export function calendarWeeks(month) {
   const from = shiftDate(start,-offset);
   return {from,to:shiftDate(start,length-1),offset,length};
 }
-function weekCell(week, today, summaries, status) {
-  const summary = summaries.find(row => row.week === week);
-  if (!summary) return `<span class="dj-week-empty">${week > today ? '未到' : status}</span>`;
-  const preview = e(summary.preview || '查看全文');
-  return `<button type="button" class="dj-week-read" data-dj="weekly" data-week="${week}"
-    aria-label="${week} 起的周小结，${preview}" aria-haspopup="dialog"><span>${preview}</span></button>`;
+// 周一到周日为一条。跨月的一周可以从两个月打开同一份内容。
+function weekList(month,today,summaries,status) {
+  const {from,to} = calendarWeeks(month);
+  const format = date => Number(date.slice(5,7))+'月'+Number(date.slice(8))+'日';
+  const entries = summaries.filter(({week}) => week >= from && week <= to && week <= today)
+    .sort((a,b) => b.week.localeCompare(a.week));
+  const list = entries.map(({week,preview}) => {
+    const range = format(week)+' – '+format(shiftDate(week,6));
+    return `<button type="button" class="dj-week-read" data-dj="weekly" data-week="${e(week)}" aria-haspopup="dialog">
+      <b>${range}</b><span>${e(preview || '查看全文')}</span></button>`;
+  }).join('');
+  const message = from > today ? '这个月还没到' : status === '暂无' ? '本月还没有周小结' :
+    status === '未读取' ? '连上网站后查看周小结' : status === '未读到' ? '没读到本月周小结，点上方「周小结」重试' : '正在读取周小结…';
+  return list || `<p role="status">${message}</p>`;
 }
 
 // 一天多篇分别计篇数，均分只按打过分的日期算一次。所有统计和格子共用同一份读数。
 export function calendarGrid(rows, month, yearView, today, selected,
-  {summaries=[], weekStatus='暂无', heartDates=[], canOpenEmpty=false, scoreFor=()=>undefined, titleFor=()=>undefined} = {}) {
+  {weeks=false, summaries=[], weekStatus='暂无', heartDates=[], canOpenEmpty=false, scoreFor=()=>undefined, titleFor=()=>undefined} = {}) {
   const year = Number(month.slice(0,4)), m = Number(month.slice(5));
   const totals = Array(12).fill(0), days = new Set(), titles = new Map(), rated = [];
   const scores = new Map();
@@ -51,14 +59,16 @@ export function calendarGrid(rows, month, yearView, today, selected,
   const title = yearView ? year + ' 年' : year + ' 年 ' + m + ' 月';
   let cells = '';
   const decade = yearView === 'decade', first = year - year%10;
-  if (decade) {
+  if (weeks) {
+    cells = weekList(month,today,summaries,weekStatus);
+  } else if (decade) {
     cells = Array.from({length:10},(_,i) => button(first+i,`${first+i} 年`,chosen(year === first+i))).join('');
   } else if (yearView) {
     cells = totals.map((n,i) => button(i+1, `${i+1} 月<small>${count(n)}</small>`, chosen(m === i+1))).join('');
   } else {
     cells = [...'一二三四五六日'].map(s => '<span>周'+s+'</span>').join('');
-    const {from,offset,length} = calendarWeeks(month);
-    cells += '<span>周小结</span>' + '<i></i>'.repeat(offset);
+    const {offset,length} = calendarWeeks(month);
+    cells += '<i></i>'.repeat(offset);
     for (let i=1; i<=length; i++) {
       const date = month + '-' + String(i).padStart(2,'0');
       const has = days.has(date), hasHeart = heart.has(date);
@@ -70,23 +80,21 @@ export function calendarGrid(rows, month, yearView, today, selected,
       const label = date + (has ? ' 有日记' : hasHeart ? ' 有心灵交流' : '') + (valid ? ' ' + score + '分' : '');
       cells += button(date,`<span>${i}</span>` + badge,`${chosen(date === selected)} aria-label="${label}"
         class="${has || hasHeart ? 'has-entry' : ''}" ${valid ? 'data-points="'+score+'"' : ''} ${availability}`);
-      const remaining = (7 - (offset + i)%7)%7;
-      if (!remaining || i === length) {
-        const monday = shiftDate(from,Math.floor((offset + i - 1)/7)*7);
-        cells += '<i></i>'.repeat(remaining) + weekCell(monday,today,summaries,weekStatus);
-      }
     }
   }
-  const heading = decade ? `${first} – ${first+9} 年` :
+  const heading = weeks ? title : decade ? `${first} – ${first+9} 年` :
     button(yearView ? 'decade' : 'months',title + '<small>' + count(yearView ? totals.reduce((a,b)=>a+b,0) : totals[m-1]) + '</small>',
       `class="dj-calendar-title" aria-label="${title}，选择${yearView ? '年份' : '月份'}"`);
-  const summary = scoreSummary(rated,titles,titleFor,title);
+  const summary = weeks ? '' : scoreSummary(rated,titles,titleFor,title);
+  const body = weeks ? 'dj-weeks' : decade ? 'dj-months dj-decade' : yearView ? 'dj-months' : 'dj-days';
+  const tabs = button('month','月历',chosen(!yearView && !weeks)) + button('year','全年',chosen(Boolean(yearView))) +
+    button('weeks','周小结',chosen(weeks));
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
     <header><button data-dj="unpick" aria-label="关闭日历">×</button>
-      <div>${button('month','月历',chosen(!yearView))}${button('year','全年',chosen(Boolean(yearView)))}</div>${button(today,'今天')}</header>
+      <div>${tabs}</div>${button(today,'今天')}</header>
     ${summary}
     <header>${button('prev','‹','aria-label="上一页"')}
       <strong aria-live="polite">${heading}</strong>
       ${button('next','›','aria-label="下一页"')}</header>
-    <div class="${decade ? 'dj-months dj-decade' : yearView ? 'dj-months' : 'dj-days'}">${cells}</div></section>`;
+    <div class="${body}">${cells}</div></section>`;
 }

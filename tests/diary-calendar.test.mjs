@@ -15,24 +15,31 @@ test('十年只列十个年份，全年保留月份篇数',()=>{
   assert.match(decade,/data-value="2024" aria-pressed="true"/);
 });
 
-test('每周一格，周一跨年、月底跨月、整四周和六周月份',()=>{
+test('月历只留七列，周小结独立列出跨月内容，按时间倒序且转义文字',()=>{
   assert.deepEqual(calendarWeeks('2025-01'),{from:'2024-12-30',to:'2025-01-31',offset:2,length:31});
   const summaries=[{week:'2024-12-30',preview:'<新年>'},{week:'2025-01-27',preview:'月底'}];
-  const grid=month=>calendarGrid([],month,false,'2026-12-26',null,{summaries});
+  const grid=(month,weeks=true)=>calendarGrid([],month,false,'2026-12-26',null,{summaries,weeks});
+  const month=grid('2025-01',false);
+  assert.match(month,/class="dj-days"/);
+  assert.doesNotMatch(month,/dj-week-read|dj-week-empty|data-week=|周小结<\/span>/);
+  assert.match(month,/data-value="weeks" aria-pressed="false">周小结/);
   const january=grid('2025-01');
-  assert.match(january,/data-week="2024-12-30"/);
+  assert.match(january,/data-value="weeks" aria-pressed="true"/);
+  assert.doesNotMatch(january,/dj-days|dj-stats|<新年>/);
   assert.match(january,/&lt;新年&gt;/);
-  assert.doesNotMatch(january,/<新年>/);
-  assert.match(january,/data-week="2025-01-27"/);
+  assert.match(january,/12月30日 – 1月5日/);
+  assert.deepEqual([...january.matchAll(/data-week="([^"]+)"/g)].map(x=>x[1]),['2025-01-27','2024-12-30']);
   assert.match(grid('2025-02'),/data-week="2025-01-27"/);
-  assert.equal(january.match(/dj-week-empty/g).length,3);
-  assert.equal(grid('2021-02').match(/dj-week-empty/g).length,4);
-  assert.equal(grid('2025-03').match(/dj-week-empty/g).length,6);
+  assert.equal(calendarWeeks('2021-02').length,28);
+  assert.equal(calendarWeeks('2025-03').offset,5);
 });
 
-test('网络失败时不误报暂无，不给未到的周提供操作',()=>{
-  const grid=calendarGrid([],'2025-09',false,'2025-09-02',null,{weekStatus:'未读到'});
-  assert.match(grid,/未读到/);
-  assert.equal(grid.match(/未到/g).length,4);
-  assert.doesNotMatch(grid,/暂无|data-dj="weekly"/);
+test('加载中、未读取、失败、空月、未来的周小结分别提示',()=>{
+  const grid=(weekStatus,month='2025-09')=>calendarGrid([],month,false,'2025-09-02',null,{weeks:true,weekStatus});
+  assert.match(grid('未读到'),/没读到/);
+  assert.match(grid('读取中'),/正在读取/);
+  assert.match(grid('未读取'),/连上网站/);
+  assert.match(grid('暂无'),/还没有周小结/);
+  assert.match(grid('未读取','2025-10'),/还没到/);
+  assert.doesNotMatch(grid('未读到'),/还没有周小结|data-dj="weekly"/);
 });

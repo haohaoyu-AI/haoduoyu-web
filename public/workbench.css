@@ -3007,18 +3007,24 @@ body.dj-picking { overflow:hidden; }
   .rl-kind-tabs button[data-mode=history] { flex:1.5; }
 }
 
-/* 模型选择与两位助手并列，原生选择框在手机和桌面都可操作。 */
-#buddy-model { min-width:0; margin-right:auto; }
+/* 输入文字独占一行，下一条消息的模型紧挨右下角的发送按钮。 */
+.buddy-chat-row:has(#buddy-model:not(:empty)) { flex-wrap:wrap; padding:7px 8px 8px; gap:4px 6px; border-radius:20px; }
+.buddy-chat-row:has(#buddy-model:not(:empty)) .buddy-chat-text { flex:1 0 100%; padding-inline:7px; box-sizing:border-box; }
+#buddy-model { min-width:0; margin-left:auto; align-self:flex-end; display:flex; align-items:center; height:36px; }
+#buddy-model:empty { display:none; }
+#buddy-direct { margin-left:auto; min-width:0; }
+#buddy-chat .buddy-direct-pick { font-size:13px; padding-inline:10px; gap:6px; font-weight:500; }
+#buddy-chat .buddy-direct-pick[data-active=false] { background:transparent; border-color:var(--line-2,#dbd6cc); color:var(--ink); }
 .buddy-model-pick {
   position:relative; display:flex; align-items:center; gap:8px; height:36px; padding:0 12px;
   border:1px solid var(--line,#ebe6dc); border-radius:999px; font-size:14px;
   color:var(--ink-2,#6d685f); background:var(--buddy-chat-card); cursor:pointer;
 }
 .buddy-model-pick[data-active=true] { color:var(--buddy-chat-tone); background:var(--buddy-chat-mine); border-color:transparent; font-weight:600; }
-.buddy-model-pick span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.buddy-model-pick span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .buddy-model-pick::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:translateY(-2px) rotate(45deg); flex:none; }
 .buddy-model-pick:focus-within { outline:2px solid var(--buddy-chat-tone); outline-offset:2px; }
-#buddy-model-select { position:absolute; inset:0; width:100%; height:100%; min-width:0; opacity:0; font-size:16px; cursor:pointer; }
+#buddy-model-select, #buddy-direct-select { position:absolute; inset:0; width:100%; height:100%; min-width:0; opacity:0; font-size:16px; cursor:pointer; }
 @media (max-width:440px) {
   #buddy-chat .buddy-chat-head { gap:5px; padding-inline:8px; }
   #buddy-chat .buddy-chat-tab { padding-inline:3px 7px; gap:3px; white-space:nowrap; }
@@ -3029,7 +3035,7 @@ body.dj-picking { overflow:hidden; }
   #buddy-chat .buddy-chat-tab { padding-inline:7px; }
 }
 
-/* 固定助手的设置只影响下一条消息。旧直聊入口收在更多菜单。 */
+/* 固定助手的设置只影响下一条消息。独立直连与原 Orca 历史分别保留。 */
 #buddy-chat[data-who=agent-erha] { --buddy-chat-mine:#ffe8c9; --buddy-chat-tone:#984d20; }
 #buddy-chat .buddy-chat-engine { margin:6px 0 2px; text-align:right; font-size:11px; color:var(--ink-2,#6d685f); }
 #buddy-chat .buddy-legacy-label { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:13px; color:var(--ink-2,#6d685f); }

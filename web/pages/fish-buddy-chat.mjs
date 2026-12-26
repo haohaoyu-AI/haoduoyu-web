@@ -314,20 +314,35 @@ function buddyModelSelect() {
   const view = buddyChatView, who = view.who;
   if (!buddyChatReady()) return "";
   if (!buddyAgent(who)) {
-    const legacy = BUDDY_CLI[who] || (buddyMain(who) !== who ? buddyChatName(who) + " · Orca" : "");
-    return legacy ? `<span class="buddy-legacy-label" id="buddy-chat-tab-${who}-old">${e(legacy)}</span>` : "";
+    if (!BUDDY_CLI[who] && buddyMain(who) !== who) {
+      return `<button type="button" class="buddy-model-pick" data-action="buddy-chat-who" data-who="${buddyMain(who)}" ` +
+        `title="保留 Orca 原对话和草稿，打开${buddyChatName(who)}的模型对话">切到模型对话</button>`;
+    }
+    const legacy = BUDDY_CLI[who] || "Orca · 暂无可切换模型";
+    return `<span class="buddy-legacy-label" id="buddy-chat-tab-${who}-old">${e(legacy)}</span>`;
   }
   const options = buddyOptions(who), selected = view.choices[who];
-  if (!options.length) return '<span class="buddy-legacy-label">未连接</span>';
+  if (!options.length || view.unreachable) return '<span class="buddy-legacy-label">模型未连接</span>';
   const key = buddyChoiceKey(selected), valid = options.some(pair => buddyChoiceKey(pair) === key);
   const label = valid ? BUDDY_CLI[selected.model].split(" · ").at(-1).replace(/GPT-[\d.]+ |Gemini /g, "") + " · " + BUDDY_EFFORT[selected.effort] : "重新选择";
   const choices = options.map(pair => {
     const value = buddyChoiceKey(pair);
     return `<option value="${value}"${key === value ? " selected" : ""}>${e(BUDDY_CLI[pair.model])} · ${BUDDY_EFFORT[pair.effort]}强度</option>`;
   }).join("");
-  return `<label class="buddy-model-pick" data-active="true"><span>${e(label)}</span>` +
+  return `<label class="buddy-model-pick" data-active="true" title="切换${buddyChatName(who)}的模型和强度，下一条生效"><span>${e(label)}</span>` +
     `<select id="buddy-model-select" aria-label="${buddyChatName(who)}下一条消息的模型和强度">` +
     `${valid ? "" : '<option selected disabled value="">重新选择</option>'}${choices}</select></label>`;
+}
+// 独立直聊始终有单独的入口，不改变阿雅或二哈下一条消息的选择。
+function buddyDirectSelect() {
+  if (!buddyChatReady()) return "";
+  const who = buddyChatView.who, active = Object.hasOwn(BUDDY_CLI, who);
+  const label = active ? "直连 · " + BUDDY_CLI[who].split(" · ").at(-1).replace(/GPT-[\d.]+ |Gemini /g, "") : "模型直连";
+  const options = Object.entries(BUDDY_CLI).map(([key, name]) =>
+    `<option value="${key}"${who === key ? " selected" : ""}>${e(name)}</option>`).join("");
+  return `<label class="buddy-model-pick buddy-direct-pick" data-active="${active}" title="独立模型直聊，各自保留原记录">` +
+    `<span>${e(label)}</span><select id="buddy-direct-select" aria-label="模型直连，打开独立对话">` +
+    `${active ? "" : '<option selected disabled value="">选择直连模型</option>'}${options}</select></label>`;
 }
 function buddyHistorySelect() {
   const view = buddyChatView;
@@ -408,7 +423,7 @@ export function renderBuddyChat({enter = false, companion = ""} = {}) {
   return `<section class="buddy-chat" id="buddy-chat" data-who="${who}" aria-label="和阿雅、二哈聊天">
 ${companion}
 <div class="buddy-chat-head"><div class="buddy-chat-tabs" id="buddy-chat-tabs" role="tablist" aria-label="和谁聊">${buddyChatTabs()}</div>
-<div id="buddy-model">${buddyModelSelect()}</div>
+<div id="buddy-direct">${buddyDirectSelect()}</div>
 <button type="button" class="buddy-chat-more-btn" id="buddy-chat-more" data-action="buddy-chat-menu" aria-label="更多" aria-haspopup="menu" ` +
     `aria-expanded="${view.menuOpen}">⋯${dot}</button>
 <div class="buddy-chat-popover" id="buddy-chat-menu" role="menu" aria-label="聊天选项"${view.menuOpen ? "" : " hidden"}>${buddyChatMenuHtml()}</div></div>
@@ -422,6 +437,7 @@ ${companion}
     `aria-label="跟${e(buddyChatName(who))}说的话" placeholder="跟${e(buddyChatName(who))}说…">${e(view.drafts[who])}</textarea>
 <button type="button" class="buddy-chat-mic" data-action="buddy-chat-mic"${usable ? "" : " disabled"}
  aria-label="语音输入：先转成字，核对后再发" title="语音输入：先转成字，核对后再发">${buddyChatMicIcon}</button>
+<div id="buddy-model">${buddyModelSelect()}</div>
 <button type="submit" class="buddy-chat-send"${usable ? "" : " disabled"}>发送</button></div>
 <p class="form-message" id="buddy-chat-problem" role="alert">${e(buddyChatProblem(who))}</p></form></section>`;
 }
@@ -434,6 +450,7 @@ function buddyChatSet(root, id, html) {
 function buddyChatPaintTop(root) {
   const view = buddyChatView;
   buddyChatSet(root, "buddy-chat-tabs", buddyChatTabs());
+  buddyChatSet(root, "buddy-direct", buddyDirectSelect());
   buddyChatSet(root, "buddy-model", buddyModelSelect());
   const more = root.querySelector("#buddy-chat-more");
   if (more) {
@@ -659,9 +676,16 @@ export async function loadBuddyChat() {
     document.addEventListener("input", buddyChatTyped);
     document.addEventListener("change", event => {
       const {id, value} = event.target || {};
-      if (!["buddy-model-select", "buddy-history-select"].includes(id) || !buddyChatRoot()?.contains(event.target)) return;
+      if (!["buddy-model-select", "buddy-history-select", "buddy-direct-select"].includes(id) || !buddyChatRoot()?.contains(event.target)) return;
       buddyChatActivity();
       if (!buddyChatReady()) return;
+      if (id === "buddy-direct-select") {
+        if (Object.hasOwn(BUDDY_CLI, value)) {
+          buddyChatCloseMenu();
+          buddyChatChoose(value);
+        }
+        return;
+      }
       if (id === "buddy-history-select") {
         event.target.value = "";
         buddyChatCloseMenu();

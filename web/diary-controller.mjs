@@ -948,16 +948,16 @@ function renderCalendar(view) {
   const c = view.calendar, sheet = $('.dj-sheet',view.root);
   c.book = currentBook();
   const month = c.month, {from,to} = calendarWeeks(month);
-  const canRead = !c.year && state.me?.login && !state.me.offlineIdentity && from <= view.today;
+  const canRead = c.weeks && state.me?.login && !state.me.offlineIdentity && from <= view.today;
   const summaries = canRead ? weeklyBetween(from,to) : [];
   const loaded = canRead && weekliesLoaded(from,to);
   const askWeeks = canRead && !loaded && c.failed !== month && c.asking !== month;
   const weekStatus = !canRead ? '未读取' : loaded ? '暂无' : c.failed === month ? '未读到' : '读取中';
   const top = $('.dj-calendar',sheet)?.scrollTop || 0;
   sheet.innerHTML = calendarGrid(c.book?.rows,month,c.year,view.today,view.jump,
-    {summaries,weekStatus,heartDates:heartDates(view),canOpenEmpty:canReadHeart(view),scoreFor:knownScore,titleFor:knownTitle});
+    {weeks:c.weeks,summaries,weekStatus,heartDates:heartDates(view),canOpenEmpty:canReadHeart(view),scoreFor:knownScore,titleFor:knownTitle});
   clearTimeout(c.timer);
-  if (!c.year && (c.scored !== month || askWeeks)) c.timer = setTimeout(() => {
+  if (!c.year && (c.weeks ? askWeeks : c.scored !== month)) c.timer = setTimeout(() => {
     const visible = () => active(view) && view.calendar === c && !c.year && c.month === month;
     const refresh = () => {
       if (!visible()) return;
@@ -974,7 +974,7 @@ function renderCalendar(view) {
         refresh();
       });
     }
-    if (c.scored !== month) {
+    if (!c.weeks && c.scored !== month) {
       c.scored = month;
       void readMonthScores(month,view.today,view.signal).then(refresh,()=>{});
     }
@@ -996,7 +996,10 @@ function calendarAction(view,value) {
   const c = view.calendar;
   if (value) c.focus = value;
   c.failed = '';
-  if (value === 'year' || value === 'months' || value === 'month') c.year = value !== 'month';
+  if (['year','months','month','weeks'].includes(value)) {
+    c.weeks = value === 'weeks';
+    c.year = value === 'year' || value === 'months';
+  }
   else if (value === 'decade') c.year = 'decade';
   else if (c.year === 'decade' && /^\d{4}$/.test(value)) {
     c.month = value + c.month.slice(4);
