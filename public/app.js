@@ -12760,6 +12760,7 @@ function createEntryReadingActions(context) {
         adopt(item, raw);
         if (!isLocalDocument(raw)) item.phase = "saved";
       } else if (!item.pending && item.writeEpoch === epochs.get(item.id)) merge(item, raw);
+      if (!isLocalDocument(raw)) item.recordingCopies = (Array.isArray(raw.recording_copies) ? raw.recording_copies : []).filter((id2) => recordingId.test(id2));
     }
     const retained = current4.ids.filter((id2) => {
       const item = entry(id2);
@@ -13379,13 +13380,14 @@ function createNoteEntriesStore(options3) {
     dispose
   };
 }
-var uuidPattern6, blocked, timestamp3, noteValue, persistedVersion, savedText, savedPhase, labelsOf, equalLabels, validLabels, validLegacyLabels, localFailure, waitingSends, noteSendWaiting;
+var uuidPattern6, recordingId, blocked, timestamp3, noteValue, persistedVersion, savedText, savedPhase, labelsOf, equalLabels, validLabels, validLegacyLabels, localFailure, waitingSends, noteSendWaiting;
 var init_note_entries_state = __esm({
   "web/core/note-entries-state.mjs"() {
     init_daily_notes_state();
     init_drafts();
     init_document();
     uuidPattern6 = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    recordingId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
     blocked = (item) => ["conflict", "unknown"].includes(item.phase);
     timestamp3 = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
     noteValue = (value) => isLocalDocument(value) ? documentValue(value) : value;
@@ -13990,6 +13992,64 @@ var init_voice_dock = __esm({
   }
 });
 
+// web/recording-copy.mjs
+function recordingCopy(copy, title = "") {
+  if (!copy || !Number.isSafeInteger(copy.revision)) return "";
+  const notice2 = copy.source_changed ? "来源已更新，请对照原件核对这份稿子。" : copy.summary_outdated ? "转写已更新，总结待核对。" : "";
+  const text = copy.transcript;
+  const label = copy.operation === "retranscribe" ? "重新转写" : "转写全文";
+  return `<section class="recording-copy">
+    <header><strong>助理稿</strong><span>第 ${copy.revision} 版</span></header>
+    ${title ? `<h3>${e(title)}</h3>` : ""}
+    ${notice2 ? `<small>${notice2}</small>` : ""}
+    ${copy.summary ? `<h4>总结</h4><p>${e(copy.summary)}</p>` : ""}
+    ${text ? `<details${copy.summary ? "" : " open"}><summary>${label}</summary><p>${e(text)}</p></details>` : ""}
+    ${!text && !copy.summary ? "<small>已找回空白版本，原件保留。</small>" : ""}
+  </section>`;
+}
+function noteRecordingCopies(node4, item, draft3) {
+  const ids = state.me?.login && !draft3 && !item.deleted ? item.recordingCopies || [] : [];
+  const key = ids.join(",");
+  if ((node4.dataset.copyKey || "") === key) return;
+  node4.dataset.copyKey = key;
+  node4.querySelector(".note-recording-copies")?.remove();
+  if (!ids.length) return;
+  const box = document.createElement("div");
+  box.className = "note-recording-copies";
+  for (const [index, id2] of ids.entries()) {
+    const toggle = document.createElement("details");
+    const label = document.createElement("summary"), panel2 = document.createElement("div");
+    label.textContent = "查看录音助理稿" + (ids.length === 1 ? "" : " " + (index + 1));
+    toggle.append(label, panel2);
+    let request2;
+    toggle.ontoggle = async () => {
+      request2?.abort();
+      panel2.replaceChildren();
+      if (!toggle.open || !state.me?.login) return;
+      const user = state.me.id, epoch = runtime.sessionEpoch, task = request2 = new AbortController();
+      panel2.textContent = "正在读取…";
+      const current4 = () => toggle.open && toggle.isConnected && !task.signal.aborted && runtime.sessionEpoch === epoch && state.me?.login && state.me.id === user;
+      try {
+        const record = await apiNetwork("/recordings/" + encodeURIComponent(id2), { cache: "no-store", signal: task.signal });
+        if (!current4()) return;
+        if (record.id !== id2 || record.note_entry_id !== item.id || record.mode !== "note" || record.status !== "done" || record.deleted_at || !record.recording_copy) throw Error();
+        panel2.innerHTML = recordingCopy(record.recording_copy);
+      } catch {
+        if (current4()) panel2.textContent = "暂时读不到，收起后可重试。";
+      }
+    };
+    box.append(toggle);
+  }
+  node4.append(box);
+}
+var init_recording_copy = __esm({
+  "web/recording-copy.mjs"() {
+    init_dom();
+    init_api();
+    init_state();
+  }
+});
+
 // web/pages/daily-notes.mjs
 function legacyEditorMarkup() {
   return '<article id="notes-legacy-card" class="note-entry note-entry-editing notes-legacy-card" hidden><div class="note-entry-head"><time id="notes-legacy-time" class="note-entry-time" hidden></time><span id="notes-legacy-status" class="note-entry-status" role="status" aria-live="polite"></span></div><p id="notes-message" class="notes-message" role="alert" hidden></p><div class="notes-sheet"><label for="notes-editor" class="sr-only">原有记录内容</label><textarea id="notes-editor" class="notes-editor" aria-label="原有记录或保留草稿，只读" readonly hidden></textarea><div id="notes-reader" class="notes-reader"></div><p id="notes-empty" hidden>这条记录没有文字。</p></div><div class="notes-footer"><span id="notes-detail" class="notes-detail"></span><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button><div id="notes-write-actions" class="notes-write-actions" hidden><button class="btn" type="button" data-notes-action="save">立即保存</button><button class="btn" type="button" data-notes-action="restore" hidden>恢复原有记录</button><button class="btn text" type="button" data-notes-action="delete">删除原有记录</button></div></div><div id="notes-delete-confirm" class="notes-confirm" hidden><p>删除原有记录？</p><button class="btn" type="button" data-notes-action="cancel-delete">取消</button><button class="btn" type="button" data-notes-action="confirm-delete">确认删除</button></div><div id="notes-resolution" class="notes-resolution" hidden><button class="btn" type="button" data-notes-action="check">核对服务器版本</button><button class="btn" type="button" data-notes-action="retry" hidden>重试同一保存</button><div id="notes-conflict-actions" hidden><p>服务器上的文字：</p><pre id="notes-remote"></pre><button class="btn" type="button" data-notes-action="use-server">采用服务器内容</button><button class="btn" type="button" data-notes-action="use-draft">用此草稿保存到新版本</button></div></div></article>';
@@ -14123,6 +14183,7 @@ function paintSavedEntry(node4, item, confirmId = "") {
   ask2.hidden = confirmId !== item.id || bin.hidden;
   for (const button3 of ask2.querySelectorAll("button")) button3.disabled = busy3;
   paintNoteSuggestion(node4, item);
+  noteRecordingCopies(node4, item, draft3);
 }
 function paintEntryEditor(node4, item, confirmId, labels5, labelsVerified) {
   paintEntrySummary(node4, item);
@@ -14327,6 +14388,7 @@ var init_daily_notes = __esm({
     init_note_suggest();
     init_notes_month_controller();
     init_voice_dock();
+    init_recording_copy();
     statuses = {
       loading: "",
       dirty: "未发送",
@@ -14434,27 +14496,6 @@ var init_note_label_pins = __esm({
     OLD_PIN_KEY = "hdy-note-label-pins";
     DEFAULT_PINS = ["大便统计"];
     shortName = (name) => name.includes("/") ? name.slice(name.lastIndexOf("/") + 1).trim() : name;
-  }
-});
-
-// web/recording-copy.mjs
-function recordingCopy(copy, title = "") {
-  if (!copy || !Number.isSafeInteger(copy.revision)) return "";
-  const notice2 = copy.source_changed ? "来源已更新，请对照原件核对这份稿子。" : copy.summary_outdated ? "转写已更新，总结待核对。" : "";
-  const text = copy.transcript;
-  const label = copy.operation === "retranscribe" ? "重新转写" : "转写全文";
-  return `<section class="recording-copy">
-    <header><strong>助理稿</strong><span>第 ${copy.revision} 版</span></header>
-    ${title ? `<h3>${e(title)}</h3>` : ""}
-    ${notice2 ? `<small>${notice2}</small>` : ""}
-    ${copy.summary ? `<h4>总结</h4><p>${e(copy.summary)}</p>` : ""}
-    ${text ? `<details${copy.summary ? "" : " open"}><summary>${label}</summary><p>${e(text)}</p></details>` : ""}
-    ${!text && !copy.summary ? "<small>已找回空白版本，原件保留。</small>" : ""}
-  </section>`;
-}
-var init_recording_copy = __esm({
-  "web/recording-copy.mjs"() {
-    init_dom();
   }
 });
 
@@ -17327,12 +17368,12 @@ function visibleGroups(label = ui.label) {
   if (ui.deleted) return days2;
   const groups = state.diaryPage ? recordingGroups(days2, ui.archive, ui.source === "import" ? "haoduoyu" : ui.source, ui.filter) : days2;
   return groups.map((group) => ({ ...group, items: group.items.filter(
-    (item) => !item.pendingKind && ["diary", "long"].includes(item.mode) && (ui.filter === "all" || item.mode === ui.filter) && (ui.source === "all" || recordingOrigin(item) === ui.source) && (!label || labelsOf2(item.id).includes(label))
+    (item) => !item.pendingKind && (["diary", "long"].includes(item.mode) || savedNoteCopy(item)) && (ui.filter === "all" || item.mode === ui.filter) && (ui.source === "all" || recordingOrigin(item) === ui.source) && (!label || labelsOf2(item.id).includes(label))
   ) })).filter((group) => group.items.length);
 }
 function recoveryCards(items, desktop, open) {
   if (ui.deleted || ui.query || !["all", "haoduoyu"].includes(ui.source)) return "";
-  const pending = items.filter((item) => item.pendingKind || item.mode === "note" && (item.localOnly || item.localPending || item.confirmation === "save-note" || item.status === "failed"));
+  const pending = items.filter((item) => !savedNoteCopy(item) && (item.pendingKind || item.mode === "note" && (item.localOnly || item.localPending || item.confirmation === "save-note" || item.status === "failed")));
   if (!pending.length) return "";
   return `<details class="rl-recovery" ${open ? "open" : ""}><summary>需要处理的录音 · ${pending.length}</summary>
     ${pending.map((item) => cardHtml(item, desktop)).join("")}</details>`;
@@ -17591,7 +17632,7 @@ function cardHtml(item, desktop) {
   return `<article class="rl-item${failed ? " is-failed" : ""}${selected ? " is-selected" : ""}"
     data-rl-action="open" data-id="${esc(item.id)}">
     <div class="rl-item-top">${modeChip(item.pendingKind ? "pending" : item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span></div>
-    <div class="rl-meta"><span>${esc(listMeta(item))}</span></div>${recordingCardLabels(item)}
+    <div class="rl-meta"><span>${esc(listMeta(item))}${savedNoteCopy(item) ? " · 有助理稿" : ""}</span></div>${recordingCardLabels(item)}
     ${item.preview && !desktop && !(state.diaryPage && item.mode === "diary" && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ""}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ""}
     ${statusRow(item)}
@@ -20062,17 +20103,17 @@ async function outboxReady() {
   const rows2 = await outboxAll(), locks = rows2.length ? await takesElsewhere() : /* @__PURE__ */ new Set();
   return rows2.filter((row) => !heldVoices.has(row.recordingId) && !liveTakes.has(row.recordingId) && !locks.has(takeLock(row.recordingId)));
 }
-async function rememberFinish(recordingId, owner3) {
-  await outboxPut({ id: recordingId + ":finish", recordingId, finish: true, localOnly: false, ...owner3 ? { owner: owner3 } : {} });
+async function rememberFinish(recordingId2, owner3) {
+  await outboxPut({ id: recordingId2 + ":finish", recordingId: recordingId2, finish: true, localOnly: false, ...owner3 ? { owner: owner3 } : {} });
 }
-async function hasPendingSegment(recordingId) {
+async function hasPendingSegment(recordingId2) {
   const rows2 = await outboxAll().catch(() => []);
-  return rows2.some((row) => row.recordingId === recordingId && !row.finish);
+  return rows2.some((row) => row.recordingId === recordingId2 && !row.finish);
 }
-async function markDrop(recordingId, owner3, source) {
-  await outboxPut({ [legacyQueue]: source?.[legacyQueue], id: dropMark(recordingId), recordingId, drop: true, ...owner3 ? { owner: owner3 } : {} });
+async function markDrop(recordingId2, owner3, source) {
+  await outboxPut({ [legacyQueue]: source?.[legacyQueue], id: dropMark(recordingId2), recordingId: recordingId2, drop: true, ...owner3 ? { owner: owner3 } : {} });
 }
-async function outboxDeleteRecording(recordingId, { picks = false, expect = false } = {}, source) {
+async function outboxDeleteRecording(recordingId2, { picks = false, expect = false } = {}, source) {
   const db = await outbox(source?.[legacyQueue]);
   try {
     return await new Promise((resolve, reject) => {
@@ -20080,7 +20121,7 @@ async function outboxDeleteRecording(recordingId, { picks = false, expect = fals
       let result = "gone";
       const request2 = store.getAll();
       request2.onsuccess = () => {
-        const mine2 = (request2.result || []).filter((row) => row.recordingId === recordingId);
+        const mine2 = (request2.result || []).filter((row) => row.recordingId === recordingId2);
         const parts2 = mine2.filter((row) => !row.finish && !row.drop);
         if (picks && (parts2.some((row) => !row.pick) || expect && !parts2.length)) result = "taken";
         for (const row of mine2) if (result === "gone" || row.drop) store.delete(row.id);
@@ -20106,23 +20147,23 @@ async function retryDrops() {
     }
   }
 }
-async function pickRows(recordingId) {
-  return (await outboxAll()).filter((row) => row.recordingId === recordingId && !row.finish);
+async function pickRows(recordingId2) {
+  return (await outboxAll()).filter((row) => row.recordingId === recordingId2 && !row.finish);
 }
-async function setStage(recordingId, stage, source) {
-  const rows2 = await pickRows(recordingId);
-  if (source?.[legacyQueue] || rows2[0]?.[legacyQueue]) return protectLegacy(recordingId, stage, rows2);
+async function setStage(recordingId2, stage, source) {
+  const rows2 = await pickRows(recordingId2);
+  if (source?.[legacyQueue] || rows2[0]?.[legacyQueue]) return protectLegacy(recordingId2, stage, rows2);
   for (const row of rows2) if (row.pick) await outboxPut({ ...row, pick: stage });
 }
-async function setPick(recordingId, mode, labels5 = [], memory2 = [], onKept = () => {
+async function setPick(recordingId2, mode, labels5 = [], memory2 = [], onKept = () => {
 }) {
-  const byId = new Map((await pickRows(recordingId).catch(() => [])).map((row) => [row.id, row]));
+  const byId = new Map((await pickRows(recordingId2).catch(() => [])).map((row) => [row.id, row]));
   for (const row of memory2) byId.set(row.id, row);
   const rows2 = [...byId.values()].sort((a3, b) => a3.seq - b.seq);
   if (!rows2.length) return "";
   if (rows2[0][legacyQueue] && rows2.every((row) => row.pick)) {
-    if (!KIND_CHOICES.includes(mode) || unsafeLegacy.has(recordingId)) return "";
-    await protectLegacy(recordingId, mode, rows2);
+    if (!KIND_CHOICES.includes(mode) || unsafeLegacy.has(recordingId2)) return "";
+    await protectLegacy(recordingId2, mode, rows2);
     onKept(mode);
     return mode;
   }
@@ -20137,8 +20178,8 @@ async function setPick(recordingId, mode, labels5 = [], memory2 = [], onKept = (
   }
   const finish = {
     [legacyQueue]: rows2[0]?.[legacyQueue],
-    id: recordingId + ":finish",
-    recordingId,
+    id: recordingId2 + ":finish",
+    recordingId: recordingId2,
     finish: true,
     localOnly: false,
     ...rows2[0]?.owner ? { owner: rows2[0].owner } : {}
@@ -21155,7 +21196,7 @@ async function openRecording({ id: id2 } = {}) {
   await openItem(id2, row);
   return { opened: ui.detail?.id === id2 && scope === catalogScope() };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, KIND_TABS, libraryTabs, kindFilters, importButton, localPlayer, recordingOrigin, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, KIND_TABS, libraryTabs, kindFilters, importButton, localPlayer, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_copy();
@@ -21263,6 +21304,7 @@ var init_recording_library = __esm({
   <button type="button" class="btn primary rl-new" data-rl-action="import">${icon2("plus", 16)}导入录音</button>
   <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : "";
     recordingOrigin = (item) => item.source === "dedao" ? "dedao" : item.imported || importedRecording(item.id) ? "import" : "haoduoyu";
+    savedNoteCopy = (item) => item.mode === "note" && item.status === "done" && item.note_entry_id && item.has_recording_copy;
     recordingListHtml = "";
     labelChips = (item) => item.mode === "long" ? labelsOf2(item.id).map((name) => `<span class="rl-label-chip">${esc(name)}</span>`).join("") : "";
     canLabel = (item) => Boolean(state.me?.login) && item.mode === "long" && !item.deleted_at && !item.pendingKind && !item.phone && !onDevice(item);
@@ -21312,12 +21354,12 @@ var init_recording_library = __esm({
     legacyGuard = /* @__PURE__ */ Symbol("protected in 211"), unsafeLegacy = /* @__PURE__ */ new Map();
     legacyWarning = "旧录音尚未安全隔离，关掉此页可能被旧版自动上传。请保持此页打开，先关闭旧版，再腾出空间重试。";
     compactOwner = (row) => row?.finish && typeof row.owner === "string" && row.owner.startsWith("![") ? row.owner.slice(1) : "";
-    dropMark = (recordingId) => recordingId + ":drop";
+    dropMark = (recordingId2) => recordingId2 + ":drop";
     settling2 = /* @__PURE__ */ new Set();
     pickDefault = (rows2) => rows2.length === 1 && (rows2[0].durationMs || 0) <= LIMITS.note ? "note" : "diary";
     heldRows = /* @__PURE__ */ new Map();
     SPACE_HELD = "手机空间不够：这条正在直接上传，传完之前先别关这个页面。";
-    heldFor = (recordingId) => [...heldRows.values()].some((row) => row.recordingId === recordingId);
+    heldFor = (recordingId2) => [...heldRows.values()].some((row) => row.recordingId === recordingId2);
     keepingPicks = /* @__PURE__ */ new Set();
     mustStay = () => Boolean(importBusy() || unsafeLegacy.size || heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
     pickCanAsk = () => !choice && typeof document !== "undefined" && document.body;

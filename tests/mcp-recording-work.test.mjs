@@ -149,13 +149,13 @@ test('站内长稿分段、冲突、重听原声、重转写、全文改稿、�
 test('得到重导时保留网站助理稿与云盘原件，来源冲突须显式复核，撤下即不可读',async t=>{
   const {env,get,old,db}=await setup(t);
   const target={kind:'dedao',id:'dedao-demo'};
-  const importRow=async(transcript,previous=null)=>{
-    const item={kind:'recording',id:target.id,source:'dedao',date,weekday:null,title:'合成速记',score:null,body:null,
-      category:'01-语音速记',duration_ms:120000,transcript,organized:'得到原总结',drive_path:roots.dedao+'/01-语音速记/2026-01/demo',
+  const importRow=async(transcript,previous=null,settings=env,folder=target.id)=>{
+    const item={kind:'recording',id:folder,source:'dedao',date,weekday:null,title:'合成速记',score:null,body:null,
+      category:'01-语音速记',duration_ms:120000,transcript,organized:'得到原总结',drive_path:roots.dedao+'/01-语音速记/2026-01/'+folder,
       audio:[],fingerprint:digest(transcript),previous};
     const response=await worker.fetch(new Request(ORIGIN+'/api/v1/drive-archive/sync/v2',{method:'POST',headers:{
       'Content-Type':'application/json','X-Archive-Audio-Version':'2',Authorization:'Bearer '+env.DRIVE_ARCHIVE_SYNC_TOKEN},
-      body:JSON.stringify({items:[item]})}),env);
+      body:JSON.stringify({items:[item]})}),settings);
     assert.equal(response.status,200);
   };
   await importRow('旧来源');
@@ -177,6 +177,16 @@ test('得到重导时保留网站助理稿与云盘原件，来源冲突须显�
   assert.ok((await old.work({...summary,expected_hash:latest.content_hash})).error);
   assert.equal((await old.work({...summary,expected_hash:latest.content_hash,accept_source_change:true})).revision,2);
   assert.equal((await old.work({...target,action:'read',revision:0})).text,'旧来源');
+  const backup=await exportBackup(db,{todoUserId:env.DAILY_NOTES_OWNER_ID,workspaceOwner:true});
+  const {db:fresh}=await fixture(t,{bootstrap:false});
+  await restoreIntoEmptyDatabase(fresh,backup,{allowEmptyRestore:true});
+  const settings={...env,DB:fresh},client=await recordingClient(settings);
+  await importRow('新来源',null,settings);
+  await importRow('新来源',null,settings,'different-folder');
+  assert.equal((await client.work({...target,action:'read'})).text,'全文校对');
+  assert.equal((await client.work({...target,action:'read',field:'summary'})).text,'短总结');
+  assert.equal((await client.work({...target,action:'read',revision:0})).text,'旧来源');
+  assert.equal((await client.work({...target,id:'different-folder',action:'read'})).head,0);
   await db.prepare("UPDATE matrix_drive_archive SET visibility='hidden' WHERE id=?").bind(target.id).run();
   assert.ok((await old.work({...target,action:'read'})).error);
   assert.equal((await old.work({action:'list',kind:'dedao'})).items.length,0);
@@ -227,4 +237,136 @@ test('得到原声只读已放行段，取声途中撤回权限或连接均拒�
   during=()=>db.prepare("UPDATE matrix_drive_archive SET audio_json='[]' WHERE id='demo'").run();
   assert.ok((await other.work(req)).error);
   assert.equal((await other.work({...target,action:'audio'})).segments.length,0);
+});
+
+test('已存随手记从碎碎念和录音库发现，大小写和混合大小写按原样读、取声、保存总结并找回',async t=>{
+  const {savedRecordingNote}=await import('./mcp-recording-client.mjs');
+  const {env,db,get,owner}=await setup(t),{cookie}=await privateDiary(db,owner);
+  const same='ab10dace-1020-4abc-8fed-0123456789ab';
+  const notes=[];
+  for(const [i,id] of [same.toUpperCase(),'Ab'+same.slice(2),same].entries()){
+    const linked=await savedRecordingNote(env,cookie,id,'原句'+i);
+    notes.push(linked);
+    if(i===2)continue;
+    const {client,target,save}=linked;
+    const listed=(await client.work({action:'list',kind:'site',mode:'note'})).items.find(row=>row.id===id);
+    assert.equal(listed.id,id);
+    const bytes=randomBytes(53),key=id+':1:'+digest(bytes);
+    await db.prepare("UPDATE matrix_recordings SET audio_store='buffer',audio_bytes=?,audio_type='audio/wav' WHERE id=?").bind(bytes.length,id).run();
+    await db.prepare("INSERT INTO matrix_recording_segments(recording_id,seq,audio_key,bytes,status) VALUES(?,1,?,?,'done')")
+      .bind(id,key,bytes.length).run();
+    await audioStoreFor(env).put(key,bytes);
+    const read=await client.rpc('read_recording_text',{kind:listed.kind,id:listed.id});
+    assert.equal(read.text,'原句'+i,read.error);
+    const plan=await client.rpc('read_recording_audio',target);
+    assert.equal((await client.rpc('read_recording_audio',{...target,audio_hash:plan.audio_hash,segment:1})).chunk_sha256,digest(bytes));
+    assert.ok((await client.work({...target,action:'save',operation:'edit',text:'拒绝',save_id:same.toUpperCase(),expected_hash:read.content_hash})).error);
+    await save('edit','合成改稿'+i);
+    await save('summary','总结'+i);
+    const latest=await save('edit','另一份稿');
+    assert.equal((await client.work({...target,action:'restore',revision:2,save_id:randomUUID(),expected_hash:latest.content_hash})).revision,4);
+    assert.equal((await client.work({...target,action:'read'})).text,'合成改稿'+i);
+  }
+  const library=(await get('/recordings')).days.flatMap(day=>day.items);
+  const page=(await get('/note-entries?category=life&date='+notes[0].date)).entries;
+  assert.equal(page.length,3);
+  assert.equal(library.length,3);
+  for(const [i,{target,note_entry_id}] of notes.entries()){
+    const row=library.find(r=>r.id===target.id),note=page.find(n=>n.id===note_entry_id);
+    assert.equal(!!row.has_recording_copy,i<2);
+    assert.equal(row.recording_copy,undefined);
+    assert.deepEqual(note.recording_copies,i<2?[target.id]:undefined);
+    assert.equal(note.text,'原句'+i);
+    const detail=await get('/recordings/'+target.id);
+    assert.equal(detail.recording_copy?.summary,i<2?'总结'+i:undefined);
+    assert.equal(detail.transcript,'原句'+i);
+  }
+  assert.ok(!JSON.stringify(page).includes('合成改稿'));
+  await db.prepare('UPDATE matrix_recordings SET deleted_at=? WHERE id=?').bind(Date.now(),same.toUpperCase()).run();
+  const refreshed=(await get('/note-entries?category=life&date='+notes[0].date)).entries;
+  assert.equal(refreshed.find(row=>row.id===notes[0].note_entry_id).recording_copies,undefined);
+});
+
+test('站内已归档分段按原序号取声，首次漏首、中、尾段、重号、错配、旧档、提交前变化都不接受完整转写',async t=>{
+  const {env,db,old,add}=await setup(t);
+  const target=await add('long','合成原文'),dir=roots.haoduoyu+'/02-长录音/2026-01/demo';
+  env.DRIVE_ARCHIVE_AUDIO=JSON.stringify({haoduoyu:'root',client_id:'demo',client_secret:'fake',refresh_token:'synthetic'});
+  const bytes=[null,randomBytes(31),randomBytes(32),randomBytes(33)];
+  const file=n=>({id:'file'+n,name:'音频-0'+n+'.wav',md5:String(n).repeat(32)});
+  const approved=n=>({...file(n),state:'approved',approvedSha256:digest(bytes[n]),playId:randomUUID()});
+  await db.prepare("UPDATE matrix_recordings SET drive_state='done',audio_store='drive',audio_bytes=96,drive_path=? WHERE id=?")
+    .bind(dir,target.id).run();
+  for(const n of [1,2,3])await db.prepare(`INSERT INTO matrix_recording_segments(recording_id,seq,audio_key,bytes,status)
+    VALUES(?,?,?,?,'done')`).bind(target.id,n,target.id+':'+n+':'+digest(bytes[n]),bytes[n].length).run();
+  const call=async body=>{
+    const path=ORIGIN+'/api/v1/drive-archive/sync'+(body?'/v2':'?media=1');
+    const response=await worker.fetch(new Request(path,{headers:{Authorization:'Bearer '+env.DRIVE_ARCHIVE_SYNC_TOKEN,
+      'Content-Type':'application/json','X-Archive-Audio-Version':'2'},...(body?{method:'POST',body:JSON.stringify(body)}:{})}),env);
+    const result=await response.json();
+    assert.equal(response.status,200,result.error?.message);
+    return result.data;
+  };
+  const entry={kind:'recording',id:'demo',source:'haoduoyu',date,title:'合成',category:'02-长录音',duration_ms:9000,
+    transcript:'合成原文',organized:null,drive_path:dir,previous:null,fingerprint:digest('first'),audio:[file(2),file(3)],
+    site_recording:{id:target.id,source:'web',mode:'long'}};
+  await call({items:[entry]});
+  const {version}= (await call()).items[0];
+  await call({action:'audio-approve',items:[{id:'demo',version,audio:[2,3].map(n=>({id:file(n).id,md5:file(n).md5,sha256:digest(bytes[n])}))}]});
+  const folder=(name,parent)=>({name,parents:[parent],trashed:false,mimeType:'application/vnd.google-apps.folder'});
+  const nodes={root:folder(roots.haoduoyu,'top'),category:folder('02-长录音','root'),month:folder('2026-01','category'),demo:folder('demo','month')};
+  const original=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=original;});
+  globalThis.fetch=async url=>{
+    const u=new URL(url);
+    if(u.pathname==='/token')return Response.json({access_token:'synthetic'});
+    const id=u.pathname.split('/').at(-1);
+    if(nodes[id])return Response.json(nodes[id]);
+    const n=Number(id.slice(4)),sound=bytes[n];
+    if(!u.searchParams.has('alt'))return Response.json({name:file(n).name,parents:['demo'],trashed:false,mimeType:'audio/wav',
+      size:String(sound.length),version:'1',sha256Checksum:digest(sound),capabilities:{canDownload:true}});
+    return new Response(sound,{status:206,headers:{'Content-Range':'bytes 0-'+(sound.length-1)+'/'+sound.length}});
+  };
+  const plan=()=>old.work({...target,action:'audio'});
+  const chunk=(audio_hash,segment)=>old.work({...target,action:'audio',segment,audio_hash});
+  const read=()=>old.work({...target,action:'read'});
+  const save=async (audio_hash,expected_hash)=>old.work({...target,action:'save',save_id:randomUUID(),
+    text:'重听后完整转写',operation:'retranscribe',audio_hash,expected_hash:expected_hash??(await read()).content_hash});
+  const replace=files=>db.prepare("UPDATE matrix_drive_archive SET audio_json=? WHERE id='demo'").bind(JSON.stringify(files)).run();
+  const first=await plan();
+  assert.equal(first.partial,true,first.error);
+  assert.deepEqual(first.segments.map(s=>s.segment),[2,3]);
+  assert.ok((await chunk(first.audio_hash,1)).error);
+  assert.equal((await chunk(first.audio_hash,2)).chunk_sha256,digest(bytes[2]));
+  assert.ok((await save(first.audio_hash)).error);
+  const a=approved(1),b=approved(2),c=approved(3);
+  await replace([c,b,a]);
+  const reversed=await plan();
+  assert.equal(reversed.partial,false,reversed.error);
+  assert.deepEqual(reversed.segments.map(s=>s.sha256),bytes.slice(1).map(digest));
+  for(const n of [1,2,3])assert.equal((await chunk(reversed.audio_hash,n)).chunk_sha256,digest(bytes[n]));
+  assert.equal((await save(reversed.audio_hash)).revision,1);
+  const head=await read();
+  for(const [files,expected] of [
+    [[a,c],[1,3]],[[a,b],[1,2]],[[b,b,c],[3]],[[a,{...b,id:a.id},c],[3]],
+    [[a,{...b,approvedSha256:digest(bytes[3])},c],[1,3]],[[a,{...b,state:'held'},c],[1,3]]
+  ]) {
+    await replace(files);
+    const part=await plan();
+    assert.equal(part.partial,true);
+    assert.deepEqual(part.segments.map(s=>s.segment),expected);
+    assert.ok((await save(part.audio_hash)).error);
+  }
+  assert.ok((await save(reversed.audio_hash,head.content_hash)).error);
+  await replace([a,b,c]);
+  const sorted=await plan();
+  assert.equal(sorted.partial,false);
+  assert.equal(sorted.audio_hash,reversed.audio_hash);
+  await db.prepare("UPDATE matrix_recording_segments SET audio_key=? WHERE recording_id=? AND seq=2").bind(target.id+':2',target.id).run();
+  const legacy=await plan();
+  assert.equal(legacy.partial,true);
+  assert.equal((await chunk(legacy.audio_hash,2)).chunk_sha256,digest(bytes[2]));
+  assert.ok((await save(legacy.audio_hash)).error);
+  assert.ok((await save(sorted.audio_hash)).error);
+  assert.equal((await read()).head,1);
+  assert.equal((await old.work({...target,action:'read',revision:0})).text,'合成原文');
 });

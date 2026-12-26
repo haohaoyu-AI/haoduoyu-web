@@ -513,3 +513,94 @@ test('历史录音 MCP 共用正式清单和原声许可，按条提交新稿，
   await db.prepare("UPDATE matrix_drive_archive SET visibility='public' WHERE id=?").bind('history:'+ready.id).run();
   assert.ok((await client.work({...target,action:'audio'})).error);
 });
+
+test('空库恢复后重导历史清单，按来源和原声找回多版及旧播放编号，换来源或原声不误挂',async t=>{
+  const {recordingClient}=await import('./mcp-recording-client.mjs');
+  const {exportBackup,restoreIntoEmptyDatabase}=await import('../src/backup.mjs');
+  const {sourceKey}=await import('../src/history-results.mjs');
+  const {db,env,get,post}=await site(t),owner=env.DAILY_NOTES_OWNER_ID;
+  const raw=[31,32,33,34].map(item);
+  const seed=async(items,DB)=>{
+    const preview=await data(await post('preview',items,null,{DB}));
+    return data(await post('apply',items,preview.ticket,{DB}));
+  };
+  const mock=items=>resultDrive(normalizeManifestItems(items).map((r,i)=>({
+    id:r.source_id,original:r.title,baseline:digest(JSON.stringify(r)),sha:r.sha256,
+    state:i?'needs_review':'ready',file:'result'+i,size:20,checksum:digest('sample'),suggested:i?null:'合成录音20200202'
+  })));
+  const real=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=real;});
+  assert.equal((await seed(raw,db)).written,4);
+  globalThis.fetch=mock(raw).send;
+  const list=async client=>{
+    const page=await client.work({action:'list',kind:'history'});
+    assert.equal(page.items?.length,4,page.error);
+    assert.ok(!JSON.stringify(page).includes('identity'));
+    return page.items.toSorted((a,b)=>a.original_title.localeCompare(b.original_title));
+  };
+  const target=row=>({kind:'history',id:row.id});
+  const write=async(client,row,operation,text,version)=>{
+    const current=await client.work({...target(row),action:'read'});
+    const saved=await client.work({...target(row),action:'save',save_id:crypto.randomUUID(),operation,text,expected_hash:current.content_hash});
+    assert.equal(saved.revision,version,saved.error);
+    return saved;
+  };
+  const first=await recordingClient(env),before=await list(first);
+  for(const [i,row] of before.entries())await write(first,row,'edit','合成转写'+i,1);
+  await write(first,before[0],'summary','原总结',2);
+  await write(first,before[0],'edit','二次转写',3);
+  const tip=await write(first,before[0],'summary','二次总结',4);
+  assert.equal((await seed(raw,db)).written,0);
+  // 兼容曾按 UUID 存放的旧稿。仅用合成库模拟旧版本，不修改内容或身份。
+  const identity=digest(JSON.stringify([sourceKey(owner,raw[1].source_id),raw[1].sha256]));
+  const oldPrefix='recording-edition:history:v2-'+identity+':';
+  const moved=await db.prepare("UPDATE matrix_idempotency SET key=?||substr(key,-10) WHERE actor=? AND key>=? AND key<?")
+    .bind('recording-edition:history:'+before[1].id+':','diary-input:'+owner,oldPrefix,oldPrefix+'~').run();
+  assert.equal(moved.meta.changes,2);
+  const backup=await exportBackup(db,{todoUserId:owner,workspaceOwner:true});
+  assert.equal(Object.hasOwn(backup.data.tables,'drive_archive'),false);
+  const {db:fresh}=await fixture(t,{bootstrap:false});
+  await restoreIntoEmptyDatabase(fresh,backup,{allowEmptyRestore:true});
+  const after=await recordingClient({...env,DB:fresh});
+  assert.equal((await after.work({action:'list',kind:'history'})).items.length,0);
+  const updated=[raw[0],raw[1],{...raw[2],source_id:'newSource'},{...raw[3],sha256:digest('otherAudio')}];
+  assert.equal((await seed(updated,fresh)).written,4);
+  globalThis.fetch=mock(updated).send;
+  const {historyEditionIds}=await import("../src/recording-editions.mjs");
+  const {storeFor}=await import("../src/storage.mjs");
+  assert.equal((await historyEditionIds(storeFor(fresh),owner,[identity])).get(identity),before[1].id);
+  const rows=await list(after);
+  assert.ok(rows.every((row,i)=>row.id!==before[i].id));
+  assert.deepEqual(rows.map(row=>row.has_copy),[true,true,false,false]);
+  const read=async (i,extra={})=>after.work({...target(rows[i]),action:'read',...extra});
+  for(const i of [2,3]) {
+    assert.equal((await read(i)).head,0);
+    assert.ok((await read(i,{revision:1})).error);
+  }
+  assert.ok((await after.work({...target(before[0]),action:'read'})).error);
+  const live=await read(0);
+  assert.equal(live.head,4,live.error);
+  assert.equal(live.text,'二次转写');
+  assert.equal((await read(0,{field:'summary'})).text,'二次总结');
+  assert.equal((await read(0,{revision:1})).text,'合成转写0');
+  assert.notEqual(live.content_hash,tip.content_hash);
+  const restore={...target(rows[0]),action:'restore',save_id:crypto.randomUUID(),revision:2};
+  assert.ok((await after.work({...restore,expected_hash:tip.content_hash})).error);
+  assert.equal((await after.work({...restore,expected_hash:live.content_hash})).revision,5);
+  assert.equal((await read(0)).text,'合成转写0');
+  assert.equal((await read(0,{field:'summary'})).text,'原总结');
+  await write(after,rows[0],'edit','找回后续写',6);
+  await write(after,rows[0],'summary','找回后重做总结',7);
+  assert.deepEqual((await after.work({...target(rows[0]),action:'history'})).items.map(r=>r.revision),[7,6,5,4,3,2,1,0]);
+  assert.equal((await read(1)).text,'合成转写1');
+  await write(after,rows[1],'summary','旧稿新总结',2);
+  assert.equal((await read(1,{revision:1})).text,'合成转写1');
+  assert.deepEqual((await after.work({...target(rows[1]),action:'history'})).items.map(r=>r.revision),[2,1,0]);
+  const {cookie}=await privateDiary(fresh,owner);
+  const view=path=>get(path,{DB:fresh},{cookie}).then(data);
+  const current=(await view('/details/'+rows[0].id)).recording_copy;
+  assert.equal(current.transcript,'找回后续写');
+  assert.equal(current.summary,'找回后重做总结');
+  assert.deepEqual((await view('?results=1')).items.filter(r=>r.copy_id).map(r=>r.copy_id),[rows[1].id]);
+  assert.equal((await view('/details/'+rows[1].id)).recording_copy.summary,'旧稿新总结');
+});

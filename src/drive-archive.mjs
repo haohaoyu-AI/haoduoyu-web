@@ -1,4 +1,4 @@
-import {editionIds,recordingSource,websiteEdition} from './recording-editions.mjs';
+import {archiveEditions,recordingSource,websiteEdition} from './recording-editions.mjs';
 import {pairOnce} from './diary-pair-once.mjs';
 import {diaryReader,reconcileBodies} from './diary-body.mjs';
 import {applyDiaryIndex} from './muse-corrections.mjs';
@@ -450,9 +450,8 @@ async function list(store,kind,params,visible,players,access,owner) {
       ...(contentHash?{content_hash:contentHash}:{})};
   });
   if(text&&owner){
-    const ids=await editionIds(store,owner,'dedao',items.filter(r=>r.source==='dedao').map(r=>r.id));
-    for(const [i,item] of items.entries())if(ids.has(item.id))
-      Object.assign(item,await websiteEdition(store,owner,recordingSource('dedao',rows[i],item.voice_summary)));
+    await archiveEditions(store,owner,items.flatMap((item,i)=>item.source==='dedao'?
+      [{item,source:recordingSource('dedao',rows[i],item.voice_summary)}]:[]));
   }
   return json({items,next:rows.length>limit?offset+limit:null});
 }

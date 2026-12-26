@@ -1,4 +1,4 @@
-import {editionIds,recordingSource,websiteEdition} from './recording-editions.mjs';
+import {historyEditionIds,historyIdentity,recordingSource,websiteEdition} from './recording-editions.mjs';
 import {createHmac} from 'node:crypto';
 import {bodyFor,digest,equalSecret,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
@@ -280,28 +280,44 @@ async function resultPage(store,args,catalog,params,q,offset,enabled,owner) {
     const fields=resultFields(row);
     if(needle&&![title,fields.original_title,fields.title].some(t=>t.toLowerCase().includes(needle)))continue;
     const audio=enabled&&file?{play:file.playId,extension:file.name.slice(file.name.lastIndexOf('.'))}:{};
-    found.set(id,{id,date,hint,card:{...fields,date,duration_ms,status,review,raw_date_hint:hint,...audio}});
+    found.set(id,{id,date,hint,identity:historyIdentity(row),card:{...fields,date,duration_ms,status,review,raw_date_hint:hint,...audio}});
   }
   const rows=byClue?orderedClues([...found.values()],params):[...found.values()];
   const page=rows.slice(offset,offset+25);
-  const copies=await editionIds(store,owner,'history',page.map(row=>row.id.slice(8)));
+  const copies=await historyEditionIds(store,owner,page.map(row=>found.get(row.id).identity));
   const items=page.map(({id,group,clue_dates})=>{
     const card=found.get(id).card;
     return {...card,...(byClue?{group,clue_dates}:{}),
-      ...(card.result_status==='needs_review'&&copies.has(id.slice(8))?{copy_id:id.slice(8)}:{})};
+      ...(card.result_status==='needs_review'&&copies.get(found.get(id).identity)?{copy_id:id.slice(8)}:{})};
   });
   return json({result_version:1,items,next:rows.length>offset+25?offset+25:null});
 }
 
-export async function historyCard(store,args,play) {
-  const query=`SELECT ${cardColumns},drive_path,category,source FROM matrix_drive_archive AS selected WHERE id='history:'||? AND ${historyWhere}
-    AND json_extract(audio_json,'$[0].playId')=? AND NOT EXISTS(
+// 只记已通过查重的指纹，不缓存许可或任何文件。正式导入、更正和撤销都推进全局版本。
+// 每个音频块仍在下载前后按主键复核原行，数据库版本、索引尾号或主卡变化均重新查重。
+const uniqueHistory=new Map();
+export async function historyCard(store,args,play,proof=null) {
+  const selected=`SELECT ${cardColumns},drive_path,category,source${proof?',(SELECT max(rowid) FROM matrix_drive_archive) AS last_row':''}
+    FROM matrix_drive_archive AS selected WHERE id='history:'||? AND ${historyWhere} AND json_extract(audio_json,'$[0].playId')=?`;
+  const params=[play,...args,play];
+  const query=selected+` AND NOT EXISTS(
       SELECT 1 FROM matrix_drive_archive WHERE ${historyWhere} AND id<>selected.id AND
         (json_extract(body,'$.key')=json_extract(selected.body,'$.key') OR
          json_extract(audio_json,'$[0].approvedSha256')=json_extract(selected.audio_json,'$[0].approvedSha256')))`;
-  const lookup=[play,...args,play,...args];
+  const lookup=[...params,...args];
+  const key=proof&&digest(JSON.stringify([proof,args,play]));
+  const prior=key&&uniqueHistory.get(key);
+  if(prior&&prior.until>Date.now()){
+    const row=await store.get(selected,...params);
+    if(!row||row.status==='missing_audio')missing();
+    if(prior.hash===digest(JSON.stringify(row)))return {row};
+  }
   const row=await store.get(query,...lookup);
   if(!row||row.status==='missing_audio')missing();
+  if(key){
+    if(uniqueHistory.size>=64)uniqueHistory.delete(uniqueHistory.keys().next().value);
+    uniqueHistory.set(key,{hash:digest(JSON.stringify(row)),until:Date.now()+120000});
+  }
   return {row,query,lookup};
 }
 

@@ -2998,3 +2998,6 @@ body.dj-picking { overflow:hidden; }
 .recording-copy details { margin-top:12px; }
 .recording-copy summary { padding:6px 0; font-size:15px; font-weight:600; cursor:pointer; }
 .recording-copy details[open] p { max-height:52vh; max-height:52dvh; overflow:auto; padding-right:4px; }
+.note-recording-copies { order:8; grid-column:1/-1; flex:1 0 100%; min-width:0; width:100%; }
+.note-recording-copies > details > summary { width:fit-content; cursor:pointer; padding:9px 0; font-size:14px; color:var(--accent); }
+.note-recording-copies .recording-copy { margin:3px 0 12px; }

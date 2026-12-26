@@ -1,4 +1,4 @@
-import {recordingSource,websiteEdition} from './recording-editions.mjs';
+import {editionIds,linkNoteEdition,recordingSource,websiteEdition} from './recording-editions.mjs';
 import {QUEUED,queuedLong,completeLong} from './long-transcription.mjs';
 import {museGrant} from './muse.mjs';
 import {diaryOwner,loginRequired} from './site-login.mjs';
@@ -883,11 +883,15 @@ async function listRecordings(db,request,env,origin,owner) {
   sql+=' ORDER BY business_day DESC, started_at DESC LIMIT 1000';
   const rows=(await db.prepare(sql).bind(...args).all()).results;
   const folders=await recordingFolders(db,request,owner,rows,env);
+  const copies=env.verifiedLoginUserId===owner&&!deleted&&!museGrant(request)?
+    await editionIds(storeFor(db),owner,'site',rows.filter(r=>r.mode==='note'&&r.note_entry_id&&r.status==='done').map(r=>r.id)):null;
   const days=[];
   for(const row of rows) {
     let group=days.find(item=>item.day===row.business_day);
     if(!group){group={day:row.business_day,label:dayGroupLabel(row.business_day,today),items:[]};days.push(group);}
-    group.items.push(view(row,Array.from({length:row.segment_count}),false,folders));
+    const item=view(row,Array.from({length:row.segment_count}),false,folders);
+    if(copies?.has(row.id))item.has_recording_copy=true;
+    group.items.push(item);
   }
   const failed=(await db.prepare("SELECT count(*) AS n FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND status='failed'").bind(owner).first()).n;
   const more=!deleted&&(await db.prepare('SELECT id FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND business_day<? LIMIT 1').bind(owner,start).first());
@@ -1346,6 +1350,7 @@ export async function handleRecordings(db,request,route,env,origin) {
       store.queue('UPDATE matrix_recordings SET title=?,business_day=?,day_basis=?,note_entry_id=?,version=version+1,updated_at=? WHERE id=? AND user_id=? AND version=?',
         title,day,basis,noteId,Date.now(),id,owner,input.version);
       store.expectChange();
+      if(noteId!==loaded.row.note_entry_id)linkNoteEdition(store,owner,id,noteId);
     });
     const saved=await load(db,owner,id);
     return linkedDetail(db,request,owner,env,saved);

@@ -651,16 +651,17 @@ function visibleGroups(label = ui.label) {
   if (ui.deleted) return days;
   const groups = state.diaryPage ? recordingGroups(days, ui.archive, ui.source === 'import' ? 'haoduoyu' : ui.source, ui.filter) : days;
   return groups.map(group => ({...group, items:group.items.filter(item =>
-    !item.pendingKind && ['diary','long'].includes(item.mode) && (ui.filter === 'all' || item.mode === ui.filter) &&
+    !item.pendingKind && (['diary','long'].includes(item.mode) || savedNoteCopy(item)) && (ui.filter === 'all' || item.mode === ui.filter) &&
     (ui.source === 'all' || recordingOrigin(item) === ui.source) && (!label || labelsOf(item.id).includes(label))
   )})).filter(group => group.items.length);
 }
 /** 这条算哪个来源。「导入」只认两样：网站记下的标记，或这台设备上还带着导入标记、没传完的那条。别的不猜，照旧算好多鱼。 */
 const recordingOrigin = item => item.source === 'dedao' ? 'dedao' : item.imported || importedRecording(item.id) ? 'import' : 'haoduoyu';
+const savedNoteCopy = item => item.mode === 'note' && item.status === 'done' && item.note_entry_id && item.has_recording_copy;
 function recoveryCards(items,desktop,open) {
   if (ui.deleted || ui.query || !['all','haoduoyu'].includes(ui.source)) return '';
-  const pending = items.filter(item => item.pendingKind ||
-    item.mode === 'note' && (item.localOnly || item.localPending || item.confirmation === 'save-note' || item.status === 'failed'));
+  const pending = items.filter(item => !savedNoteCopy(item) && (item.pendingKind ||
+    item.mode === 'note' && (item.localOnly || item.localPending || item.confirmation === 'save-note' || item.status === 'failed')));
   if (!pending.length) return '';
   return `<details class="rl-recovery" ${open?'open':''}><summary>需要处理的录音 · ${pending.length}</summary>
     ${pending.map(item => cardHtml(item,desktop)).join('')}</details>`;
@@ -926,7 +927,7 @@ function cardHtml(item, desktop) {
   return `<article class="rl-item${failed ? ' is-failed' : ''}${selected ? ' is-selected' : ''}"
     data-rl-action="open" data-id="${esc(item.id)}">
     <div class="rl-item-top">${modeChip(item.pendingKind ? 'pending' : item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span></div>
-    <div class="rl-meta"><span>${esc(listMeta(item))}</span></div>${recordingCardLabels(item)}
+    <div class="rl-meta"><span>${esc(listMeta(item))}${savedNoteCopy(item) ? ' · 有助理稿' : ''}</span></div>${recordingCardLabels(item)}
     ${item.preview && !desktop && !(state.diaryPage && item.mode === 'diary' && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ''}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ''}
     ${statusRow(item)}
