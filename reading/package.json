@@ -1,0 +1,24 @@
+{
+  "name": "haoduoyu-reading",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "npm run build && node preview.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "npm run build && node tests/formats-browser.mjs && node tests/walk.mjs && node tests/resume-browser.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.4",
+    "opencc-js": "1.4.2",
+    "pdfjs-dist": "6.5.438",
+    "saxes": "6.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.56.0"
+  }
+}
