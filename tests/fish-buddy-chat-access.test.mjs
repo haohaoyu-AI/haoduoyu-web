@@ -762,3 +762,26 @@ test('同框只用选中助手的已确认任务判断排队、回复和休息�
   p.chat.buddyChatChoose(agentWho);await tick();
   assert.equal(p.chat.currentBuddyAgent('aya'),null);
 });
+
+test('手动选 Orca 后切后台再回仍留在原会话，缓存模型选项不能冒充当前可用能力',async t=>{
+  const p=await page(t);
+  p.type('');
+  p.once(agentWho,agentView(p));
+  p.chat.buddyChatChoose(agentWho);await tick();
+  const base=(await p.snapshot().json()).data;
+  base.chats.aya.messages=[row('prev','原来的工具会话','done')];
+  p.once('chat',ok({...base,agents:{}}));
+  chooseOption(p,'aya','buddy-history-select');await tick();
+  assert.match(p.menu.innerHTML,/Orca 工具与原对话/);
+  assert.match(p.tabs.innerHTML,/data-who="aya"/);
+  assert.match(p.log.innerHTML,/原来的工具会话/);
+  for(const agents of [{},agentCaps]){
+    document.hidden=true;p.events.visibilitychange();
+    p.once('chat',ok({...base,agents}));
+    document.hidden=false;p.events.visibilitychange();await tick();
+    assert.equal(p.form.dataset.who,'aya');
+    assert.match(p.log.innerHTML,/原来的工具会话/);
+    assert.equal(JSON.parse([...p.stored.values()][0]).pinned,true);
+  }
+  assert.equal(p.calls.filter(c=>c.path===agentWho).length,1);
+});

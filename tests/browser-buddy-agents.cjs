@@ -72,6 +72,9 @@ async function check(browser,width,height) {
       await page.locator('#buddy-history-select').selectOption(old);
       await page.getByText(text).waitFor();
     }
+    await page.reload();
+    await page.getByText('原来的阿雅对话').waitFor();
+    assert.equal(await page.locator('#buddy-chat-form').getAttribute('data-who'),'aya');
     await page.locator('#buddy-chat-tab-aya').click();
     await page.getByText('收到第 2 句话。').waitFor();
     await page.reload();

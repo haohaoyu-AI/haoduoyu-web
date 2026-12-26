@@ -21,7 +21,10 @@ const BUDDY_CHAT_UNVERIFIED = "无法核实本次聊天授权，请重新读取�
 const BUDDY_CHAT_AVATAR = {aya: "/buddy-avatar-aya.webp", erha: "/buddy-avatar-erha.webp"};
 const buddyTargets = [...BUDDY_CHAT_WHO, ...Object.keys(BUDDY_AGENTS), ...Object.keys(BUDDY_CLI)];
 const buddyPerson = who => BUDDY_AGENTS[who] || who;
-const buddyMain = person => buddyChatView.choices["agent-" + person] ? "agent-" + person : person;
+function buddyMain(person) {
+  const agent = "agent-" + person;
+  return buddyChatView.who === agent || buddyOptions(agent).length ? agent : person;
+}
 const buddyChoiceKey = ({model, effort}) => model + ":" + effort;
 const buddyOptions = who => buddyAgentOptions(buddyChatView.agents, who);
 function buddySyncChoices(view) {
@@ -38,7 +41,8 @@ const buddyChatBlank = () => buddyFields(() => ({epoch: 0, more: false, messages
 const buddyChatView = {owner: null, loaded: false, grant: null, device: "checking", unreachable: false, error: "",
   applied: 0, seq: 0, offset: 0, tag: "", desk: null, paused: false, people: null, pendingTasks: 0, menuOpen: false,
   inspected: null, collapsed: new Set(), openProg: new Set(),
-  who: "aya", agents: {}, choices: {}, chats: buddyChatBlank(), can: buddyFields(() => "silent"), outbox: buddyFields(() => []), drafts: buddyFields(() => ""),
+  who: "aya", pinned: false, agents: {}, choices: {}, chats: buddyChatBlank(), can: buddyFields(() => "silent"),
+  outbox: buddyFields(() => []), drafts: buddyFields(() => ""),
   older: buddyFields(() => []), olderMore: buddyFields(() => null), seen: buddyFields(() => ""),
   problem: buddyFields(() => ""), heard: buddyFields(() => false),
   acting: new Set(), code: null, devices: [], reading: null, again: false, tries: 0};
@@ -103,7 +107,7 @@ const buddyChatKey = () => "hdy-buddy-chat:" + buddyChatView.owner;
 function buddyChatRemember() {
   if (!buddyChatView.owner || buddyChatView.owner !== buddyChatOwner()) return;
   try {
-    localStorage.setItem(buddyChatKey(), JSON.stringify({who: buddyChatView.who, choices: buddyChatView.choices,
+    localStorage.setItem(buddyChatKey(), JSON.stringify({who: buddyChatView.who, pinned: buddyChatView.pinned, choices: buddyChatView.choices,
       drafts: buddyChatView.drafts, seen: buddyChatView.seen,
       outbox: buddyChatView.outbox, heard: buddyChatView.heard}));
   } catch { /* 存不下就只留在这一页 */ }
@@ -117,7 +121,7 @@ function buddyChatRecall() {
   if (buddyChatView.owner === owner) return;
   // 换了登录的人：上一位的东西一点不留在页面上。
   Object.assign(buddyChatView, {owner, loaded: false, grant: null, device: "checking", applied: 0, tag: "", desk: null, paused: false,
-    who: "aya", agents: {}, choices: {}, chats: buddyChatBlank(),
+    who: "aya", pinned: false, agents: {}, choices: {}, chats: buddyChatBlank(),
     can: buddyFields(() => "silent"), outbox: buddyFields(() => []), drafts: buddyFields(() => ""), older: buddyFields(() => []),
     olderMore: buddyFields(() => null), seen: buddyFields(() => ""),
   problem: buddyFields(() => ""), heard: buddyFields(() => false), code: null, devices: []});
@@ -126,7 +130,10 @@ function buddyChatRecall() {
   let kept = null;
   try { kept = JSON.parse(localStorage.getItem(buddyChatKey()) || "null"); } catch { kept = null; }
   if (!kept || typeof kept !== "object") return;
-  if (buddyTargets.includes(kept.who)) buddyChatView.who = kept.who;
+  if (buddyTargets.includes(kept.who)) {
+    buddyChatView.who = kept.who;
+    buddyChatView.pinned = kept.pinned === true;
+  }
   for (const who of buddyTargets) {
     if (buddyAgent(who)) {
       const choice = buddyChatSelection(kept.choices?.[who]?.model, kept.choices?.[who]?.effort);
@@ -321,9 +328,11 @@ function buddyModelSelect() {
 }
 function buddyHistorySelect() {
   const view = buddyChatView;
-  const history = [...BUDDY_CHAT_WHO, ...Object.keys(BUDDY_CLI)].map(key =>
-    `<option value="${key}">${e(BUDDY_CLI[key] || buddyChatName(key) + " · Orca")}</option>`).join("");
-  return `<label class="buddy-chat-popover-item buddy-history">查看原对话<select id="buddy-history-select" aria-label="查看原对话">` +
+  const offline = Object.keys(BUDDY_AGENTS).filter(key => view.choices[key] && !buddyOptions(key).length);
+  const history = [...BUDDY_CHAT_WHO, ...Object.keys(BUDDY_CLI), ...offline].map(key =>
+    `<option value="${key}">${e(BUDDY_CLI[key] || buddyChatName(key) + (buddyAgent(key) ? " · 模型对话记录" : " · Orca"))}</option>`).join("");
+  return `<label class="buddy-chat-popover-item buddy-history">Orca 工具与原对话` +
+    `<select id="buddy-history-select" aria-label="Orca 工具与原对话">` +
     `<option disabled selected value="">选择记录</option>${history}</select></label>`;
 }
 const buddyTabId = who => "buddy-chat-tab-" + (Object.hasOwn(BUDDY_CLI, who) ? who + "-old" : buddyPerson(who));
@@ -569,7 +578,7 @@ async function buddyChatRead() {
     if (!buddyChatApply(view, data, seq)) return;
     buddySyncChoices(view);
     // 首次进入时优先连接可用的固定助手。旧对话仍有草稿或正在办的事就留在原处。
-    if (!view.loaded && BUDDY_CHAT_WHO.includes(view.who) && buddyMain(view.who) !== view.who &&
+    if (!view.loaded && !view.pinned && BUDDY_CHAT_WHO.includes(view.who) && buddyOptions("agent-" + view.who).length &&
         !view.drafts[view.who] && !view.outbox[view.who].length &&
         !view.chats[view.who].messages.some(r => ["queued", "taken"].includes(r.state))) {
       view.who = buddyMain(view.who);
@@ -865,7 +874,9 @@ export function buddyChatQuickReply(id, reply) {
 }
 export function buddyChatChoose(who) {
   const view = buddyChatView;
-  if (!buddyTargets.includes(who) || who === view.who || view.owner !== buddyChatOwner()) return;
+  if (!buddyTargets.includes(who) || view.owner !== buddyChatOwner()) return;
+  view.pinned = true;
+  if (who === view.who) { buddyChatRemember(); return; }
   buddyChatVoiceEnd("");
   buddyChatKeepDraft();
   const refresh = buddyDirect(who) || buddyDirect(view.who);
