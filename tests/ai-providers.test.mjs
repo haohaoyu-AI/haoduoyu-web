@@ -12,6 +12,7 @@ import {askOpenAi,runReviewAi,reviewAiSettings,handleReviewAi} from '../src/revi
 import {transcribeAudio} from '../src/ai-transcribe.mjs';
 import {handleSpeechRealtime} from '../src/speech-realtime.mjs';
 import {handleTodoParse} from '../src/todo-parse.mjs';
+import {handleTodoCommand} from '../src/todo-assist.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {reviewTransport} from '../src/review-key-transport.mjs';
 import {storeFor} from '../src/storage.mjs';
@@ -1053,4 +1054,46 @@ test('只选 Claude 的旧设置读不懂时保持暂停，单独改上限不清
   assert.equal(raw.routes.todo.providers[0].provider,'claude');assert.equal(raw.routes.todo.effort,'unknown');
   await save({routes:{todo:list('gemini')}});
   assert.equal((await send()).model,'gemini-test');
+});
+
+test('同一句话从待办指令走到日期解析，换提示词也不能另算一次动作',async t=>{
+  const {state,cli,parse,env,db,save,origin,headers}=syntheticResources(t);
+  state.items=[cli('claude')];
+  await save({automatic:{todo:true}});
+  const text='取消明天寄书',items=[{id:'a',text:'寄书',where:'today'}];
+  state.reply={text:'{"action":"none"}'};
+  const response=await handleTodoCommand(db,new Request(origin+'/todo-command',{method:'POST',
+    headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({text,items})}),env,origin);
+  assert.equal((await response.json()).data.action,'none');
+  delete state.reply;
+  await assert.rejects(parse(text),{code:'AI_AUTO_DUPLICATE'});
+  assert.equal(state.sent.length,1);
+});
+
+test('预占当天次数后来源过期，未投递即退回，恢复后再试只占一次',async t=>{
+  const {db,sql,state,cli,save,send}=syntheticResources(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-10-12T03:00:00Z')});
+  const source=cli('openai',{expiresAt:Date.now()+1000});
+  state.items=[source];
+  await save({automatic:{todo:true}});
+  const prepare=db.prepare.bind(db);
+  db.prepare=text=>{
+    const stmt=prepare(text),run=stmt.run.bind(stmt);
+    if(text.includes('INSERT INTO matrix_audit')&&!text.includes('ON CONFLICT'))stmt.run=async()=>{
+      const result=await run();
+      t.mock.timers.tick(1200);
+      return result;
+    };
+    return stmt;
+  };
+  const used=()=>sql.prepare("SELECT count(*) AS n FROM matrix_audit WHERE action='review-ai.run' AND json_extract(detail_json,'$.phase')='started'").get().n;
+  await assert.rejects(send(),{code:'AI_AUTO_PAUSED'});
+  db.prepare=prepare;
+  assert.equal(state.sent.length,0);
+  assert.equal(used(),0);
+  source.expiresAt=Date.now()+3600000;
+  source.checkedAt=Date.now();
+  await send();
+  assert.equal(state.sent.length,1);
+  assert.equal(used(),1);
 });
