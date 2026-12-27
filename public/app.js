@@ -3978,7 +3978,7 @@ function identity3(scope3, getScope) {
 }
 function budget(limits, crypto2) {
   let bytes2 = 0, hashBytes = 0, requests = 0;
-  const encoder2 = new TextEncoder();
+  const encoder = new TextEncoder();
   return {
     response(value) {
       let text;
@@ -3988,7 +3988,7 @@ function budget(limits, crypto2) {
         fail2("OFFLINE_SNAPSHOT_INVALID", "工作台快照无法解析。");
       }
       requireValue(typeof text === "string");
-      const size = encoder2.encode(text).byteLength;
+      const size = encoder.encode(text).byteLength;
       bytes2 += size;
       if (size > limits.maxResponseBytes || bytes2 > limits.maxBatchBytes) fail2("OFFLINE_SNAPSHOT_LIMIT", "本次完整快照超过本机读取预算，未覆盖本地数据。", 413);
     },
@@ -3996,7 +3996,7 @@ function budget(limits, crypto2) {
       if (++requests > limits.maxRequests) fail2("OFFLINE_SNAPSHOT_LIMIT", "本次完整快照请求数超过预算，未覆盖本地数据。", 413);
     },
     async hash(value) {
-      const input = encoder2.encode(canonical2(value));
+      const input = encoder.encode(canonical2(value));
       hashBytes += input.byteLength;
       if (hashBytes > limits.maxHashBytes) fail2("OFFLINE_SNAPSHOT_LIMIT", "本次完整快照哈希预算不足，未覆盖本地数据。", 413);
       if (!crypto2?.subtle) fail2("OFFLINE_CRYPTO_UNAVAILABLE", "无法核实快照哈希，未覆盖本地数据。");
@@ -31972,7 +31972,7 @@ async function openBox({ keyPair, id: id2, version: version2 }, who2, box) {
   if (!box || box.key?.length !== 88 || box.iv?.length !== 16 || typeof box.data !== "string" || box.data.length > 16e4) throw bad();
   const publicKey = await crypto.subtle.importKey("raw", bytes(box.key), curve, false, []);
   const secret = await crypto.subtle.deriveKey({ name: "ECDH", public: publicKey }, keyPair.privateKey, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
-  const additionalData = encoder.encode(["buddy-home-1", who2, id2, version2].join("\n"));
+  const additionalData = new TextEncoder().encode(["buddy-home-1", who2, id2, version2].join("\n"));
   const plain2 = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(box.iv), additionalData }, secret, bytes(box.data));
   const d = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain2));
   if (d.who !== who2 || d.version !== version2 || d.id !== id2 || !hex.test(d.revision) || !Array.isArray(d.messages) || d.messages.length > 60) throw bad();
@@ -32081,12 +32081,12 @@ async function readBuddyHome({ who: who2, grant, version: version2, revision: re
 async function changeBuddyHome() {
   throw Object.assign(new Error("请在 Orca 打开这位助手的主聊天，点输入框旁的模型和强度。改好后这里会同步。"), { code: "HOME_READ_ONLY" });
 }
-var curve, hex, sessions, encoder, encode, bytes, stopped, bad;
+var curve, hex, sessions, encode, bytes, stopped, bad;
 var init_buddy_home_link = __esm({
   "web/buddy-home-link.mjs"() {
     init_api();
     curve = { name: "ECDH", namedCurve: "P-256" }, hex = /^[0-9a-f]{64}$/;
-    sessions = /* @__PURE__ */ new Map(), encoder = new TextEncoder();
+    sessions = /* @__PURE__ */ new Map();
     encode = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)));
     bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
     stopped = () => new DOMException("已停止同步", "AbortError");

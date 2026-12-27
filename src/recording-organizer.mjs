@@ -86,7 +86,7 @@ async function ask(db,env,owner,system,user) {
   return runReviewAi(db,owner,env,'recording',{},async choice=>{
     const from=Date.now();
     try {
-      return await askOpenAi({env,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,system,user,
+      return await askOpenAi({env,beforeSend:choice.beforeSend,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,system,user,
         maxTokens:MAX_OUT,timeoutMs:Math.max(1000,until-from)});
     }catch(error) {
       if(error?.code==='REVIEW_AI_TIMEOUT')error.aiUsage={model:choice.model,input_tokens:system.length+user.length,
@@ -245,7 +245,7 @@ async function step(db,env,owner,row,input,write) {
   return {...progress(row,job),...(notice?{notice}:{})};
 }
 
-/** write 是录音库自己的写法：同一次提交里再核对一遍身份。 */
+/** write 只用于保存已经完成的整理，提交时再核对原文和旧整理稿。 */
 export async function handleOrganize(db,request,route,env,owner,write) {
   if(!ownerHere(request,env,owner))throw fail(404,'NOT_FOUND','录音接口不存在');
   if(route==='/recordings/auto-organize') {

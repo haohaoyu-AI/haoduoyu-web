@@ -13,7 +13,17 @@ export function aiRunGuard(db,env,actor,settings) {
     args.push(session.hash,session.userId);
   }
   // 同一条语句核对登录、手动/自动设置版本和功能设置。保存时复用，避免检查后又发生切换。
-  if(settings) {
+  if(settings?.manual) {
+    // 手动回答已付费。只比当前功能，不让上限、字幕及其他功能的改动作废这次结果。
+    const {feature,route,model,effort}=settings.manual;
+    const path='$.features.'+feature;
+    conditions.push(`NOT EXISTS(SELECT 1 FROM audit WHERE id=? AND (
+        json_extract(detail_json,?) IS NOT NULL OR json_extract(detail_json,?) IS NOT ?))`,
+      `COALESCE((SELECT json_array(COALESCE(json_extract(detail_json,?),''),COALESCE(json_extract(detail_json,?),''))
+        FROM audit WHERE entity_id=? AND actor=? ORDER BY created_at DESC LIMIT 1),'["",""]')=?`);
+    args.push(providerSettingsId,'$.automatic.'+feature,'$.routes.'+feature,route?JSON.stringify(route):null,
+      path+'.model',path+'.effort',settings.entity,settings.actor,JSON.stringify([model,effort]));
+  }else if(settings) {
     conditions.push(`COALESCE((SELECT json_extract(detail_json,'$.version') FROM audit WHERE id=?),0)=?`,
       `(SELECT max(created_at) FROM audit WHERE entity_id=? AND actor=?) IS ?`);
     args.push(providerSettingsId,settings.version,settings.entity,settings.actor,settings.at);

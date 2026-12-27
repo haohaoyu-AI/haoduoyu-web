@@ -45,7 +45,7 @@ export async function handleRecordingProcess(db,request,env,origin) {
   const audio=await transcribeAudio(db,env,sound,env.REVIEW_AI_FETCH||fetch,start,{seconds:audioSeconds(head,type,sound.size)});
   const transcript=audio.text;
   if(!transcript)throw fail(422,'RECORDING_EMPTY','没有转出文字，录音可能太安静或太短');
-  const result=await runReviewAi(db,owner,env,'recording',{},choice=>askOpenAi({env,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,
+  const result=await runReviewAi(db,owner,env,'recording',{},choice=>askOpenAi({env,beforeSend:choice.beforeSend,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,
     effort:choice.effort,
     system:analysisSystem,user:transcript.slice(0,60000),maxTokens:4000}));
   return Response.json({data:{transcript,analysis:result.text,model:result.model,notice:result.notice||audio.notice}},{headers:{'Cache-Control':'no-store'}});

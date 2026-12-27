@@ -308,3 +308,40 @@ test('自动整理给主人留三分之一的次数；主人自己点的照样�
   await app.db.prepare("DELETE FROM matrix_audit WHERE action='review-ai.run'").bind().run();
   assert.equal((await go(id,1,{auto:true})).data.done,4);
 });
+
+test('整理长录音等待回答时退出登录，已经投递的结果保存一次，不再发送',async t=>{
+  const {add,go,saved,call,calls,site}=await setup(t);
+  const text=words(3000),id=await add(text);
+  let signedOut,status;
+  site.reply=async()=>{
+    signedOut=(await call('/auth/sign-out','POST',undefined,{'X-Public-Business':'1'})).data?.signed_out;
+    status=(await call('/recordings')).status;
+  };
+  const done=await go(id);
+  assert.equal(signedOut,true);
+  assert.equal(status,401);
+  assert.equal(done.data.state,'done',JSON.stringify(done));
+  const row=await saved(id);
+  assert.equal(row.transcript,text);
+  assert.equal(JSON.parse(row.organized).one_line,'小结');
+  assert.equal(calls.length,1);
+});
+
+test('长录音首家拒绝时已经退出，不再投递给备用服务',async t=>{
+  const {env,add,go,saved,call,calls,site}=await setup(t);
+  env.GEMINI_API_KEY='synthetic-'+'g'.repeat(24);
+  const route={providers:[{provider:'openai'},{provider:'gemini'}]};
+  const configured=await call('/ai-providers/settings','PUT',{expected_version:0,routes:{recording:route}});
+  assert.equal(configured.status,200);
+  const id=await add(words(3000));
+  let signedOut;
+  site.reply=async()=>{
+    signedOut=(await call('/auth/sign-out','POST',undefined,{'X-Public-Business':'1'})).data?.signed_out;
+    return Response.json({error:{code:'insufficient_quota'}},{status:429});
+  };
+  const done=await go(id);
+  assert.equal(signedOut,true);
+  assert.equal(done.data.state,'stopped');
+  assert.equal((await saved(id)).organized,null);
+  assert.equal(calls.length,1);
+});
