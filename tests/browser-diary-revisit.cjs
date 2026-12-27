@@ -9,9 +9,14 @@ async function check(browser,origin,today,width,first) {
   const ctx=await browser.newContext({viewport:{width,height:mobile?width===320?568:840:900},locale:'zh-CN',
     timezoneId:'America/Los_Angeles',isMobile:mobile,hasTouch:mobile,serviceWorkers:'block',reducedMotion:width===320?'reduce':'no-preference'});
   const errors=[],monthlyReads=[],archiveCalls=[];
+  let legacyIndex=0;
   await ctx.route('**/*',route=>{
     const req=route.request(),url=new URL(req.url());
     if(url.origin!==origin)return route.abort();
+    if(width===320 && url.pathname.endsWith('/assistant/heart-dialogue') && url.searchParams.get('index')==='1'){
+      legacyIndex++;
+      return route.fulfill({json:{data:{items:[]}}});
+    }
     if(url.pathname.endsWith('/assistant/monthly'))monthlyReads.push(url.search);
     if(url.pathname.includes('/drive-archive/diaries'))archiveCalls.push(req.url()+(req.postData()||''));
     return route.continue();
@@ -115,6 +120,7 @@ async function check(browser,origin,today,width,first) {
     await page.keyboard.press('Escape');
     await el('#weekly').waitFor({state:'hidden'});
     assert.equal(await el('.dj-calendar .dj-month-tag').count(),0);
+    if(width===320)assert.ok(legacyIndex>0,'旧目录缺 dates 时，月稿加载和返回都应正常');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
     assert.deepEqual(errors,[]);
     console.log('PASS',width,monthlyReads);

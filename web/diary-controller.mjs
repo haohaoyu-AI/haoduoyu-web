@@ -51,7 +51,8 @@ function readHeartPart(view,signal) {
   const current = () => active(view) && !signal.aborted && canReadHeart(view);
   if (view.mode === 'list') {
     void readHeartDates(signal).then(({dates}) => {
-      if (!current()) return;
+      // 旧页面或未准备好的目录可能没有 dates。保留现有目录，月稿抵达后的重绘仍能用。
+      if (!current() || !Array.isArray(dates) || !dates.every(validDailyNotesDate)) return;
       view.heartDates = dates;
       redraw(view);
       if (view.calendar) renderCalendar(view);
