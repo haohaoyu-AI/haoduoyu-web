@@ -265,6 +265,18 @@ async function run(db,owner,env,feature,override,call,options={}) {
     if(entry&&checkMode)await checkSendingKey(db,env,entry,guard);
     else await guard.check();
   };
+  // 进入调用方后，只有在首次投递前被复核明确拦下，才确定没发出。
+  // 一旦放行，即使下一次尝试被拦或网络结果不明，也保留这一次。
+  let manualState='unsent';
+  const beforeManualSend=async entry=>{
+    try {await recheck(entry);}
+    catch(error) {
+      if(manualState!=='sent')manualState='unsent';
+      if(error?.status===409)throw error;
+      guard.changed();
+    }
+    manualState='sent';
+  };
   if(!selected)await start();
   // 记录里写实际用到的模型：换了钥匙，模型也可能跟着换。
   try {
@@ -274,7 +286,8 @@ async function run(db,owner,env,feature,override,call,options={}) {
       await withKeys(db,env,'text',async entry=>{
       const model=common.model=choice.modelOf(entry),effort=common.effort=effortFor(feature,entry,choice.effort);
       common.provider=entry.type;
-      return {...await call({...choice,...entry,model,effort,beforeSend:()=>recheck(entry)}),model};
+      manualState=manualState==='unsent'?'unknown':'sent';
+      return {...await call({...choice,...entry,model,effort,beforeSend:()=>beforeManualSend(entry)}),model};
     },choice.preferred,once&&choice.route?1:2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route,backup:choice.backup,
       failover:!once||Boolean(choice.route)});
     await recheck();
@@ -284,7 +297,7 @@ async function run(db,owner,env,feature,override,call,options={}) {
     options.onGuard?.(guard);
     return {...result,model:result.model,effort:result.effortIgnored?'':common.effort};
   } catch(error) {
-    if(reservation&&selected&&error?.aiNotSent===true) {
+    if(reservation&&(selected?error?.aiNotSent===true:manualState==='unsent')) {
       const detail={...common,phase:'finished',status:'failed',elapsed_ms:Date.now()-started,message:'核对时条件已变化，本次未发送，不计入当日次数'};
       await statement(db,`UPDATE audit SET detail_json=? WHERE id=? AND actor=? AND entity_id=? AND action='review-ai.run'
         AND json_extract(detail_json,'$.id')=? AND json_extract(detail_json,'$.phase')='started'`,
