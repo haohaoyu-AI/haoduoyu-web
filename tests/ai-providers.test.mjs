@@ -1212,3 +1212,30 @@ for(const change of ['退出登录','切换模式'])test('R02 摘要保存语句
   await assert.rejects(call({week:'last'}),{code:'AI_AUTO_CHANGED'});
   assert.equal(sql.prepare("SELECT count(*) AS n FROM matrix_audit WHERE action='body-summary.saved'").get().n,0);
 });
+
+for(const change of ['每月上限','字幕开关','其他功能','自动模式','模型','服务顺序','删除所用钥匙'])test('手动小结等待回答期间改'+change,async t=>{
+  const {add,save,api,answer,call,calls,good}=body(t);
+  await add('openai','gemini');
+  const route=list('openai','gemini'),view=await save({routes:{body:route}});
+  const keyId=provider(view,'openai').keys[0].id;
+  const update={
+    每月上限:()=>save({accounts:{openai:{cap_usd:50}}}),
+    字幕开关:()=>save({cloud_captions:true}),
+    其他功能:()=>save({todo_off:true,routes:{diary:list('gemini')}}),
+    自动模式:()=>save({automatic:{body:true}}),
+    模型:()=>save({routes:{body:{...route,providers:[{provider:'openai',model:'gpt-test'},route.providers[1]]}}}),
+    服务顺序:()=>save({routes:{body:list('gemini','openai')}}),
+    删除所用钥匙:()=>api('POST','/keys/delete',{id:keyId}),
+  };
+  const sent=Promise.withResolvers(),resume=Promise.withResolvers();
+  answer.openai=async()=>{sent.resolve();await resume.promise;return ok(good);};
+  const result=await during(outcome(call({week:'last'})),sent,update[change],resume);
+  assert.equal(calls.length,1);
+  if(['每月上限','字幕开关','其他功能'].includes(change)) {
+    assert.equal(result.headline,'synthetic');
+    assert.equal((await call()).last.headline,'synthetic');
+  }else {
+    assert.equal(result,'AI_AUTO_CHANGED');
+    assert.equal((await call()).last,null);
+  }
+});
