@@ -69,7 +69,7 @@ export function createCompanion({ui,scope,locate,check}){
   function confirmAction(message,label,action){
     const box=prompt=el('section',null,'companion-confirm');
     const cancel=button('取消',cancelPrompt,'line');
-    box.append(el('p',message),row(cancel,button(label,()=>{cancelPrompt();action();},'primary')));
+    box.append(el('p',message),row(cancel,button(label,()=>{if(prompt!==box)return;cancelPrompt();action();},'primary')));
     dialog.firstElementChild.inert=true;
     dialog.append(box);
     cancel.focus();

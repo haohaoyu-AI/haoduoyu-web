@@ -33,11 +33,13 @@ export async function notes(scope,signal,change){
       const req=store.get(note.id);
       req.onsuccess=()=>{
         if((req.result?.revision??0)!==note.revision){conflict=true;cancel();return;}
-        if(remove)store.delete(note.id);
-        else{
-          result={...note,revision:note.revision+1,updated:Date.now()};
-          store.put(result);
-        }
+        try{
+          if(remove)store.delete(note.id);
+          else{
+            result={...note,revision:note.revision+1,updated:Date.now()};
+            store.put(result);
+          }
+        }catch{cancel();}
       };
     });
   }finally{db.close();}
