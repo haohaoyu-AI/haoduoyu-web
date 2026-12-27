@@ -144,7 +144,7 @@ test('问小书童只预览摘录和问题，费用未核实不发请求',async 
   const {page,box,open,click}=await setup(t,undefined,1280);
   await open(sample);
   await box.getByLabel('我的感悟').fill('不外发的感想');
-  await box.getByText('问小书童',{exact:true}).click();
+  await box.getByText('问小书童 · 查字',{exact:true}).click();
   await box.getByLabel('我的问题').fill('这里用了什么写法？');
   assert.equal(await box.locator('.companion-ask p').textContent(),'摘录 · 春風又綠\n问题 · 这里用了什么写法？');
   assert.ok(await box.getByRole('button',{name:'发送问题'}).isDisabled());
@@ -155,4 +155,17 @@ test('问小书童只预览摘录和问题，费用未核实不发请求',async 
   await click('编辑');
   assert.equal(await box.getByLabel('我的问题').inputValue(),'这里用了什么写法？');
   assert.equal(await box.getByLabel('书中原文').inputValue(),sample.quote);
+});
+test('查字按选区生成问题，保留已有问题与原文，不联网',async t=>{
+  const {box,open,click}=await setup(t);
+  await open(sample);
+  await box.locator('.companion-ask summary').click();
+  const question=box.getByLabel('我的问题');
+  await question.fill('先前的问题');
+  const quote=box.getByLabel('书中原文');
+  await quote.evaluate(n=>n.setSelectionRange(1,2));
+  await click('查字');
+  assert.equal(await question.inputValue(),'先前的问题\n「風」怎么读，在这里是什么意思？');
+  assert.equal(await quote.inputValue(),sample.quote);
+  assert.ok(await box.getByRole('button',{name:'发送问题'}).isDisabled());
 });

@@ -207,6 +207,20 @@ export function createCompanion({ui,scope,locate,check}){
     const box=el('details',null,'companion-ask');
     const question=field('我的问题',note.question||'','例如，这句话是什么意思？',500);
     const preview=el('p');
+    const lookup=button('查字',()=>{
+      const selected=quote.value.slice(quote.selectionStart,quote.selectionEnd).trim()||quote.value.trim();
+      if(!selected||Array.from(selected).length>12){
+        tell('请在原文框里选中要查的字词，或直接在问题里输入');
+        return;
+      }
+      const add='「'+selected+'」怎么读，在这里是什么意思？';
+      const next=[question.input.value,add].filter(Boolean).join('\n');
+      if(next.length>question.input.maxLength)return tell('请先缩短问题，已有文字保留');
+      question.input.value=next;
+      question.input.dispatchEvent(new Event('input',{bubbles:true}));
+      question.input.focus();
+      tell('查字问题已填好，尚未发送');
+    },'line');
     function update(){
       preview.textContent=Array.from(quote.value).length>1000?'摘录最多 1000 字':
         [quote.value&&'摘录 · '+quote.value,'问题 · '+(question.input.value||'还没填写')].filter(Boolean).join('\n');
@@ -215,8 +229,8 @@ export function createCompanion({ui,scope,locate,check}){
     const send=button('发送问题',null,'line');
     send.disabled=true;
     box.open=!!note.question;
-    box.append(el('summary','问小书童'),el('small','暂时无法确认模型直连不会额外扣费，发送已停用。问题可随笔记保存在本机。','muted'),
-      question.group,el('small','内容预览 · 未发送','muted'),preview,send);
+    box.append(el('summary','问小书童 · 查字'),el('small','暂时无法确认模型直连不会额外扣费，发送已停用。问题可随笔记保存在本机。','muted'),
+      row(lookup,el('small','选字后生成提问，不联网查词','muted')),question.group,el('small','内容预览 · 未发送','muted'),preview,send);
     question.input.oninput=quote.oninput=update;
     update();
     editor.append(box);
