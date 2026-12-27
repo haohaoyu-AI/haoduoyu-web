@@ -36,6 +36,23 @@ const organized=JSON.stringify({v:1,voices:{[voiceKey(original)]:[{title:'合成
 await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,body,organized,drive_path,audio_json,visibility,fingerprint)
   VALUES('synthetic-heart-original','diary','obsidian',?,?,?,?,'Obsidian知识库/日记/synthetic.md','[]','public',?)`)
   .bind(today,today+' 合成记录',diary,organized,'a'.repeat(64)).run();
+// 只给时光回顾走查预置日期。用独立日历运算，避免把产品的选日逻辑复制到测试中。
+if(process.argv.includes('--revisit')) {
+  const dates=[shift(today,-7)];
+  const earlierMonth=shift(today.slice(0,8)+'01',-1).slice(0,7)+today.slice(7);
+  if(shift(earlierMonth,0)===earlierMonth)dates.push(earlierMonth);
+  for(let back=1;back<=12;back++){
+    const prior=(Number(today.slice(0,4))-back)+today.slice(4);
+    if(shift(prior,0)===prior)dates.push(prior);
+  }
+  for(const [index,date] of dates.entries()){
+    const title=['初冬散步','读到深夜','一页旧书','沿河而行'][index%4];
+    const body='我在湖边散步，路上看见一群白鹭。回来泡了杯热茶，读完了搁在窗边的那本书。';
+    await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,body,drive_path,audio_json,visibility,fingerprint)
+      VALUES(?,'diary','obsidian',?,?,?,?,'[]','public',?)`)
+      .bind('revisit-'+date,date,title,body,'synthetic/'+date+'.md',String(index+1).padStart(64,'0')).run();
+  }
+}
 if(process.argv.includes('--calendar')) {
   env.AI_KEYS_ENCRYPTION_SECRET=randomBytes(32).toString('hex');
   for(const [index,score] of [9,7,5,8,6,3,10,9,6,8,4,6,10,5,7,8,9,4,7,6,10,8,5,4,7].entries()){

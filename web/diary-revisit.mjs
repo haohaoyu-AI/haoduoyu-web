@@ -79,3 +79,10 @@ export function restoreRevisit(root, focus) {
   if (focus === '-1' || focus === '1') target = root.querySelector(`[data-dj="recall"][data-step="${focus}"]:not(:disabled)`) || point;
   target?.focus({preventScroll:true});
 }
+
+export function revisitFocus(node) {
+  if (!node?.closest?.('.dj-memories')) return;
+  if (node.matches('.dj-memory-head')) return 'head';
+  if (node.matches('.dj-memory-story')) return 'story';
+  return node.dataset.step || 'point';
+}
