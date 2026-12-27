@@ -267,7 +267,7 @@ async function run(db,owner,env,feature,override,call,options={}) {
   };
   // 进入调用方后，只有在首次投递前被复核明确拦下，才确定没发出。
   // 一旦放行，即使下一次尝试被拦或网络结果不明，也保留这一次。
-  let manualState='unsent';
+  let manualState='idle';
   const beforeManualSend=async entry=>{
     try {await recheck(entry);}
     catch(error) {
@@ -286,7 +286,7 @@ async function run(db,owner,env,feature,override,call,options={}) {
       await withKeys(db,env,'text',async entry=>{
       const model=common.model=choice.modelOf(entry),effort=common.effort=effortFor(feature,entry,choice.effort);
       common.provider=entry.type;
-      manualState=manualState==='unsent'?'unknown':'sent';
+      manualState=['idle','unsent'].includes(manualState)?'unknown':'sent';
       return {...await call({...choice,...entry,model,effort,beforeSend:()=>beforeManualSend(entry)}),model};
     },choice.preferred,once&&choice.route?1:2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route,backup:choice.backup,
       failover:!once||Boolean(choice.route)});
