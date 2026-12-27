@@ -92,8 +92,8 @@ function buddyChatViewing(renew = false) {
 }
 const buddyChatNow = () => Date.now() + buddyChatView.offset;
 const buddyChatName = who => BUDDY_CHAT_PEOPLE[who].name;
-const buddyChatPost = (who, body, more = "", grant = buddyChatView.grant) => buddyChatRequest("/buddy/chat/" + who + more,
-  {method: "POST", body, headers: {...BUDDY_CHAT_HEADERS, "X-Buddy-Grant": grant || ""}}, who);
+const buddyChatPost = (who, body, more = "", grant = buddyChatView.grant, route = "") => buddyChatRequest("/buddy/chat/" + who + more,
+  {method: "POST", body, headers: {...BUDDY_CHAT_HEADERS, "X-Buddy-Grant": grant || "", ...(route ? {"X-Buddy-Route": route} : {})}}, who);
 // 重开被拒只属于当时的对话。其余提示仍跟着助手和未发草稿。
 const buddyChatProblem = who => buddyChatView.problem[who]?.text ?? buddyChatView.problem[who];
 const buddyChatAll = who => [...buddyChatView.older[who], ...buddyChatMerge(buddyChatView.chats[who].messages, buddyChatView.outbox[who])];
@@ -171,6 +171,7 @@ function buddyChatRecall() {
     // 上次关页面时还在发的：不知道存没存上，等读回网站那份再对；对不上的留着让主人点重试（还是原来的编号）。
     buddyChatView.outbox[who] = (Array.isArray(kept.outbox?.[who]) ? kept.outbox[who] : []).filter(row => typeof row?.id === "string" &&
       typeof row.text === "string" && typeof row.at === "string").map(row => ({id: row.id, role: "me", grant: row.grant || null, epoch: Number(row.epoch) || 0,
+      ...(/^[0-9a-f]{32}$/.test(row.route) ? {route: row.route} : {}),
       text: row.text, at: row.at, kind: row.kind === "stop" ? "stop" : "say", ...(typeof row.target === "string" ? {target: row.target} : {}),
       ...(buddyAgent(who) ? buddyChatSelection(row.model, row.effort) : {}),
       state: row.state === "draft" ? "draft" : "unsent", heard: row.heard === true,
@@ -1228,7 +1229,7 @@ async function buddyChatDeliver(who, row) {
   try {
     done = await buddyChatSend({who, id: row.id, text: row.text, stop: row.kind === "stop" ? row.target : null,
       post: (person, body) => buddyChatPost(person, {...body, epoch: row.epoch,
-        ...(buddyAgent(person) ? {model: row.model, effort: row.effort} : {})}, "", row.grant)});
+        ...(buddyAgent(person) ? {model: row.model, effort: row.effort} : {})}, "", row.grant, row.route)});
   } catch (error) {
     done = {sent: false, keep: true, problem: "没收到网站回话，请先核对原编号。"};
   }
@@ -1269,6 +1270,7 @@ async function buddyChatDeliver(who, row) {
 }
 /** 新的一句：编号在这里定下，之后不管重试几次都用它。 */
 const buddyChatDraftRow = (who, more) => ({id: crypto.randomUUID(), role: "me", grant: buddyChatView.grant, epoch: buddyChatView.chats[who].epoch,
+  ...(buddyChatView.home[who]?.route ? {route: buddyChatView.home[who].route} : {}),
   at: new Date(buddyChatNow()).toISOString(), state: "sending", ...(buddyAgent(who) ? buddyChatView.choices[who] : {}), ...more});
 export async function submitBuddyChat({form}) {
   const view = buddyChatView, who = view.who, field = form.querySelector(".buddy-chat-text");

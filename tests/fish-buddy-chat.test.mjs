@@ -1057,7 +1057,9 @@ test('主聊天独立展示本人模型和忙碌状态，旧版接单台兼容�
   assert.equal(first.data.homeProtocol,1);
   const now=(await me.chat('GET')).data;
   const {destination,...display}=info;
-  assert.deepEqual(now.home.aya,{...display,options:[]});
+  const {route,...visible}=now.home.aya;
+  assert.match(route,/^[0-9a-f]{32}$/);
+  assert.deepEqual(visible,{...display,options:[]});
   assert.equal(JSON.stringify(now).includes(destination),false);
   assert.equal(now.home.erha.model,'home-erha');
   assert.notEqual(old.tag,now.tag);
@@ -1172,7 +1174,8 @@ test('队列按原主聊天投递，切模型可继续，同位置换号后不�
   const after={...before,destination:'0'.repeat(64),version:'7'.repeat(64)};
   await viewPull(s,home);
   const queue=async text=>{
-    const r=await me.say('aya',text);
+    const route=(await me.chat('GET')).data.home.aya.route;
+    const r=await me.web('POST','/buddy/chat/aya',{id:randomUUID(),text},{'X-Buddy-Chat':'1','X-Buddy-Grant':me.grant,'X-Buddy-Route':route});
     assert.equal(r.status,201,r.text);assert.equal(r.text.includes(before.destination),false);
     return {id:r.data.message.id,turn:randomUUID()};
   };
@@ -1208,4 +1211,40 @@ test('回到旧接单台，即使设备还在，未领的临时结果也撤下',
   assert.equal(count.n,0);
   await viewPull(s,home);
   assert.equal((await me.chat('POST','/aya/home',readView(request))).code,'HOME_EXPIRED');
+});
+
+test('主聊天协商时不领旧话也不接新话，旧接单台的无标记话不能跟投新登记',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true});
+  await s.pull();
+  const old=await me.say('aya','原登记');
+  assert.equal(old.status,201,old.text);
+  const pulse=await s.desk({op:'pull',on:ON,slots:{aya:[0],erha:[0]}},{headers:deskHeaders});
+  assert.equal(pulse.data.homeProtocol,1);
+  assert.deepEqual(pulse.data.items,[]);
+  for(const who of ['aya','erha'])assert.equal((await me.say(who,'重启未就绪')).code,'CHAT_UNAVAILABLE');
+  const next=await viewPull(s,{aya:catalog(),erha:catalog('erha','2')});
+  assert.deepEqual(next.data.items,[]);
+  assert.equal((await s.desk({op:'claim',id:old.data.message.id,turn:randomUUID()})).code,'CHAT_GONE');
+});
+test('主聊天按点击时的目标入队，换模型不影响，慢网、漏标记和重试不能跟投新对话',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true}),another=await s.device({chat:true});
+  const info=catalog();
+  await viewPull(s,{aya:info});
+  const tag=async device=>(await device.chat('GET')).data.home.aya.route;
+  const first=await tag(me),elsewhere=await tag(another);
+  const send=(route,id=randomUUID())=>me.web('POST','/buddy/chat/aya',{id,text:'点击时发给旧主聊天'},
+    {'X-Buddy-Chat':'1','X-Buddy-Grant':me.grant,'X-Buddy-Route':route});
+  assert.notEqual(first,elsewhere);
+  assert.equal((await send(elsewhere)).code,'CHAT_CHANGED');
+  assert.equal((await me.say('aya','旧页面发话')).code,'CHAT_CHANGED');
+  await viewPull(s,{aya:{...info,model:'next',version:'c'.repeat(64)}});
+  assert.equal(await tag(me),first);
+  const id=randomUUID();
+  assert.equal((await send(first,id)).status,201);
+  await viewPull(s,{aya:{...info,version:'c'.repeat(64),destination:'f'.repeat(64)}});
+  const after=await tag(me);
+  assert.notEqual(after,first);
+  assert.equal((await send(first)).code,'CHAT_CHANGED');
+  assert.equal((await send(first,id)).data.replayed,true);
+  assert.equal((await send(after)).status,201);
 });

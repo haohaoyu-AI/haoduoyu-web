@@ -141,12 +141,13 @@ function buddyHomeSnapshot(data, previous) {
       if (!options.some(item => item.model === model && item.effort === effort)) options.push({model, effort});
     }
     const old = previous?.[who], epoch = data.chats[who].epoch || 0;
-    home[who] = {epoch, version: info.version, revision: info.revision, history: info.history === true,
+    const route = typeof info.route === "string" && /^[0-9a-f]{32}$/.test(info.route) ? info.route : undefined;
+    home[who] = {epoch, ...(route ? {route} : {}), version: info.version, revision: info.revision, history: info.history === true,
       busy: typeof info.busy === "boolean" ? info.busy : null, options,
       provider: typeof info.provider === "string" ? info.provider : "", model: typeof info.model === "string" ? info.model : "",
       effort: typeof info.effort === "string" && Object.hasOwn(BUDDY_HOME_EFFORT, info.effort) ? info.effort : "",
       // 同一主聊天也可能撤回原话。新修订一到先收起旧文，等这一版的读取确认。
-      recent: info.history === true && old?.history && old.version === info.version &&
+      recent: info.history === true && old?.history && old.route === route && old.version === info.version &&
         old.epoch === epoch && old.revision === info.revision ? old.recent : null};
   }
   return home;
