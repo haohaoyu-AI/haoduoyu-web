@@ -696,13 +696,13 @@ test('服务端收过却查不到时不再自动查，也不放行重发',async 
   assert.equal(sent.length,1);
 });
 
-// 合成键盘：视口从 710 缩到 447。等两帧让重新定位跑完，再量是否完整落在面板可见范围内。
+// 合成键盘：视口从 710 缩到 447。面板在手指离开 350 毫秒后才重新定位，等它跑完再量。
 const models=route=>route.fulfill({json:{data:{models:['cli-sol'],grant:'yes'}}});
-const frames=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+const settle=page=>page.waitForTimeout(450);
 async function resize(page,height,width=360){
   await page.setViewportSize({width,height});
   await page.waitForFunction(h=>innerHeight===h,height);
-  await frames(page);
+  await settle(page);
 }
 const cut=(box,...nodes)=>Promise.all(nodes.map(n=>n.evaluate(n=>{
   const a=n.getBoundingClientRect(),d=n.closest('dialog').getBoundingClientRect();
@@ -734,6 +734,91 @@ for(const way of ['查字后点问题框','提问直接进入','写感悟时改�
   await resize(page,447);
   assert.ok(await question.evaluate(n=>n.getRootNode().activeElement===n));
   assert.deepEqual(await cut(box,question,send),[0,0]);
+});
+test('屏幕兼收手写笔、浏览器不报粗指针时，手指点按仍留住按钮，鼠标点按不滚动',async t=>{
+  const {page,box,open}=await setup(t,models,360,710);
+  const finger=await page.context().newCDPSession(page);
+  const press=async(node,mouse)=>{
+    await node.scrollIntoViewIfNeeded();
+    const b=await node.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2;
+    if(mouse)return page.mouse.click(x,y);
+    // 不开触屏模拟，只发真触摸，两项粗指针判断才会都是假。
+    await finger.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    await finger.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  };
+  const question=box.getByLabel('我的问题'),send=box.getByRole('button',{name:'发送问题'});
+  const thought=box.getByLabel('我的感悟'),save=box.getByRole('button',{name:'存为笔记'});
+  const focused=node=>page.waitForFunction(n=>n.getRootNode().activeElement===n,node);
+  await open(long);
+  assert.deepEqual(await page.evaluate(()=>['(pointer:coarse)','(any-pointer:coarse)'].map(q=>matchMedia(q).matches)),[false,false]);
+  await press(box.getByRole('button',{name:'提问',exact:true}));
+  await box.locator('select:enabled').waitFor();
+  await focused(await question.elementHandle());
+  await resize(page,447);
+  assert.deepEqual(await cut(box,question,send),[0,0]);
+  await resize(page,710);
+  await press(thought);
+  await focused(await thought.elementHandle());
+  await resize(page,447);
+  assert.deepEqual(await cut(box,thought,save),[0,0]);
+  // 换回鼠标后，缩小窗口不动面板。
+  await resize(page,710);
+  await press(question,true);
+  await focused(await question.elementHandle());
+  await box.evaluate(n=>{n.scrollTop=0;});
+  await resize(page,447);
+  assert.equal(await box.evaluate(n=>n.scrollTop),0);
+});
+// 双击问题框选字。间隔从第一下抬手算起，慢的那种第二下抬手已超过 350 毫秒。
+for(const [name,gap,hold] of [['快',90,30],['慢',280,130]])test('发送按钮在下方看不见时，双击问题框不会误发：'+name,async t=>{
+  const {sent,respond}=service([{state:'taken'}]);
+  const {page,box,open}=await setup(t,respond,360,710,true);
+  const question=box.getByLabel('我的问题'),send=box.getByRole('button',{name:'发送问题'});
+  await open(long);
+  await box.getByRole('button',{name:'提问',exact:true}).tap();
+  await question.fill('这句话是什么意思，请讲一讲');
+  await box.locator('select:enabled').waitFor();
+  const finger=await page.context().newCDPSession(page);
+  await resize(page,447);
+  for(const below of [62,78,94]){
+    // 写完感悟，键盘还开着，滑回到只看得见问题框的位置。
+    await box.getByLabel('我的感悟').evaluate(n=>n.focus());
+    await settle(page);
+    await send.evaluate((n,below)=>{
+      const d=n.closest('dialog');
+      d.scrollTop+=n.getBoundingClientRect().bottom-d.getBoundingClientRect().bottom-below;
+    },below);
+    assert.deepEqual(await cut(box,question,send),[0,below]);
+    const b=await question.boundingBox(),x=b.x+b.width/3,y=b.y+b.height/2;
+    for(const [wait,down] of [[0,30],[gap,hold]]){
+      await page.waitForTimeout(wait);
+      await finger.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+      await page.waitForTimeout(down);
+      await finger.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    }
+    await settle(page);
+    assert.equal(sent.length,0,'停在 '+below);
+    assert.deepEqual(await cut(box,question,send),[0,0]);
+  }
+});
+test('收起键盘去读回答，面板不往下滚',async t=>{
+  const results=[{state:'taken'}],{sent,respond}=service(results);
+  const {page,box,open}=await setup(t,respond,360,710,true);
+  await open(long);
+  await box.getByLabel('书中原文').evaluate(n=>n.setSelectionRange(0,1));
+  await box.getByRole('button',{name:'查字',exact:true}).tap();
+  await box.locator('select:enabled').waitFor();
+  await box.getByRole('button',{name:'发送问题'}).tap();
+  await box.getByText(/等待.*回答/).waitFor();
+  await box.getByLabel('我的感悟').tap();
+  await resize(page,447);
+  results[0]={state:'done',answer:'这一段回答比较长，读的时候需要从头看起。'.repeat(16)};
+  await box.getByText(/这一段回答比较长/).waitFor({timeout:5000});
+  await settle(page);
+  const top=await box.evaluate(n=>n.scrollTop);
+  await resize(page,710);
+  assert.equal(await box.evaluate(n=>n.scrollTop),top);
+  assert.equal(sent.length,1);
 });
 test('键盘弹出后感悟框和保存按钮都完整可见',async t=>{
   const {page,box,open}=await setup(t,models,360,710,true);
@@ -779,7 +864,7 @@ test('本人滑动后、只打字、焦点不在框里，都不抢滚动',async 
   await box.evaluate(n=>{n.scrollTop-=20;});
   const typed=await top();
   await question.pressSequentially('话');
-  await frames(page);
+  await settle(page);
   assert.equal(await top(),typed);
   await question.evaluate(n=>n.blur());
   await back();
@@ -794,22 +879,23 @@ test('电脑上缩小窗口不滚动面板，关掉面板后不留监听',async 
   await box.evaluate(n=>{n.scrollTop=0;});
   await resize(page,447,1280);
   assert.equal(await box.evaluate(n=>n.scrollTop),0);
-  const calls=await page.evaluate(async()=>{
-    let n=0;
-    const old=window.requestAnimationFrame;
-    const match=window.matchMedia;
+  // 面板真变矮时数一数排了几次定位。关掉后应当一次也没有。
+  await page.evaluate(()=>{
+    const old=window.setTimeout;
+    window.placed=0;
+    window.setTimeout=(fn,ms,...args)=>{if(ms===350)placed++;return old(fn,ms,...args);};
     window.matchMedia=()=>({matches:true});
     panelApi.close();
     panelApi.open({bookId:'x',title:'书',author:'',chapter:0,chapterTitle:'章',offset:0,paragraph:0,quote:'字'});
-    await new Promise(r=>setTimeout(r,200));
-    window.requestAnimationFrame=fn=>{n++;return old(fn);};
-    const fire=()=>{n=0;window.visualViewport.dispatchEvent(new Event('resize'));return n;};
-    const opened=fire();
-    panelApi.close();
-    const closed=fire();
-    window.requestAnimationFrame=old;
-    window.matchMedia=match;
-    return [opened,closed];
   });
-  assert.deepEqual(calls,[2,0]);
+  await box.getByLabel('我的感悟').waitFor();
+  const placed=async height=>{
+    await page.evaluate(()=>{window.placed=0;});
+    await resize(page,height,1280);
+    return page.evaluate(()=>window.placed);
+  };
+  assert.equal(await placed(430),2);
+  assert.equal(await placed(440),0);
+  await page.evaluate(()=>panelApi.close());
+  assert.equal(await placed(420),0);
 });
