@@ -37065,7 +37065,7 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries = []
       const date2 = month + "-" + String(i).padStart(2, "0");
       const has = days2.has(date2), hasHeart = heart.has(date2);
       const availability = date2 === today2 ? 'aria-current="date"' : date2 > today2 || !has && !hasHeart && !canOpenEmpty ? "disabled" : "";
-      const local = scoreFor(date2), score = local === void 0 ? scores.get(date2) : local;
+      const score = scoreFor(date2) ?? scores.get(date2);
       const valid3 = date2 <= today2 && Number.isInteger(score) && score >= 1 && score <= 10;
       if (valid3) rated.push([date2, score]);
       const badge = valid3 ? `<b class="dj-rating">${score}</b>` : `<i>${has || hasHeart ? "●" : "·"}</i>`;
@@ -39999,9 +39999,14 @@ function readWeeklies(from, to) {
   const end = grow ? shiftDate(had.from, -1) : to, before = JSON.stringify([...weeklyRows]);
   const job = weeklyAsking = (async () => {
     const found = [];
-    for (let last2 = end; last2 >= from; last2 = shiftDate(last2, -WEEKLY_SPAN - 1)) {
+    const weeks = from < shiftDate(end, -2 * WEEKLY_SPAN - 1) ? (await apiNetwork(weeklyPath)).items.map((row) => row.week).filter((week2) => week2 >= from && week2 <= end).sort() : null;
+    for (let last2 = weeks ? weeks.at(-1) : end; last2 >= from; ) {
+      if (epoch !== runtime.sessionEpoch) return false;
       const first = shiftDate(last2, -WEEKLY_SPAN) > from ? shiftDate(last2, -WEEKLY_SPAN) : from;
       found.push(...(await apiNetwork(weeklyPath + "?from=" + first + "&to=" + last2)).items);
+      if (first === from) break;
+      if (weeks) while (weeks.length && weeks.at(-1) >= first) weeks.pop();
+      last2 = weeks ? weeks.at(-1) : shiftDate(first, -1);
     }
     if (epoch !== runtime.sessionEpoch) return false;
     for (const week2 of [...weeklyRows.keys()]) if (week2 >= from && week2 <= end) weeklyRows.delete(week2);
@@ -40527,12 +40532,13 @@ function djWeekSpan(view4, rows2, page) {
   page ||= djAllPage(view4);
   const more2 = page.moreDays;
   const oldest = more2 ? page.days.reduce((min, row) => row.date < min ? row.date : min, today2) : (rows2 || shownRows(view4, page)).reduce((min, row) => row.date && row.date < min ? row.date : min, shiftDate(today2, -360));
-  return { from: shiftDate(oldest, -6), to: today2 };
+  const start = page.months[0] && page.months[0] + "-01";
+  return { from: shiftDate(start && start < oldest ? start : oldest, -6), to: today2 };
 }
 function djSummaryItems(view4, rows2, months, page) {
   const span = djWeekSpan(view4, rows2, page);
   if (!span) return [];
-  const items = weeklyBetween(page ? "" : span.from, span.to).map((weekly) => ({ weekly, date: djWeekEnd(weekly.week, view4.today), id: "", preview: weekly.preview }));
+  const items = weeklyBetween(span.from, span.to).map((weekly) => ({ weekly, date: djWeekEnd(weekly.week, view4.today), id: "", preview: weekly.preview }));
   const weeks = span.month ? items.filter((item) => item.date.startsWith(span.month)) : items;
   const summaries = view4.monthly.rows;
   const monthlyItems = [];
@@ -40565,6 +40571,7 @@ function readMonthPart(view4, target, months) {
     if (!visible3()) return;
     lookup.pending = false;
     lookup.failed = !ok;
+    if (ok && index && view4.month === "all" && (currentBook() || !archiveAllowed())) readWeekPart(view4, view4.request.signal);
     if (target !== view4) renderCalendar(view4);
     if (target === view4 || view4.month === "all" || months.some((month) => view4.monthRead?.key.includes(month))) drawView(view4);
   }, target === view4 ? 0 : 180);
