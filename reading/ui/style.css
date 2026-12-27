@@ -100,7 +100,7 @@ h2{font-size:23px;letter-spacing:.025em}
 .reading-surface[data-theme]{--bg:#f8f4e9;overflow:hidden}
 .reading-surface[data-theme=sage]{--bg:#e5ecde;--paper:#f4f7f1}
 .reading-surface[data-theme=night]{--bg:#17221f;--ink:#d9dbce;--muted:#acc0b6;--line:#35453e;--paper:#1e302b;--green:#9fcab1;--pale:#2b453d;color-scheme:dark}
-#reader{display:grid;position:fixed;inset:0;grid-template-rows:auto 1fr auto;overflow:hidden;background:var(--bg)}
+#reader{display:grid;position:fixed;inset:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto;overflow:hidden;background:var(--bg)}
 .reader-bar{padding:env(safe-area-inset-top) max(4vw,16px) 0;border-bottom:1px solid var(--line);gap:14px;min-height:64px}
 .reader-bar:first-child{display:grid;grid-template-columns:1fr minmax(0,2fr) 1fr;user-select:none}
 #current{font:600 18px var(--serif);text-align:center}
