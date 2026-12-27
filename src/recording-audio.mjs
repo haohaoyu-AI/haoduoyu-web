@@ -112,6 +112,11 @@ export function audioStoreFor(env) {
       await ensure(db);
       await db.prepare('DELETE FROM recording_audio WHERE audio_key LIKE ? ESCAPE ?').bind(prefix.replace(/[\\%_]/g,ch=>'\\'+ch)+'%','\\').run();
     },
+    // 库里有哪几条录音的原声、各占多少。键都以录音编号开头。
+    async owners() {
+      await ensure(db);
+      return (await db.prepare('SELECT substr(audio_key,1,36) AS id,sum(length(bytes)) AS bytes FROM recording_audio GROUP BY 1').all()).results;
+    },
     async bytesUsed() {
       await ensure(db);
       const row=await db.prepare('SELECT coalesce(sum(length(bytes)),0) AS n FROM recording_audio').first();
