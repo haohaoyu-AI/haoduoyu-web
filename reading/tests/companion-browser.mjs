@@ -422,3 +422,13 @@ test('超过四分钟原授权明确查无回执，允许本人重新发送，�
   await box.getByText(/结果未确认/).waitFor();
   assert.equal(count,2);
 });
+
+test('明确拒绝入库时保留原笔记并提示删减',async t=>{
+  const {box,save,click}=await setup(t,route=>route.fulfill({status:413,body:''}));
+  await save(sample,'不删除');
+  await box.getByRole('checkbox').check();
+  await click('预览入库');await click('确认入库');
+  await box.getByText(/太长，未入库/).waitFor();
+  assert.equal(await box.getByText('核对入库结果').count(),0);
+  assert.ok(await box.getByText('编辑').isEnabled());
+});

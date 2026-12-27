@@ -22,6 +22,12 @@ export async function publish(note,text,csrf,signal,verify){
   try{
     options.signal=controller.signal;
     const response=await fetch('/api/v1/note-entries/'+(verify?'operations/':'')+id,options);
+    if(!verify){
+      if(response.status===413)return 'long';
+      if(response.status===400)return 'invalid';
+      if([401,403].includes(response.status))return 'denied';
+      if(response.status===429)return 'limited';
+    }
     if(response.ok){
       const {data}=await response.json();
       if(verify&&data?.found===false)return 'absent';

@@ -138,7 +138,11 @@ export function createCompanion({ui,scope,locate,check}){
           if(signal.aborted)return;
           replace(note);
         }
-        tell(result==='saved'?'已存进生活碎碎念':result==='absent'?'暂未查到回执，可勾选后用原编号重试':'结果还不确定，请稍后核对入库结果');
+        tell({
+          saved:'已存进生活碎碎念',absent:'暂未查到回执，可勾选后用原编号重试',
+          long:'内容太长，未入库。请删减或分成几条保存。',invalid:'内容或日期不符合要求，未入库。请检查笔记和本机时间。',
+          denied:'登录或权限已变化，未入库。',limited:'操作太频繁，未入库，请稍后再试。'
+        }[result]||'结果还不确定，请稍后核对入库结果');
       }
       function replace(current){
         all=all.map(n=>n.id===current.id?current:n);
