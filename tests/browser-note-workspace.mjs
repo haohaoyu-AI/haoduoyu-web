@@ -150,6 +150,19 @@ async function run({origin,today},width,height,skin){
     await el('[data-action="ideas-filter"][data-filter=parked]').click();
     await el('[data-idea="'+id+'"] button[data-to=active]').click();
     await el('[data-idea="'+id+'"][data-status=todo]').waitFor();
+    // A new round of completion must offer a suggested step based on this
+    // idea, without attaching an unrelated sentence or creating it on click.
+    const firstTodo=(await api('ideas/organize?note='+id)).tasks.find(t=>t.id===changed);
+    await api('todos/'+changed,'PATCH',{version:firstTodo.version,completed:false});
+    await api('todos/'+changed,'PATCH',{version:firstTodo.version+1,completed:true});
+    await page.reload();
+    await el('[data-idea="'+id+'"][data-status=step] button[data-to=active]').click();
+    await el('[data-nw-text="0"]').waitFor();
+    const proposed=await el('[data-nw-text="0"]').inputValue();
+    assert.match(proposed,/阅读灯/);
+    assert.doesNotMatch(proposed,/温故而知新|寄书|植物/);
+    assert.equal((await api('ideas/organize?note='+id)).tasks.length,2);
+    await close();
     assert.equal((await api('ideas/organize?note='+id)).note.text,text);
     await el('[data-nw-shelf="diary"]').click();
     await el('.nw-list button').waitFor();
@@ -174,6 +187,28 @@ async function run({origin,today},width,height,skin){
     await el('dialog.nw-book-sheet').waitFor({state:'hidden'});
     await page.evaluate(()=>window.__haoduoyuBack());
     await el('dialog.reading-room').waitFor({state:'detached'});
+    // Two identical titles on consecutive days and a repeating item must
+    // preserve both dates, count completion today, and create the next period.
+    const separate=await seed('今天寄书。明天寄书。每月浇花。');
+    const pair='[data-note-actions-for="'+separate+'"]';
+    await go('notes');
+    await el(pair+' [data-nw-source]:not([data-nw-mode])').click();
+    await el('[data-nw-check="0"]').check();
+    await el('[data-nw-check="1"]').check();
+    assert.equal(await el('[data-nw-day="1"]').inputValue(),shift(today,1));
+    await el('[data-nw-apply]').click();
+    await el(open).waitFor({state:'detached'});
+    const choices=(await api('ideas/organize?note='+separate)).tasks;
+    assert.deepEqual(choices.map(t=>[t.text,t.date]),[['寄书',today],['寄书',shift(today,1)]]);
+    const recurring=await api('ideas/organize','POST',{id:separate,request_id:randomUUID(),version:1,choices:[
+      {kind:'todo',start:10,end:15,date:null,text:'浇花',period:today.slice(0,7),recurrence:'month'}]});
+    await go('notes');
+    await el(pair+' '+taskSelector).click();
+    const recurringId=recurring.tasks[0];
+    await el(pair+' [data-nw-toggle="'+recurringId+'"]').click();
+    await el(pair+' [data-nw-toggle="'+recurringId+'"][aria-checked=true]').waitFor();
+    assert.equal((await api('todos?date='+today)).items.find(t=>t.id===recurringId).completed,true);
+    assert.equal((await api('unscheduled-todos')).items.filter(t=>t.text==='浇花'&&t.period!==today.slice(0,7)).length,1);
     await organize();await el('[data-nw-check="0"]').check();
     await el('[data-nw-preview]').click();
     assert.equal(await el('.nw-say').textContent(),book);
