@@ -3056,7 +3056,25 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 .buddy-model-pick span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .buddy-model-pick::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:translateY(-2px) rotate(45deg); flex:none; }
 .buddy-model-pick:focus-within { outline:2px solid var(--buddy-chat-tone); outline-offset:2px; }
-#buddy-model-select, #buddy-direct-select { position:absolute; inset:0; width:100%; height:100%; min-width:0; min-height:0; opacity:0; font-size:16px; cursor:pointer; }
+#buddy-model-select, #buddy-home-select, #buddy-direct-select { position:absolute; inset:0; width:100%; height:100%; min-width:0; min-height:0; opacity:0; font-size:16px; cursor:pointer; }
+#buddy-chat { position:relative; }
+#buddy-model:has(.buddy-home-info, #buddy-home-select) { max-width:calc(100% - 116px); }
+#buddy-model .buddy-model-pick small { font:inherit; flex:none; }
+#buddy-model .buddy-model-pick:has(#buddy-home-select:disabled)::after { display:none; }
+#buddy-home-select:disabled { cursor:default; }
+.buddy-home-info { min-width:0; }
+.buddy-home-info summary { list-style:none; }
+.buddy-home-info summary::before { display:none; }
+.buddy-home-info summary::-webkit-details-marker { display:none; }
+.buddy-home-info:not([open]) summary::after { transform:translateY(2px) rotate(225deg); }
+.buddy-home-card {
+  position:absolute; z-index:10; right:14px; bottom:64px; width:268px; max-width:calc(100% - 28px);
+  max-height:calc(100cqh - 128px); overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere;
+  padding:14px; border:1px solid var(--line,#ebe6dc); border-radius:14px; box-shadow:0 6px 20px rgba(0,0,0,.12);
+  color:var(--ink-2); background:var(--buddy-chat-card); font-size:13px; line-height:1.6;
+}
+.buddy-home-card strong, .buddy-home-card p { color:var(--ink); font-size:14px; }
+.buddy-home-card p { margin:6px 0 9px; }
 /* 按聊天框实际宽度排版，电脑拉宽侧栏时也适用。 */
 @container (max-width:520px) {
   #buddy-chat .buddy-chat-head { gap:4px; padding-inline:6px; }
