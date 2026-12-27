@@ -107,11 +107,20 @@ export function connectChat({box,source,quote,excerpt,question,lookup,signal,sco
     pending=null;
     try{sessionStorage.removeItem(key);}catch{/* 未能移除也只会再次核对 */}
   }
-  function later(){
+  function later(delay=2500){
     clearTimeout(timer);
-    if(pending&&active()&&!box.hidden&&Date.now()-pending.start<245000)
-      timer=setTimeout(submit,2500);
+    if(pending&&active()&&!document.hidden&&!box.hidden&&Date.now()-pending.start<245000)
+      timer=setTimeout(submit,delay);
   }
+  function resume(){
+    if(pending&&active()&&!document.hidden&&!box.hidden){
+      clearTimeout(timer);
+      timer=setTimeout(submit,300);
+    }
+  }
+  document.addEventListener('visibilitychange',resume,{signal});
+  window.addEventListener('online',resume,{signal});
+  window.addEventListener('pageshow',resume,{signal});
   async function submit(event){
     // 定时器只允许查回执。唯一的 POST 必须从本人的发送按钮进入。
     if(loading||busy||!active()||(!pending&&!event))return;
@@ -156,7 +165,7 @@ export function connectChat({box,source,quote,excerpt,question,lookup,signal,sco
       if(result.id!==id||!result.found||result.model!==engine)throw new Error();
       if(result.state==='done'&&result.answer&&Number.isFinite(Date.parse(result.at))){
         if(!await check(signal)||!active()){
-          if(active())status.textContent='登录待确认，请稍后查询回答';
+          if(active()){status.textContent='登录待确认，请稍后查询回答';later();}
           return;
         }
         const stored=answer(names[engine],result.at,result.answer);
@@ -172,6 +181,7 @@ export function connectChat({box,source,quote,excerpt,question,lookup,signal,sco
       }
     }catch(error){
       if(!active())return;
+      if(!error.rejected)later();
       status.textContent=error.rejected?error.message:pending?'结果未确认，只查询原回执，不会重发':'无法记录回执，没有发送';
     }finally{busy=false;update();}
   }

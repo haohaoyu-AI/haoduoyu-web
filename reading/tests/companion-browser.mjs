@@ -359,3 +359,21 @@ test('未保存草稿跨面板、连按 Esc、换账号、关闭页面恢复，�
   await open(null);
   assert.equal(await box.getByLabel('我的感悟').isVisible(),false);
 });
+
+test('查询断网后恢复连接只读回执',async t=>{
+  let reads=0,writes=0;
+  const {open,box,click,page}=await setup(t,route=>{
+    const req=route.request(),id=new URL(req.url()).searchParams.get('id');
+    if(req.method()==='POST')writes++;
+    if(!id)return route.fulfill({json:{data:{models:['cli-sol'],grant:'yes'}}});
+    if(!reads++)return route.abort();
+    return route.fulfill({json:{data:{id,found:true,model:'cli-sol',state:'done',answer:'恢复回答',at:new Date().toISOString()}}});
+  });
+  await open(sample);
+  await click('查字');
+  await click('发送问题');
+  await box.getByText(/结果未确认/).waitFor();
+  await page.evaluate(()=>dispatchEvent(new Event('online')));
+  await box.getByText(/恢复回答/).waitFor();
+  assert.equal(writes,1);
+});
