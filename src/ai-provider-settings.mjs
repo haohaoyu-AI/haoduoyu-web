@@ -88,6 +88,8 @@ const quietly=work=>{try{return work();}catch{return null;}};
 export async function readProviderSettings(db,store=storeFor(db)) {
   const row=await store.get('SELECT detail_json FROM audit WHERE id=?',rowId),saved=row?quietly(()=>JSON.parse(row.detail_json)):null;
   const result={version:Number.isInteger(saved?.version)?saved.version:0,routes:{},accounts:{},before:{},
+    // 333 的自动选用和参考赠额：这一版不会用，原样留着，不能转成可能收费的普通调用。
+    automatic:plain(saved?.automatic)?saved.automatic:{},gifts:plain(saved?.gifts)?saved.gifts:{},
     // 长录音录完自动整理：没打开是 null；打开时记下时刻，在那以前录完的不管。
     auto_organize:Number.isFinite(saved?.auto_organize?.since)?{since:saved.auto_organize.since}:null,
     // 长录音用云端字幕：没打开过、看不懂都当关着。旧版网站存设置时不认识这一项，会丢掉它，也就是关掉。

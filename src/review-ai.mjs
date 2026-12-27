@@ -203,6 +203,7 @@ export {run as runReviewAi};
 /** once：同一件事只发一次。当场被拒绝、没花钱的照样换下一把，结果不明或已经花了钱的不再发第二份。 */
 async function run(db,owner,env,feature,override,call,{once=false}={}) {
   const choice=await reviewAiChoice(db,owner,env,feature,override);
+  if(choice.providerSettings.automatic?.[feature])throw fail(409,'AI_AUTO_PAUSED','AI 已暂停，自动选用在这一版不可用。原文保留，未发送');
   if(choice.provider==='gemini'&&!choice.key)throw fail(503,'GEMINI_NOT_CONFIGURED','服务器还没有配置 Gemini 密钥，未调用 API；可先换回 OpenAI 模型');
   if(!choice.key&&choice.route)throw fail(503,'OPENAI_REVIEW_NOT_CONFIGURED','选中的服务还没有钥匙，请到设置的「API 管理」里添加');
   if(!choice.key||!choice.model)throw fail(503,'OPENAI_REVIEW_NOT_CONFIGURED','服务器尚未配置有效 API 密钥和模型，未调用 API');

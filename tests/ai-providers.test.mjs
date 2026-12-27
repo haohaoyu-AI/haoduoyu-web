@@ -623,3 +623,15 @@ test('自动接上的 Claude：自己的两把同时用不了，这一次就轮�
   const spare=setup(t);await spare.add('claude','claude');let first=true;spare.answer.claude=()=>first?(first=false,problem(402,'billing_error')()):undefined;
   assert.deepEqual((await spare.used(()=>spare.run())).types,['claude','claude']);
 });
+test('从新版退回来：开着自动选用的功能停住不发，重存设置也不丢；没开的照常用',async t=>{
+  const {sql,owner,add,save,used,run,api}=setup(t);
+  await add('openai');await save({accounts:{openai:{cap_usd:9}}});
+  const row="id='ai-providers:settings'",read=()=>JSON.parse(sql.prepare('SELECT detail_json FROM matrix_audit WHERE '+row).get().detail_json);
+  sql.prepare('UPDATE matrix_audit SET detail_json=? WHERE '+row).run(JSON.stringify({...read(),automatic:{todo:owner},gifts:{openai:5}}));
+  const stopped=async()=>{const r=await used(()=>run('todo'));assert.deepEqual(r.types,[]);assert.equal(r.result.code,'AI_AUTO_PAUSED');};
+  await stopped();
+  assert.ok(await api('GET',''));await save({accounts:{openai:{cap_usd:8}}});
+  assert.deepEqual([read().automatic,read().gifts],[{todo:owner},{openai:5}]);
+  await stopped();
+  assert.deepEqual((await used(()=>run('body'))).types,['openai']);
+});
