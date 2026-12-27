@@ -9,13 +9,14 @@
 // 回信只当文字存、当文字显示，从不当成主人的话再送出去。谁的回信归谁，由库里那句话自己的 who 决定，接单台改不了。
 import {chatGeneration,chatDeviceState,chatDevicesAllowed,chatGrantGuard as grantGuard,chatGrantArgs as grantArgs,
   viewingId,markChatViewing} from './ayah-devices.mjs';
+import {homeReport,homeSnapshot,homeView,homeRequests,pendingHome,homeReply} from './buddy-home.mjs';
 import {cliChat,cliDeskOps,agentDeskId,agentCapabilities} from './buddy-cli.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {bodyFor,fail,requireOrigin} from './security.mjs';
 import {storeFor} from './storage.mjs';
 
 const BASE='/buddy/chat',DESK=BASE+'/desk',SIGNAL_ROW='fish-buddy:signal';
-const ROUTE=/^\/buddy\/chat(?:\/(desk|(aya|erha|agent-(?:aya|erha)|cli-(?:astra|sol|opus|sonnet|neon|carbon))(?:\/(cancel|reset))?))?$/;
+const ROUTE=/^\/buddy\/chat(?:\/(desk|(aya|erha|agent-(?:aya|erha)|cli-(?:astra|sol|opus|sonnet|neon|carbon))(?:\/(cancel|reset|home))?))?$/;
 const WHO=['aya','erha'],UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const CHAT_LIMITS=Object.freeze({
   text:2000,        // 主人一句话最长
@@ -136,10 +137,11 @@ async function glance([aya,erha,deskRow,signal,top,open,agentDesk],owner,device,
   const can={aya:available(link,'aya',now,epoch.aya),erha:available(link,'erha',now,epoch.erha)};
   // 没办完的多到一次看不全（正常不会）：不给版本号，每次都整份读。
   const agents=agentCapabilities(agentDesk.results[0],device,now);
-  const parts=[owner,agents,device.tag,epoch,can,link.paused,link.desk?.on||null,link.desk?.slots||null,top.results[0]?.top||0,
+  const home=homeSnapshot(deskRow.results[0],can,now);
+  const parts=[owner,agents,home,device.tag,epoch,can,link.paused,link.desk?.on||null,link.desk?.slots||null,top.results[0]?.top||0,
     open.results.map(row=>[shown(row,now),row.updated_at])];
   const bytes=open.results.length<GLANCE_OPEN&&new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(parts))));
-  return {epoch,link,can,agents,tag:bytes?[...bytes.slice(0,16)].map(byte=>byte.toString(16).padStart(2,'0')).join(''):''};
+  return {epoch,link,can,agents,home,tag:bytes?[...bytes.slice(0,16)].map(byte=>byte.toString(16).padStart(2,'0')).join(''):''};
 }
 const TAG=/^[0-9a-f]{32}$/;
 /** 页面带着上次的版本号来问：没变就只回一句「没变」，不读聊天。变了、没带、带的不像样，都返回 null，由整份那条路回。 */
@@ -159,10 +161,10 @@ async function snapshot(db,owner,device,expire=true) {
     await db.batch(stale.map(r=>failRow(db,r.id,'stale',new Date(now).toISOString(),'queued')));
     return snapshot(db,owner,device,false);
   }
-  const {epoch,link,can,agents,tag}=await glance(rest,owner,device,now);
+  const {epoch,link,can,agents,home,tag}=await glance(rest,owner,device,now);
   const chat=(rows,at)=>({epoch:at,more:rows.results.length>CHAT_LIMITS.page||at>0,
     messages:rows.results.slice(0,CHAT_LIMITS.page).reverse().map(row=>shown(row,now))});
-  return reply({now:new Date(now).toISOString(),device:'allowed',grant:device.tag,desk:link.desk,paused:link.paused,can,agents,tag,
+  return reply({now:new Date(now).toISOString(),device:'allowed',grant:device.tag,desk:link.desk,paused:link.paused,can,agents,home,tag,
     chats:{aya:chat(aya,epoch.aya),erha:chat(erha,epoch.erha)}});
 }
 /** 往前翻：这一位更早的话，含以前的对话（中间有「新对话」的分隔）。 */
@@ -329,8 +331,9 @@ function expired(row,allowed,now) {
 const failRow=(db,id,why,at,from)=>db.prepare(`UPDATE matrix_buddy_chat SET state='failed',meta_json=json_set(meta_json,'$.why',?),updated_at=? WHERE id=? AND state=?`)
   .bind(why,at,id,from);
 
-async function deskPull(db,owner,input,env,stamp,acceptViewing) {
-  if(exact(input,'on','slots')) {
+async function deskPull(db,owner,input,env,stamp,acceptViewing,acceptHome) {
+  const hasHome=acceptHome&&exact(input,'on','slots','home');
+  if(hasHome||exact(input,'on','slots')) {
     if(!input.slots||Object.keys(input.slots).sort().join()!=='aya,erha'||!WHO.every(who=>{
       const list=input.slots[who];
       return Array.isArray(list)&&list.every((n,i)=>Number.isInteger(n)&&n>=0&&n<200&&(!i||n>list[i-1]));
@@ -338,20 +341,21 @@ async function deskPull(db,owner,input,env,stamp,acceptViewing) {
   } else if(!exact(input,'on'))throw fail(400,'VALIDATION_ERROR','格式不对');
   if(!input.on||typeof input.on!=='object'||!exact({op:1,...input.on},'aya','erha')||!MODES.includes(input.on.aya)||!MODES.includes(input.on.erha))
     throw fail(400,'VALIDATION_ERROR','格式不对');
-  const now=Date.now(),at=new Date(stamp).toISOString(),generation=chatGeneration(env),on=JSON.stringify({on:input.on,slots:input.slots,generation});
+  const now=Date.now(),at=new Date(stamp).toISOString(),generation=chatGeneration(env),on=JSON.stringify({on:input.on,slots:input.slots,generation,home:hasHome?homeReport(input):undefined});
   // 报到时间只能向前推进。只有赢得这次写入的请求才能读取同一事务里的索引。
-  const [tick,desk,open]=await db.batch([
+  const [tick,desk,open,visits]=await db.batch([
     db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at) VALUES(?,?,'-',0,'state','-','',?,?,?)
       ON CONFLICT(id) DO UPDATE SET meta_json=excluded.meta_json,updated_at=excluded.updated_at WHERE excluded.updated_at>matrix_buddy_chat.updated_at`)
       .bind(deskId(owner),owner,on,at,at),
     db.prepare('SELECT who,state,meta_json,updated_at FROM matrix_buddy_chat WHERE changes()=1 AND id IN (?,?,?)')
       .bind(switchId(owner,'aya'),switchId(owner,'erha'),acceptViewing?viewingId(owner):null),
-    db.prepare(`SELECT id,who,state,meta_json,created_at FROM matrix_buddy_chat WHERE changes()=1 AND state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT 40`).bind(owner)]);
+    db.prepare(`SELECT id,who,state,meta_json,created_at FROM matrix_buddy_chat WHERE changes()=1 AND state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT 40`).bind(owner),
+    ...(acceptHome?[homeRequests(db,owner)]:[])]);
   if(!tick.meta.changes)throw fail(409,'CHAT_REPLAY','已收到相同或更新的报到');
   const checks=desk.results.filter(x=>x.state==='checking'&&now-Date.parse(x.updated_at)<30000)
     .map(x=>({who:x.who,challenge:meta(x).challenge,next:meta(x).next}));
   const rows=open.results;
-  const allowed=rows.length?await chatDevicesAllowed(storeFor(db),owner,env):new Map(),items=[],dead=[],revoked=[];
+  const allowed=rows.length||visits?.results?.length?await chatDevicesAllowed(storeFor(db),owner,env):new Map(),items=[],dead=[],revoked=[];
 
   for(const row of rows) {
     if(row.state==='taken') {
@@ -367,7 +371,8 @@ async function deskPull(db,owner,input,env,stamp,acceptViewing) {
   // 老接单台会把 viewing 当成真实消息，只有明确支持 3 秒预热的版本才给它这个字段。
   const viewing=acceptViewing&&desk.results.some(row=>row.who==='-'&&meta(row).generation===generation&&
     Date.parse(row.updated_at)<=now&&now-Date.parse(row.updated_at)<180000);
-  return reply({now:at,items,checks,revoked,...(acceptViewing?{viewing}:{})});
+  const requests=visits?.results?.length?await pendingHome(db,owner,visits.results,env,input,now,allowed):[];
+  return reply({now:at,items,checks,revoked,...(acceptViewing?{viewing}:{}),...(acceptHome?{homeProtocol:1,requests}:{})});
 }
 async function deskClaim(db,owner,input,env) {
   if(!exact(input,'id','turn')||!UUID.test(input.id)||!UUID.test(input.turn))throw fail(400,'VALIDATION_ERROR','格式不对');
@@ -484,7 +489,7 @@ async function deskHistory(db,owner,input) {
     ORDER BY created_at DESC,rowid DESC LIMIT 12`).bind(owner,input.who,input.epoch,at).all()).results;
   return reply({messages:rows.reverse().filter(row=>row.role==='buddy'||row.state==='done').map(row=>({role:row.role,text:row.text.slice(0,1200)}))});
 }
-const DESK_OPS={...cliDeskOps,pull:deskPull,claim:deskClaim,permit:deskPermit,commit:deskCommit,verify:deskVerify,stage:deskStage,reply:deskReply,fail:deskFail,settle:deskSettle,history:deskHistory};
+const DESK_OPS={...cliDeskOps,homeReply,pull:deskPull,claim:deskClaim,permit:deskPermit,commit:deskCommit,verify:deskVerify,stage:deskStage,reply:deskReply,fail:deskFail,settle:deskSettle,history:deskHistory};
 
 export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   if(!chatEnabled(env))throw fail(404,'BUDDY_CHAT_CLOSED','鱼搭子的聊天还没有打开');
@@ -493,7 +498,7 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
     const {input,stamp}=await deskBody(request,env,origin);
     if(!Object.hasOwn(DESK_OPS,input.op))throw fail(400,'VALIDATION_ERROR','格式不对');
     await ensureSchema(db);
-    return DESK_OPS[input.op](db,owner,input,env,stamp,request.headers.get('X-Buddy-Accept-Viewing')==='1');
+    return DESK_OPS[input.op](db,owner,input,env,stamp,request.headers.get('X-Buddy-Accept-Viewing')==='1',request.headers.get('X-Buddy-Accept-Home')==='1');
   }
   // 只给浏览器里直接登录着的主人。MCP、助理钥匙、后台钥匙、老凭证都没有 session，进不来。
   const session=admitted?.session;
@@ -513,10 +518,17 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   if(read&&!url.search&&request.headers.get('X-Buddy-Check')==='1')return reply({device:'allowed',grant:device.tag});
   await ensureSchema(db);
   if(read&&!url.search)await markChatViewing(db,request,origin,env,session.userId,device);
+  if(direct&&action==='home')throw fail(404,'NOT_FOUND','所选对话没有主聊天记录');
   if(direct)return cliChat(db,request,session.userId,who,action,device,sayInput);
   if(read)return url.search?older(db,session.userId,url):
     await unchanged(db,session.userId,device,request.headers.get('X-Buddy-Seen'))||snapshot(db,session.userId,device);
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','授权已变化，请核对后重新操作');
+  if(action==='home')return homeView(db,request,session.userId,who,device,async now=>{
+    const at=[stateId(session.userId,who),deskId(session.userId)].map(id=>db.prepare('SELECT epoch,meta_json,updated_at FROM matrix_buddy_chat WHERE id=?').bind(id));
+    const [here,desk,signal]=await db.batch([...at,db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(SIGNAL_ROW)]);
+    const epoch=here.results[0]?.epoch||0,link=reach(desk.results[0],signal.results[0],now,device.generation);
+    return {epoch,desk:desk.results[0],can:available(link,who,now,epoch)};
+  });
   if(action==='cancel')return cancel(db,request,session.userId,who,device);
   if(action==='reset')return reset(db,request,session.userId,who,device);
   return say(db,request,session.userId,who,device);
