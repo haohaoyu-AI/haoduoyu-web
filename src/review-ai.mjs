@@ -5,7 +5,7 @@ import {bodyFor,fail,digest,stable} from './security.mjs';
 import {storeFor,statement,mutate} from './storage.mjs';
 import {openaiReviewSettings} from './openai-review.mjs';
 import {askClaude,isClaudeModel} from './claude-ai.mjs';
-import {AI_FEATURES,DEFAULT_CLAUDE_MODEL,readProviderSettings} from './ai-provider-settings.mjs';
+import {AI_FEATURES,AUTO_FEATURES,DEFAULT_CLAUDE_MODEL,readProviderSettings} from './ai-provider-settings.mjs';
 import {askGemini,geminiModels,geminiSettings,isGeminiModel} from './gemini-ai.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {transcribedMinutes} from './speech-extras.mjs';
@@ -125,8 +125,16 @@ function outputText(data) {
 const wasted=(code,message,model,input,output)=>answerError(code,message,
   {aiUsage:{model,input_tokens:Number(input)||null,output_tokens:Number(output)||null}});
 /** One Responses API call. A 400 with an effort set is retried once without it: the request was rejected, nothing was generated. */
-export async function askOpenAi({env,type,key,model,effort,system,user,maxTokens,baseUrl,timeoutMs=150000,dispatch,singleAttempt=false}) {
+export async function askOpenAi({env,type,key,model,effort,system,user,maxTokens,baseUrl,timeoutMs=150000,dispatch,singleAttempt=false,beforeSend}) {
   if(type==='automatic')return dispatch({system,user,maxTokens,effort,timeoutMs});
+  if(beforeSend) {
+    const transport=typeof env.REVIEW_AI_FETCH==='function'?env.REVIEW_AI_FETCH:fetch;
+    // 同一把钥匙去掉强度再试也必须重新核对。每次发出前的最后一步检查，不把设置变化当作网络失败。
+    env=Object.create(env,{REVIEW_AI_FETCH:{value:async(url,init)=>{
+      await beforeSend();
+      return transport(url,init);
+    }}});
+  }
   if(type==='claude')return askClaude({env,key,model,effort,system,user,maxTokens,timeoutMs,singleAttempt});
   if(baseUrl){
     let response,data;
@@ -157,13 +165,12 @@ export async function askOpenAi({env,type,key,model,effort,system,user,maxTokens
   let headers;
   try{headers=new Headers({Authorization:'Bearer '+key,'Content-Type':'application/json'});}
   catch{throw fail(503,'OPENAI_REVIEW_INVALID_KEY_FORMAT','服务器密钥配置格式无效，未调用 API');}
-  const until=Date.now()+timeoutMs; // 不带强度重发的那次也算在同一个时限里
+  // 直到响应正文读完都算在时限内。降强度后重发仍用同一个截止时间。
+  const signal=AbortSignal.timeout(timeoutMs);
   const send=async withEffort=>{
     const body=JSON.stringify({model,store:false,max_output_tokens:maxTokens,...(withEffort?{reasoning:{effort}}:{}),
       input:[{role:'system',content:system},{role:'user',content:user}]});
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.max(1,until-Date.now()));
-    try{return await checkedFetch(provider,'https://api.openai.com/v1/responses',{method:'POST',headers,body,redirect:'manual',signal:controller.signal});}
-    finally{clearTimeout(timer);}
+    return checkedFetch(provider,'https://api.openai.com/v1/responses',{method:'POST',headers,body,redirect:'manual',signal});
   };
   let response,effortIgnored=false;
   try {
@@ -180,6 +187,7 @@ export async function askOpenAi({env,type,key,model,effort,system,user,maxTokens
       status===429?'API 限流或额度不足，请稍后再试':'模型没有完成这次请求（HTTP '+status+'）',turnedDown(status));
   }
   let data;try{data=await response.json();}catch{throw wasted('REVIEW_AI_FAILED','模型返回内容无法读取',model);}
+  if(signal.aborted)throw wasted('REVIEW_AI_FAILED','等待模型正文超时，未采用迟到结果',model);
   const unusable=(code,message)=>wasted(code,message,model,data?.usage?.input_tokens,data?.usage?.output_tokens);
   if(data?.status==='incomplete')throw unusable('REVIEW_AI_INCOMPLETE','输出被截断：请把强度调低一档后重试');
   const text=outputText(data);
@@ -203,6 +211,24 @@ export function routedModel(route,feature,entry,env) {
 /** Claude 不写强度时会想得很久：认一句话的用低，整理的用中。别家照原样。 */
 export const effortFor=(feature,entry,effort)=>entry?.type==='claude'?effort||AI_FEATURES[feature]?.claudeEffort||'low':effort;
 export {run as runReviewAi};
+async function reserveRun(db,owner,log,detail,limit) {
+  // 同时打开两页时，只允许抢到今天最后一次名额的请求发出。
+  const actor=actorId(owner);
+  const result=await statement(db,`INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at)
+    SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM audit WHERE entity_id=? AND actor=?
+      AND CASE WHEN json_valid(detail_json) THEN json_extract(detail_json,'$.phase') END='started')<?`,
+    randomUUID(),actor,'review-ai.run',log,JSON.stringify({...detail,phase:'started'}),new Date().toISOString(),log,actor,limit).run();
+  if(result.meta?.changes!==1)throw fail(429,'REVIEW_AI_LIMIT','今天的 AI 调用次数已到上限（'+limit+' 次），可在设置里调整');
+}
+function checkManualMode(db,owner,feature,choice) {
+  if(!AUTO_FEATURES.includes(feature))return;
+  return async()=>{
+    const current=await readProviderSettings(db);
+    if(current.version!==choice.providerSettings.version||current.automatic?.[feature]||
+        JSON.stringify(stable(await reviewAiSettings(db,owner)))!==JSON.stringify(stable(choice.settings)))
+      throw fail(409,'AI_AUTO_CHANGED','AI 设置已变化，已停止后续调用，未采用旧结果');
+  };
+}
 /** once：同一件事只发一次。当场被拒绝、没花钱的照样换下一把，结果不明或已经花了钱的不再发第二份。 */
 async function run(db,owner,env,feature,override,call,options={}) {
   const {once=false}=options;
@@ -219,7 +245,8 @@ async function run(db,owner,env,feature,override,call,options={}) {
   const common={id,feature,model,provider,effort:effortFor(feature,{type:provider},choice.effort),
     ...(selected?{notice:selected.kind==='cli'?'自动选用 CLI 订阅':'自动选用 API 赠额'}:{})};
   let logged=false;
-  const start=async()=>{await record(db,owner,'run',log,{...common,phase:'started'});logged=true;};
+  const start=async()=>{await reserveRun(db,owner,log,common,spent.limit);logged=true;};
+  const beforeSend=selected?null:checkManualMode(db,owner,feature,choice);
   if(!selected)await start();
   // 记录里写实际用到的模型：换了钥匙，模型也可能跟着换。
   try {
@@ -229,9 +256,10 @@ async function run(db,owner,env,feature,override,call,options={}) {
       await withKeys(db,env,'text',async entry=>{
       const model=common.model=choice.modelOf(entry),effort=common.effort=effortFor(feature,entry,choice.effort);
       common.provider=entry.type;
-      return {...await call({...choice,...entry,model,effort}),model};
+      return {...await call({...choice,...entry,model,effort,beforeSend}),model};
     },choice.preferred,once&&choice.route?1:2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route,backup:choice.backup,
       failover:!once||Boolean(choice.route)});
+    if(beforeSend)await beforeSend();
     await record(db,owner,'run',log,{...common,phase:'finished',status:'succeeded',elapsed_ms:Date.now()-started,
       input_tokens:result.input_tokens,output_tokens:result.output_tokens,effort_ignored:result.effortIgnored,notice:result.notice});
     return {...result,model:result.model,effort:result.effortIgnored?'':common.effort};

@@ -865,3 +865,48 @@ test('CLI 迟到的回答作废，同一件事不再发送，未确认登录身�
   await assert.rejects(send(),{code:'AI_AUTO_DUPLICATE'});
   assert.equal(state.sent.length,1);
 });
+
+for(const status of [200,400,503])test('手动调用尚未返回就打开自动模式，停止本次等待、降强度重发和备用服务 '+status,async t=>{
+  const {save,add,send,env,calls,answer}=syntheticResources(t);
+  delete env.aiResourceBridge;
+  await add('openai','gemini');
+  await save({routes:{todo:{...list('openai','gemini'),effort:'high'}}});
+  const sent=Promise.withResolvers(),reply=Promise.withResolvers();
+  answer.openai=()=>{sent.resolve();return reply.promise;};
+  const pending=assert.rejects(send(),{code:'AI_AUTO_CHANGED'});
+  await sent.promise;
+  await save({automatic:{todo:true}});
+  reply.resolve(status===200?Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'迟到的结果'}]}]}):
+    new Response('',{status}));
+  await pending;
+  assert.deepEqual(calls.map(c=>c.type),['openai']);
+});
+
+test('并发调用只允许一次领取当日最后一个名额',async t=>{
+  const {owner,db,env,origin,headers,save,state,cli,send}=syntheticResources(t);
+  state.items=[cli('openai')];
+  await save({automatic:{todo:true}});
+  const route='/review/ai/settings';
+  const request=new Request(origin+route,{method:'PUT',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({daily_limit:1})});
+  await handleReviewAi({db,request,route,env,origin,owner,actorFor:async()=>({}),writeLimit(){}});
+  const results=await Promise.allSettled([send('todo','甲'),send('todo','乙')]);
+  assert.equal(state.sent.length,1);
+  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(results.find(x=>x.status==='rejected').reason.code,'REVIEW_AI_LIMIT');
+});
+
+test('只收到模型响应头并不算完成，超时后不接纳迟到的正文',async t=>{
+  const {save,env,db,owner,state,source,answer,add}=syntheticResources(t);
+  await add('openai');state.items=[source('openai')];await save({automatic:{todo:true}});
+  let signal;
+  answer.openai=(_url,init)=>{
+    signal=init.signal;
+    const value={status:'completed',output:[{type:'message',content:[{type:'output_text',text:'迟到'}]}]};
+    return new Response(new ReadableStream({start(controller){
+      setTimeout(()=>{controller.enqueue(new TextEncoder().encode(JSON.stringify(value)));controller.close();},80);
+    }}));
+  };
+  await assert.rejects(runReviewAi(db,owner,env,'todo',{},choice=>askOpenAi({env,...choice,system:'合成',user:'文字',maxTokens:100,timeoutMs:10}),
+    {actor:{kind:'session',id:owner}}),{code:'AI_AUTO_UNCERTAIN'});
+  assert.ok(signal.aborted);
+});
