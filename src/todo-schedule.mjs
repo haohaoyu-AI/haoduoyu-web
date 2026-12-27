@@ -1,5 +1,5 @@
 import {fail,now} from './security.mjs';
-import {resolveTodoLineage,todoOrigins} from './todo-lineage.mjs';
+import {recordCarry,resolveTodoLineage,todoOrigins} from './todo-lineage.mjs';
 import {validDate} from '../shared/drive-archive.mjs';
 
 const key=(user,id,version)=>'todo-schedule:'+user+':'+id+':'+version;
@@ -16,13 +16,14 @@ export async function datedDetails(store,user,rows) {
   if(!rows.length)return [];
   const origins=await todoOrigins(store,user,rows);
   const ids=new Set(rows.map(row=>row.id));
-  for(const data of origins.values())ids.add(data.root_id);
+  for(const data of origins.values())ids.add(data.source_id||data.root_id);
   const sources=await store.all(`SELECT id,due_date,period FROM matrix_unscheduled_todos
     WHERE user_id=? AND deleted_at IS NOT NULL AND id IN (SELECT value FROM json_each(?))`,user,JSON.stringify([...ids]));
   const byId=new Map(sources.map(row=>[row.id,row]));
+  const parents=new Set([...origins.values()].map(data=>data.parent_id));
   return rows.map(row=>{
-    const origin=origins.get(row.id),source=byId.get(row.id)||byId.get(origin?.root_id);
-    return {...clean(row),...(origin?{root_id:origin.root_id,original_date:origin.original_date}:{}),
+    const origin=origins.get(row.id),source=byId.get(row.id)||byId.get(origin?.source_id||origin?.root_id);
+    return {...clean(row),...(parents.has(row.id)?{carried_forward:true}:{}),...(origin?{root_id:origin.root_id,original_date:origin.original_date}:{}),
       ...(source?{scheduled:true,due_date:source.due_date,period:source.period}:{})};
   });
 }
@@ -49,6 +50,12 @@ export async function changeSchedule(store,user,input) {
   const latest=(await resolveTodoLineage(store,user,[id])).get(id);
   if(latest?.id!==id)fail(409,'TODO_CARRIED','已顺延，请在最新一条上改期。');
   const stamp=now(),deleted=to===null?stamp:null;
+  // The old carry algorithm can only recover predecessors within seven days.
+  // Pin an existing, verified link before changing the date on this copy.
+  if(latest.root_id!==id) {
+    const origin=(await todoOrigins(store,user,[row])).get(id);
+    if(origin?.legacy_chain&&!origin.source_id)recordCarry(store,user,{...origin,id:origin.parent_id},id,stamp);
+  }
   store.queue('UPDATE matrix_todos SET date=?,deleted_at=?,updated_at=?,version=version+1 WHERE user_id=? AND id=? AND version=?',
     to||date,deleted,stamp,user,id,version);
   store.expectChange();

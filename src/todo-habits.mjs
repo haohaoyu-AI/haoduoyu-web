@@ -19,6 +19,20 @@ async function latestGoal(store,user,id) {
   const row=await store.get('SELECT detail_json FROM audit WHERE id>=? AND id<? ORDER BY id DESC LIMIT 1',key,key+'~');
   return row?unpack(row):null;
 }
+// One indexed lookup per requested id in a single query. The current goal is
+// authoritative even when an older client has accidentally ticked its base row.
+export async function activeHabitIds(store,user,ids) {
+  const keys=[...new Set(ids)].filter(uuid).map(id=>goalPrefix(user)+id+':');
+  if(!keys.length)return new Set();
+  const rows=await store.all(`SELECT detail_json FROM audit WHERE id IN (
+    SELECT (SELECT id FROM audit WHERE id>=keys.value AND id<keys.value||'~' ORDER BY id DESC LIMIT 1)
+    FROM json_each(?) AS keys)`,JSON.stringify(keys));
+  return new Set(rows.map(unpack).filter(goal=>goal.active).map(goal=>goal.id));
+}
+export async function requireOrdinaryTodo(store,user,id) {
+  if((await latestGoal(store,user,id))?.active)
+    fail(409,'HABIT_ACTIVE','这是习惯。请在「未来待办」的习惯栏记录，或先转为待安排。');
+}
 export async function habitSnapshot(store,user,from,to) {
   const prefix=goalPrefix(user);
   const goals=await store.all(`SELECT detail_json FROM audit WHERE id>=? AND id<? ORDER BY id`,prefix,prefix+'~');
@@ -32,7 +46,7 @@ export async function habitSnapshot(store,user,from,to) {
     history.push(change);
     byId.set(change.id,{...change,history,records:[],log_versions:{}});
   }
-  const rows=await store.all(`SELECT id,text,note,version,deleted_at FROM matrix_unscheduled_todos
+  const rows=await store.all(`SELECT id,text,note,due_date,version,completed,deleted_at FROM matrix_unscheduled_todos
     WHERE user_id=? AND id IN (SELECT value FROM json_each(?))`,user,JSON.stringify([...byId.keys()]));
   const events=await store.all('SELECT detail_json FROM audit WHERE id>=? AND id<? ORDER BY id',
     logPrefix(user)+from+':',logPrefix(user)+to+':~');
@@ -45,14 +59,15 @@ export async function habitSnapshot(store,user,from,to) {
     } else habit.records.push({date:log.date,at:log.at,token:log.token});
     habit.log_versions[log.date]=log.version;
   }
-  return rows.map(row=>({...byId.get(row.id),text:row.text,note:row.note,item_version:row.version,deleted_at:row.deleted_at}));
+  return rows.map(row=>({...byId.get(row.id),text:row.text,note:row.note,due_date:row.due_date,
+    item_version:row.version,completed:Boolean(row.completed),deleted_at:row.deleted_at}));
 }
 
 export async function changeHabit(store,user,input,today,record) {
   const {id,version,date,token}=input;
   const current=await latestGoal(store,user,id);
   const row=await store.get('SELECT text,completed,deleted_at,version FROM matrix_unscheduled_todos WHERE user_id=? AND id=?',user,id);
-  if(row?.deleted_at||row?.completed)conflict();
+  if((row?.deleted_at||row?.completed)&&(record||input.active!==false||!current))conflict();
   if(record) {
     const {goal_version,undo}=input;
     if(Object.keys(input).sort().join()!=='date,goal_version,id,token,undo,version'||!validDate(date)||date>today||
@@ -78,8 +93,11 @@ export async function changeHabit(store,user,input,today,record) {
   if(current?.token===token&&current.version===version+1&&current.unit===unit&&current.period===period&&
     current.target===target&&current.active===active&&row?.text===text)return {replayed:true,data:current};
   if((current?.version||0)!==version||!current&&!active||item_version!==(row?.version||0)||row&&row.text!==text)conflict();
+  if(!row||active&&!current?.active) {
+    const dated=await store.get('SELECT deleted_at FROM matrix_todos WHERE user_id=? AND id=?',user,id);
+    if(dated&&(!row||!dated.deleted_at))conflict();
+  }
   if(!row) {
-    if(await store.get('SELECT 1 FROM matrix_todos WHERE user_id=? AND id=?',user,id))conflict();
     const stamp=now();
     store.queue('INSERT INTO matrix_unscheduled_todos(user_id,id,text,completed,version,created_at,updated_at) VALUES(?,?,?,0,1,?,?)',
       user,id,text.trim(),stamp,stamp);

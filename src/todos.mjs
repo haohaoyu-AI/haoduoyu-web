@@ -1,4 +1,5 @@
 import {returnedToPool} from './todo-schedule.mjs';
+import {requireOrdinaryTodo} from './todo-habits.mjs';
 import {bodyFor,fail,now} from './security.mjs';
 import {authenticateBusiness as authenticate,requireBusinessUser as requireAdmin,requireBusinessCsrf as requireCsrf} from './business-access.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
@@ -105,6 +106,7 @@ async function createTodo(store,actor,input) {
     if(existing.deleted_at!==null) throw fail(410,'TODO_DELETED','待办已删除，请使用恢复操作');
     return {replayed:true,response:json(await linkedItem(store,actor.id,existing))};
   }
+  await requireOrdinaryTodo(store,actor.id,input.id);
   if(input.template_id) await requireActiveTemplate(store,actor.id,input.template_id);
   const note=input.template_id?await templateTally(store,actor.id,input.template_id):'';
   const stamp=now(),value={...input,completed:false,version:1,created_at:stamp,updated_at:stamp,deleted_at:null,note};

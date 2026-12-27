@@ -1,4 +1,5 @@
 import {returnedToPool} from './todo-schedule.mjs';
+import {requireOrdinaryTodo} from './todo-habits.mjs';
 import {bodyFor,fail,now} from './security.mjs';
 import {authenticateBusiness as authenticate,requireBusinessUser as requireUser,requireBusinessCsrf as requireCsrf} from './business-access.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
@@ -83,6 +84,10 @@ async function write(store,actor,operation,id,input) {
   }
   const current=await find(store,actor.id,id);
   if(!current)throw fail(404,'NOT_FOUND','待办不存在');
+  // An active habit is counted through /todos/plan/log, never by completing,
+  // moving, repeating or deleting its backing task through a different entry.
+  const recovery=operation==='completed'&&!input.completed&&current.completed;
+  if(!recovery)await requireOrdinaryTodo(store,actor.id,id);
   if(operation==='move'||operation==='complete-today') {
     const complete=operation==='complete-today';
     const notes=Object.hasOwn(current,'note');

@@ -4,8 +4,8 @@ import {limitPublicBusiness} from './public-business.mjs';
 import {beijingDay,shift} from './lib/time.mjs';
 import {dueSoon} from '../shared/todo-period.mjs';
 import {changeSchedule,datedDetails} from './todo-schedule.mjs';
-import {resolveTodoLineage,todoOrigins} from './todo-lineage.mjs';
-import {habitSnapshot,changeHabit,uuid} from './todo-habits.mjs';
+import {resolveTodoLineage,todoOrigins,TODO_CARRY_DAYS} from './todo-lineage.mjs';
+import {activeHabitIds,habitSnapshot,changeHabit,uuid} from './todo-habits.mjs';
 
 const reply=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
 const invalid=()=>fail(400,'VALIDATION_ERROR','请核对待办和日期。');
@@ -40,10 +40,9 @@ async function star(store,user,input,today) {
     if(on) {
       if(!row||row.deleted||row.id!==id||row.completed)conflict();
       if(row.date!==today) {
-        const due=await store.get('SELECT due_date FROM matrix_unscheduled_todos WHERE user_id=? AND id=?',user,id);
-        const habit=!row.date&&await store.get('SELECT detail_json FROM audit WHERE id>=? AND id<? ORDER BY id DESC LIMIT 1',
-          'todo-goal:'+user+':'+id+':','todo-goal:'+user+':'+id+':~');
-        if(!dueSoon(due?.due_date,today)&&!(habit&&JSON.parse(habit.detail_json).active))conflict();
+        const due=row.date?(await datedDetails(store,user,[row]))[0]:
+          await store.get('SELECT due_date FROM matrix_unscheduled_todos WHERE user_id=? AND id=?',user,id);
+        if(!dueSoon(due?.due_date,today)&&(row.date||!(await activeHabitIds(store,user,[id])).has(id)))conflict();
       }
     }
     const detail={id,on,version:version+1,source,token};
@@ -60,7 +59,7 @@ async function plan(store,user,today,query) {
     if(!uuid(id))invalid();
     const row=(await resolveTodoLineage(store,user,[id])).get(id);
     if(!row||row.deleted)fail(404,'NOT_FOUND','待办不存在');
-    const habit=row.date?null:(await habitSnapshot(store,user,shift(today,-6),today)).find(x=>x.id===row.id&&x.active);
+    const habit=row.date||row.completed?null:(await habitSnapshot(store,user,shift(today,-6),today)).find(x=>x.id===row.id&&x.active);
     return {today,row,habit};
   }
   if(query.size===1&&query.has('month')) {
@@ -70,8 +69,9 @@ async function plan(store,user,today,query) {
     last.setUTCMonth(last.getUTCMonth()+1);last.setUTCDate(0);
     const from=shift(first,-(new Date(first).getUTCDay()+6)%7),to=shift(last.toISOString().slice(0,10),(7-last.getUTCDay())%7);
     const rows=await store.all(`SELECT id,date,text,completed,version FROM matrix_todos WHERE user_id=? AND date BETWEEN ? AND ? AND deleted_at IS NULL
-      ORDER BY date,created_at,rowid`,user,from,to);
-    return {today,month,from,to,items:await datedDetails(store,user,rows),habits:await habitSnapshot(store,user,shift(from,-31),to)};
+      ORDER BY date,created_at,rowid`,user,from,shift(to,TODO_CARRY_DAYS));
+    const items=(await datedDetails(store,user,rows)).filter(row=>row.date<=to);
+    return {today,month,from,to,items,habits:await habitSnapshot(store,user,shift(from,-31),to)};
   }
   if(query.size)invalid();
   const upcoming=await store.all(`SELECT t.id,t.date,t.text,t.completed,t.version,l.template_id FROM matrix_todos t
@@ -80,7 +80,8 @@ async function plan(store,user,today,query) {
     ORDER BY t.date,t.created_at,t.rowid`,user,today,today);
   const returned=await store.all(`SELECT t.id,t.date FROM matrix_todos t JOIN matrix_unscheduled_todos u ON u.user_id=t.user_id AND u.id=t.id
     WHERE u.user_id=? AND u.deleted_at IS NULL AND t.deleted_at IS NOT NULL`,user);
-  return {today,items:await datedDetails(store,user,upcoming),origins:[...(await todoOrigins(store,user,returned)).values()],
+  const origins=[...(await todoOrigins(store,user,returned)).values()].map(({id,root_id,original_date})=>({id,root_id,original_date}));
+  return {today,items:await datedDetails(store,user,upcoming),origins,
     stars:await stars(store,user,today),habits:await habitSnapshot(store,user,shift(today,-36),today)};
 }
 

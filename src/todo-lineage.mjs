@@ -13,7 +13,9 @@ const childKey=(user,id)=>'todo-child:'+user+':'+id;
 const thread=(user,id)=>'todo-thread:'+user+':'+id;
 const isCopy=id=>id?.[14]==='5';
 export function recordCarry(store,user,row,child,stamp) {
-  const detail={id:child,parent_id:row.id,root_id:row.root_id||row.id,original_date:row.original_date||row.date};
+  const detail={id:child,parent_id:row.id,root_id:row.root_id||row.id,original_date:row.original_date||row.date,
+    source_id:row.pool_id||row.source_id||row.root_id||row.id,
+    ...(row.legacy_chain?{legacy_chain:row.legacy_chain}:{})};
   store.queue('INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)',
     childKey(user,child),'user:'+user,'todo.carry',thread(user,detail.root_id),JSON.stringify(detail),stamp);
 }
@@ -33,21 +35,28 @@ export async function todoOrigins(store,user,rows) {
   const parents=new Map();
   while(pending.length) {
     const start=shift(end,-35);
+    let nextEnd='';
     const prior=await store.all('SELECT id,date FROM matrix_todos WHERE user_id=? AND date>=? AND date<?',user,start,end);
     for(const row of prior)parents.set(await carriedTodoId(row.id),row);
     for(let i=pending.length-1;i>=0;i--) {
       const child=pending[i];
       let root=child;
+      const legacy_chain=[];
       while(isCopy(root.id)) {
         const parent=parents.get(root.id);
         if(!parent||parent.date>=root.date||parent.date<shift(root.date,-TODO_CARRY_DAYS))break;
+        legacy_chain.push(parent.id);
         root=parent;
       }
-      if(isCopy(root.id)&&shift(root.date,-TODO_CARRY_DAYS)<start)continue;
-      if(root!==child)result.set(child.id,{id:child.id,parent_id:parents.get(child.id).id,root_id:root.id,original_date:root.date});
+      if(isCopy(root.id)&&shift(root.date,-TODO_CARRY_DAYS)<start) {
+        const next=root.date<start?root.date:start;
+        if(next>nextEnd)nextEnd=next;
+        continue;
+      }
+      if(root!==child)result.set(child.id,{id:child.id,parent_id:parents.get(child.id).id,root_id:root.id,original_date:root.date,legacy_chain});
       pending.splice(i,1);
     }
-    end=start;
+    end=nextEnd;
   }
   return result;
 }
@@ -91,7 +100,7 @@ export async function resolveTodoLineage(store,user,ids) {
   for(const [id,row] of found) {
     const current=latest.get(heads.get(row.root_id));
     if(current)found.set(id,{...current,root_id:row.root_id});
-    else if(row.date&&!row.completed)legacy.push(id);
+    else if(row.date)legacy.push(id);
   }
   while(legacy.length) {
     const children=await Promise.all(legacy.map(id=>carriedTodoId(found.get(id).id)));
@@ -100,8 +109,36 @@ export async function resolveTodoLineage(store,user,ids) {
       const child=next.get(children[i]),prior=found.get(id);
       if(!child?.date||child.date<=prior.date||child.date>shift(prior.date,TODO_CARRY_DAYS))return false;
       found.set(id,{...child,root_id:prior.root_id});
-      return !child.completed&&!child.deleted;
+      return true;
     });
   }
   return found;
+}
+
+// Only the owner UI asks for totals across a carry chain. Return earlier ids for
+// each requested copy; unrelated entries (including identical titles) stay apart.
+export async function todoPredecessors(store,user,ids) {
+  const copies=ids.filter(isCopy),result=new Map();
+  if(!copies.length)return result;
+  const origins=await todoOrigins(store,user,[...(await fetchRows(store,user,copies)).values()]);
+  if(!origins.size)return result;
+  const threads=new Set([...origins.values()].map(x=>thread(user,x.root_id)));
+  const parents=new Map();
+  for(const row of await store.all("SELECT detail_json FROM audit WHERE entity_id IN (SELECT value FROM json_each(?)) AND action='todo.carry'",
+    JSON.stringify([...threads]))) {
+    const {id,parent_id}=JSON.parse(row.detail_json);
+    parents.set(id,parent_id);
+  }
+  for(const [id,origin] of origins) {
+    const prior=new Set();
+    let current=id;
+    while(parents.has(current)&&!prior.has(parents.get(current))) {
+      current=parents.get(current);
+      prior.add(current);
+    }
+    for(const ancestor of origin.legacy_chain||[])prior.add(ancestor);
+    prior.add(origin.root_id);
+    result.set(id,prior);
+  }
+  return result;
 }
