@@ -1,6 +1,6 @@
 import {el,button} from './common.mjs';
 import {sentenceAt} from './reader-selection.mjs';
-import {connectChat} from './companion-chat.mjs';
+import {connectChat,keepVisible} from './companion-chat.mjs';
 import {related} from './companion-links.mjs';
 import {entryText,publish} from './companion-publish.mjs';
 import {draftStore} from './companion-draft.mjs';
@@ -340,6 +340,7 @@ export function createCompanion({ui,scope,locate,check}){
       tell(saved.pendingChat?'已保存到本机，点「编辑」查询回答':'已保存到本机');
     }),'primary');
     editor.append(thought.group,save);
+    keepVisible(thought.input,save,chat.signal);
     const update=suggestions(note,quote.input,thought.input);
     editor.oninput=event=>{
       if(event.target.localName!=='textarea')return;

@@ -54,6 +54,26 @@ async function receiptKey(scope,text){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
   return 'hdy-reading-receipt-'+scope+'-'+Array.from(new Uint8Array(bytes)).join('.');
 }
+// 触屏上点进输入框或键盘让面板变矮后，把输入框和它的按钮都留在可见处。
+// 只在焦点仍在框里时动。本人滑动过就不再抢，直到再次点进来。
+export function keepVisible(input,action,signal){
+  const touch=matchMedia('(pointer:coarse)');
+  let moved=false;
+  function show(){
+    if(!touch.matches)return;
+    // 等面板按新高度排好再量。放不下两样时，后一句保证先看到正在写的字。
+    requestAnimationFrame(()=>{
+      if(signal.aborted||moved||!input.isConnected||input.getRootNode().activeElement!==input)return;
+      for(const node of [action,input])node.scrollIntoView({block:'nearest'});
+    });
+  }
+  const options={signal,passive:true};
+  input.addEventListener('focus',()=>{moved=false;show();},options);
+  // 收起键盘后焦点还在，再点一次只会弹键盘，不会重新触发 focus。
+  input.addEventListener('click',()=>{moved=false;},options);
+  for(const type of ['touchmove','wheel'])input.closest('dialog').addEventListener(type,()=>{moved=true;},options);
+  for(const target of [window,window.visualViewport])target?.addEventListener('resize',show,options);
+}
 export function connectChat({box,source,quote,note,persist,excerpt,question,lookup,signal,scope,check,answer}){
   const select=el('select');
   select.setAttribute('aria-label','直连模型');
@@ -232,6 +252,7 @@ export function connectChat({box,source,quote,note,persist,excerpt,question,look
   }
   signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
   question.oninput=quote.oninput=update;
+  keepVisible(question,send,signal);
   update();
   return function show(focus){
     box.hidden=false;
