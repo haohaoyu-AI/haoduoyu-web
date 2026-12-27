@@ -20,7 +20,8 @@ const EFFORTS=['','auto','none','minimal','low','medium','high','xhigh','max','p
 
 // 字段逐个选出。不能把聊天号、内部代次、工作区或额外文字混在这里。
 function validInfo(item) {
-  return keys(item,'busy,effort,history,model,provider,revision,version')&&valid(HEX,item.version)&&valid(HEX,item.revision)&&
+  return keys(item,'busy,destination,effort,history,model,provider,revision,version')&&valid(HEX,item.destination)&&
+    valid(HEX,item.version)&&valid(HEX,item.revision)&&
     valid(PUBLIC,item.provider)&&(item.model===''||valid(PUBLIC,item.model))&&EFFORTS.includes(item.effort)&&
     [true,false,null].includes(item.busy)&&typeof item.history==='boolean';
 }
@@ -33,7 +34,10 @@ export function homeReport(input) {
 export function homeSnapshot(row,can,now) {
   if(!row||Math.abs(now-Date.parse(row.updated_at))>=FRESH)return;
   const out={},map=fields(row).home;
-  for(const who of PEOPLE)if(can[who]===''&&validInfo(map?.[who]))out[who]={...map[who],options:[]};
+  for(const who of PEOPLE)if(can[who]===''&&validInfo(map?.[who])) {
+    const {destination,...display}=map[who];
+    out[who]={...display,options:[]};
+  }
   if(Object.keys(out).length)return out;
 }
 // 设备、授权和同一代内的近况都必须在交付的那个事务里仍然有效。
@@ -86,7 +90,7 @@ export function homeRequests(db,owner) {
   return db.prepare(`SELECT id,state,epoch,meta_json,created_at FROM matrix_buddy_chat WHERE changes()=1
     AND ${active} ORDER BY id LIMIT ?`).bind(...range(owner),owner,MAX_OPEN*2);
 }
-export async function pendingHome(db,owner,rows,env,input,now,allowed) {
+export async function pendingHome(db,owner,rows,env,input,now,allowed,ready) {
   const out=[],done=[],generation=chatGeneration(env);
   for(const row of rows) {
     const m=fields(row),{id,who,version,revision,key}=m;
@@ -95,6 +99,7 @@ export async function pendingHome(db,owner,rows,env,input,now,allowed) {
        !input.slots?.[who]?.includes(row.epoch)||!m.grant||allowed.get(m.device)?.grant!==m.grant) {
       done.push(db.prepare('DELETE FROM matrix_buddy_chat WHERE id=? AND user_id=? AND created_at=?').bind(row.id,owner,row.created_at));
     } else if(row.state==='home-wait'&&out.length<2)out.push({id,who,key,version,revision});
+    else if(row.state==='home-ready'&&!ready.includes(who))ready.push(who);
   }
   if(done.length)await db.batch(done);
   return out;

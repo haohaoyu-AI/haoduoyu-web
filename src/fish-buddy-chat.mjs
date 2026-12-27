@@ -78,6 +78,8 @@ function ensureSchema(db) {
 }
 
 const stateId=(owner,who)=>'state:'+owner+':'+who,deskId=owner=>'desk:'+owner;
+const routeGuard=`COALESCE((SELECT json_extract(meta_json,?) FROM matrix_buddy_chat WHERE id=?),'')=?`;
+const routeArgs=(owner,who,destination)=>['$.home.'+who+'.destination',deskId(owner),destination||''];
 const meta=row=>{try {return JSON.parse(row.meta_json)||{};} catch {return {};}};
 /** 库里的一行 → 给页面的一条。设备编号、接单台的轮次编号不给页面。 */
 function shown(row,now) {
@@ -215,7 +217,10 @@ async function say(db,request,owner,who,device) {
     if(!aim||aim.user_id!==owner||aim.who!==who||aim.role!=='me'||aim.state!=='taken'||meta(aim).kind==='stop')
       throw fail(409,'CHAT_NOT_RUNNING','那一句现在不在办，没有可停的');
   }
-  const details={device:device.id,grant:device.grant,kind:input.kind,...(input.target?{target:input.target}:{})};
+  const destination=meta(desk.results[0]).home?.[who]?.destination;
+  if(input.target&&meta(target.results[0]).destination!==destination)
+    throw fail(409,'CHAT_CHANGED','主聊天已变更，请到原对话查看这条任务');
+  const details={device:device.id,grant:device.grant,kind:input.kind,destination,...(input.target?{target:input.target}:{})};
   // 同一个写语句裁定对话位置和停止权。已提交、结果不明的停止都占位；只有明确未转达才释放。
   // 同一条 INSERT 内计算剩余名额，停止沿用独立的目标去重。
   const stopGuard=input.target?` AND EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE id=? AND state='taken' AND epoch=?)
@@ -225,8 +230,9 @@ async function say(db,request,owner,who,device) {
         COALESCE(json_extract(meta_json,'$.why'),'') IN ('revoked','stale','nostop','unverified','offline','unsent')))`:` AND (${openSql})<? AND (${hourSql})<?`;
   const sent=await db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)
     SELECT ?,?,?,?,'me','queued',?,?,?,? WHERE COALESCE((SELECT epoch FROM matrix_buddy_chat WHERE id=?),0)=?
-    AND ${grantGuard}${stopGuard} ON CONFLICT(id) DO NOTHING`)
-    .bind(input.id,owner,who,epoch,input.text,JSON.stringify(details),at,at,stateId(owner,who),epoch,...grantArgs(device,owner),
+    AND ${routeGuard} AND ${grantGuard}${stopGuard} ON CONFLICT(id) DO NOTHING`)
+    .bind(input.id,owner,who,epoch,input.text,JSON.stringify(details),at,at,stateId(owner,who),epoch,
+      ...routeArgs(owner,who,destination),...grantArgs(device,owner),
       ...(input.target?[input.target,epoch,owner,who,input.target]:[owner,who,alive(now),CHAT_LIMITS.open,owner,who,hour,CHAT_LIMITS.hourly])).run();
   const saved=await one(input.id).first();
   if(!saved&&!input.target) {
@@ -322,7 +328,7 @@ async function deskBody(request,env,origin) {
 }
 const exact=(input,...keys)=>Object.keys(input).sort().join()===['op',...keys].sort().join();
 const handed=row=>{const m=meta(row);return {id:row.id,who:row.who,epoch:row.epoch,kind:m.kind==='stop'?'stop':'say',text:row.text,created_at:row.created_at,
-  ayah:false,...(m.kind==='stop'?{target:m.target}:{})};};
+  ayah:false,...(m.destination?{destination:m.destination}:{}),...(m.kind==='stop'?{target:m.target}:{})};};
 /** 这句话现在还能不能交给接单台：发它的设备还开通着、存下还没太久。不能就当场作废，返回原因。 */
 function expired(row,allowed,now) {
   if(!meta(row).grant||allowed.get(meta(row).device)?.grant!==meta(row).grant)return 'revoked';
@@ -350,7 +356,7 @@ async function deskPull(db,owner,input,env,stamp,acceptViewing,acceptHome) {
     db.prepare('SELECT who,state,meta_json,updated_at FROM matrix_buddy_chat WHERE changes()=1 AND id IN (?,?,?)')
       .bind(switchId(owner,'aya'),switchId(owner,'erha'),acceptViewing?viewingId(owner):null),
     db.prepare(`SELECT id,who,state,meta_json,created_at FROM matrix_buddy_chat WHERE changes()=1 AND state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT 40`).bind(owner),
-    ...(acceptHome?[homeRequests(db,owner)]:[])]);
+    homeRequests(db,owner)]);
   if(!tick.meta.changes)throw fail(409,'CHAT_REPLAY','已收到相同或更新的报到');
   const checks=desk.results.filter(x=>x.state==='checking'&&now-Date.parse(x.updated_at)<30000)
     .map(x=>({who:x.who,challenge:meta(x).challenge,next:meta(x).next}));
@@ -364,15 +370,18 @@ async function deskPull(db,owner,input,env,stamp,acceptViewing,acceptHome) {
       items.push({id:row.id,who:row.who,state:'taken',turn:m.turn||null,...(gone?{revoked:true}:{})});
       continue;
     }
-    const why=expired(row,allowed,now);
+    const dest=meta(row).destination;
+    if(dest&&acceptHome&&!hasHome)continue; // 协议协商。等带上实际登记时再领。
+    const why=expired(row,allowed,now)||(dest&&dest!==input.home?.[row.who]?.destination?'unverified':'');
     if(why)dead.push(failRow(db,row.id,why,at,'queued'));else items.push({id:row.id,who:row.who,state:'queued'});
   }
   if(dead.length)await db.batch(dead);
   // 老接单台会把 viewing 当成真实消息，只有明确支持 3 秒预热的版本才给它这个字段。
   const viewing=acceptViewing&&desk.results.some(row=>row.who==='-'&&meta(row).generation===generation&&
     Date.parse(row.updated_at)<=now&&now-Date.parse(row.updated_at)<180000);
-  const requests=visits?.results?.length?await pendingHome(db,owner,visits.results,env,input,now,allowed):[];
-  return reply({now:at,items,checks,revoked,...(acceptViewing?{viewing}:{}),...(acceptHome?{homeProtocol:1,requests}:{})});
+  const homeReady=[];
+  const requests=visits?.results?.length?await pendingHome(db,owner,visits.results,env,input,now,allowed,homeReady):[];
+  return reply({now:at,items,checks,revoked,...(acceptViewing?{viewing}:{}),...(acceptHome?{homeProtocol:1,requests,homeReady}:{})});
 }
 async function deskClaim(db,owner,input,env) {
   if(!exact(input,'id','turn')||!UUID.test(input.id)||!UUID.test(input.turn))throw fail(400,'VALIDATION_ERROR','格式不对');
@@ -395,8 +404,10 @@ async function checkTaken(db,owner,row,sent,env) {
   if(row.state!=='taken'||meta(row).commit)throw fail(409,'CHAT_GONE','已结束或已提交，不能再投');
   const m=meta(row),device=(await chatDevicesAllowed(storeFor(db),owner,env)).get(m.device);
   const valid=m.grant&&device?.grant===m.grant;
-  if(!valid||Date.now()-Date.parse(row.updated_at)>CHAT_LIMITS.hung) {
-    const reason=sent||m.stage?'maybe':valid?'lost':'revoked';
+  const changed=m.destination&&!(await db.prepare(`SELECT 1 AS ok WHERE ${routeGuard}`)
+    .bind(...routeArgs(owner,row.who,m.destination)).first());
+  if(changed||!valid||Date.now()-Date.parse(row.updated_at)>CHAT_LIMITS.hung) {
+    const reason=sent||m.stage?'maybe':changed?'unverified':valid?'lost':'revoked';
     await db.prepare(`UPDATE matrix_buddy_chat SET state='failed',meta_json=json_set(meta_json,'$.why',?),updated_at=?
       WHERE id=? AND state='taken' AND json_extract(meta_json,'$.commit') IS NULL`).bind(reason,new Date().toISOString(),row.id).run();
     throw fail(409,'CHAT_GONE','这句已经作废');
@@ -412,11 +423,14 @@ async function deskPermit(db,owner,input,env) {
 async function deskCommit(db,owner,input,env,stamp) {
   if(!exact(input,'id','turn','request')||![input.id,input.turn,input.request].every(x=>UUID.test(x)))throw fail(400,'VALIDATION_ERROR','格式不对');
   const row=await mine(db,owner,input),device=await checkTaken(db,owner,row,false,env);
+  const destination=meta(row).destination;
   // 和撤销同库串行裁决。只有亲自完成这次状态改变的请求拿到投递权，重复提交也不能再次放行。
   const done=await db.prepare(`UPDATE matrix_buddy_chat SET meta_json=json_set(meta_json,'$.commit',?,'$.stage','committed','$.stamp',?),updated_at=?
     WHERE id=? AND state='taken' AND json_extract(meta_json,'$.turn')=? AND json_extract(meta_json,'$.commit') IS NULL
     AND epoch=COALESCE((SELECT epoch FROM matrix_buddy_chat WHERE id=?),0)
-    AND updated_at>? AND ${grantGuard}`).bind(input.request,stamp,new Date().toISOString(),row.id,input.turn,stateId(owner,row.who),alive(Date.now()),...grantArgs(device,owner)).run();
+    AND updated_at>? AND ${grantGuard}${destination?' AND '+routeGuard:''}`)
+    .bind(input.request,stamp,new Date().toISOString(),row.id,input.turn,stateId(owner,row.who),alive(Date.now()),
+      ...grantArgs(device,owner),...(destination?routeArgs(owner,row.who,destination):[])).run();
   if(!done.meta.changes) {
     await checkTaken(db,owner,await mine(db,owner,input),false,env);
     throw fail(409,'CHAT_GONE','不能提交投递');

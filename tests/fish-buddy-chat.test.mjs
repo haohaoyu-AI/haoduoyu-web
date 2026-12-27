@@ -1035,7 +1035,7 @@ test('固定助手：只有签名能力上线才能发送；换模型保留本�
 });
 
 const catalog=(who='aya',version='1',revision='a')=>({provider:'codex',model:'home-'+who,effort:'persistent',
-  busy:false,history:true,version:version.repeat(64),revision:revision.repeat(64)});
+  busy:false,history:true,version:version.repeat(64),revision:revision.repeat(64),destination:(who==='aya'?'e':'f').repeat(64)});
 const deskHeaders={'X-Buddy-Accept-Viewing':'1','X-Buddy-Accept-Home':'1'};
 const viewPull=(s,home,opts={})=>s.desk({op:'pull',slots:{aya:[0],erha:[0]},on:ON,home,...opts},{headers:deskHeaders});
 const random64=length=>randomBytes(length).toString('base64');
@@ -1056,7 +1056,9 @@ test('主聊天独立展示本人模型和忙碌状态，旧版接单台兼容�
   assert.deepEqual(first.data.requests,[]);
   assert.equal(first.data.homeProtocol,1);
   const now=(await me.chat('GET')).data;
-  assert.deepEqual(now.home.aya,{...info,options:[]});
+  const {destination,...display}=info;
+  assert.deepEqual(now.home.aya,{...display,options:[]});
+  assert.equal(JSON.stringify(now).includes(destination),false);
   assert.equal(now.home.erha.model,'home-erha');
   assert.notEqual(old.tag,now.tag);
   const seen=tag=>me.web('GET','/buddy/chat',undefined,{'X-Buddy-Seen':tag});
@@ -1092,6 +1094,7 @@ test('主聊天临时密封结果分设备、助手和代次隔离，取走即�
   assert.equal((await s.desk({...answer,who:'erha'})).data.saved,false);
   const done=await s.desk(answer);
   assert.equal(done.status,200,done.text);assert.equal(done.data.saved,true);
+  assert.deepEqual((await viewPull(s,home)).data.homeReady,['aya']);
   assert.equal((await s.desk(answer)).data.saved,false);
   assert.equal((await post(read,second)).code,'HOME_EXPIRED');
   assert.equal((await post(read,me,'/erha/home')).code,'HOME_CHANGED');
@@ -1099,6 +1102,7 @@ test('主聊天临时密封结果分设备、助手和代次隔离，取走即�
   const result=await post(read);
   assert.equal(result.headers.get('cache-control'),'private, no-store');
   assert.deepEqual(result.data,{id:request.id,pending:false,box:answer.box});
+  assert.deepEqual((await viewPull(s,home)).data.homeReady,[]);
   assert.equal((await post(read)).code,'HOME_EXPIRED');
   assert.deepEqual(await s.rows(),[]);
   assert.equal(await s.revision(),rev);
@@ -1160,4 +1164,48 @@ test('AI 资源只显示有效的直聊目录，报到不能授予文本任务�
   assert.deepEqual(await reportedCli(app.db,owner,{...env,BUDDY_CHAT_DESK_PUBLIC:pair().pub}).list({owner}),[]);
   await app.db.prepare("UPDATE matrix_buddy_chat SET updated_at=? WHERE state='cli-live'").bind(new Date(Date.now()-96000).toISOString()).run();
   assert.deepEqual(await list(),[]);
+});
+
+test('队列按原主聊天投递，切模型可继续，同位置换号后不再认领、预检或提交旧话',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true});
+  const before=catalog(),home={aya:before,erha:catalog('erha','2')};
+  const after={...before,destination:'0'.repeat(64),version:'7'.repeat(64)};
+  await viewPull(s,home);
+  const queue=async text=>{
+    const r=await me.say('aya',text);
+    assert.equal(r.status,201,r.text);assert.equal(r.text.includes(before.destination),false);
+    return {id:r.data.message.id,turn:randomUUID()};
+  };
+  const a=await queue('留在旧主聊天'),b=await queue('准备认领'),c=await queue('等待预检'),d=await queue('等待提交');
+  const change=await viewPull(s,{...home,aya:{...before,model:'next',effort:'medium',version:'2'.repeat(64)}});
+  assert.equal(change.data.items.length,4);
+  for(const item of [b,c,d]){
+    const result=await s.desk({op:'claim',...item});assert.equal(result.data.destination,before.destination);
+  }
+  assert.equal((await s.desk({op:'permit',...d,sent:false})).data.prepared,true);
+  assert.equal((await viewPull(s,{...home,aya:after})).data.items.some(x=>x.id===a.id),false);
+  assert.equal((await s.desk({op:'claim',...a})).code,'CHAT_GONE');
+  assert.equal((await s.desk({op:'claim',...b})).code,'CHAT_GONE');
+  assert.equal((await s.desk({op:'permit',...c,sent:false})).code,'CHAT_GONE');
+  assert.equal((await s.desk({op:'commit',...d,request:randomUUID()})).code,'CHAT_GONE');
+  const snap=(await me.chat('GET')).data.chats.aya.messages;
+  assert.equal(snap.length,4);
+  for(const x of snap) {assert.equal(x.state,'failed');assert.equal(x.why,'unverified');}
+  const e=await queue('改绑后另发');
+  assert.equal((await s.desk({op:'claim',...e})).data.destination,after.destination);
+});
+
+test('回到旧接单台，即使设备还在，未领的临时结果也撤下',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true});
+  const home={aya:catalog()};
+  await viewPull(s,home);
+  const request=requestView(home.aya);
+  assert.equal((await me.chat('POST','/aya/home',request)).data.pending,true);
+  assert.equal((await s.desk(viewAnswer('aya',request))).data.saved,true);
+  const previous=await s.pull();
+  assert.equal(previous.data.requests,undefined);
+  const count=await s.app.db.prepare("SELECT count(*) AS n FROM matrix_buddy_chat WHERE state LIKE 'home-%'").first();
+  assert.equal(count.n,0);
+  await viewPull(s,home);
+  assert.equal((await me.chat('POST','/aya/home',readView(request))).code,'HOME_EXPIRED');
 });
