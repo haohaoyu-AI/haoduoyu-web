@@ -37402,14 +37402,15 @@ function diaryExcerpt(text) {
 function summaryExcerpt(text) {
   return text.replace(/\[[红橙绿蓝紫][:：]([^\]\n]+)\]/g, "$1").replace(/<[^>\n]+>/g, "").replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1").replace(/^\s*#{1,6}\s+.*$/gm, "").replace(/^\s*(?:[-*+•>]|\d+[.、])\s+/gm, "").replace(/[*_`~|]+/g, "").replace(/^\s*(?:本[周月])?[周月]?(?:小结|总结)[ ·:：]*[（(][\d年月日.\-/ 至—–～]{3,40}[)）][ \t:：]*/, "").replace(/^[ \t]*(?:[周月](?:小结|总结)[ ·:：]*)?[（(]?[\d年月日.\-/ 至—–～]+[)）]?(?:[ ·]*[周月](?:小结|总结))?[ \t]*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 160).replace(/[\ud800-\udbff]$/, "");
 }
-var djDigits, djDate, djWeekday, djTime, announced, announcedScore;
+var djDigits, djDate, djWeekday, djTime, djDay, announced, announcedScore;
 var init_diary_preview = __esm({
   "web/diary-preview.mjs"() {
     djDigits = "[0-9零〇一二两三四五六七八九十]";
     djDate = "(?:" + djDigits + "{4}年)?" + djDigits + "{1,3}月" + djDigits + "{1,3}[日号]|\\d{4}[-./]\\d{1,2}[-./]\\d{1,2}";
     djWeekday = "(?:星期|周|礼拜)[一二三四五六日天]";
     djTime = "(?:凌晨|早上|上午|中午|下午|傍晚|晚上)?(?:\\d{1,2}[:：]\\d{2}|" + djDigits + "{1,3}[点时](?:钟|半|一刻|三刻|" + djDigits + "{1,3}分?)?)";
-    announced = new RegExp("^(?:(?:今天|现在|时间|日期|北京时间)(?:是|为|[:：])?\\s*){0,2}(?:" + djDate + "|" + djWeekday + "|" + djTime + ")(?:[，。；、,;\\s]+|$|(?=" + djWeekday + "|" + djTime + "))");
+    djDay = "(?:(?:" + djDate + ")(?:" + djWeekday + ")?|" + djWeekday + ")";
+    announced = new RegExp("^(?:(?:今天|现在|时间|日期|北京时间)(?:是|为|[:：])?\\s*){0,2}(?:" + djDay + "(?:" + djTime + ")?|" + djTime + ")(?:[，。；、,;\\s]+|$)");
     announcedScore = new RegExp("^(?:今天|今日|我今天)?(?:我?给|我)?(?:今天|这一天|自己|今天的自己)?的?(?:打分|评分|分数|得分|打(?:了|个)?)(?:是|为|[:：])?\\s*(?:10|[1-9一二两三四五六七八九十])(?:[.点][0-9一二三四五六七八九])?(?:\\s*分|/10)?(?:[，。；、,;\\s]+|$)");
   }
 });
@@ -39394,10 +39395,8 @@ var init_summary_markdown = __esm({
 });
 
 // web/diary-monthly.mjs
-function listMonths(month, today2, days2) {
-  const end = today2.slice(0, 7);
-  if (month !== "all") return month === "none" || month > end ? [] : [month];
-  return [.../* @__PURE__ */ new Set([end, ...days2.map((row) => row.date.slice(0, 7))])].filter((key) => key <= end).sort();
+function listMonths(month, today2) {
+  return month === "all" || month === "none" || month > today2.slice(0, 7) ? [] : [month];
 }
 function calendarMonths(month, yearView, today2) {
   if (yearView === "decade") return [];
@@ -39405,10 +39404,34 @@ function calendarMonths(month, yearView, today2) {
   const first = monthNumber(month.slice(0, 4) + "-01");
   return Array.from({ length: 12 }, (_2, i) => monthKeyOf(first + i)).filter((key) => key <= today2.slice(0, 7));
 }
+function monthPage(versions, days2, today2, order, limit, pageSize) {
+  const months = [...versions.keys()].filter((key) => key <= today2.slice(0, 7)).sort();
+  if (order !== "asc") months.reverse();
+  const max = 6 * Math.ceil(limit / pageSize);
+  let i = 0, j2 = 0;
+  while (i < limit && (i < days2.length || j2 < months.length)) {
+    const day11 = days2[i]?.date.slice(0, 7), month = months[j2];
+    if (month && (!day11 || (order === "asc" ? month < day11 : month >= day11))) {
+      if (j2 === max) break;
+      j2++;
+    } else i++;
+  }
+  return { days: days2.slice(0, i), months: months.slice(0, j2).sort(), moreDays: i < days2.length, more: i < days2.length || j2 < months.length };
+}
+async function monthDirectory(request2, signal) {
+  const { items } = await request2("/assistant/monthly", monthOptions2(signal));
+  if (!Array.isArray(items)) return;
+  const versions = /* @__PURE__ */ new Map();
+  for (const { month, version: version2 } of items) {
+    if (typeof month !== "string" || !/^(?!0000)\d{4}-(0[1-9]|1[012])$/.test(month) || !Number.isSafeInteger(version2) || version2 < 1) return;
+    versions.set(month, Math.max(version2, versions.get(month) || 0));
+  }
+  return versions;
+}
 function monthlyBook(signal, owner3, request2 = apiNetwork) {
   const rows2 = /* @__PURE__ */ new Map(), checked3 = /* @__PURE__ */ new Map(), pending = /* @__PURE__ */ new Map();
-  const fresh = (month) => Date.now() - checked3.get(month) < 3e5;
-  let identity6;
+  const fresh = (month) => monthFresh(checked3.get(month));
+  let identity6, session, directory, asking3;
   function current4() {
     const who2 = !signal.aborted && owner3();
     if (who2 !== identity6) {
@@ -39416,25 +39439,47 @@ function monthlyBook(signal, owner3, request2 = apiNetwork) {
       checked3.clear();
       pending.clear();
       identity6 = who2;
+      session = who2 && {};
+      directory = asking3 = null;
     }
-    return who2;
+    return session;
   }
   signal.addEventListener("abort", current4, { once: true });
+  async function readDirectory() {
+    const who2 = current4();
+    if (!who2) return false;
+    if (monthFresh(directory?.at)) return true;
+    if (asking3) return asking3;
+    const job = asking3 = monthDirectory(request2, signal).then((versions) => {
+      if (!versions || current4() !== who2) return false;
+      for (const [key, version2] of versions) {
+        if ((rows2.get(key)?.version || 0) < version2) {
+          rows2.delete(key);
+          checked3.delete(key);
+        }
+      }
+      directory = { versions, at: Date.now() };
+      return true;
+    }).catch(() => false).finally(() => {
+      if (asking3 === job) asking3 = null;
+    });
+    return job;
+  }
   async function load2(months, who2) {
     const from = months[0], to = months.at(-1);
-    const { items } = await request2(
-      "/assistant/monthly?from=" + from + "&to=" + to,
-      { signal, silent: true, headers: { "X-Diary-Owner": state.me?.recordingScope || "unverified" } }
-    );
+    const { items } = await request2("/assistant/monthly?from=" + from + "&to=" + to, monthOptions2(signal));
     if (current4() !== who2 || !Array.isArray(items)) return false;
     const received = /* @__PURE__ */ new Map();
     for (const { month, markdown, version: version2 } of items) {
       if (!months.includes(month) || typeof markdown !== "string" || !markdown.trim() || !Number.isSafeInteger(version2) || version2 <= 0) return false;
       if (!(received.get(month)?.version >= version2)) received.set(month, { month, markdown, version: version2, preview: summaryExcerpt(markdown) });
     }
+    if (months.some((key) => directory?.versions.get(key) > (received.get(key)?.version || 0))) return false;
     for (const key of months) {
-      if (received.has(key)) rows2.set(key, received.get(key));
-      else rows2.delete(key);
+      if (received.has(key)) {
+        rows2.set(key, received.get(key));
+        directory?.versions.set(key, received.get(key).version);
+      } else rows2.delete(key);
       checked3.set(key, Date.now());
     }
     return true;
@@ -39462,17 +39507,30 @@ function monthlyBook(signal, owner3, request2 = apiNetwork) {
     }
     return (await Promise.all(jobs)).every(Boolean) && current4() === who2;
   }
-  return { read: read3, ready: (months) => current4() && months.every(fresh), get rows() {
+  function page(days2, today2, order, limit, pageSize) {
     current4();
-    return rows2;
-  } };
+    return monthPage(directory?.versions || rows2, days2, today2, order, limit, pageSize);
+  }
+  return {
+    read: read3,
+    readDirectory,
+    page,
+    get indexed() {
+      return Boolean(current4() && monthFresh(directory?.at));
+    },
+    ready: (months) => current4() && months.every(fresh),
+    get rows() {
+      current4();
+      return rows2;
+    }
+  };
 }
 function openMonthly({ month, markdown }) {
   const title = month.slice(0, 4) + "年" + Number(month.slice(5)) + "月";
   const html = renderVoiceSummary([{ format: "markdown", points: [markdown] }]);
   openModal("月小结 · " + title, '<div id="monthly" class="dj-summary-reader">' + html + "</div>");
 }
-var monthKeyOf, monthNumber;
+var monthKeyOf, monthNumber, monthFresh, monthOptions2;
 var init_diary_monthly = __esm({
   "web/diary-monthly.mjs"() {
     init_api();
@@ -39482,6 +39540,8 @@ var init_diary_monthly = __esm({
     init_diary_preview();
     monthKeyOf = (n) => Math.floor(n / 12) + "-" + String(n % 12 + 1).padStart(2, "0");
     monthNumber = (month) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1;
+    monthFresh = (at2) => Date.now() - at2 < 3e5;
+    monthOptions2 = (signal) => ({ signal, silent: true, headers: { "X-Diary-Owner": state.me?.recordingScope || "unverified" } });
   }
 });
 
@@ -40199,7 +40259,7 @@ function readHeartPart(view4, signal) {
   const current4 = () => active5(view4) && !signal.aborted && canReadHeart(view4);
   if (view4.mode === "list") {
     void readHeartDates(signal).then(({ dates }) => {
-      if (!current4()) return;
+      if (!current4() || !Array.isArray(dates) || !dates.every(validDailyNotesDate)) return;
       view4.heartDates = dates;
       redraw(view4);
       if (view4.calendar) renderCalendar(view4);
@@ -40318,12 +40378,12 @@ function djAllPage(view4) {
   const rows2 = withVoiceOnlyDays(allDated().filter((row) => row.date !== view4.today), view4.today);
   const have = new Set(rows2.map((row) => row.date));
   for (const date2 of heartDates(view4)) if (date2 < view4.today && !have.has(date2)) rows2.push({ date: date2, heartOnly: true });
-  return ordered2(rows2.sort(byDate), view4.order);
+  return view4.monthly.page(ordered2(rows2.sort(byDate), view4.order), view4.today, view4.order, view4.limit, PAGE);
 }
-function shownRows(view4) {
+function shownRows(view4, page) {
   if (view4.mode === "list") {
     if (view4.month === "none") return undatedRows().slice(0, view4.limit);
-    if (view4.month === "all") return djAllPage(view4).slice(0, view4.limit).filter((row) => !row.voiceOnly && !row.heartOnly);
+    if (view4.month === "all") return (page || djAllPage(view4)).days.filter((row) => !row.voiceOnly && !row.heartOnly);
     return rowsOfMonth(view4.month).filter((row) => row.date !== view4.today);
   }
   if (view4.mode !== "day") return [];
@@ -40408,8 +40468,8 @@ function todayLine(extra, todays) {
   if (todays.length || extra.input?.text || list2.some((item) => item.transcript)) return "查看日记";
   return list2.length ? "只有原声" : "今天还没录";
 }
-function listItems(view4, row) {
-  const rows2 = shownRows(view4).map(row);
+function listItems(view4, row, page) {
+  const rows2 = shownRows(view4, page).map(row);
   if (view4.month === "none") return { months: [], items: rows2.map((item) => ({ ...item, title: diaryHeading(item.title), preview: previewOf(item) })) };
   const days2 = /* @__PURE__ */ new Map(), heard = /* @__PURE__ */ new Set();
   const inside2 = (date2) => (view4.month === "all" || date2.startsWith(view4.month)) && date2 < view4.today;
@@ -40422,9 +40482,9 @@ function listItems(view4, row) {
       days2.set(other.date, { date: other.date, id: "", title: "", score: null, preview: diaryExcerpt(other.preview) || fallback });
     }
   }
-  const voiceOnly = view4.month === "all" ? djAllPage(view4).slice(0, view4.limit).filter((row2) => row2.voiceOnly).map((row2) => row2.date) : voiceDayList().filter(inside2);
+  const voiceOnly = page ? page.days.filter((row2) => row2.voiceOnly).map((row2) => row2.date) : voiceDayList().filter(inside2);
   for (const date2 of voiceOnly) if (!days2.has(date2)) days2.set(date2, { date: date2, id: "", title: "", score: null, preview: "" });
-  const hearts = view4.month === "all" ? djAllPage(view4).slice(0, view4.limit).filter((row2) => row2.heartOnly).map((row2) => row2.date) : heartDates(view4).filter(inside2);
+  const hearts = page ? page.days.filter((row2) => row2.heartOnly).map((row2) => row2.date) : heartDates(view4).filter(inside2);
   for (const date2 of hearts) if (!days2.has(date2)) days2.set(date2, { date: date2, id: "", title: "心灵交流", score: null, preview: "" });
   const lines = canReadHeart(view4) ? view4.lines : null;
   const items = [...days2.values()].map((item) => ({
@@ -40435,10 +40495,10 @@ function listItems(view4, row) {
     wait: waiting(item.date),
     voice: heard.has(item.date) || hasVoiceDay(item.date)
   }));
-  const months = listMonths(view4.month, view4.today, items);
-  return { months, items: ordered2([...djSummaryItems(view4, rows2, months), ...items].sort(byDate), view4.order) };
+  const months = page ? page.months : listMonths(view4.month, view4.today);
+  return { months, items: ordered2([...djSummaryItems(view4, rows2, months, page), ...items].sort(byDate), view4.order) };
 }
-function djWeekSpan(view4, rows2 = shownRows(view4)) {
+function djWeekSpan(view4, rows2, page) {
   const { month, today: today2 } = view4;
   if (view4.mode !== "list" || !state.me?.login) return null;
   if (/^\d{4}-\d{2}$/.test(month)) {
@@ -40446,12 +40506,13 @@ function djWeekSpan(view4, rows2 = shownRows(view4)) {
     return month + "-01" > today2 ? null : { from: shiftDate(month + "-01", -6), to: last2 > today2 ? today2 : last2, month };
   }
   if (month !== "all") return null;
-  const page = djAllPage(view4), more2 = page.length > view4.limit;
-  const oldest = more2 ? page.slice(0, view4.limit).reduce((min, row) => row.date < min ? row.date : min, today2) : rows2.reduce((min, row) => row.date && row.date < min ? row.date : min, shiftDate(today2, -360));
+  page ||= djAllPage(view4);
+  const more2 = page.moreDays;
+  const oldest = more2 ? page.days.reduce((min, row) => row.date < min ? row.date : min, today2) : (rows2 || shownRows(view4, page)).reduce((min, row) => row.date && row.date < min ? row.date : min, shiftDate(today2, -360));
   return { from: shiftDate(oldest, -6), to: today2, oldest: more2 ? oldest : "" };
 }
-function djSummaryItems(view4, rows2, months) {
-  const span = djWeekSpan(view4, rows2);
+function djSummaryItems(view4, rows2, months, page) {
+  const span = djWeekSpan(view4, rows2, page);
   if (!span) return [];
   const items = weeklyBetween(span.from, span.to).map((weekly) => ({ weekly, date: djWeekEnd(weekly.week, view4.today), id: "", preview: weekly.preview }));
   const weeks = items.filter((item) => span.month ? item.date.startsWith(span.month) : !span.oldest || item.date >= span.oldest);
@@ -40466,25 +40527,28 @@ function djSummaryItems(view4, rows2, months) {
   return [...monthlyItems, ...weeks];
 }
 function readMonthPart(view4, target, months) {
-  const key = months.join();
   if (!canReadHeart(view4)) return;
+  const all = target === view4 && view4.month === "all";
+  const index = all && !view4.monthly.indexed;
+  if (all && !index && archiveAllowed() && !currentBook() && !view4.warnings.length) return;
+  const key = index ? "index" : months.join();
   if (target.monthRead?.key === key) {
-    if (target.monthRead.failed && view4.monthly.ready(months)) target.monthRead.failed = false;
+    if (!index && target.monthRead.failed && view4.monthly.ready(months)) target.monthRead.failed = false;
     return;
   }
   clearTimeout(target.monthRead?.timer);
   const lookup = target.monthRead = { key };
-  if (!key || view4.monthly.ready(months)) return;
+  if (!key || !index && view4.monthly.ready(months)) return;
   lookup.pending = true;
   const visible3 = () => active5(view4) && canReadHeart(view4) && target.monthRead === lookup && (target === view4 ? view4.mode === "list" : view4.calendar === target);
   lookup.timer = setTimeout(async () => {
     if (!visible3()) return;
-    const ok = await view4.monthly.read(months);
+    const ok = await (index ? view4.monthly.readDirectory() : view4.monthly.read(months));
     if (!visible3()) return;
     lookup.pending = false;
     lookup.failed = !ok;
     if (target !== view4) renderCalendar(view4);
-    if (target === view4 || months.some((month) => view4.monthRead?.key.includes(month))) drawView(view4);
+    if (target === view4 || view4.month === "all" || months.some((month) => view4.monthRead?.key.includes(month))) drawView(view4);
   }, target === view4 ? 0 : 180);
 }
 function readWeekPart(view4, signal) {
@@ -40507,8 +40571,9 @@ function composeView(view4) {
   };
   const warnings = view4.warnings.includes(offlineText) ? [offlineText] : [.../* @__PURE__ */ new Set([...view4.warnings, ...view4.extra?.warnings || []])];
   if (view4.mode === "list") {
-    const undated = view4.month === "none", { items, months } = listItems(view4, row), all = view4.month === "all" ? djAllPage(view4).length : 0;
-    const shown2 = all ? Math.min(view4.limit, all) : shownRows(view4).length, total = undated ? undatedRows().length : all || shown2;
+    const page = view4.month === "all" ? djAllPage(view4) : null;
+    const { items, months } = listItems(view4, row, page);
+    const more2 = page ? page.more : view4.month === "none" && undatedRows().length > view4.limit;
     const todays = rowsOfDay(view4.today).map(row);
     const today2 = {
       date: view4.today,
@@ -40521,7 +40586,7 @@ function composeView(view4) {
     readMonthPart(view4, view4, months);
     if (view4.monthRead?.failed) warnings.push("月小结暂未读到");
     const pending = archiveAllowed() && !currentBook() || view4.monthRead?.pending;
-    return { month: view4.month, items, today: today2, revisit: recallPreview(view4), warnings, pending, next: total > shown2 ? shown2 : null };
+    return { month: view4.month, order: view4.order, items, today: today2, revisit: recallPreview(view4), warnings, pending, next: more2 ? view4.limit : null };
   }
   if (view4.mode === "search") {
     const hit2 = todayHit(view4.todayData, view4.today, view4.query), { local, limit, partial, order } = view4;
@@ -40564,6 +40629,51 @@ function keepListFocus(view4) {
     else target.focus({ preventScroll: true });
   };
 }
+function visibleListRow(view4) {
+  if (view4.jump && window.scrollY === view4.pickScroll) {
+    const picked = $(".dj-tl .dj-picked", view4.results);
+    if (picked) return picked;
+  }
+  const cards = view4.results.querySelectorAll(".dj-tl .dj-day");
+  if (!cards.length || cards[0].getBoundingClientRect().top >= 0) return;
+  const style = getComputedStyle(document.documentElement);
+  const middle2 = (innerHeight + (parseFloat(style.scrollPaddingTop) || 0) - (parseFloat(style.scrollPaddingBottom) || 0)) / 2;
+  let start = 0, end = cards.length - 1;
+  while (start < end) {
+    const mid2 = start + end >> 1;
+    if (cards[mid2].getBoundingClientRect().bottom < middle2) start = mid2 + 1;
+    else end = mid2;
+  }
+  return cards[start];
+}
+function keepListPosition(view4, data2) {
+  if (!view4.html || view4.mode !== "list" || !window.scrollY || view4.restore != null || view4.data?.month !== data2.month || view4.data?.order !== data2.order) return;
+  const node4 = visibleListRow(view4);
+  if (!node4) return;
+  const { top, bottom } = node4.getBoundingClientRect();
+  if (top >= innerHeight || bottom <= 0) return;
+  const attr = node4.dataset.date ? "date" : node4.dataset.week ? "week" : "month";
+  const selector = ".dj-tl .dj-day[data-" + attr + '="' + CSS.escape(node4.dataset[attr]) + '"]';
+  return () => {
+    const next = $(selector, view4.results);
+    if (!next) return;
+    const delta2 = next.getBoundingClientRect().top - top;
+    if (Math.abs(delta2) >= 0.5) window.scrollBy({ top: delta2, behavior: "instant" });
+    if (node4.classList.contains("dj-picked")) view4.pickScroll = window.scrollY;
+  };
+}
+function markPickedDay(view4) {
+  if (!view4.jump || view4.mode !== "list") return;
+  const node4 = view4.results.querySelector(`[data-dj="day"][data-date="${view4.jump}"]:not(.dj-memory-story)`);
+  if (!node4) return;
+  node4.classList.add("dj-picked");
+  if (view4.calendar || view4.jumped) return;
+  view4.jumped = true;
+  if (view4.restore == null) {
+    node4.scrollIntoView({ block: "center", behavior: "instant" });
+    view4.pickScroll = window.scrollY;
+  }
+}
 function drawView(view4) {
   if (!active5(view4) || view4.hold) return false;
   const typing = view4.titling && document.activeElement?.matches?.(".dj-title-in");
@@ -40577,6 +40687,7 @@ function drawView(view4) {
   });
   const html = { day: diaryDay, list: diaryList2, search: diarySearch }[view4.mode](view4, data2);
   const partly = html !== view4.html && view4.html && $("audio", view4.root)?.currentTime > 0 && onlyParts(view4, data2);
+  const restorePosition = html !== view4.html && keepListPosition(view4, data2);
   view4.data = data2;
   if (partly) {
     paintMeta(view4);
@@ -40592,20 +40703,14 @@ function drawView(view4) {
     restoreFocus?.();
     for (const node4 of view4.results.querySelectorAll("details[data-orig]")) if (view4.opened.has(node4.dataset.orig)) node4.open = true;
     foldBlocks(view4);
+    restorePosition?.();
   }
   const order = view4.mode === "list" && view4.month !== "none" ? orderButton(view4.order, data2.items.length) : "";
   const slot = $(".dj-order", view4.root);
   if (slot.innerHTML !== order) slot.innerHTML = order;
   if (view4.titling) $(".dj-title-in", view4.results)?.focus();
   if (view4.calendar && view4.calendar.book !== currentBook()) renderCalendar(view4);
-  if (view4.jump && view4.mode === "list") {
-    const node4 = view4.results.querySelector(`[data-dj="day"][data-date="${view4.jump}"]:not(.dj-memory-story)`);
-    if (node4) {
-      node4.classList.add("dj-picked");
-      if (!view4.jumped) node4.scrollIntoView({ block: "center", behavior: "instant" });
-      view4.jumped = !data2.pending && !data2.items.some((item) => item.waiting);
-    }
-  }
+  markPickedDay(view4);
   view4.seen();
   if (view4.id && data2.entries?.length > 1 && !data2.entries.some((item) => item.waiting)) {
     const target = [...view4.results.querySelectorAll("[data-entry]")].find((node4) => node4.dataset.entry === view4.id);
@@ -40614,7 +40719,7 @@ function drawView(view4) {
   }
   if (view4.restore != null && view4.mode !== "day" && data2.items?.length) {
     window.scrollTo({ top: view4.restore, behavior: "instant" });
-    if (!data2.items.some((item) => item.waiting)) view4.restore = null;
+    if (Math.abs(window.scrollY - view4.restore) < 1 || !data2.items.some((item) => item.waiting)) view4.restore = null;
   }
   return true;
 }
@@ -40942,7 +41047,10 @@ function backToList(view4, trail) {
   });
   if (trail.mode === "search") view4.field.value = trail.query;
   const done3 = paint3(view4);
-  if (trail.fromCalendar && view4.jump) calendarAction(view4);
+  if (trail.fromCalendar && view4.jump) {
+    view4.jumped = false;
+    calendarAction(view4);
+  }
   return done3;
 }
 function keptPlace(previous) {
@@ -41468,6 +41576,7 @@ function closePicker(view4, forward = false) {
   stopCalendar(view4.calendar);
   view4.calendar = null;
   $(`[data-dj="${trigger}"]`, view4.root)?.focus({ preventScroll: true });
+  if (!forward) markPickedDay(view4);
 }
 async function warmPicked(view4) {
   const month = pickedMonth(view4);
