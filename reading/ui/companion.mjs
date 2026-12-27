@@ -311,7 +311,14 @@ export function createCompanion({ui,scope,locate,check}){
     editor.replaceChildren(el('small',citation(note.source),'muted'),quote.group);
     const context=restored?.sentence??(note.source===source?sentence:'');
     const snapshot=()=>({...note,source:{...note.source,quote:quote.input.value},thought:thought.input.value,question:question.value});
-    const persist=()=>draft.put(snapshot(),context);
+    // 只选了原文不算写过。改动已存的笔记、手打的摘录都算。
+    const written=()=>note.revision>0||!!(thought.input.value.trim()||question.value.trim()||note.ai||note.pendingChat||
+      note.manual&&quote.input.value.trim());
+    const persist=()=>{
+      if(written())return draft.put(snapshot(),context);
+      draft.remove();
+      return true;
+    };
     const question=ask(note,quote.input,persist,restored,context);
     if(restored)tell('已恢复本机草稿');
     const save=button('存为笔记',()=>run(async signal=>{
@@ -334,7 +341,12 @@ export function createCompanion({ui,scope,locate,check}){
     }),'primary');
     editor.append(thought.group,save);
     const update=suggestions(note,quote.input,thought.input);
-    editor.oninput=()=>{dirty=true;persist();update();};
+    editor.oninput=event=>{
+      if(event.target.localName!=='textarea')return;
+      dirty=written();
+      persist();
+      update();
+    };
     tab('写笔记');
   }
   function open(pick,selectedSentence=''){
@@ -370,7 +382,6 @@ export function createCompanion({ui,scope,locate,check}){
       else{
         reset();
         if(!source)tab('全部笔记');
-        else if(source.quote)draft.put({id:editor.dataset.id,revision:0,source,manual:false,thought:'',ai:''},sentence);
       }
     });
   }

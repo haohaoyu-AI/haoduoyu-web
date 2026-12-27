@@ -592,3 +592,43 @@ test('没有原因或原因不认识时不猜是额度，关页期间没答成�
   assert.equal(sent.length,2);
   assert.doesNotMatch(await box.innerText(),/额度用完/);
 });
+
+test('只选原文看一眼不留草稿，书架仍开全部笔记，写了再清空也一样',async t=>{
+  const {box,open,click,page}=await setup(t,route=>route.fulfill({json:{data:{models:['cli-sol','cli-opus'],grant:'yes'}}}));
+  const drafts=()=>page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('hdy-reader-draft:')).length);
+  const shelf=async()=>{
+    await open(null);
+    assert.equal(await box.locator('[aria-pressed=true]').textContent(),'全部笔记');
+    assert.equal(await box.getByRole('button',{name:/^继续草稿/}).count(),0);
+  };
+  for(const paragraph of [3,4,5]){
+    await open({...sample,paragraph});
+    await click('提问');
+    await box.getByLabel('直连模型').selectOption('cli-opus');
+    await click('关闭');
+    assert.equal(await box.count(),0);
+  }
+  assert.equal(await drafts(),0);
+  await shelf();
+  await open(sample);
+  await box.getByLabel('我的感悟').fill('写了又删');
+  assert.equal(await drafts(),1);
+  await box.getByLabel('我的感悟').fill(' ');
+  assert.equal(await drafts(),0);
+  await click('关闭');
+  assert.equal(await box.count(),0);
+  await shelf();
+  // 只写问题或手打摘录，都算写过。
+  await open(sample);
+  await click('提问');
+  await box.getByLabel('我的问题').fill('只有问题');
+  await page.evaluate(()=>panelApi.close());
+  await open(null);
+  assert.equal(await box.getByLabel('我的问题').inputValue(),'只有问题');
+  await click('关闭');await click('放弃修改');
+  await open({...sample,quote:''});
+  await box.getByLabel('书中原文').fill('手打的摘录');
+  await page.evaluate(()=>panelApi.close());
+  await open(null);
+  assert.equal(await box.getByLabel('书中原文').inputValue(),'手打的摘录');
+});
