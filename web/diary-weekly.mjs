@@ -2,6 +2,7 @@ import {apiNetwork} from './core/api.mjs';
 import {runtime} from './core/state.mjs';
 import {e} from './core/dom.mjs';
 import {openModal,closeModal} from './ui/modal.mjs';
+import {summaryExcerpt} from './diary-preview.mjs';
 import {shiftDate} from './diary-data.mjs';
 import {checkVoiceDays} from './diary-book.mjs';
 import {renderVoiceSummary} from './summary-markdown.mjs';
@@ -33,13 +34,9 @@ function weeklySession() {
   if(weeklyRowsEpoch===runtime.sessionEpoch)return;
   weeklyRowsEpoch=runtime.sessionEpoch; weeklyRows.clear(); weeklyCovered=weeklyAsking=null;
 }
-// 列表里那两三行：去掉 Markdown 记号和五色标记，只留字。
-const weeklyPlain=text=>text.replace(/\[[红橙绿蓝紫][:：]([^\]\n]+)\]/g,'$1').replace(/<[^>\n]+>/g,'')
-  .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g,'$1').replace(/^\s*(?:#{1,6}|[-*+•>]|\d+[.、])\s+/gm,'').replace(/[*_`~|]+/g,'')
-  .replace(/\s+/g,' ').trim().slice(0,160);
 function weeklyKeep(row) {
   const {week,markdown,version}=row||{};
-  if(version&&typeof markdown==='string')weeklyRows.set(week,{week,markdown,version,preview:weeklyPlain(markdown)});
+  if(version&&typeof markdown==='string'&&markdown.trim())weeklyRows.set(week,{week,markdown,version,preview:summaryExcerpt(markdown)});
 }
 /** 周一在 from 到 to 之间、已经写了的周总结，新的在前。没读过就是空的。 */
 export function weeklyBetween(from,to) {
@@ -89,7 +86,7 @@ function weeklySaved(row) {
 // 从日记列表点开的那一条周总结：先看全文，点「编辑」能改。known 是列表已经读到的那一版，有它就不再问网站。
 // 写周总结、挑往期的面板 2026-12-20 起不放在网页上，助理走接口。
 export async function openWeekly(week,known=null) {
-  openModal('周小结 · '+weeklyRange(week),'<div id="weekly">正在读取…</div>');
+  openModal('周小结 · '+weeklyRange(week),'<div id="weekly" class="dj-summary-reader">正在读取…</div>');
   const box=document.querySelector('#weekly'),epoch=runtime.sessionEpoch;
   const active=()=>box.isConnected&&epoch===runtime.sessionEpoch;
   if(weeklyUnsavedEpoch!==epoch) { weeklyUnsaved.clear(); weeklyUnsavedEpoch=epoch; }

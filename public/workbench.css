@@ -2302,12 +2302,20 @@ body:has(#diary) .toast:not(.error)::before { content:"✓"; margin-right:8px; }
 #diary .dj-day .t .dj-mic > svg { display:block; }
 #diary .dj-day .p { margin:0; font-size:14.5px; line-height:1.6; color:var(--color-text-secondary); display:-webkit-box; -webkit-line-clamp:2;
   -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
-#diary .dj-day.is-today { margin-bottom:6px; }
-#diary .dj-day.is-today .d b { color:var(--site-accent-deep,#a44420); }
-#diary .dj-day.is-today .d small { color:var(--site-accent-deep,#a44420); font-weight:600; }
-#diary .dj-day.is-today .c { border-color:color-mix(in srgb, var(--site-accent) 38%, transparent); box-shadow:0 0 0 3px var(--site-accent-soft); }
+/* 今天即使写完也用奶油底。周、月小结的色彩与日历里的书签一致。 */
+#diary .dj-day.is-today { --dj-mark:#b94d0c; --dj-paper:#fff5e3; --dj-edge:#edaa68; margin-bottom:12px; }
+#diary .dj-week { --dj-mark:#21694f; --dj-paper:#eaf5ed; --dj-edge:#c5dfcf; }
+#diary .dj-month-summary { --dj-mark:#945708; --dj-paper:#fff2cf; --dj-edge:#efd495; }
+:root[data-skin="night"] #diary .is-today { --dj-mark:#ffb576; --dj-paper:#392a20; --dj-edge:#b77341; }
+:root[data-skin="night"] #diary .dj-week { --dj-mark:#8cd8bb; --dj-paper:#1c3733; --dj-edge:#346257; }
+:root[data-skin="night"] #diary .dj-month-summary { --dj-mark:#f6c777; --dj-paper:#372e1e; --dj-edge:#74572c; }
+#diary .dj-day:is(.is-today,.dj-week,.dj-month-summary) .c { border-color:var(--dj-edge); background:var(--dj-paper); }
+#diary .dj-day:is(.is-today,.dj-week,.dj-month-summary) .d :is(b,small) { color:var(--dj-mark); font-weight:600; }
+#diary .dj-day:is(.dj-week,.dj-month-summary) .t b { color:var(--dj-mark); white-space:normal; word-break:keep-all; line-height:1.45; text-wrap:balance; }
+#diary .dj-day .dj-bookmark { width:25px; height:25px; color:var(--dj-mark); }
 #diary .dj-day.is-today button.p { display:-webkit-box; width:100%; padding:2px 22px 0 0; border:0; background:none; text-align:left; cursor:pointer; position:relative; }
 #diary .dj-day.is-today button.p > svg { position:absolute; right:0; top:5px; color:var(--color-text-muted); }
+#diary .dj-day.is-today .dj-mic { color:var(--dj-mark); margin-right:4px; vertical-align:-2px; }
 #diary .dj-day.is-today button.p.no { color:var(--color-text-muted); }
 .dj-mh { margin:10px 4px 0; font-size:13.5px; font-weight:600; color:var(--color-text-muted); }
 .dj-empty { margin:18px 4px; font-size:15px; color:var(--color-text-muted); }
@@ -2488,10 +2496,6 @@ body.dj-picking { overflow:hidden; }
 .dj-markdown > :last-child { margin-bottom:0; }
 #weekly .form-actions { flex-wrap:wrap; margin-bottom:12px; }
 #weekly .dj-markdown { overflow-wrap:anywhere; }
-#diary .dj-week .d b { font-size:22px; line-height:1.25; }
-#diary .dj-week .d small { margin-top:2px; font-size:11.5px; line-height:1.3; text-align:center; }
-#diary .dj-week .p { -webkit-line-clamp:3; }
-.dj-week-f { font-size:12.5px; color:var(--color-text-muted); font-variant-numeric:tabular-nums; }
 .move-date { position:relative; display:flex; align-items:center; }
 .move-date::after { content:"⌄"; margin-left:auto; }
 .move-date:focus-within { outline:2px solid currentColor; }

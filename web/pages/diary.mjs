@@ -4,6 +4,7 @@ import {recordingCopy} from '../recording-copy.mjs';
 // 来源、标签这些小字收进「⋯」，旧录音的原声放在对应那段旁边一个小播放符号。日记页不放打字框。
 import {e, icon, sortButton, tipAttrs} from '../core/dom.mjs';
 import {renderVoiceSummary} from '../summary-markdown.mjs';
+import {diaryBookmark} from '../diary-bookmarks.mjs';
 import {shiftDate} from '../diary-data.mjs';
 import {diaryHeading,diaryText,readingBody} from '../diary-text.mjs';
 import {diarySegments, voiceTime} from '../diary-segments.mjs';
@@ -83,25 +84,27 @@ function dateCell(date, label) {
 }
 // 这天有录音（得到大脑的语音速记、网站录的日记录音）：标题后面一个小话筒，点进去能听。
 const djVoiceMark = `<i class="dj-mic" role="img" aria-label="有录音">${icon('mic',14)}</i>`;
-// 周总结（2026-12-20）：时间线里独立的一条，排在那一周周日的上面。日期那格写「周」和「12月第1周」（按这一周的周一算：周一在几月、是那个月第几个周一；
-// 11.30–12.06 就是「11月第5周」。只改这格的字，这一条排在哪不变），
-// 标题是这一周的起止日期，下面两三行开头，底下一行小字。没写的周不占位置。
+// 周稿和月稿都只在卡片标题报一次日期，左栏的书签与月历共用。
 const djWeekDay = date => Number(date.slice(5,7)) + '月' + Number(date.slice(8)) + '日';
-const djWeekDot = date => date.slice(5,7) + '.' + date.slice(8);
-function weekRow({week}, item) {
-  const end = shiftDate(week,6), sameYear = week.slice(0,4) === end.slice(0,4);
-  const title = week.slice(0,4) + '年' + djWeekDay(week) + ' – ' + (sameYear ? '' : end.slice(0,4) + '年') + djWeekDay(end);
-  return `<button class="dj-day dj-week" data-dj="weekly" data-week="${e(week)}" aria-label="周总结 ${e(title)}">
-    <span class="d"><b>周</b><small>${Number(week.slice(5,7))}月<br>第${Math.ceil(Number(week.slice(8)) / 7)}周</small></span>
+function summaryRowButton({weekly, monthly, preview}) {
+  const label = monthly ? '月小结' : '周小结';
+  const attrs = monthly ? `data-dj="monthly" data-month="${e(monthly.month)}"` : `data-dj="weekly" data-week="${e(weekly.week)}"`;
+  let title;
+  if (monthly) title = monthLabel(monthly.month);
+  else {
+    const {week} = weekly, end = shiftDate(week,6), sameYear = week.slice(0,4) === end.slice(0,4);
+    title = week.slice(0,4) + '年' + djWeekDay(week) + ' – ' + (sameYear ? '' : end.slice(0,4) + '年') + djWeekDay(end);
+  }
+  return `<button type="button" class="dj-day dj-${monthly ? 'month-summary' : 'week'}" ${attrs} aria-haspopup="dialog">
+    <span class="d">${diaryBookmark(monthly)}<small>${label}</small></span>
     <span class="c"><span class="t"><b>${e(title)}</b></span>
-      ${item.preview ? `<span class="p">${e(item.preview)}</span>` : ''}
-      <span class="dj-week-f">周总结 · ${djWeekDot(week)} – ${djWeekDot(end)}</span></span></button>`;
+      ${preview ? `<span class="p">${e(preview)}</span>` : ''}</span></button>`;
 }
 function dayRow(item) {
-  if (item.weekly) return weekRow(item.weekly,item);
+  if (item.weekly || item.monthly) return summaryRowButton(item);
   if (!item.date) return hit(item,'');
   const title = item.title, score = item.score;
-  const text = item.waiting ? '正在读…' : item.missing ? '还没存到手机里' : item.preview;
+  const text = item.line || (item.waiting ? '正在读…' : item.missing ? '还没存到手机里' : item.preview);
   return `<button class="dj-day" ${openEntry(item)}>${dateCell(item.date)}
     <span class="c"><span class="t"><b${title ? '' : ' class="no"'}>${e(title || '无标题')}</b>${item.wait ? waitMark : ''}${item.voice ? djVoiceMark : ''}
       ${score == null ? '' : `<em>${e(score)} 分</em>`}</span>
@@ -112,7 +115,8 @@ function todayRow(today, view) {
   const {date, meta, preview} = today;
   const line = preview || today.line || '今天还没录';
   return `<div class="dj-day is-today">${dateCell(date,'今天')}<span class="c">${metaLine(date, meta, view)}
-    <button class="p${preview ? '' : ' no'}" data-dj="day" data-date="${e(date)}" aria-label="打开今天的日记">${e(line)}${icon('chev',15)}</button></span></div>`;
+    <button class="p${preview ? '' : ' no'}" data-dj="day" data-date="${e(date)}" aria-label="打开今天的日记" aria-describedby="dj-today-text">
+      <span id="dj-today-text">${today.voice ? djVoiceMark : ''}${e(line)}</span>${icon('chev',15)}</button></span></div>`;
 }
 export function diaryList(view, data) {
   const {items, month} = data;
@@ -122,9 +126,10 @@ export function diaryList(view, data) {
     const head = month === 'all' && item.date && item.date.slice(0,7) !== last ? `<div class="dj-mh">${monthLabel(last = item.date.slice(0,7))}</div>` : '';
     return head + dayRow(item);
   }).join('');
-  const empty = !items.length && !data.pending ? `<p class="dj-empty">${month === 'none' ? '没有没日期的日记' : '这个月没有日记'}</p>` :
-    !items.length ? '<p class="muted hdy-wait">正在读日记…</p>' : '';
   const current = month === 'all' || month === data.today?.date.slice(0,7);
+  const empty = items.length || current && data.today || data.warnings?.length ? '' :
+    data.pending ? '<p class="muted hdy-wait">正在读日记…</p>' :
+    `<p class="dj-empty">${month === 'none' ? '没有没日期的日记' : '这个月没有日记'}</p>`;
   return (current ? todayRow(data.today, view) : '') + `<div class="dj-tl">${rows}</div>` + empty + more(data) + retryLine(data);
 }
 

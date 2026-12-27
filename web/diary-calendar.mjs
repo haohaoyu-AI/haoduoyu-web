@@ -1,3 +1,4 @@
+import {diaryBookmark} from './diary-bookmarks.mjs';
 import {shiftDate} from './diary-data.mjs';
 import {e} from './core/dom.mjs';
 import {diaryHeading} from './diary-text.mjs';
@@ -28,15 +29,22 @@ export function calendarWeeks(month) {
 // 日期和周小结各自可点击。月底最后一周不满七天时，周日位置仍能打开跨月小结。
 function sundayCell(day,week,today,summaries) {
   const row = summaries.find(item => item.week === week);
-  if (!row || week > today) return day;
+  if (!row?.markdown?.trim() || week > today) return day;
   const range = week+' 至 '+shiftDate(week,6);
   return `<div class="dj-sunday">${day}<button type="button" class="dj-week-tag" data-dj="weekly" data-week="${week}"
-    aria-label="${range} 周小结" aria-haspopup="dialog" title="${e(row.preview || range+' 周小结')}"><span>小结</span></button></div>`;
+    aria-label="${range} 周小结" aria-haspopup="dialog" title="${e(row.preview || range+' 周小结')}">${diaryBookmark(false)}</button></div>`;
+}
+function monthTag(month, monthlies) {
+  const row = monthlies?.get(month);
+  if (!row?.markdown?.trim()) return '';
+  const label = month.slice(0,4)+'年'+Number(month.slice(5))+'月 月小结';
+  return `<button type="button" class="dj-month-tag" data-dj="monthly" data-month="${month}"
+    aria-label="${label}" aria-haspopup="dialog" title="${e(row.preview || label)}">${diaryBookmark(true)}</button>`;
 }
 
 // 一天多篇分别计篇数，均分只按打过分的日期算一次。所有统计和格子共用同一份读数。
 export function calendarGrid(rows, month, yearView, today, selected,
-  {summaries=[], weekStatus='暂无', heartDates=[], canOpenEmpty=false, scoreFor=()=>undefined, titleFor=()=>undefined} = {}) {
+  {summaries=[], monthlies, monthFailed=false, weekStatus='暂无', heartDates=[], canOpenEmpty=false, scoreFor=()=>undefined, titleFor=()=>undefined} = {}) {
   const year = Number(month.slice(0,4)), m = Number(month.slice(5));
   const totals = Array(12).fill(0), days = new Set(), titles = new Map(), rated = [];
   const scores = new Map();
@@ -55,7 +63,11 @@ export function calendarGrid(rows, month, yearView, today, selected,
   if (decade) {
     cells = Array.from({length:10},(_,i) => button(first+i,`${first+i} 年`,chosen(year === first+i))).join('');
   } else if (yearView) {
-    cells = totals.map((n,i) => button(i+1, `${i+1} 月<small>${count(n)}</small>`, chosen(m === i+1))).join('');
+    cells = totals.map((n,i) => {
+      const tile = button(i+1, `${i+1} 月<small>${count(n)}</small>`, chosen(m === i+1));
+      const tag = monthTag(year+'-'+String(i+1).padStart(2,'0'),monthlies);
+      return tag ? `<div class="dj-month-cell">${tile}${tag}</div>` : tile;
+    }).join('');
   } else {
     cells = [...'一二三四五六日'].map(s => '<span>周'+s+'</span>').join('');
     const {from,offset,length} = calendarWeeks(month);
@@ -85,13 +97,50 @@ export function calendarGrid(rows, month, yearView, today, selected,
   const summary = scoreSummary(rated,titles,titleFor,title);
   const body = decade ? 'dj-months dj-decade' : yearView ? 'dj-months' : 'dj-days';
   const tabs = button('month','月历',chosen(!yearView)) + button('year','全年',chosen(Boolean(yearView)));
-  const warning = !yearView && weekStatus === '未读到' ? '<p class="dj-week-error" role="status">周小结暂未读到，请重新打开月历。</p>' : '';
+  const failed = [!yearView && weekStatus === '未读到' && '周小结',monthFailed && '月小结'].filter(Boolean);
+  const warning = failed.length ? `<p class="dj-week-error" role="status">${failed.join('、')}暂未读到，请重新打开日历。</p>` : '';
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
     <header><button data-dj="unpick" aria-label="关闭日历">×</button>
       <div>${tabs}</div>${button(today,'今天')}</header>
-    ${summary}
-    <header>${button('prev','‹','aria-label="上一页"')}
-      <strong aria-live="polite">${heading}</strong>
+    <header class="dj-period">${button('prev','‹','aria-label="上一页"')}
+      <strong aria-live="polite">${heading}${yearView ? '' : monthTag(month,monthlies)}</strong>
       ${button('next','›','aria-label="下一页"')}</header>
-    <div class="${body}">${cells}</div>${warning}</section>`;
+    <div class="dj-calendar-area"><div class="dj-calendar-body">
+      ${summary}<div class="${body}">${cells}</div>${warning}</div></div></section>`;
+}
+
+// 量出实际的月份格，让带着评分的整个月历缩进该格，或从该格展开。外框和两个导航栏不参与缩放。
+// 旧内容只作动画背景，不响应按键和触摸。连点时先撤掉旧动画，始终以最新点击为准。
+export function calendarTransition(sheet, month, folding) {
+  const before = sheet.querySelector('.dj-calendar-body');
+  if (!before?.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const tile = '.dj-months [data-value="'+Number(month.slice(5))+'"]';
+  const area = before.getBoundingClientRect();
+  const start = folding ? area : before.querySelector(tile)?.getBoundingClientRect();
+  if (!start?.width) return;
+  return done => {
+    const after = sheet.querySelector('.dj-calendar-body');
+    const end = (folding ? after.querySelector(tile) : after)?.getBoundingClientRect();
+    if (!end?.width) return;
+    const small = folding ? end : start, big = folding ? start : end;
+    const transform = `translate(${small.left-big.left}px,${small.top-big.top}px) scale(${small.width/big.width},${small.height/big.height})`;
+    // 小屏可能滚过一段或有六行日期，保留旧页实际位置与高度。
+    const origin = after.getBoundingClientRect();
+    Object.assign(before.style,{top:(area.top-origin.top)+'px',height:area.height+'px',width:area.width+'px'});
+    before.inert = true;
+    before.setAttribute('aria-hidden','true');
+    after.after(before);
+    const monthly = folding ? before : after, yearly = folding ? after : before;
+    const options = {duration:280, easing:folding ? 'cubic-bezier(.22,.72,.2,1)' : 'cubic-bezier(.8,0,.78,.28)',
+      direction:folding ? 'normal' : 'reverse', fill:'both'};
+    const zoom = monthly.animate([{transform:'none',opacity:1},{offset:.7,opacity:.9},{transform,opacity:0}],options);
+    const fade = yearly.animate([{opacity:0},{opacity:1}],options);
+    zoom.onfinish = () => { zoom.cancel(); fade.cancel(); before.remove(); done(); };
+    return () => {
+      zoom.onfinish = null;
+      zoom.cancel();
+      fade.cancel();
+      before.remove();
+    };
+  };
 }

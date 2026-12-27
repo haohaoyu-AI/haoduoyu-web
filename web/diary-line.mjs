@@ -6,6 +6,7 @@ import {segmentText,summaryMarkdown} from '../shared/diary-voice.mjs';
 const path = '/assistant/day-line', SOURCE_MIN = 20, SOURCE_MAX = 16000;
 const headers = () => ({'X-Diary-Owner':state.me?.recordingScope || 'unverified'});
 export const readDayLine = (date, signal) => apiNetwork(path + '?date=' + date, {signal, headers:headers()});
+export const readDayLines = (dates, signal) => apiNetwork(path + '?dates=' + dates.join(','), {signal, headers:headers(), silent:true});
 export const writeDayLine = (date, version, source) => apiNetwork(path, {method:'POST', body:{date, version, source}, headers:headers()});
 
 const sectionText = sections => summaryMarkdown(sections) ??

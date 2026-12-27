@@ -64,6 +64,24 @@ if(process.argv.includes('--calendar')) {
       .bind(owner,date,score,time,time).run();
   }
 }
+if(process.argv.includes('--diary-list')) {
+  const entries=[
+    ['2024-12-31','旧岁新笺','写好今年最后一页。',8],
+    ['2025-01-01','新年初晴','窗外天色正好。',9],
+    ['2025-09-30','桂花满巷','今天是2025年9月30日，星期二，现在是上午八点半。我给今天打八分。巷口的桂花开了，花香一路跟着我走到车站。',8],
+    ['2025-09-29','山间晨风','走到山顶，天边的云刚好散开。',7],
+    ['2025-09-28','周日小聚','和老朋友在街角的茶馆坐了一个下午。',9],
+    [historical,'微雨散步','今天是'+historical+'。现在是晚上九点，我给今天打七分。雨刚停，我沿着老街一路走回家。',7],
+    [shift(today,-2),'冬日来信','收到一封手写的信，拆信的时候忽然想起了那年一起旅行的夏天。',9],
+    [shift(today,-3),'围炉煮茶','屋外刮着风，和朋友围坐喝茶，聊到很晚。',8],
+    [shift(today,-4),'拾起画笔','翻出搁了很久的素描本，画完窗边的那盆花。',7]
+  ];
+  for(const [date,title,body,score] of entries) {
+    await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,score,body,drive_path,audio_json,visibility,fingerprint)
+      VALUES(?, 'diary','obsidian',?,?,?,?,?,'[]','public',?)`)
+      .bind('list-'+date,date,title,score,body,'synthetic/list-'+date+'.md',randomBytes(32).toString('hex')).run();
+  }
+}
 // 云端字幕：合成钥匙，假的 OpenAI 只回固定的话。真正的应答由页面里的另一头给（browser-cloud-captions.mjs）。
 if(process.argv.includes('--captions'))Object.assign(env,{OPENAI_API_KEY:'sk-synthetic-'+'x'.repeat(30),AI_KEYS_ENCRYPTION_SECRET:randomBytes(32).toString('hex'),
   SPEECH_FETCH:async url=>url.endsWith('/client_secrets')?Response.json({value:'ek_synthetic_'+'y'.repeat(20)}):new Response('v=0 synthetic',{status:201})});
