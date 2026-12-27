@@ -1,4 +1,5 @@
 import {safeReviewUrl, renderReviewMarkdown} from '../core/review-markdown.mjs';
+import {noteScope} from '../note-workspace-api.mjs';
 import {currentPlaybooks, applicableScopes, scopeOf, currentPrompts, scopeLabel, ruleCountLabel} from '../core/review-rule-scopes.mjs';
 import {renderTrafficCard} from './review-traffic-card.mjs';
 import {renderCockpitTrends} from './review-trends.mjs';
@@ -435,7 +436,8 @@ export function renderContentReviewContent(data,vm) {
   data = scopedReviewData(data,vm.account);
   const archive = '';
   // 写手排行榜和别的栏一样带着账号条：选哪个号就只看哪个号（以前这一栏单独把账号条藏了，两个号合在一张榜上）。
-  const tabs = reviewAccountTabs(vm.account);
+  const tabs = reviewAccountTabs(vm.account)+(noteScope()?
+    '<button type="button" class="nw-writing btn small text" data-nw-shelf="writing">写作素材</button>':'');
   if (vm.loading) return tabs + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取完整数据…</p>';
   if (vm.error) return tabs + `<div class="review-empty" role="alert"><strong>内容复盘读取失败</strong><p>${e(vm.error)}</p><button class="btn" type="button" ` +
     `data-review-action="refresh">重新读取</button></div>`;

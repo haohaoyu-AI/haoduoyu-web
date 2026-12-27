@@ -1,0 +1,198 @@
+// Full signed-in workbench, isolated Worker/D1 and synthetic examples only.
+// Requests to chat and model services are replaced locally. Never contact a live origin.
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {createRequire} from 'node:module';
+import {USERNAME,PASSWORD} from './harness.mjs';
+import {shift} from '../src/lib/time.mjs';
+const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT||'playwright');
+const dir=process.env.SHOTS;
+const origins=[],writes=[];
+const startServer=()=>spawn(process.execPath,['tests/heart-dialogue-browser-server.mjs'],{cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','inherit']});
+let browser,child;
+const book='读完《论语》，最喜欢那句“温故而知新”。';
+const text=book+'今天很开心。明天买花、寄书。可以写一篇关于植物的文章。还有一个想法：给书桌做盏阅读灯。';
+const taskSelector='[data-nw-progress]';
+const mockChat=who=>({epoch:0,messages:[{id:who+'0',role:'buddy',state:'done',kind:'say',text:'今天读到哪儿了？',at:new Date().toISOString()}]});
+async function run({origin,today},width,height,skin){
+  const mobile=width<768,errors=[],network=[],owner=await browser.newContext({serviceWorkers:'block',isMobile:mobile,hasTouch:mobile,
+    viewport:{width,height},locale:'zh-CN',timezoneId:'Asia/Shanghai'});
+  await owner.addInitScript(name=>localStorage.setItem('haoduoyu.skin',name),skin);
+  await owner.route('**/*',async route=>{
+    const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();
+    if(url.origin!==origin){origins.push(path);return route.abort();}
+    if(!['GET','HEAD'].includes(method))writes.push(path);
+    const ok=data=>route.fulfill({json:{data},headers:{'Cache-Control':'no-store'}});
+    if(path==='/api/v1/buddy')return ok({chat:true,now:new Date().toISOString(),tasks:[],signal:{
+      at:new Date().toISOString(),desk:'ok',aya:{on:true,busy:false},erha:{on:true,busy:false}}});
+    if(path==='/api/v1/auth/buddy-chat-devices')return ok({state:'allowed',grant:'synthetic',devices:[{current:true}]});
+    if(path==='/api/v1/buddy/chat'&&method==='GET')return ok({device:'allowed',grant:'synthetic',
+      chats:{aya:mockChat('aya'),erha:mockChat('erha')},desk:{on:{aya:'all',erha:'all'},slots:{aya:[0],erha:[0,1]}},can:{aya:'',erha:''}});
+    if(path.startsWith('/api/v1/buddy/')){errors.push('unexpected '+path);return route.abort();}
+    if(path==='/api/v1/note-suggest')return ok({needs_model:false,enabled:false,off:true});
+    return route.continue();
+  });
+  const page=await owner.newPage(),el=s=>page.locator(s).first(),open='[data-nw-doc]';
+  page.setDefaultTimeout(10000);
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('response',res=>{if(res.status()>=400)network.push([new URL(res.url()).pathname,res.status()]);});
+  const shot=async title=>{
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'页面横向溢出 '+title);
+    const over=await page.locator('.nw-sheet').evaluateAll(nodes=>nodes.filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+1).map(n=>n.className));
+    assert.deepEqual(over,[],'面板横向溢出 '+title);
+    if(dir)await page.screenshot({path:dir+'/'+title+'-'+width+'.png',animations:'disabled'});
+  };
+  async function api(path,method='GET',data){
+    const res=await owner.request.fetch(origin+'/api/v1/'+path,{method,headers:{Origin:origin,'X-Public-Business':'1','X-Note-Labels-Version':'3'},data});
+    assert.ok(res.ok(),path+' '+res.status());
+    return (await res.json()).data;
+  }
+  const seed=async(body,id=randomUUID(),version=0,labels=['生活'])=>{
+    await api('note-entries/'+id,'PUT',{date:today,category:'life',version,text:body,save_id:randomUUID(),labels});
+    return id;
+  };
+  const go=async name=>{await page.goto(origin+'/?page='+name);await el('.shell[data-user]').waitFor();};
+  async function close(){
+    await el('#overlay .modal-head button').click();
+    if(await el('.modal-leave').isVisible())await el('.modal-leave [data-action=close-modal]').click();
+    await el('#overlay .modal').waitFor({state:'detached'});
+  }
+  try{
+    await page.goto(origin+'/?page=todos');
+    await el('#username').fill(USERNAME);await el('#password').fill(PASSWORD);
+    await el('#login-form button[type=submit]').click();
+    await el('.shell[data-user]').waitFor();
+    const id=await seed(text),sel='[data-note-actions-for="'+id+'"]';
+    const other=await seed('想法：给小书桌做一盏小灯。其他想法等明年再说。');
+    await seed('今天沿着湖边散步。树叶轻轻晃动，老朋友发来几张旅行照片。');
+    await go('notes');
+    const organize=async()=>{await el(sel+' [data-nw-source="'+id+'"]:not([data-nw-mode])').click();await el(open).waitFor();};
+    await organize();
+    const items=async()=>page.locator('[data-nw-kind]').evaluateAll(list=>list.map(s=>s.value));
+    assert.deepEqual(await items(),['book','diary','todo','todo','writing','idea']);
+    await shot('note-select');
+    assert.equal((await api('ideas/organize?note='+id)).references.length,0);
+    for(let i=0;i<6;i++)await el('[data-nw-check="'+i+'"]').check();
+    await el('[data-nw-text="2"]').fill('花市挑一束花');
+    await el('[data-nw-day="2"]').fill(today);
+    await el('[data-nw-when="3"]').selectOption('');
+    await shot('note-save');
+    await el('[data-nw-apply]').click();
+    await el(open).waitFor({state:'detached'});
+    const actual=await api('ideas/organize?note='+id);
+    assert.equal(actual.note.text,text);
+    assert.equal(actual.references.length,4);
+    assert.deepEqual(actual.tasks.map(t=>[t.text,t.date]),[['花市挑一束花',today],['寄书',null]]);
+    await el(sel+' '+taskSelector).click();
+    await el(sel+' .nw-task').click();
+    await el(sel+' .nw-task[aria-checked=true]').waitFor();
+    assert.equal((await api('todos?date='+today)).items.find(t=>t.id===actual.tasks[0].id).completed,true);
+    await shot('note-progress');
+    await el(sel+' .nw-task[aria-checked=true]').click();
+    await page.waitForFunction(s=>document.querySelector(s+' [data-nw-progress]')?.textContent.includes('0/2'),sel);
+    await go('todos');
+    await el('[data-note-origin-for="'+actual.tasks[0].id+'"] button').click();
+    await el('.nw-original mark').waitFor();
+    assert.match(await el('.nw-original mark').textContent(),/买花/);
+    await shot('todo-origin');
+    await close();
+    await go('notes');
+    await el('[data-note-actions-for="'+other+'"] button').click();
+    await el('[data-nw-kind="0"]').selectOption('idea');
+    await el('[data-nw-check="0"]').check();
+    await el('[data-nw-ideas]').click();
+    await el('[data-nw-target="0"] option[value="'+id+'"]').waitFor({state:'attached'});
+    await el('[data-nw-target="0"]').selectOption(id);
+    await el('[data-nw-apply]').click();
+    await el(open).waitFor({state:'detached'});
+    await go('ideas');
+    await el('[data-idea="'+id+'"] .nw-related summary').click();
+    assert.match(await el('.nw-related').textContent(),/一盏小灯/);
+    await shot('idea-refs');
+    await el('.nw-related button').click();await el('.nw-original mark').waitFor();await close();
+    for(const task of actual.tasks){
+      const t=(await api('ideas/organize?note='+id)).tasks.find(x=>x.id===task.id);
+      await api((t.date?'todos/':'unscheduled-todos/')+t.id,'PATCH',{version:t.version,completed:true});
+    }
+    await page.reload();
+    await el('[data-idea="'+id+'"][data-status=step]').waitFor();
+    await shot('idea-step');
+    await el('[data-idea="'+id+'"] button[data-to="parked"]').click();
+    await el('[data-idea="'+id+'"]').waitFor({state:'detached'});
+    await el('[data-action="ideas-filter"][data-filter=parked]').click();
+    await el('[data-idea="'+id+'"] button[data-to=active]').click();
+    await el('[data-idea="'+id+'"][data-status=todo]').waitFor();
+    assert.equal((await api('ideas/organize?note='+id)).note.text,text);
+    await el('[data-nw-shelf="diary"]').click();
+    await el('.nw-list button').waitFor();
+    assert.match(await el('.nw-list').textContent(),/今天很开心/);
+    await el('[data-nw-shelf="book"]').click();await el('.nw-list button').click();
+    await el('.nw-original mark').waitFor();
+    assert.equal(await el('.nw-original mark').textContent(),book);
+    await shot('materials-original');await close();
+    await go('diary');await el('#diary [data-nw-shelf=diary]').click();await el('.nw-list button').waitFor();await close();
+    await go('review');await el('.nw-writing').click();await el('.nw-list button').waitFor();
+    assert.match(await el('.nw-list').textContent(),/植物/);await close();
+    await go('notes');
+    await el('button[data-action=open-reading]:visible').click();
+    await page.getByRole('button',{name:'读书心得',exact:true}).click();
+    await el('.nw-book-sheet .nw-list button').click();
+    await el('.nw-book-sheet mark').waitFor();
+    assert.equal(await el('.nw-book-sheet mark').textContent(),book);
+    await shot('book-excerpt');
+    await page.evaluate(()=>window.__haoduoyuBack());
+    await el('.nw-book-sheet .nw-list button').waitFor();
+    await el('.nw-return').click();
+    await el('dialog.nw-book-sheet').waitFor({state:'hidden'});
+    await page.evaluate(()=>window.__haoduoyuBack());
+    await el('dialog.reading-room').waitFor({state:'detached'});
+    await organize();await el('[data-nw-check="0"]').check();
+    await el('[data-nw-preview]').click();
+    assert.equal(await el('.nw-say').textContent(),book);
+    await shot('excerpt-preview');
+    await el('[data-nw-share=erha]').click();
+    await page.waitForFunction(v=>document.querySelector('#buddy-chat[data-who=erha] .buddy-chat-text')?.value===v,book);
+    await shot('excerpt-draft');
+    await el('.buddy-chat-text').fill('已有一条草稿');
+    await go('notes');await organize();
+    await el('[data-nw-check="1"]').check();await el('[data-nw-preview]').click();await el('[data-nw-share=erha]').click();
+    await page.waitForFunction(()=>document.querySelector('#buddy-chat[data-who=erha] .buddy-chat-text')?.value==='已有一条草稿');
+    await go('notes');await organize();
+    await el('[data-nw-select]').click();
+    await el('.nw-custom textarea').evaluate((el,word)=>el.setSelectionRange(el.value.indexOf(word),el.value.indexOf(word)+word.length),'温故而知新');
+    await el('[data-nw-range]').click();
+    await page.locator('[data-nw-kind]').last().selectOption('writing');
+    await el('[data-nw-preview]').click();
+    assert.equal(await el('.nw-say').textContent(),'温故而知新');
+    await el('[data-nw-back]').click();
+    await seed('手动修订。',id,1);
+    await el('[data-nw-apply]').click();
+    await page.waitForFunction(()=>document.querySelector('.nw-sheet .form-message')?.textContent.includes('变化'));
+    assert.equal((await api('ideas/organize?note='+id)).note.text,'手动修订。');
+    assert.ok(!writes.some(p=>/buddy|\/diary|recording|daily-score/.test(p)));
+    assert.deepEqual(origins,[]);
+    assert.deepEqual(errors,[]);
+    console.log('通过',width,skin,'多件待办、进度、出处、片段引用、分步确认、助手草稿、并发编辑。');
+  }catch(error){
+    await shot('failure').catch(()=>{});
+    console.error({width,errors,network:network.slice(-10),screen:(await el('body').innerText()).slice(-490)});
+    throw error;
+  }finally{await owner.close();}
+}
+try{
+  browser=await chromium.launch();
+  for(const [width,height,skin] of [[390,844,'sketch'],[1440,960,'journal'],[320,650,'night']]){
+    if(process.env.WIDTH&&Number(process.env.WIDTH)!==width)continue;
+    child=startServer();
+    try{
+      const fixture=JSON.parse(String((await once(child.stdout,'data'))[0]));
+      assert.equal(new URL(fixture.origin).hostname,'127.0.0.1');
+      await run(fixture,width,height,skin);
+    }finally{child.kill('SIGTERM');child=null;}
+  }
+}finally{
+  await browser?.close();
+  child?.kill('SIGTERM');
+}

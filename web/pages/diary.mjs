@@ -1,4 +1,5 @@
 import {recordingCopy} from '../recording-copy.mjs';
+import {noteScope} from '../note-workspace-api.mjs';
 // 日记页（2026-12-16 照得到大脑的排版思路重排）：顶上「2026年12月 ⌄」点开从底部弹出年、月两个滚轮；
 // 下面这个月每天一条，当月最上面一条「今天」，能直接打分、起标题。点进某天只看正文：按时间分段，
 // 来源、标签这些小字收进「⋯」，旧录音的原声放在对应那段旁边一个小播放符号。日记页不放打字框。
@@ -39,6 +40,7 @@ export function diaryShell() {
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
       <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 10h18M7 14h2m2 0h2m2 0h2M7 17h2m2 0h2"/></svg></button>
       <span class="dj-order"></span>
+      ${noteScope()?`<button type="button" class="dj-btn dj-icon plain" data-nw-shelf="diary" ${tipAttrs('日记素材')}>${icon('tag',19)}</button>`:''}
       <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs('搜日记')}>${icon('search',20)}</button></span></div>
     <div class="dj-tools" hidden><label class="dj-search">${icon('search',18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>

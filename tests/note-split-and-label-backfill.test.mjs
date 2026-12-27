@@ -91,3 +91,12 @@ test('label backfill lists unlabelled recent notes the model picks and changes n
   reply='{"items":[]}';
   assert.deepEqual((await backfill({label:'情绪'})).items,[]);
 });
+
+test('one existing AI call can offer literal, unambiguous material hints only',async t=>{
+  const {suggest,calls}=setup(t,{reply:()=>JSON.stringify({uses:[
+    ['book','树上的海风'],['todo','树上的海风'],['writing','多补了一个字'],['idea','重复的句子'],
+    ['diary','很开心哦'],['book','另一个入口',{}],null]})});
+  const data=await suggest({text:'树上的海风。重复的句子。很开心哦。重复的句子。另一个入口。',labels:[],current:[]});
+  assert.deepEqual(data.uses,[['book','树上的海风'],['diary','很开心哦']]);
+  assert.equal(calls.length,1);
+});
