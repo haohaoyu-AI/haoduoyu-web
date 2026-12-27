@@ -23208,11 +23208,12 @@ function noteScope() {
 function assertNoteScope(scope3) {
   if (!scope3 || scope3 !== noteScope()) throw requestAbort();
 }
-async function workspaceCall(query, body4, { scope: scope3 = noteScope(), context, silent = false } = {}) {
+async function workspaceCall(query, body4, { scope: scope3 = noteScope(), context, signal: signal2, silent = false } = {}) {
   assertNoteScope(scope3);
   const result = await apiNetwork("/ideas/organize" + (query ? "?" + new URLSearchParams(query) : ""), {
     headers: { "X-Note-Owner": state.me.recordingScope },
     context,
+    signal: signal2,
     silent,
     cache: "no-store",
     ...body4 ? { method: "POST", body: body4 } : {}
@@ -49899,6 +49900,7 @@ init_note_workspace_api();
 init_note_workspace_view();
 var scope2 = "", epoch = 0, waiting2 = false, dirtyList = "";
 var summaries = /* @__PURE__ */ new Map(), origins = /* @__PURE__ */ new Map(), workspaceBatches = /* @__PURE__ */ new Set(), mountedTasks = /* @__PURE__ */ new WeakMap();
+var inlineTaskReads = /* @__PURE__ */ new WeakMap();
 var by = (parent, sel) => parent.querySelector(sel);
 function clean2() {
   epoch++;
@@ -50011,6 +50013,7 @@ async function expandTasks(button3) {
   const id2 = button3.dataset.nwProgress, parent = button3.closest("[data-note-actions-for]"), session = noteScope();
   const existing = by(parent, ".nw-inline");
   if (existing) {
+    inlineTaskReads.get(existing)?.abort();
     existing.remove();
     button3.setAttribute("aria-expanded", "false");
     return;
@@ -50020,8 +50023,10 @@ async function expandTasks(button3) {
   node4.textContent = "正在读取…";
   button3.setAttribute("aria-expanded", "true");
   parent.append(node4);
+  const read3 = new AbortController();
+  inlineTaskReads.set(node4, read3);
   try {
-    const { tasks } = await workspaceCall({ tasks: id2 }, null, { scope: session });
+    const { tasks } = await workspaceCall({ tasks: id2 }, null, { scope: session, signal: read3.signal });
     if (!node4.isConnected) return;
     node4.innerHTML = tasksHtml(tasks);
     mountTasks(node4, id2, tasks, session);
@@ -50032,6 +50037,8 @@ async function expandTasks(button3) {
     }
   } catch (error2) {
     if (node4.isConnected) node4.textContent = error2?.message || "请重试。";
+  } finally {
+    inlineTaskReads.delete(node4);
   }
 }
 function refreshLinkedAfterClose() {

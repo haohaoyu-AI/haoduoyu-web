@@ -13,6 +13,7 @@ import {summaryButtons,tasksHtml,taskLabel} from './note-workspace-view.mjs';
 
 let scope='',epoch=0,waiting=false,dirtyList='';
 const summaries=new Map(),origins=new Map(),workspaceBatches=new Set(),mountedTasks=new WeakMap();
+const inlineTaskReads=new WeakMap();
 const by=(parent,sel)=>parent.querySelector(sel);
 function clean(){
   epoch++;
@@ -117,18 +118,27 @@ function updateProgress(id,tasks){
 export async function expandTasks(button) {
   const id=button.dataset.nwProgress,parent=button.closest('[data-note-actions-for]'),session=noteScope();
   const existing=by(parent,'.nw-inline');
-  if(existing){existing.remove();button.setAttribute('aria-expanded','false');return;}
+  if(existing){
+    // 只取消本次展开的读取，重新展开时不沿用收起前的进度，勾选提交不受影响。
+    inlineTaskReads.get(existing)?.abort();
+    existing.remove();
+    button.setAttribute('aria-expanded','false');
+    return;
+  }
   const node=document.createElement('div');
   node.className='nw-inline nw-task-list';node.textContent='正在读取…';
   button.setAttribute('aria-expanded','true');parent.append(node);
+  const read=new AbortController();
+  inlineTaskReads.set(node,read);
   try{
-    const {tasks}=await workspaceCall({tasks:id},null,{scope:session});
+    const {tasks}=await workspaceCall({tasks:id},null,{scope:session,signal:read.signal});
     if(!node.isConnected)return;
     node.innerHTML=tasksHtml(tasks);
     mountTasks(node,id,tasks,session);
     updateProgress(id,tasks);
     if(!tasks.length){node.textContent='关联已有变化。';invalidate();}
   }catch(error){if(node.isConnected)node.textContent=error?.message||'请重试。';}
+  finally{inlineTaskReads.delete(node);}
 }
 // 现有待办同步在弹窗打开时会主动跳过。等关闭后再原地刷新，保留手上的草稿。
 function refreshLinkedAfterClose(){

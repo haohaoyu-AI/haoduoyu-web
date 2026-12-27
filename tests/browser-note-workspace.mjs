@@ -103,7 +103,24 @@ async function run({origin,today},width,height,skin){
         [sel,completed?'1/2':'0/2']);
       await el(sel+' '+taskSelector).click();
     };
-    await external(true);
+    // Closing a slow list must not let the next click reuse its pre-edit snapshot.
+    const progressUrl=origin+'/api/v1/ideas/organize?tasks='+id;
+    const delayed=Promise.withResolvers();
+    const cancel=AbortSignal.timeout(10000);
+    cancel.addEventListener('abort',()=>delayed.reject(new Error('首份进度没有发出')),{once:true});
+    await page.route(url=>url.href===progressUrl,route=>delayed.resolve(route),{times:1});
+    await el(sel+' '+taskSelector).click();
+    const held=await delayed.promise;
+    const oldProgress=await held.fetch();
+    assert.equal(oldProgress.status(),200);
+    assert.equal((await oldProgress.json()).data.tasks[0].completed,false);
+    await el(sel+' '+taskSelector).click();
+    try{
+      await external(true);
+    }finally{
+      // Chromium may already have cancelled this read at the transport layer.
+      await held.fulfill({response:oldProgress}).catch(()=>{});
+    }
     await external(false);
     await go('todos');
     await el('[data-note-origin-for="'+actual.tasks[0].id+'"] button').click();

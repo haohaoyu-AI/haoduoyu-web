@@ -11,10 +11,10 @@ export function assertNoteScope(scope){
   if(!scope||scope!==noteScope())throw requestAbort();
 }
 export const validNoteId=id=>typeof id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
-export async function workspaceCall(query,body,{scope=noteScope(),context,silent=false}={}) {
+export async function workspaceCall(query,body,{scope=noteScope(),context,signal,silent=false}={}) {
   assertNoteScope(scope);
   const result=await apiNetwork('/ideas/organize'+(query?'?'+new URLSearchParams(query):''),{
-    headers:{'X-Note-Owner':state.me.recordingScope},context,silent,cache:'no-store',
+    headers:{'X-Note-Owner':state.me.recordingScope},context,signal,silent,cache:'no-store',
     ...(body?{method:'POST',body}:{})});
   assertNoteScope(scope);
   return result;
