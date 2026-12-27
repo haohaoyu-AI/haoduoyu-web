@@ -194,6 +194,23 @@ try {
     await settled();
     await checkPosition(card,before,label);
   }
+  // 周稿早于首篇日记，但已有更早的月稿。冷启动和刷新「全部」都必须能读回相同的周稿。
+  const early='2024-09-02';
+  const response=await ctx.request.post(origin+'/api/v1/assistant/weekly',{headers:{Origin:origin,'X-Public-Business':'1'},
+    data:{week:early,version:0,markdown:'早期独立周稿，留在九月的月稿之前。'}});
+  assert.equal(response.status(),200);
+  weeks.unshift(early);
+  const earlyCard=el('.dj-week[data-week="'+early+'"]');
+  await page.reload();
+  await settled();
+  const earlyOrder=await keys();
+  assert.deepEqual(earlyOrder.filter(k=>k.startsWith('week-')),weeks.map(week=>'week-'+week));
+  assert.equal(earlyOrder.indexOf('week-'+early)+1,earlyOrder.indexOf('2024-09'));
+  const savedWeek=await center(earlyCard);
+  await page.reload();
+  await settled();
+  assert.deepEqual(await keys(),earlyOrder);
+  await checkPosition(earlyCard,savedWeek,'早于首篇日记的周稿');
   assert.deepEqual(errors,[]);
 } finally {
   await browser?.close();

@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {calendarGrid,calendarWeeks} from '../web/diary-calendar.mjs';
 
+test('打开详情后没有另存的分数就沿用归档分数，有单独评分时优先使用',()=>{
+  const rows=[{date:'2025-09-30',score:8},{date:'2025-09-29',score:4},{date:'2025-09-28'}];
+  const grid=calendarGrid(rows,'2025-09',false,'2026-12-26',null,{scoreFor:date=>date==='2025-09-29'?10:null});
+  assert.match(grid,/data-value="2025-09-30"[^>]*data-points="8"/);
+  assert.match(grid,/data-value="2025-09-29"[^>]*data-points="10"/);
+  assert.doesNotMatch(grid,/data-value="2025-09-28"[^>]*data-points=/);
+  assert.match(grid,/9\.00/);
+});
+
 test('十年只列十个年份，全年保留月份篇数',()=>{
   const rows=[{date:'2024-02-29'}];
   const grid=mode=>calendarGrid(rows,'2024-02',mode,'2026-12-26');

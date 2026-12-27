@@ -64,9 +64,16 @@ export function readWeeklies(from,to) {
   const end=grow?shiftDate(had.from,-1):to,before=JSON.stringify([...weeklyRows]);
   const job=weeklyAsking=(async()=>{
     const found=[];
-    for(let last=end;last>=from;last=shiftDate(last,-WEEKLY_SPAN-1)) {
+    // 日记或月稿很早时，先看周稿目录，跳过整年没有周稿的空档。短区间仍直接读取。
+    const weeks=from<shiftDate(end,-2*WEEKLY_SPAN-1) ?
+      (await apiNetwork(weeklyPath)).items.map(row=>row.week).filter(week=>week>=from&&week<=end).sort():null;
+    for(let last=weeks?weeks.at(-1):end;last>=from;) {
+      if(epoch!==runtime.sessionEpoch)return false;
       const first=shiftDate(last,-WEEKLY_SPAN)>from?shiftDate(last,-WEEKLY_SPAN):from;
       found.push(...(await apiNetwork(weeklyPath+'?from='+first+'&to='+last)).items);
+      if(first===from)break;
+      if(weeks)while(weeks.length&&weeks.at(-1)>=first)weeks.pop();
+      last=weeks?weeks.at(-1):shiftDate(first,-1);
     }
     if(epoch!==runtime.sessionEpoch)return false;
     // 这一段里网站上没有的（换了账号以外不会发生）也不留，免得显示已经不在的。

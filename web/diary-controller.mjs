@@ -322,13 +322,15 @@ function djWeekSpan(view, rows, page) {
   const more = page.moreDays;
   const oldest = more ? page.days.reduce((min,row) => row.date < min ? row.date : min, today) :
     (rows || shownRows(view,page)).reduce((min,row) => row.date && row.date < min ? row.date : min, shiftDate(today,-360));
-  return {from:shiftDate(oldest,-6), to:today};
+  // 独立月稿可以比首篇日记更早。已展示的月份从月初算，包含跨月的第一周。
+  const start = page.months[0] && page.months[0] + '-01';
+  return {from:shiftDate(start && start < oldest ? start : oldest,-6), to:today};
 }
 function djSummaryItems(view, rows, months, page) {
   const span = djWeekSpan(view, rows, page);
   if (!span) return [];
   // 「全部」按日记、月稿合并后的页尾裁剪已读周稿，不因这一页只有月稿就把先前的周稿藏起来。
-  const items = weeklyBetween(page ? '' : span.from,span.to).map(weekly => ({weekly, date:djWeekEnd(weekly.week,view.today), id:'', preview:weekly.preview}));
+  const items = weeklyBetween(span.from,span.to).map(weekly => ({weekly, date:djWeekEnd(weekly.week,view.today), id:'', preview:weekly.preview}));
   const weeks = span.month ? items.filter(item => item.date.startsWith(span.month)) : items;
   const summaries = view.monthly.rows;
   const monthlyItems = [];
@@ -364,6 +366,8 @@ function readMonthPart(view, target, months) {
     if (!visible()) return;
     lookup.pending = false;
     lookup.failed = !ok;
+    // 目录晚到时本页可能向前多出几个月，只补没读过的那段周稿。
+    if (ok && index && view.month === 'all' && (currentBook() || !archiveAllowed())) readWeekPart(view,view.request.signal);
     if (target !== view) renderCalendar(view);
     // 日历重试读到这页缺的月稿时，背后的列表也同步更新。
     if (target === view || view.month === 'all' || months.some(month => view.monthRead?.key.includes(month))) drawView(view);

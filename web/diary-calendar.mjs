@@ -76,7 +76,8 @@ export function calendarGrid(rows, month, yearView, today, selected,
       const date = month + '-' + String(i).padStart(2,'0');
       const has = days.has(date), hasHeart = heart.has(date);
       const availability = date === today ? 'aria-current="date"' : date > today || !has && !hasHeart && !canOpenEmpty ? 'disabled' : '';
-      const local = scoreFor(date), score = local === undefined ? scores.get(date) : local;
+      // 和列表、详情取同一份分数。单日接口返回 null 表示从没单独打过分。
+      const score = scoreFor(date) ?? scores.get(date);
       const valid = date <= today && Number.isInteger(score) && score >= 1 && score <= 10;
       if (valid) rated.push([date,score]);
       const badge = valid ? `<b class="dj-rating">${score}</b>` : `<i>${has || hasHeart ? '●' : '·'}</i>`;
