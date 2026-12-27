@@ -1,0 +1,164 @@
+import {el,button} from './common.mjs';
+import {notes} from './companion-store.mjs';
+
+const citation=s=>'《'+s.title+'》'+(s.author?' · '+s.author:'')+' · '+s.chapterTitle;
+const row=(...items)=>{
+  const box=el('div',null,'companion-row');
+  box.append(...items);
+  return box;
+};
+function field(label,value,placeholder,limit){
+  const group=el('label',label);
+  const input=el('textarea');
+  input.value=value;
+  input.placeholder=placeholder;
+  input.maxLength=limit;
+  input.rows=3;
+  group.append(input);
+  return {group,input};
+}
+
+export function createCompanion({ui,scope,locate,check}){
+  const dialog=el('dialog',null,'companion');
+  dialog.setAttribute('aria-label','小书童');
+  ui.app.append(dialog);
+  let session,source,all,editor,listing,status,tabs,prompt,dirty,busy;
+  function close(){
+    session?.abort();
+    session=source=all=editor=listing=status=tabs=prompt=null;
+    dirty=busy=false;
+    dialog.close();
+    dialog.replaceChildren();
+  }
+  function back(){
+    if(!dialog.open)return false;
+    if(prompt)cancelPrompt();
+    else if(dirty)confirmAction('还有未保存的修改，放弃这次修改吗？','放弃修改',close);
+    else close();
+    return true;
+  }
+  dialog.oncancel=event=>{event.preventDefault();event.stopPropagation();back();};
+  function cancelPrompt(){
+    prompt.remove();
+    prompt=null;
+    dialog.firstElementChild.inert=false;
+  }
+  function confirmAction(message,label,action){
+    const box=prompt=el('section',null,'companion-confirm');
+    const cancel=button('取消',cancelPrompt,'line');
+    box.append(el('p',message),row(cancel,button(label,()=>{cancelPrompt();action();},'primary')));
+    dialog.firstElementChild.inert=true;
+    dialog.append(box);
+    cancel.focus();
+  }
+  function tell(message){status.textContent=message;}
+  async function run(action){
+    if(busy||!session)return;
+    const {signal}=session;
+    busy=true;
+    dialog.firstElementChild.inert=true;
+    try{await action(signal);}
+    catch(error){
+      if(!signal.aborted)tell(error?.name==='Error'?error.message:'本机存储不可用，请先复制文字');
+    }finally{
+      if(!signal.aborted){
+        busy=false;
+        dialog.firstElementChild.inert=false;
+      }
+    }
+  }
+  function tab(which){
+    const writing=which==='写笔记';
+    editor.hidden=!writing;
+    listing.hidden=writing;
+    for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===which));
+    if(!writing){
+      const visible=which==='全部笔记'?all:all.filter(n=>n.source.bookId===source.bookId);
+      listing.replaceChildren(...visible.map(card));
+      if(!visible.length)listing.append(el('p','这里还没有笔记。在书里选字后点「小书童」，就能留下第一条。','muted'));
+    }
+    dialog.scrollTop=0;
+  }
+  function guard(action){
+    if(dirty)confirmAction('当前草稿还没保存，放弃后继续吗？','放弃并继续',action);
+    else action();
+  }
+  function card(note){
+    const item=el('article');
+    const jump=button(citation(note.source),()=>guard(()=>{close();void locate(note.source); }),'companion-source');
+    jump.title='回到书中';
+    item.append(jump);
+    if(note.source.quote)item.append(el('blockquote',note.source.quote));
+    if(note.thought)item.append(el('p','我的感悟 · '+note.thought));
+    if(note.ai)item.append(el('p','AI 整理 · '+note.ai));
+    const edit=button('编辑',()=>guard(()=>write(note)),'line');
+    const remove=button('删除',()=>confirmAction('删除这条本机笔记？删除后无法恢复。','确认删除',()=>run(async signal=>{
+      await notes(scope,signal,{note,remove:true});
+      if(signal.aborted)return;
+      all=all.filter(n=>n.id!==note.id);
+      if(editor.dataset.id===note.id){reset();tab('全部笔记');}
+      item.remove();
+      tell('已删除本机笔记');
+    })),'line');
+    item.append(row(edit,remove));
+    return item;
+  }
+  function reset(){
+    dirty=false;
+    editor.replaceChildren();
+    delete editor.dataset.id;
+    if(source)write({id:crypto.randomUUID(),revision:0,source,thought:'',ai:'',manual:!source.quote});
+    else tabs.firstChild.hidden=true;
+  }
+  function write(note){
+    dirty=false;
+    editor.dataset.id=note.id;
+    tabs.firstChild.hidden=false;
+    tabs.firstChild.textContent='写笔记';
+    const quote=field('书中原文',note.source.quote,'可手动摘录，最多 1000 字',2000);
+    quote.input.readOnly=!note.manual;
+    const thought=field('我的感悟',note.thought,'记下自己的想法…',12000);
+    const save=button('保存到本机',()=>run(async signal=>{
+      if(!quote.input.value.trim()&&!thought.input.value.trim()&&!note.ai)return tell('请先摘录或写点感悟');
+      if(Array.from(quote.input.value).length>1000)return tell('摘录最多 1000 字');
+      const saved=await notes(scope,signal,{note:{...note,source:{...note.source,quote:quote.input.value},thought:thought.input.value}});
+      if(signal.aborted)return;
+      all=[saved,...all.filter(n=>n.id!==saved.id)];
+      reset();
+      tab(source?.bookId===saved.source.bookId?'本书笔记':'全部笔记');
+      tell('已保存到本机');
+    }),'primary');
+    editor.replaceChildren(el('small',citation(note.source),'muted'),quote.group,thought.group);
+    if(note.ai)editor.append(el('p','AI 整理 · '+note.ai));
+    editor.append(save);
+    editor.oninput=()=>{dirty=true;};
+    tab('写笔记');
+  }
+  function open(pick){
+    close();
+    session=new AbortController();
+    source=pick;
+    all=[];
+    const body=el('div');
+    const head=el('header');
+    head.append(el('h2','小书童'),button('关闭',back,'control'));
+    tabs=row(...['写笔记','本书笔记','全部笔记'].map(name=>button(name,()=>{tell('');tab(name);})));
+    tabs.children[1].hidden=!source;
+    editor=el('section');
+    listing=el('section');
+    status=el('p','读取本机笔记…','companion-status');
+    status.setAttribute('role','status');
+    body.append(head,tabs,status,editor,listing,el('small','仅保存在这台设备，清除网站数据会移除笔记。','muted'));
+    dialog.append(body);
+    dialog.showModal();
+    run(async signal=>{
+      const records=await notes(scope,signal);
+      if(signal.aborted)return;
+      all=records;
+      tell('');
+      reset();
+      if(!source)tab('全部笔记');
+    });
+  }
+  return {open,back,close};
+}
