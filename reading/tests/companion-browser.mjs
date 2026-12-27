@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
+import {readingQuestion} from '../question.mjs';
 import {chromium} from 'playwright';
 
 const base=new URL('../ui/',import.meta.url);
@@ -140,24 +141,30 @@ test('入库须勾选、两次确认登录，未决重开只查原回执',async 
   assert.equal(requests[1].url,'https://reader.test/api/v1/note-entries/operations/'+body.save_id);
   assert.equal(await box.getByRole('checkbox').count(),0);
 });
-test('问小书童只预览摘录和问题，费用未核实不发请求',async t=>{
-  const {page,box,open,click}=await setup(t,undefined,1280);
+const offline=route=>{
+  assert.equal(route.request().method(),'GET');
+  return route.fulfill({json:{data:{grant:'ok',models:[]}}});
+};
+test('问小书童离线只预览原文和问题，保留草稿',async t=>{
+  const {page,box,open,click}=await setup(t,offline,1280);
   await open(sample);
   await box.getByLabel('我的感悟').fill('不外发的感想');
   await box.getByText('问小书童 · 查字',{exact:true}).click();
   await box.getByLabel('我的问题').fill('这里用了什么写法？');
-  assert.equal(await box.locator('.companion-ask p').textContent(),'摘录 · 春風又綠\n问题 · 这里用了什么写法？');
+  await box.getByText(/模型直连离线/).waitFor();
+  assert.equal(await box.locator('.companion-ask p').first().textContent(),readingQuestion({...sample,question:'这里用了什么写法？'}));
   assert.ok(await box.getByRole('button',{name:'发送问题'}).isDisabled());
   await click('保存到本机');
   await box.getByText(/我的问题 · 这里/).waitFor();
   await page.evaluate(()=>panelApi.close());
   await open(null);
   await click('编辑');
+  await box.locator('.companion-ask summary').click();
   assert.equal(await box.getByLabel('我的问题').inputValue(),'这里用了什么写法？');
   assert.equal(await box.getByLabel('书中原文').inputValue(),sample.quote);
 });
-test('查字按选区生成问题，保留已有问题与原文，不联网',async t=>{
-  const {box,open,click}=await setup(t);
+test('查字按选区生成问题，保留已有问题与原文，不自动发送',async t=>{
+  const {box,open,click}=await setup(t,offline);
   await open(sample);
   await box.locator('.companion-ask summary').click();
   const question=box.getByLabel('我的问题');
@@ -194,4 +201,66 @@ test('回执未找到时不自动重试，重选确认后沿用同一编号',asy
   await box.getByText(/已存进生活碎碎念/).waitFor();
   assert.equal(writes.length,2);
   assert.deepEqual(writes[0],writes[1]);
+});
+
+test('手动直连只发预览内容，连续点击、断线和查回执不重投，AI 整理由本人保存',async t=>{
+  const writes=[];
+  let reads=0;
+  const {box,open,click}=await setup(t,route=>{
+    const req=route.request(),id=new URL(req.url()).searchParams.get('id');
+    if(req.method()==='POST'){
+      writes.push(req.postDataJSON());
+      assert.equal(req.headers()['x-buddy-grant'],'yes');
+      return route.abort();
+    }
+    if(!id)return route.fulfill({json:{data:{models:['cli-sol','cli-opus'],grant:'yes'}}});
+    assert.equal(id,writes[0].id);
+    if(!reads++)return route.abort();
+    return route.fulfill({json:{data:{id,found:true,model:'cli-opus',state:'done',answer:'合成回答',at:'2026-12-27T08:00:00Z'}}});
+  });
+  await open(sample);
+  await box.getByLabel('我的感悟').fill('个人感悟');
+  await box.locator('.companion-ask summary').click();
+  await box.getByLabel('直连模型').selectOption('cli-opus');
+  await click('查字');
+  const question=await box.getByLabel('我的问题').inputValue();
+  assert.equal(writes.length,0);
+  const preview=await box.locator('.companion-ask p').first().textContent();
+  await box.getByText('发送问题').evaluate(n=>{n.click();n.click();});
+  await box.getByText(/结果未确认/).waitFor();
+  await click('查询回答');
+  await box.locator('.companion-answer').waitFor();
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0],{id:writes[0].id,model:'cli-opus',title:sample.title,chapterTitle:sample.chapterTitle,quote:sample.quote,question});
+  assert.equal(preview,readingQuestion(writes[0]));
+  assert.match(await box.locator('.companion-answer').innerText(),/Opus.*16:00:00.*\n合成回答/);
+  assert.equal(await box.getByLabel('书中原文').inputValue(),sample.quote);
+  assert.equal(await box.getByLabel('我的感悟').inputValue(),'个人感悟');
+  await click('全部笔记');
+  assert.equal(await box.locator('article').count(),0);
+  await click('写笔记');
+  await click('保存到本机');
+  await box.locator('article').getByText(/合成回答/).waitFor();
+});
+test('回答到达前换登录，旧面板不显示也不保存',async t=>{
+  let release;
+  const {box,open,click,page}=await setup(t,route=>{
+    const id=new URL(route.request().url()).searchParams.get('id');
+    if(!id)return route.fulfill({json:{data:{models:['cli-sol'],grant:'yes'}}});
+    return new Promise(resolve=>{release=async()=>{
+      await route.fulfill({json:{data:{id,found:true,state:'done',model:'cli-sol',answer:'迟来的回答',at:new Date().toISOString()}}}).catch(()=>{});
+      resolve();
+    };});
+  });
+  await open(sample);
+  await box.locator('.companion-ask summary').click();
+  await click('查字');
+  const wait=page.waitForRequest(r=>r.url().includes('?id='));
+  await click('发送问题');
+  await wait;
+  await page.evaluate(()=>mount('other'));
+  await release();
+  await open(null);
+  assert.equal(await box.locator('article').count(),0);
+  assert.doesNotMatch(await box.innerText(),/迟来的回答|春風/);
 });
