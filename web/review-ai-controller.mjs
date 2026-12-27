@@ -1,17 +1,26 @@
+import {runtime} from './core/state.mjs';
 import {apiNetwork} from './core/api.mjs';
 
 // One shared view of the AI state for the review page, the reminders page and settings.
+let aiSession=runtime.sessionEpoch;
 let ai = {status:'idle', messages:{}}, account = '', ticket = 0, aiReadDone = false, aiReadContext = null;
 // 每个账号最近一次读到的 AI 结果（只在内存里，换登录就清空）：换号时先摆这个账号自己的，不会露出另一个账号的。
 const aiByAccount = new Map();
 const listeners = new Set();
 const emit = () => { for (const listener of listeners) listener(); };
 const request = (path, options = {}) => apiNetwork(path, {...options, suppressAuthRedirect:true});
-export const reviewAiView = () => ai;
+export function reviewAiView() {
+  if (aiSession !== runtime.sessionEpoch) resetReviewAi();
+  return ai;
+}
 export function watchReviewAi(listener) { listeners.add(listener); return () => listeners.delete(listener); }
-export function resetReviewAi() { ticket++; ai = {status:'idle', messages:{}}; account = ''; aiReadDone = false; aiReadContext = null; aiByAccount.clear(); }
+export function resetReviewAi() {
+  aiSession = runtime.sessionEpoch; ticket++; ai = {status:'idle', messages:{}};
+  account = ''; aiReadDone = false; aiReadContext = null; aiByAccount.clear();
+}
 
 export async function loadReviewAi(nextAccount = 'V字', {force = false, silent = false, context} = {}) {
+  reviewAiView();
   // 能不能直接用，看结果里写的是哪个账号；正在读的那次要是已经跟着别的页取消了，就不算在读。
   const mine = ai.data?.account === nextAccount;
   const inFlight = ai.status === 'loading' && !aiReadContext?.controller?.signal.aborted;
@@ -27,13 +36,13 @@ export async function loadReviewAi(nextAccount = 'V字', {force = false, silent 
   try {
     // 内容复盘把这一页的取消信号带进来：换页时和主资料一起取消。
     const data = await request('/review/ai?account=' + encodeURIComponent(nextAccount), context ? {context} : {});
-    if (current !== ticket) return;
+    if (current !== ticket || aiSession !== runtime.sessionEpoch) return;
     aiReadDone = true;
     if (data?.account) aiByAccount.set(data.account, data);
     if (silent && quiet && JSON.stringify(data) === JSON.stringify(ai.data)) return;
     ai = {...ai, status:'ready', data, error:'', ...(ai.dirty ? {} : {draft:structuredClone(data.settings)})};
   } catch (error) {
-    if (current !== ticket) return;
+    if (current !== ticket || aiSession !== runtime.sessionEpoch) return;
     // 换页取消的不算出错：回到没读过（摆着的是这个账号自己的就留着），下次进来再读。
     if (error.name === 'AbortError') { if (!quiet) { ai = {...ai, status:'idle'}; emit(); } return; }
     ai = quiet ? ai : {...ai, status:'error', error:error.message || 'AI 结果读取失败'};
@@ -88,6 +97,7 @@ export function reviewAiClick(target, context = {}) {
 }
 /** Change events from the one-off selectors and the settings form. Returns true when handled. */
 export function reviewAiInput(target) {
+  if (aiSession !== runtime.sessionEpoch) return false;
   if (target.dataset.aiOnce) { ai = {...ai, once:{...ai.once, [target.dataset.aiOnce]:target.value}}; return true; }
   const key = target.dataset.aiSetting;
   if (!key || !ai.data) return false;
@@ -98,13 +108,14 @@ export function reviewAiInput(target) {
   return true;
 }
 export async function saveReviewAiSettings() {
-  if (!ai.draft || ai.busy) return;
+  if (!reviewAiView().draft || ai.busy) return;
   if (!Number.isInteger(ai.draft.daily_limit) || ai.draft.daily_limit < 0 || ai.draft.daily_limit > 200) { say('settings', '每日上限请填 0 到 200 的整数', true);
     emit(); return; }
-  const sent = ai.draft; // 只交这一块的两项；每个功能用哪家另外存
+  const sent = ai.draft, session = aiSession; // 只交这一块的两项；每个功能用哪家另外存
   ai = {...ai, busy:'settings'}; say('settings', ''); emit();
   try {
     const saved = await request('/review/ai/settings', {method:'PUT', body:{daily_limit:sent.daily_limit, vocabulary:sent.vocabulary || ''}});
+    if (session !== runtime.sessionEpoch) return;
     const withSettings = data => ({...data, settings:saved.settings, usage:{...data?.usage, limit:saved.settings.daily_limit}});
     // 设置不分账号：各账号留着的那份也一起换成新的。
     for (const [name, data] of aiByAccount) aiByAccount.set(name, withSettings(data));
@@ -112,6 +123,6 @@ export async function saveReviewAiSettings() {
     const later = ai.draft !== sent;
     ai = {...ai, dirty:later, draft:later ? ai.draft : structuredClone(saved.settings), data:withSettings(ai.data)};
     say('settings', later ? '' : '已保存');
-  } catch (error) { say('settings', error.message || '保存失败，请重试', true); }
+  } catch (error) { if (session !== runtime.sessionEpoch) return; say('settings', error.message || '保存失败，请重试', true); }
   ai = {...ai, busy:''}; emit();
 }

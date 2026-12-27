@@ -205,6 +205,11 @@ async function rest(db,id,failure) {
     DO UPDATE SET detail_json=excluded.detail_json,created_at=excluded.created_at WHERE excluded.created_at>=matrix_audit.created_at`)
     .bind(TROUBLE+id,'ai-settings','ai-keys.cooldown',TROUBLE+id,JSON.stringify({reason:failure.reason}),at).run();
 }
+// 自动选用不会在本次请求里换投。把服务商的拒绝或连接失败留给下一件事参考。
+export async function restAfterAutoFailure(db,feature,entry,error) {
+  if(error?.aiRetry)await rest(db,entry.id,{reason:error.reason||'busy',cool:error.cool});
+  else if(error?.aiNext)await rest(db,lostId(feature,entry),{reason:'lost'});
+}
 // 等待时间到此为止，下次就再试；为什么歇着还留着，等真的用成了才算好。
 const wakeUp=(db,id)=>db.prepare('UPDATE matrix_audit SET created_at=? WHERE id=?').bind(new Date(Date.now()-REST_MS).toISOString(),TROUBLE+id).run();
 const recovered=(db,...ids)=>db.prepare('DELETE FROM matrix_audit WHERE id IN ('+ids.map(()=>'?').join(',')+')').bind(...ids.map(id=>TROUBLE+id)).run();

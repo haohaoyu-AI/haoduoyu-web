@@ -71,7 +71,7 @@ function remainingHtml(card) {
   return `<div class="ai-left${low?' is-low':''}"><p><span>估算剩余</span><b>${text}</b><small>${from}</small></p>
     ${known?`<progress max="100" value="${percent}" aria-label="估算剩余 ${percent}%"></progress>`:''}
     ${missing?`<p class="ai-tip is-warn">没算上 ${roughly(missing)} 次未计价的，实际会更少。</p>`:''}
-    ${low&&!card.exhausted?'<p class="ai-tip is-warn">不到 20% 了，记得充值。</p>':''}</div>`;
+    ${low&&!card.exhausted?'<p class="ai-tip is-warn">不到 20% 了，请核对官网余额。</p>':''}</div>`;
 }
 function capLine({account}) {
   if(account.cap_usd===null)return '';
@@ -79,18 +79,40 @@ function capLine({account}) {
   return account.over_cap?`<p class="ai-tip is-warn">到了你设的上限 ${usd(account.cap_usd)}，${cardDay(account.period.resets_on)}起再用。</p>`:
     `<p class="ai-tip">上限 ${usd(account.cap_usd)}，到了就不再用这家。</p>`;
 }
+const atTime=stamp=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',hour12:false}).format(stamp);
+function resourceBlock({resources,account}) {
+  if(!resources)return '';
+  const reference=account.gift_usd==null?'未填':usd(account.gift_usd);
+  const kindRows=kind=>{
+    const list=resources.filter(item=>item.kind===kind&&!item.reported);
+    const direct=kind==='cli'&&resources.some(item=>item.kind==='cli'&&item.reported)?
+      '<span class="ai-tip">直聊已连接 · 自动使用待核实</span>':'';
+    if(!list.length)return direct||'<span class="ai-tip">待核实 · 余额和有效期未知</span>';
+    return direct+list.map(item=>{
+      const left=kind==='api'?usd(item.remaining):item.remaining+' 单位';
+      const status=item.verified?`已核实余额 · ${e(left)}`:'待核实';
+      return `<div class="ai-tip"><b>${status}</b> · ${e(item.model)}
+        ${item.verified?`<p>有效至 ${atTime(item.expires_at)} · ${atTime(item.checked_at)} 核对</p>`:''}
+        ${item.verified&&item.features.length?`<p>适用 · ${e(item.features.join('、'))}</p>`:''}
+        ${item.reason?`<p class="ai-tip is-warn">${e(item.reason)}</p>`:'<p>已确认不会额外扣款</p>'}</div>`;
+    }).join('');
+  };
+  return `<div class="ai-resources"><div><b>API 赠额</b> <span class="ai-tip">每月参考 ${reference}</span>${kindRows('api')}</div>
+    <div><b>CLI 订阅</b>${kindRows('cli')}</div></div>`;
+}
 function usageBlock(card,ui) {
   const {account,id}=card,{usage,period}=account;
   if(account.id&&account.id!==id)return `<div class="ai-usage"><p class="ai-tip">和 ${KEY_PAGES[account.id]?.[0]||e(account.id)} 是同一个账号，用量和上限看那张卡。</p></div>`;
-  if(!card.keys.length&&!usage.calls&&account.quota_usd===null&&account.cap_usd===null&&!account.calibration)return '';
+  if(!card.resources&&!card.keys.length&&!usage.calls&&account.quota_usd===null&&account.cap_usd===null&&!account.calibration)return '';
   const open=ui.accounts[id],models=usage.models.map(item=>`<li><b>${e(item.model||'未知模型')}</b><span>${costText(item)}</span>
     ${sizeText(item)?`<small>${sizeText(item)}</small>`:''}</li>`).join('');
-  return `<div class="ai-usage">${remainingHtml(card)}
-    <p class="ai-usage-line"><span>${cardDay(period.start)}起</span><b>${costText(usage)}</b></p>${capLine(card)}
+  return `<div class="ai-usage">${resourceBlock(card)}${remainingHtml(card)}
+    <p class="ai-usage-line"><span>网站估算 · ${cardDay(period.start)}起</span><b>${costText(usage)}</b></p>${capLine(card)}
     ${account.remaining_usd!==null||usage.estimated_usd!==null?`<p class="ai-tip">${e(account.note)}。</p>`:''}
     ${models?`<details class="ai-models" data-ai-fold="models:${e(id)}"${flagAttr('open',ui.folds['models:'+id])}><summary>按模型看</summary>
       <ul>${models}</ul></details>`:''}
-    <div class="ai-usage-actions">${aiButton(open?'收起':account.quota_usd===null&&account.cap_usd===null?'填额度和上限':'改额度和上限','account',
+    <div class="ai-usage-actions">${aiButton(open?'收起':card.resources?'设置赠额和上限':'设置额度和上限','account',
       {provider:id,more:` aria-expanded="${Boolean(open)}"`})}${card.billing_url?
       `<a class="btn small" href="${e(card.billing_url)}" target="_blank" rel="noopener noreferrer">官网看余额</a>`:''}</div>
     ${open?accountForms(card,open,ui):aiMessage(ui.messages['account:'+id])}</div>`;
@@ -100,10 +122,11 @@ function accountForms(card,draft,ui) {
   const field=(name,label,more)=>`<label>${label}<input class="input" type="number" name="${name}" data-f="account:${e(id)}:${name}"
     value="${e(draft[name]??'')}" ${more}></label>`;
   return `<form class="ai-form ai-account" data-ai-form="account" data-provider="${e(id)}" novalidate>
-    ${field('quota_usd','每月额度（美元）','inputmode="decimal" min="0.01" step="0.01" placeholder="可不填"')}
+    ${card.resources?field('gift_usd','每月赠额参考（美元）','inputmode="decimal" min="0" step="0.01" placeholder="可不填"'):''}
+    ${field('quota_usd','每月估算额度（美元）','inputmode="decimal" min="0.01" step="0.01" placeholder="可不填"')}
     ${field('reset_day','每月几号重新算','inputmode="numeric" min="1" max="31" step="1" placeholder="1"')}
-    ${field('cap_usd','每月上限（美元）','inputmode="decimal" min="0" step="0.01" placeholder="不限"')}
-    <p class="ai-tip">用到上限就换下一家。正在跑的几次拦不住，可能会超出一些；未计价的用量和实时字幕不算在里面。</p>
+    ${field('cap_usd','网站每月上限（美元）','inputmode="decimal" min="0" step="0.01" placeholder="不限"')}
+    <p class="ai-tip">${card.resources?'参考赠额不计入估算，不能证明到账。':''}手动校准只影响估算。网站上限不拦截已开始的调用，也不含未计价用量和实时字幕。</p>
     <div class="form-actions"><button class="btn primary" type="submit" data-f="${e(save)}"${flagAttr('aria-disabled="true"',ui.busy)}>${
       ui.busy===save?'正在保存…':'保存'}</button>${aiButton('取消','account',{provider:id,kind:'btn'})}</div>
     ${aiMessage(ui.messages['account:'+id])}</form>
@@ -131,12 +154,15 @@ export function noticeStrip(notices) {
 }
 /** ui：正在填的表单、测试结果、展开了哪些。都由 ai-key-settings.mjs 管，重画多少次都不丢。 */
 export function renderProviderCards(box,ui) {
-  const top='<h2>我的钥匙</h2>',{view}=box;
+  const top='<h2>我的钥匙与 AI 资源</h2>',{view}=box;
   if(!view)return top+(box.error?`<p role="alert">${e(box.error)}</p>${aiButton('重试','reload')}`:'<p class="hdy-wait" role="status">正在读取…</p>');
   const shown={...ui,busy:box.busy,builtinActive:view.providers.some(card=>card.builtin?.active)};
   const main=view.providers.filter(card=>card.provider!=='compatible'),others=view.providers.filter(card=>card.provider==='compatible');
   const adding=ui.form?.kind==='add'&&ui.form.provider==='compatible',trouble=others.find(card=>!['ok','none'].includes(card.state));
-  return `${top}${noticeStrip(view.notices)}<p class="ai-tip">钥匙加密保存在网站上，这里只显示最后 4 位。</p>
+  const refresh=aiButton(box.loading?'正在刷新…':'刷新状态','reload',{busy:box.busy||box.loading});
+  return `<div class="ai-resource-head">${top}${refresh}</div>${box.error?`<p class="ai-tip is-warn" role="alert">刷新失败，仍显示上次结果</p>`:''}
+    ${noticeStrip(view.notices)}<p class="ai-tip">钥匙加密保存在网站上，这里只显示最后 4 位。</p>
+    <p class="ai-tip">钥匙能用不代表赠额到账。手填和估算只供参考。自动选用会在调用前核对额度与扣费限制。时间为北京时间。</p>
     ${main.map(card=>providerCard(card,shown)).join('')}
     <details class="ai-others" data-ai-fold="others"${flagAttr('open',ui.folds.others||adding)}><summary><b>其他服务</b><span>${
       others.length?`${others.length} 家${trouble?' · '+e(trouble.name+' '+CHIPS[trouble.state][0]):''}`:'DeepSeek 这类兼容 OpenAI 的'}</span></summary>

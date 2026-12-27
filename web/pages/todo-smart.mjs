@@ -194,7 +194,9 @@ export function paintSmartTodo(root, day) {
   if (smart.status === "reading") parts.push(el("span", "todo-smart-wait hdy-wait", "正在看这句话…"));
   else if (smart.status === "done") parts.push(el("p", "todo-smart-line", smart.done?.message || ""));
   else if (smart.status === "ready") {
-    parts.push(el("span", "todo-smart-kicker", smart.proposal.kind === "command" ? "AI 理解为：处理已有的待办" : "AI 理解为"));
+    if (smart.proposal.local) parts.push(el("p", "todo-smart-hint", smart.proposal.notice));
+    parts.push(el("span", "todo-smart-kicker", smart.proposal.local ? "按本地规则识别，请确认" :
+      smart.proposal.kind === "command" ? "AI 理解为：处理已有的待办" : "AI 理解为"));
     const line = el("p", "todo-smart-line");
     const pieces = smart.proposal.kind === "command" ? commandSummary(smart.proposal) : summary(smart.proposal, day.date);
     for (const [text, className] of pieces) line.append(el("span", className, text));

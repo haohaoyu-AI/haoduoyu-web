@@ -7,6 +7,8 @@ import {beijingDay} from './lib/time.mjs';
 
 export const PROVIDER_NAMES={openai:'OpenAI',claude:'Claude',gemini:'Gemini',compatible:'OpenAI 兼容'};
 export const DEFAULT_CLAUDE_MODEL='claude-opus-5-6';
+// 仅普通文字有自动选用入口。语音、录音整理和专用功能仍走原调用链。
+export const AUTO_FEATURES=['todo','body','diary'];
 export const EFFORTS=['','low','medium','high'];
 const text={capability:'text',providers:['openai','claude','gemini','compatible'],effort:true,live:true};
 /** 真正会调用接口的功能。realtime 只能用 OpenAI，不能改；diary 现在还没有自动整理，先留着名字。 */
@@ -69,12 +71,13 @@ const money=(value,name,least)=>{
   return Math.round(value*100)/100;
 };
 export const checkAccount=id=>typeof id==='string'&&accountPattern.test(id)?id:invalid('账号无效');
-/** 主人能填的三项：没带的照旧（saved），带了 null 才是清掉。校准过的余额由服务器自己记，不从这里收。 */
+/** 主人能填的参考赠额、估算额度、重置日和上限：没带的照旧（saved），带了 null 才是清掉。校准过的余额由服务器自己记，不从这里收。 */
 export function cleanAccount(input,saved) {
-  if(!plain(input)||Object.keys(input).some(key=>!['quota_usd','reset_day','cap_usd'].includes(key)))invalid('额度设置无效');
+  if(!plain(input)||Object.keys(input).some(key=>!['gift_usd','quota_usd','reset_day','cap_usd'].includes(key)))invalid('额度设置无效');
   const {quota_usd:quota,reset_day:day=null,cap_usd:cap}={quota_usd:saved?.quota_usd,reset_day:saved?.reset_day,cap_usd:saved?.cap_usd,...input};
   if(day!==null&&(!Number.isInteger(day)||day<1||day>31))invalid('重置日请填 1 到 31');
-  return {quota_usd:money(quota,'每月额度',0.01),reset_day:day,cap_usd:money(cap,'每月上限',0)};
+  const gift=Object.hasOwn(input,'gift_usd')?input.gift_usd:saved?.gift_usd;
+  return {gift_usd:money(gift,'参考赠额',0),quota_usd:money(quota,'每月额度',0.01),reset_day:day,cap_usd:money(cap,'每月上限',0)};
 }
 const calibrationOf=value=>plain(value)&&Number.isFinite(value.balance_usd)&&/^\d{4}-\d{2}-\d{2}$/.test(value.day)&&Number.isFinite(value.day_micros)&&
   typeof value.at==='string'?{balance_usd:value.balance_usd,at:value.at,day:value.day,day_micros:value.day_micros,
@@ -87,27 +90,36 @@ const quietly=work=>{try{return work();}catch{return null;}};
 /** 读保存过的设置。一项看不懂只丢这一项（当作没设过），不影响别的。 */
 export async function readProviderSettings(db,store=storeFor(db)) {
   const row=await store.get('SELECT detail_json FROM audit WHERE id=?',rowId),saved=row?quietly(()=>JSON.parse(row.detail_json)):null;
-  const result={version:Number.isInteger(saved?.version)?saved.version:0,routes:{},accounts:{},before:{},
+  const result={version:Number.isInteger(saved?.version)?saved.version:0,routes:{},accounts:{},before:{},automatic:{},
     // 长录音录完自动整理：没打开是 null；打开时记下时刻，在那以前录完的不管。
     auto_organize:Number.isFinite(saved?.auto_organize?.since)?{since:saved.auto_organize.since}:null,
     // 长录音用云端字幕：没打开过、看不懂都当关着。旧版网站存设置时不认识这一项，会丢掉它，也就是关掉。
     cloud_captions:{on:saved?.cloud_captions?.on===true,hours:captionHours(saved?.cloud_captions?.hours)??CAPTION_HOURS}};
+  // 只保存谁为哪个功能打开了自动选用。跨账号恢复时保持暂停，不能转回可能收费的普通模式。
+  for(const id of AUTO_FEATURES)if(saved?.automatic?.[id])result.automatic[id]=String(saved.automatic[id]);
   for(const [name,value] of Object.entries(plain(saved?.routes)?saved.routes:{})) {
     const route=quietly(()=>cleanRoute(name,value));if(route)result.routes[name]=route;
   }
   for(const [id,value] of Object.entries(plain(saved?.accounts)?saved.accounts:{})) {
     if(!accountPattern.test(id)||!plain(value))continue;
     const {calibration,...limits}=value,clean=quietly(()=>cleanAccount(limits));
-    if(clean)result.accounts[id]={...clean,calibration:calibrationOf(calibration)};
+    const gift=quietly(()=>money(saved.gifts?.[id],'参考赠额',0));
+    if(clean)result.accounts[id]={...clean,gift_usd:gift,calibration:calibrationOf(calibration)};
   }
   if(plain(saved?.before))for(const [name,value] of Object.entries(saved.before))
     if(typeof value?.model==='string'&&EFFORTS.includes(value.effort))result.before[name]={model:value.model,effort:value.effort};
   return result;
 }
 export function queueProviderSettings(store,settings) {
+  // 旧版会丢弃带陌生字段的整条账号设置。参考数单独放，回退后原来的上限和校准仍然可读。
+  const accounts={},gifts={};
+  for(const [id,{gift_usd,...account}] of Object.entries(settings.accounts)) {
+    accounts[id]=account;
+    if(gift_usd!=null)gifts[id]=gift_usd;
+  }
   store.queue(`INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET detail_json=excluded.detail_json,created_at=excluded.created_at`,
-    rowId,'ai-settings','ai-providers.settings',rowId,JSON.stringify(settings),new Date().toISOString());
+    rowId,'ai-settings','ai-providers.settings',rowId,JSON.stringify({...settings,accounts,gifts}),new Date().toISOString());
 }
 
 /** 重置日所在的这一期（北京时间）：{start, end, resets_on}。没填重置日按每月 1 号；31 号遇到短月取月底。 */

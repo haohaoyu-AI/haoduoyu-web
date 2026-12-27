@@ -10,7 +10,7 @@ export const claudeModelsUrl=limit=>BASE+'models?limit='+limit;
 const room=maxTokens=>Math.max(4096,maxTokens*2);
 
 /** 一次 Messages 请求，回答的形状和 askOpenAi 一样。 */
-export async function askClaude({env,key,model,effort,system,user,maxTokens,timeoutMs=150000}) {
+export async function askClaude({env,key,model,effort,system,user,maxTokens,timeoutMs=150000,singleAttempt=false}) {
   const fetcher=typeof env.REVIEW_AI_FETCH==='function'?env.REVIEW_AI_FETCH:fetch,signal=AbortSignal.timeout(timeoutMs);
   const send=withEffort=>checkedFetch(fetcher,BASE+'messages',{method:'POST',headers:claudeHeaders(key),signal,
     body:JSON.stringify({model,max_tokens:room(maxTokens),system,messages:[{role:'user',content:user}],
@@ -19,7 +19,7 @@ export async function askClaude({env,key,model,effort,system,user,maxTokens,time
   try {
     response=await send(true);
     // 不认识的模型可能不收强度：这次请求被拒绝、没有生成，去掉强度再发一次。
-    if(response.status===400&&!CLAUDE_MODELS.includes(model)) {
+    if(!singleAttempt&&response.status===400&&!CLAUDE_MODELS.includes(model)) {
       await response.body?.cancel?.().catch(()=>{});response=await send(false);effortIgnored=response.ok;
     }
   }catch(error) {

@@ -17,7 +17,7 @@ export function geminiSettings(env) {
 const fetcher = env => typeof env.REVIEW_AI_FETCH === 'function' ? env.REVIEW_AI_FETCH : fetch;
 
 /** One generateContent call, answering in the same shape as askOpenAi. */
-export async function askGemini({env, key, model, effort, system, user, maxTokens, timeoutMs = 150000}) {
+export async function askGemini({env, key, model, effort, system, user, maxTokens, timeoutMs = 150000, singleAttempt = false}) {
   let headers;
   try { headers = new Headers({'x-goog-api-key': key, 'Content-Type': 'application/json'}); }
   catch { throw fail(503, 'GEMINI_INVALID_KEY_FORMAT', '服务器的 Gemini 密钥格式无效，未调用 API'); }
@@ -34,7 +34,7 @@ export async function askGemini({env, key, model, effort, system, user, maxToken
   let response, effortIgnored = false;
   try {
     response = await send(Boolean(effort));
-    if (response.status === 400 && effort) { await response.body?.cancel?.().catch(() => {}); response = await send(false); effortIgnored = true; }
+    if (!singleAttempt && response.status === 400 && effort) { await response.body?.cancel?.().catch(() => {}); response = await send(false); effortIgnored = true; }
   } catch (error) {
     if (error?.status||error?.aiRetry) throw error;
     throw lostContact('等待模型超时或连接中断，没有保存结果');

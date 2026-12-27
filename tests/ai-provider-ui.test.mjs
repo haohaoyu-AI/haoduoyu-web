@@ -116,3 +116,26 @@ test('用量与上限：今天用了几次、常用词、最近运行写明真�
   assert.match(html,/失败[\s\S]*&lt;x&gt;/);assert.match(html,/<details id="ai-runs"[^>]*><summary>最近运行/);
   assert.doesNotMatch(html,/<table|<select/);
 });
+
+test('赠额、余额核实、网站估算和 CLI 分列，同平台的直聊连接只显示一次',()=>{
+  const api={kind:'api',model:'gpt-test',features:['普通文字'],verified:true,remaining:3.5,checked_at:Date.now(),expires_at:Date.now()+3600000};
+  const direct={kind:'cli',verified:false,reported:true,model:'cli-test',features:[]};
+  const cards=three();Object.assign(cards[0],{resources:[api,direct,{...direct,model:'cli-next'}],account:account({gift_usd:17})});
+  cards[1].resources=[];cards[2].resources=[{...api,kind:'cli',model:'gemini-test',remaining:8}];
+  const html=renderProviderCards(box(cards),ui({accounts:{openai:{gift_usd:'17'}}}));
+  assert.match(html,/API 赠额[\s\S]*每月参考 \$17[\s\S]*已核实余额 · \$3.50[\s\S]*有效至[\s\S]*适用 · 普通文字/);
+  assert.equal(html.match(/直聊已连接 · 自动使用待核实/g)?.length,1);
+  assert.doesNotMatch(html,/cli-test|cli-next/);
+  assert.match(html,/网站估算/);assert.match(html,/余额和有效期未知/);
+  assert.match(html,/CLI 订阅[\s\S]*已核实余额 · 8 单位/);
+  assert.match(html,/name="gift_usd"/);assert.match(html,/不能证明到账/);
+});
+
+test('没有 API 钥匙时可以在自动模式指定已核实的 CLI 模型，只有直聊报到的不能选',()=>{
+  const cards=three(),item=feature('todo',[],{now:null,automatic:{enabled:true}});
+  cards[0].resources=[{kind:'cli',model:'gpt-eligible',verified:true,features:['todo']}];
+  cards[1].resources=[{kind:'cli',model:'claude-chat',reported:true,verified:false,features:[]}];
+  const html=rows([item],cards,{drafts:{todo:{automatic:true,providers:[{provider:'openai',model:''}]}}});
+  assert.match(html,/value="gpt-eligible"/);assert.doesNotMatch(html,/claude-chat/);
+  assert.match(html,/value="claude" disabled/);assert.doesNotMatch(html,/每百万 token/);
+});

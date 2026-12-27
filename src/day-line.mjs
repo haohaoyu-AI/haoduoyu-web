@@ -44,8 +44,8 @@ const SYSTEM='下面是主人某一天的日记材料（录音总结、录音原
   '请用一句中文概括这一天：用「我」的口吻，说清最要紧的一两件事和当天的心情，朴实自然，25 到 50 个字。'+
   '只根据材料写，不评价、不劝告、不虚构。只返回这一句话，不要引号、标题、Markdown 或换行。';
 async function write(db,env,grant,source) {
-  const reply=await runReviewAi(db,dailyNotesOwner(env),env,'diary',{},choice=>askOpenAi({env,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,
-    model:choice.model,effort:choice.effort,system:SYSTEM,user:source,maxTokens:2000,timeoutMs:60000}));
+  const reply=await runReviewAi(db,dailyNotesOwner(env),env,'diary',{},choice=>askOpenAi({env,...choice,
+    system:SYSTEM,user:source,maxTokens:2000,timeoutMs:60000}),{actor:diaryActor(grant),apiOnly:true});
   const text=String(reply.text||'').replace(/\s+/g,' ').trim().replace(/^[「“"']+|[」”"']+$/g,'').trim();
   if(!text||[...text].length>DAY_LINE_MAX)throw fail(502,'REVIEW_AI_FAILED','AI 没写成一句话，请再试一次');
   return {text,notice:reply.notice};

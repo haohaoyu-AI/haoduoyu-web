@@ -1252,6 +1252,10 @@ body.floating-workbench {
 .ai-key-actions,.ai-usage-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
 .ai-key-actions .btn { min-width:56px; padding-inline:12px; }
 .ai-usage { display:grid; gap:8px; align-content:start; padding-top:14px; border-top:1px dashed var(--color-divider); font-size:14px; }
+.ai-resource-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; }
+.ai-resources { display:grid; gap:10px; padding-bottom:10px; border-bottom:1px solid var(--color-divider); overflow-wrap:anywhere; }
+.ai-resources > div { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 10px; }
+.ai-resources > div > div { flex-basis:100%; }
 .ai-usage-line { display:flex; flex-wrap:wrap; gap:2px 10px; }
 .ai-usage-line b { font-weight:600; }
 .ai-usage-line span { color:var(--ink-2); }

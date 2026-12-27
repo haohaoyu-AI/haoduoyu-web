@@ -623,3 +623,245 @@ test('自动接上的 Claude：自己的两把同时用不了，这一次就轮�
   const spare=setup(t);await spare.add('claude','claude');let first=true;spare.answer.claude=()=>first?(first=false,problem(402,'billing_error')()):undefined;
   assert.deepEqual((await spare.used(()=>spare.run())).types,['claude','claude']);
 });
+
+// 只有测试里的服务端核对器能给出这些合成结果。每次调用都走真实设置、选路、计数和解析。
+function syntheticResources(t) {
+  const app=setup(t),{db,owner,env,origin,headers}=app;
+  const state={items:[],checks:[],sent:[]};
+  const source=(provider,extra={})=>({owner,kind:'api',provider,sourceId:randomUUID(),features:['todo','body','diary'],
+    model:{openai:'gpt-test',claude:'claude-test',gemini:'gemini-test'}[provider],verified:true,authorized:true,hardLimit:true,noExtraCharge:true,
+    remainingUsd:3.25,checkedAt:Date.now(),expiresAt:Date.now()+3600000,...extra});
+  const cli=(provider,extra={})=>source(provider,{kind:'cli',remainingUsd:undefined,remainingUnits:7,...extra});
+  env.aiResourceBridge={
+    async list(input) {
+      state.checks.push(input);
+      return state.items.map(row=>({keyId:input.keys.find(item=>item.provider===row.provider)?.keyId,...row}));
+    },
+    async run(input) {
+      state.sent.push(input);
+      const {requestId,owner,sourceId,model}=input;
+      return {requestId,owner,sourceId,model,text:'{"text":"合成待办"}',...state.reply};
+    },
+  };
+  const parse=async text=>(await (await handleTodoParse(db,new Request(origin+'/todo-parse',{method:'POST',
+    headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({text})}),env,origin)).json()).data;
+  const send=(feature='todo',user='仅用于测试的文字',options={})=>runReviewAi(db,owner,env,feature,{},
+    choice=>askOpenAi({env,...choice,system:'合成请求',user,maxTokens:500}),{actor:{kind:'session',id:owner},...options});
+  return {...app,state,source,cli,parse,send};
+}
+
+test('单独存每家赠额参考，手输、校准和网站预算都不能给自动选用授权，也不扣每日次数',async t=>{
+  const {save,api,sql,add,send,parse,calls,state}=syntheticResources(t);
+  await add('openai');
+  let page=await save({automatic:{todo:true},accounts:{openai:{gift_usd:37.5,quota_usd:5,cap_usd:6},gemini:{gift_usd:2}}});
+  assert.equal(provider(page,'openai').account.remaining_usd,5);
+  assert.equal(provider(page,'gemini').account.remaining_usd,null);
+  page=await api('POST','/calibrate',{account:'openai',balance_usd:4,expected_version:page.version});
+  page=await save({accounts:{openai:{reset_day:8}}});
+  assert.equal(provider(page,'openai').account.gift_usd,37.5);
+  const stored=JSON.parse(sql.prepare("SELECT detail_json FROM matrix_audit WHERE id='ai-providers:settings'").get().detail_json);
+  assert.deepEqual(Object.keys(stored.accounts.openai).sort(),['calibration','cap_usd','quota_usd','reset_day']);
+  assert.equal(stored.accounts.openai.cap_usd,6);assert.equal(stored.gifts.openai,37.5);
+  assert.equal(provider(page,'openai').account.remaining_usd,4);
+  assert.equal(provider(page,'gemini').account.gift_usd,2);
+  assert.equal(feature(page,'todo').now,null);
+  assert.match(feature(page,'todo').automatic.reason,/没有核实/);
+  for(const patch of [{accounts:{openai:{verified:true}}},{accounts:{openai:{gift_usd:-1}}},{automatic:{todo:'yes'}},
+    {automatic:{recording:true}},{automatic:{realtime:true}},{automatic:{transcribe:true}},{automatic:{diagnosis:true}},
+    {automatic:{todo:{remainingUsd:9}}},{resources:[{hardLimit:true}]}])await assert.rejects(save(patch),{status:400});
+  await assert.rejects(send(),{code:'AI_AUTO_PAUSED'});
+  const local=await parse('明天领取样品');
+  assert.equal(local.local,true);assert.equal(local.text,'领取样品');assert.equal(local.when,'day');
+  assert.match(local.notice,/未发送/);
+  await assert.rejects(parse('明天和后天都领取样品'),{code:'AI_AUTO_PAUSED'});
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM matrix_audit WHERE action='review-ai.run'").get().n,0);
+  assert.equal(calls.length+state.sent.length,0);
+});
+
+test('自动选用对每个来源严格核对本人、钥匙、型号、功能、余额、时效和费用硬限制，未知即停',async t=>{
+  const {add,save,send,calls,env,state,source,cli}=syntheticResources(t);
+  await add('openai');await save({automatic:{todo:true}});
+  for(const bad of [{owner:randomUUID()},{keyId:randomUUID()},{model:'gemini-test'},{model:'gpt-live-transcribe'},{verified:false},
+    {features:['body']},{features:'todo'},{authorized:1},{hardLimit:false},{hardLimit:'true'},{noExtraCharge:undefined},
+    {remainingUsd:0},{remainingUsd:'5'},{remainingUsd:-1},{remainingUsd:Infinity},{expiresAt:Date.now()-1},
+    {expiresAt:null},{checkedAt:Date.now()-360000},{checkedAt:Date.now()+360000}]) {
+    state.items=[source('openai',bad)];
+    await assert.rejects(send(),{code:'AI_AUTO_PAUSED'},JSON.stringify(bad));
+  }
+  for(const bad of [{hardLimit:undefined},{noExtraCharge:false},{authorized:false},{remainingUnits:0},{remainingUnits:null},
+    {model:'claude-live'},{reported:'true'},{features:['diary']},{expiresAt:Date.now()-5}]) {
+    state.items=[cli('claude',bad)];await assert.rejects(send(),{code:'AI_AUTO_PAUSED'});
+  }
+  state.items=[cli('gemini')];delete env.aiResourceBridge.run;
+  await assert.rejects(send(),/CLI 未接通/);
+  env.aiResourceBridge.list=async()=>{throw new Error('private error');};
+  await assert.rejects(send(),/没有核实/);
+  delete env.aiResourceBridge;await assert.rejects(send(),{code:'AI_AUTO_PAUSED'});
+  assert.equal(calls.length+state.sent.length,0);
+});
+
+test('优先用快到期的 API，尊重手动范围、网站上限和每日限制，订阅不计入 API 估算',async t=>{
+  const {save,api,send,add,calls,source,cli,state,sql,db}=syntheticResources(t);
+  const made=await add('openai','gemini');
+  state.items=[cli('claude',{expiresAt:Date.now()+60000}),source('openai'),source('gemini',{expiresAt:Date.now()+120000})];
+  let page=await save({automatic:{todo:true}});
+  assert.equal(feature(page,'todo').now.provider,'gemini');
+  assert.equal(feature(page,'body').now.provider,'openai');
+  assert.ok(provider(page,'gemini').resources[0].verified);
+  const shown=JSON.stringify(page);
+  for(const item of state.items)assert.ok(!shown.includes(item.sourceId));
+  for(const key of Object.values(made))assert.ok(!JSON.stringify(state.checks).includes(key));
+  assert.equal((await send()).model,'gemini-test');
+  await save({accounts:{gemini:{cap_usd:0}}});
+  assert.equal((await send('todo','第二次')).model,'gpt-test');
+  page=await save({accounts:{openai:{cap_usd:0}}});
+  assert.equal(feature(page,'todo').now.kind,'cli');
+  const reply=await send('todo','第三次');
+  assert.equal(reply.model,'claude-test');assert.match(reply.notice,/CLI 订阅/);
+  assert.deepEqual(calls.map(call=>call.type),['gemini','openai']);
+  assert.equal(state.sent.length,1);assert.equal(state.sent[0].user,'第三次');
+  assert.deepEqual(Object.keys(state.sent[0]).sort(),['owner','sourceId','provider','model','feature','requestId','system','user',
+    'maxTokens','effort','timeoutMs'].sort());
+  assert.equal((await usageSince(storeFor(db),'2020-01')).reduce((sum,row)=>sum+row.c,0),2);
+  page=await save({routes:{todo:list('openai')}});
+  assert.equal(feature(page,'todo').now,null);
+  await assert.rejects(send('todo','第四次'),/网站上限/);
+  await save({routes:{todo:{providers:[{provider:'claude',model:'claude-other'}]}}});
+  await assert.rejects(send('todo','第五次'),/已选服务或模型/);
+  await save({routes:{todo:list('claude')}});
+  await assert.rejects(send('diary','普通模式'),{code:'AI_KEYS_UNAVAILABLE'});
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM matrix_audit WHERE detail_json LIKE '%第三次%'").get().n,0);
+  await save({automatic:{diary:true}});
+  await assert.rejects(send('diary','日记模拟稿'),/不转给 CLI/);
+  await assert.rejects(send('todo','模拟录音待办',{apiOnly:true}),/不转给 CLI/);
+  assert.equal(state.sent.length,1);
+  await save({automatic:{todo:false},routes:{todo:list('gemini')},accounts:{gemini:{cap_usd:null}}});
+  assert.equal((await send('todo','原选择')).model,'gemini-3.1-flash-lite');
+  assert.equal(feature(await api('GET',''),'todo').automatic.enabled,false);
+});
+
+test('无 API 钥匙时本人可用已核实的 CLI，旧回包、错人和重复请求都不能进入待办',async t=>{
+  const {save,parse,state,cli,calls,env,send}=syntheticResources(t);
+  state.items=[cli('openai')];
+  await save({automatic:{todo:true}});
+  assert.equal((await parse('下周一领取样品')).text,'合成待办');
+  await assert.rejects(parse('下周一领取样品'),{code:'AI_AUTO_DUPLICATE'});
+  for(const key of ['owner','sourceId','requestId','model']){
+    state.reply={[key]:randomUUID()};
+    await assert.rejects(send('todo','错配 '+key),{code:'AI_AUTO_UNCERTAIN'});
+  }
+  await assert.rejects(send('todo','其他人',{actor:{kind:'session',id:randomUUID()}}),{code:'AI_AUTO_PAUSED'});
+  env.verifiedLoginUserId=randomUUID();
+  await assert.rejects(send('todo','已切换身份'),{code:'AI_AUTO_PAUSED'});
+  assert.equal(calls.length,0);assert.equal(state.sent.length,5);
+});
+
+test('强度被拒、服务出错、断线和并发重复提交都只发送一次，不自动改发备用或 CLI',async t=>{
+  const {add,save,answer,state,source,cli,calls,send,sql}=syntheticResources(t);
+  await add('claude','openai','gemini');
+  state.items=[source('openai'),source('gemini'),source('claude'),cli('claude')];
+  for(const provider of ['openai','gemini','claude']){
+    await save({automatic:{todo:true},routes:{todo:{...list(provider),effort:'high'}}});
+    answer[provider]=()=>new Response('',{status:400});
+    await assert.rejects(send('todo',provider),{code:'AI_AUTO_UNCERTAIN'});
+    await assert.rejects(send('todo',provider),{code:'AI_AUTO_DUPLICATE'});
+  }
+  await save({routes:{todo:list('openai','gemini','claude')}});
+  answer.openai=()=>new Response('',{status:503});
+  await assert.rejects(send('todo','服务出错'),{code:'AI_AUTO_UNCERTAIN'});
+  answer.gemini=()=>{throw new Error('internal');};
+  const results=await Promise.allSettled([send('todo','没回应'),send('todo','没回应')]);
+  assert.deepEqual(results.map(r=>r.reason.code).sort(),['AI_AUTO_DUPLICATE','AI_AUTO_UNCERTAIN']);
+  assert.deepEqual(calls.map(item=>item.type),['openai','gemini','claude','openai','gemini']);assert.equal(state.sent.length,0);
+  const started=sql.prepare("SELECT count(*) AS n FROM matrix_audit WHERE action='review-ai.run' AND json_extract(detail_json,'$.phase')='started'").get().n;
+  assert.equal(started,5,'重复提交不多扣每天的次数');
+});
+
+test('途中改设置时旧回答不再采用，换钥匙后旧凭据也不能授权新钥匙',async t=>{
+  const {save,add,api,state,source,answer,send,calls}=syntheticResources(t);
+  await add('openai');
+  const keyId=provider(await api('GET',''),'openai').keys[0].id;
+  state.items=[source('openai',{keyId})];await save({automatic:{todo:true}});
+  let ready,finish;
+  const waiting=new Promise(resolve=>{ready=resolve;});
+  answer.openai=()=>new Promise(resolve=>{finish=resolve;ready();});
+  const first=send();await waiting;
+  await save({automatic:{todo:false}});
+  finish(Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'迟到'}]}]}));
+  await assert.rejects(first,{code:'AI_AUTO_CHANGED'});
+  await api('POST','/keys/replace',{id:keyId,key:randomBytes(24).toString('hex')});
+  await save({automatic:{todo:true}});
+  await assert.rejects(send('todo','换了钥匙'),{code:'AI_AUTO_PAUSED'});
+  assert.equal(calls.length,1);
+});
+
+test('同一家多模型的直聊报到只显示在线，不准据此自动选用或泄露余额',async t=>{
+  const {save,send,cli,state,calls}=syntheticResources(t);
+  const live=cli('openai',{model:'cli-test',reported:true,features:[],verified:false});
+  state.items=[live,{...live,model:'cli-second'},cli('openai',{reported:true}),cli('claude',{reported:true,owner:randomUUID()}),
+    cli('gemini',{reported:true,checkedAt:Date.now()-120000})];
+  const page=await save({automatic:{todo:true}});
+  const rows=provider(page,'openai').resources;
+  assert.equal(rows.length,3);
+  for(const row of rows){
+    assert.equal(row.reported,true);assert.equal(row.verified,false);assert.deepEqual(row.features,[]);
+    assert.equal(row.remaining,undefined);assert.equal(row.expires_at,undefined);assert.equal(row.sourceId,undefined);
+  }
+  assert.deepEqual(provider(page,'claude').resources,[]);assert.deepEqual(provider(page,'gemini').resources,[]);
+  assert.equal(feature(page,'todo').now,null);
+  await assert.rejects(send(),/费用凭据/);
+  assert.equal(state.sent.length+calls.length,0);
+});
+
+test('同一入口的录音找待办不能转 CLI，碎碎念在已有授权内识别，关闭后不再投递',async t=>{
+  const {db,owner,env,headers,origin,save,state,cli,calls}=syntheticResources(t);
+  const {handleNoteSuggest}=await import('../src/todo-assist.mjs');
+  const post=async body=>(await (await handleNoteSuggest(db,new Request(origin+'/note-suggest',{method:'POST',
+    headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)}),env,origin)).json()).data;
+  state.items=[cli('claude')];state.reply={text:'{"todos":[{"text":"合成计划"}]}'};
+  await save({automatic:{todo:true}});
+  await assert.rejects(post({text:'模拟录音原文',labels:[]}),/不转给 CLI/);
+  assert.equal((await post({text:'模拟碎碎念',labels:[],current:[]})).todo.text,'合成计划');
+  await save({todo_off:true});
+  assert.equal((await post({text:'模拟关闭后',labels:[],current:[]})).off,true);
+  await save({todo_off:false});
+  await handleReviewAi({db,request:new Request(origin+'/review/ai/settings',{method:'PUT',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify({daily_limit:1})}),route:'/review/ai/settings',env,origin,owner,actorFor:async()=>({}),writeLimit(){}});
+  await assert.rejects(post({text:'用完每日次数',labels:[],current:[]}),{code:'REVIEW_AI_LIMIT'});
+  assert.equal(calls.length,0);assert.equal(state.sent.length,1);
+  assert.ok(!JSON.stringify(state.checks).includes('模拟录音原文'));
+});
+
+test('发前再次核准，换来源或失去费用保护时整件停止，未调用也不记次数',async t=>{
+  const {env,save,state,cli,calls,send,sql}=syntheticResources(t);
+  const original=cli('claude');
+  await save({automatic:{todo:true}});
+  for(const [replacement,code] of [[cli('openai'),'AI_AUTO_CHANGED'],[{...original,hardLimit:false},'AI_AUTO_PAUSED']]) {
+    let n=0;
+    env.aiResourceBridge.list=async()=>[n++?replacement:original];
+    await assert.rejects(send(),{code});
+    assert.equal(n,2);
+  }
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM matrix_audit WHERE action='review-ai.run'").get().n,0);
+  assert.equal(state.sent.length+calls.length,0);
+});
+
+test('CLI 迟到的回答作废，同一件事不再发送，未确认登录身份不能开关自动选用',async t=>{
+  const {env,owner,origin,db,api,save,state,cli}=syntheticResources(t);
+  env.PUBLIC_BUSINESS_MODE='1';
+  const publicHeaders={Origin:origin,'X-Public-Business':'1'};
+  await assert.rejects(api('PUT','/settings',{expected_version:0,automatic:{todo:true}},publicHeaders),{status:403});
+  state.items=[cli('claude')];
+  await save({automatic:{todo:true}});
+  let complete;
+  env.aiResourceBridge.run=request=>new Promise(resolve=>{
+    state.sent.push(request);
+    complete=()=>resolve({...request,text:'不应采用'});
+  });
+  const send=()=>runReviewAi(db,owner,env,'todo',{},choice=>askOpenAi({env,...choice,system:'测试',user:'合成',maxTokens:100,timeoutMs:10}),
+    {actor:{kind:'session',id:owner}});
+  await assert.rejects(send(),{code:'AI_AUTO_UNCERTAIN'});
+  complete();
+  await assert.rejects(send(),{code:'AI_AUTO_DUPLICATE'});
+  assert.equal(state.sent.length,1);
+});

@@ -173,3 +173,68 @@ test('保存用量设置时又打了几个字：留着，还能再存；每个�
   assert.equal(review.reviewAiView().dirty,false);assert.equal(review.reviewAiView().data.settings.vocabulary,'小黑、观鸟');
   assert.deepEqual(sent,[{daily_limit:30,vocabulary:'小黑'},{daily_limit:30,vocabulary:'小黑、观鸟'}]);
 });
+
+test('每家赠额参考和功能使用方式独立保存，开启自动不改原有顺序或强度',async()=>{
+  const sent=[];let version=30,on=false,gift=null;
+  const latest=()=>{
+    const data=view(version);
+    data.providers[0].resources=[];data.providers[0].account.gift_usd=gift;
+    Object.assign(data.features[0],{id:'todo',name:'测试功能',automatic:{enabled:on,reason:'没有已核实的来源'}});
+    return data;
+  };
+  globalThis.__settingsApi=async(path,options)=>{
+    if(path.includes('/models'))return {live:true,text:[],audio:[]};
+    if(options?.method==='PUT'){
+      const body=options.body;sent.push(body);version++;
+      if(body.accounts)gift=body.accounts.openai.gift_usd;
+      if(body.automatic)on=body.automatic.todo;
+    }
+    return latest();
+  };
+  await store.loadProviders();
+  page.fire('click',K,{aiDo:'account',provider:'openai'});
+  page.type(K,{aiForm:'account',provider:'openai'},'gift_usd','19.75');
+  assert.match(page.keys(),/刷新状态/);
+  page.fire('click',K,{aiDo:'reload'});await tick();
+  assert.match(page.keys(),/name="gift_usd"[^>]*value="19.75"/);
+  page.fire('submit',K,{aiForm:'account',provider:'openai'});await tick();
+  assert.match(page.keys(),/每月参考 \$19.75/);
+  page.fire('click',F,{aiDo:'edit-feature',id:'todo'});await tick();
+  page.fire('change',F,{aiPick:'mode',feature:'todo'},{value:'auto'});
+  assert.match(page.features(),/自动选用（不额外付费）/);
+  page.fire('submit',F,{feature:'todo'});await tick();
+  assert.match(page.features(),/自动选用已暂停 · 没有已核实的来源/);
+  page.fire('click',F,{aiDo:'edit-feature',id:'todo'});
+  page.fire('change',F,{aiPick:'mode',feature:'todo'},{value:'manual'});
+  page.fire('submit',F,{feature:'todo'});await tick();
+  assert.match(page.features(),/按原顺序 · 可能扣费/);
+  assert.deepEqual(sent,[{expected_version:30,accounts:{openai:{gift_usd:19.75}}},{expected_version:31,automatic:{todo:true}},
+    {expected_version:32,automatic:{todo:false}}]);
+});
+
+test('换登录后旧保存的回包不打断新一轮读取，也不写入新的用量和常用词',async()=>{
+  const {runtime}=await import('../web/core/state.mjs');
+  let old,latest,words;
+  globalThis.__settingsApi=(path,options)=>{
+    if(path==='/review/ai/settings')return new Promise(resolve=>{words=resolve;});
+    if(path.startsWith('/review/ai?'))return Promise.resolve({account:'A',settings:{daily_limit:23,vocabulary:''},usage:{}});
+    return new Promise(resolve=>{if(options?.method==='PUT')old=resolve;else latest=resolve;});
+  };
+  page.fire('click',K,{aiDo:'account',provider:'openai'});
+  page.type(K,{aiForm:'account',provider:'openai'},'gift_usd','12.34');
+  page.fire('click',F,{aiDo:'edit-feature',id:'todo'});
+  const first=store.sendProviders('old','/settings',{automatic:{todo:true}},'PUT');
+  await review.loadReviewAi('A',{force:true});
+  review.reviewAiInput({dataset:{aiSetting:'vocabulary'},value:'旧的常用词'});
+  const pending=review.saveReviewAiSettings();
+  runtime.sessionEpoch++;
+  const next=store.loadProviders();
+  old(view(41));words({settings:{daily_limit:12,vocabulary:'旧的常用词'}});
+  await assert.rejects(first,{stale:true});await pending;
+  latest(view(9));await next;
+  assert.equal(store.providerBox().view.version,9);
+  assert.equal(store.providerBox().loading,false);
+  assert.equal(review.reviewAiView().data,undefined);
+  assert.doesNotMatch(page.keys(),/12\.34|data-ai-form="account"/);
+  assert.doesNotMatch(page.features(),/data-ai-form="feature"/);
+});
