@@ -1015,3 +1015,31 @@ test('新修订到达时旧读取作废，暂时读不到时保留同版记录�
   assert.ok(p.form.hidden);assert.doesNotMatch(p.log.innerHTML,/新修订内容/);
   check.resolve(p.snapshot());await tick();
 });
+
+test('同一主聊天换修订先撤下旧原文，空回包和旧回包都不能恢复',async t=>{
+  const p=await homePage(t),late=Promise.withResolvers();
+  p.link.read=()=>historyResult([remote('r','待撤回的旧原文')]);await p.poll();
+  assert.match(p.log.innerHTML,/待撤回的旧原文/);
+  p.link.read=()=>late.promise;await p.same();
+  p.info.revision='revision-after-withdrawal';
+  p.link.read=()=>null;await p.poll();
+  assert.doesNotMatch(p.log.innerHTML,/旧原文/);
+  late.resolve(historyResult([remote('r','迟到的旧原文')]));await tick();
+  assert.doesNotMatch(p.log.innerHTML,/旧原文/);assert.match(p.log.innerHTML,/站内原话/);
+  p.link.read=()=>historyResult([remote('s','新的授权记录')]);await p.same();
+  assert.match(p.log.innerHTML,/新的授权记录/);
+});
+
+for(const code of ['HOME_CHANGED','HOME_EXPIRED'])test(code+' 收起失效的近况，等下次完整快照再读',async t=>{
+  const p=await homePage(t);
+  p.link.read=()=>historyResult([remote('r','已失效的同步记录')]);await p.poll();
+  assert.match(p.log.innerHTML,/已失效的同步记录/);
+  p.link.read=()=>{throw {code};};await p.same();
+  assert.doesNotMatch(p.log.innerHTML,/已失效的同步记录/);
+  assert.match(p.log.innerHTML,/站内原话/);assert.equal(p.form.hidden,false);
+  assert.deepEqual(p.notices,[]);assert.equal(p.link.reads.length,2);
+  p.link.read=()=>null;await p.poll();
+  const request=p.calls.filter(c=>c.path==='chat').at(-1);
+  assert.equal(new Headers(request.opts.headers).has('X-Buddy-Seen'),false);
+  assert.doesNotMatch(p.log.innerHTML,/已失效的同步记录/);
+});

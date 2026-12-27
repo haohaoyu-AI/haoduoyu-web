@@ -400,7 +400,8 @@ function buddyModelSelect() {
     const value = buddyChoiceKey(pair);
     return `<option value="${value}"${key === value ? " selected" : ""}>${e(BUDDY_CLI[pair.model])} · ${BUDDY_EFFORT[pair.effort]}强度</option>`;
   }).join("");
-  return `<label class="buddy-model-pick" data-active="true" title="切换${buddyChatName(who)}的模型和强度，下一条生效"><span>${view.home[buddyPerson(who)] ? "固定 · " : ""}${e(label)}</span>` +
+  return `<label class="buddy-model-pick" data-active="true" title="切换${buddyChatName(who)}的模型和强度，下一条生效">` +
+    `<span>${view.home[buddyPerson(who)] ? "固定 · " : ""}${e(label)}</span>` +
     `<select id="buddy-model-select" aria-label="${buddyChatName(who)}下一条消息的模型和强度">` +
     `${valid ? "" : '<option selected disabled value="">重新选择</option>'}${choices}</select></label>`;
 }
@@ -671,6 +672,18 @@ function buddyHomeLocked(who) {
     buddyChatGateNow(who).blocked || view.home[who]?.busy !== false || buddyHomeBusy(who) ||
     view.outbox[who].some(row => ["sending", "unsent"].includes(row.state));
 }
+function buddyHomeExpired(who, info, error) {
+  if (!["HOME_CHANGED", "HOME_EXPIRED"].includes(error?.code)) return false;
+  const current = buddyChatView.home[who];
+  if (current?.version === info.version && current.revision === info.revision) {
+    buddyHomeReading?.controller.abort();
+    buddyHomeReading = null;
+    current.recent = null;
+    buddyChatView.tag = "";
+    buddyChatPaint();
+  }
+  return true;
+}
 async function buddyHomeSync() {
   const view = buddyChatView, who = view.who, info = view.home[who];
   if (!buddyHomeHere(who) || view.seq !== view.applied || view.error) return;
@@ -696,7 +709,8 @@ async function buddyHomeSync() {
   } catch (error) {
     if (!current()) return;
     if (buddyChatDenied(error)) buddyChatClose("unknown");
-    else if (!isRequestAbort(error)) toast("暂时没读到主聊天的最新记录。", true, true, controller.signal);
+    else if (!buddyHomeExpired(who, info, error) && !isRequestAbort(error))
+      toast("暂时没读到主聊天的最新记录。", true, true, controller.signal);
   } finally {
     if (job === buddyHomeReading) buddyHomeReading = null;
   }
@@ -731,7 +745,10 @@ async function buddyHomePick(select) {
   } catch (error) {
     if (!current()) return;
     if (buddyChatDenied(error)) buddyChatClose("unknown");
-    else buddyHomeFinish(false);
+    else {
+      buddyHomeExpired(who, info, error);
+      buddyHomeFinish(false);
+    }
   }
 }
 
@@ -912,7 +929,8 @@ function buddyChatListen() {
     document.addEventListener("input", buddyChatTyped);
     document.addEventListener("change", event => {
       const {id, value} = event.target || {};
-      if (!["buddy-model-select", "buddy-home-select", "buddy-history-select", "buddy-direct-select"].includes(id) || !buddyChatRoot()?.contains(event.target)) return;
+      if (!["buddy-model-select", "buddy-home-select", "buddy-history-select", "buddy-direct-select"].includes(id) ||
+          !buddyChatRoot()?.contains(event.target)) return;
       buddyChatActivity();
       if (!buddyChatReady()) return;
       if (id === "buddy-home-select") { void buddyHomePick(event.target); return; }
