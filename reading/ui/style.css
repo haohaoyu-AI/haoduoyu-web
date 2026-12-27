@@ -260,3 +260,7 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .companion input[type=checkbox]{width:18px;height:18px;accent-color:var(--green);padding:0}
 .companion article>.companion-row+.companion-row{margin-top:10px}
 .companion .companion-confirm{max-height:72dvh;overflow:auto}
+.companion-ask .companion-row{margin:10px 0}
+.companion-ask select{flex:1;min-width:0;max-width:100%;min-height:42px;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:15px}
+.companion-ask .companion-row small{flex:1;min-width:95px}
+.companion-answer{border-top:1px solid var(--line);padding-top:12px}

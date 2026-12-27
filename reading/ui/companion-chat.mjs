@@ -1,0 +1,172 @@
+import {el,button} from './common.mjs';
+import {readingQuestion} from '../question.mjs';
+
+const names={
+  'cli-astra':'Codex · GPT-6.3 Astra','cli-sol':'Codex · GPT-6.2 Sol',
+  'cli-opus':'Claude · Opus','cli-sonnet':'Claude · Sonnet',
+  'cli-neon':'反重力 · Gemini Neon','cli-carbon':'反重力 · Gemini Carbon'
+};
+const errors={
+  CHAT_DEVICE:'请先在这台设备开通鱼搭子聊天',CHAT_GRANT:'设备授权已变化，请重新打开',
+  CHAT_OFFLINE:'所选模型已离线，问题已保留',CHAT_BUSY:'上一条还在处理或额度已达上限',
+  BUDDY_CHAT_CLOSED:'模型直连尚未开启',timeout:'回答超时','cli-quota':'所选模型额度不足',
+  'cli-login':'所选模型需要重新登录','cli-unavailable':'所选模型暂时不可用'
+};
+
+async function request(signal,grant,id,body){
+  const controller=new AbortController();
+  const abort=()=>controller.abort();
+  signal.throwIfAborted();
+  signal.addEventListener('abort',abort,{once:true});
+  const timer=setTimeout(abort,12000);
+  try{
+    const headers={'X-Buddy-Chat':'1','X-Public-Business':'1'};
+    if(grant)headers['X-Buddy-Grant']=grant;
+    if(body)headers['Content-Type']='application/json';
+    const response=await fetch('/api/v1/buddy/chat/reader'+(id?'?id='+encodeURIComponent(id):''),{
+      headers,credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal,
+      method:body?'POST':'GET',body:body?JSON.stringify(body):undefined
+    });
+    const result=await response.json();
+    if(!response.ok){
+      const code=result?.error?.code;
+      throw Object.assign(new Error(errors[code]||'暂时无法使用模型直连，问题已保留'),{
+        rejected:response.status>=400&&response.status<500&&!!code
+      });
+    }
+    return result.data;
+  }finally{
+    clearTimeout(timer);
+    signal.removeEventListener('abort',abort);
+  }
+}
+
+// 只记未决编号和本次问题的摘要，不把原文、问题或回答存到回执中。
+async function receiptKey(scope,text){
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
+  return 'hdy-reading-receipt-'+scope+'-'+Array.from(new Uint8Array(bytes)).join('.');
+}
+export function connectChat({box,source,quote,question,lookup,signal,scope,check,answer}){
+  const select=el('select');
+  select.setAttribute('aria-label','直连模型');
+  const preview=el('p');
+  const status=el('p',null,'companion-status');
+  status.setAttribute('role','status');
+  const send=button('发送问题',submit,'primary');
+  const refresh=button('刷新模型',load,'line');
+  const controls=el('div',null,'companion-row');
+  controls.append(select,refresh);
+  box.append(controls,el('small','发送内容预览','muted'),preview,send,status);
+  const original=quote.readOnly;
+  let grant='',pending,timer,busy=false,finished='';
+  const active=()=>!signal.aborted&&box.isConnected;
+  const fields=()=>({title:source.title,chapterTitle:source.chapterTitle,quote:quote.value,question:question.value});
+  function update(){
+    const text=readingQuestion(fields());
+    preview.textContent=text||(question.value.trim()?'内容太长，请缩短摘录或问题':'填写问题后可预览发送内容');
+    send.textContent=pending?'查询回答':'发送问题';
+    send.disabled=busy||(!pending&&(!text||!select.value||!grant||text===finished));
+    select.disabled=refresh.disabled=lookup.disabled=question.readOnly=busy||!!pending;
+    quote.readOnly=original||question.readOnly;
+  }
+  async function load(){
+    if(busy||pending||!active())return;
+    const prior=select.value;
+    busy=true;
+    update();
+    status.textContent='正在确认设备和模型…';
+    try{
+      const data=await request(signal);
+      if(!active())return;
+      const available=data.models.filter(key=>Object.hasOwn(names,key));
+      select.replaceChildren(...available.map(key=>new Option(names[key],key)));
+      grant=data.grant;
+      if(prior)select.value=prior;
+      status.textContent=select.value?'':available.length?'请重新选择模型':'模型直连离线，问题已保留';
+    }catch(error){
+      grant='';
+      if(active())status.textContent=error.rejected?error.message:'无法连接，请稍后刷新模型';
+    }finally{busy=false;update();}
+  }
+  function clearReceipt(){
+    clearTimeout(timer);
+    const key=pending.key;
+    pending=null;
+    try{sessionStorage.removeItem(key);}catch{/* 未能移除也只会再次核对 */}
+  }
+  function later(){
+    clearTimeout(timer);
+    if(pending&&active()&&box.open&&Date.now()-pending.start<245000)
+      timer=setTimeout(submit,2500);
+  }
+  async function submit(event){
+    // 定时器只允许查回执。唯一的 POST 必须从本人的发送按钮进入。
+    if(busy||!active()||(!pending&&!event))return;
+    clearTimeout(timer);
+    const input=fields(),text=readingQuestion(input),model=select.value;
+    if(!pending&&(!text||text!==preview.textContent||text===finished||!grant||!model))return;
+    busy=true;
+    update();
+    try{
+      if(!pending){
+        const key=await receiptKey(scope,text);
+        if(!active())return;
+        const old=JSON.parse(sessionStorage.getItem(key)||'null');
+        if(old)pending={...old,key};
+        else{
+          status.textContent='正在确认登录…';
+          if(!await check(signal)||!active()||!box.open||document.hidden){
+            if(active())status.textContent='未能确认登录，没有发送';
+            return;
+          }
+          const entry={id:crypto.randomUUID(),model,start:Date.now()};
+          sessionStorage.setItem(key,JSON.stringify(entry));
+          pending={...entry,key};
+          status.textContent='正在发送…';
+          try{
+            await request(signal,grant,null,{id:entry.id,model,...input});
+          }catch(error){
+            if(!active())return;
+            if(error.rejected){
+              clearReceipt();
+              status.textContent=error.message;
+              return;
+            }
+          }
+        }
+      }
+      if(!active()||document.hidden)return;
+      const {id,model:engine}=pending;
+      const result=await request(signal,grant,id);
+      if(!active())return;
+      if(result.id!==id||!result.found||result.model!==engine)throw new Error();
+      if(result.state==='done'&&result.answer&&Number.isFinite(Date.parse(result.at))){
+        if(!await check(signal)||!active()){
+          if(active())status.textContent='登录待确认，请稍后查询回答';
+          return;
+        }
+        finished=text;
+        clearReceipt();
+        answer(names[engine],result.at,result.answer);
+        status.textContent='回答已放到 AI 整理，保存到本机后才会写入笔记';
+      }else if(['failed','cancelled'].includes(result.state)){
+        clearReceipt();
+        status.textContent=errors[result.why]||'这次未能回答，问题已保留';
+      }else{
+        status.textContent='等待 '+names[engine]+' 回答…';
+        later();
+      }
+    }catch(error){
+      if(!active())return;
+      status.textContent=error.rejected?error.message:pending?'结果未确认，只查询原回执，不会重发':'无法记录回执，没有发送';
+    }finally{busy=false;update();}
+  }
+  signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
+  box.ontoggle=()=>{
+    if(!box.open)clearTimeout(timer);
+    else if(!grant)void load();
+    else if(pending)later();
+  };
+  question.oninput=quote.oninput=update;
+  update();
+}

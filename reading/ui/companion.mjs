@@ -1,4 +1,5 @@
 import {el,button} from './common.mjs';
+import {connectChat} from './companion-chat.mjs';
 import {related} from './companion-links.mjs';
 import {entryText,publish} from './companion-publish.mjs';
 import {notes} from './companion-store.mjs';
@@ -24,12 +25,14 @@ export function createCompanion({ui,scope,locate,check}){
   const dialog=el('dialog',null,'companion');
   dialog.setAttribute('aria-label','小书童');
   ui.app.append(dialog);
-  let session,source,all,editor,listing,status,tabs,prompt,dirty,busy;
+  let chat,session,source,all,editor,listing,status,tabs,prompt,dirty,busy;
   const preference='hdy-companion-links-'+scope;
   let suggest=true,refreshTimer;
   try{suggest=localStorage.getItem(preference)!=='off';}catch{/* 本次打开仍可切换 */}
   function close(){
     clearTimeout(refreshTimer);
+    chat?.abort();
+    chat=null;
     session?.abort();
     session=source=all=editor=listing=status=tabs=prompt=null;
     dirty=busy=false;
@@ -169,6 +172,7 @@ export function createCompanion({ui,scope,locate,check}){
     return item;
   }
   function reset(){
+    chat?.abort();
     dirty=false;
     editor.replaceChildren();
     delete editor.dataset.id;
@@ -209,7 +213,7 @@ export function createCompanion({ui,scope,locate,check}){
   function ask(note,quote){
     const box=el('details',null,'companion-ask');
     const question=field('我的问题',note.question||'','例如，这句话是什么意思？',500);
-    const preview=el('p');
+
     const lookup=button('查字',()=>{
       const selected=quote.value.slice(quote.selectionStart,quote.selectionEnd).trim()||quote.value.trim();
       if(!selected||Array.from(selected).length>12){
@@ -224,22 +228,30 @@ export function createCompanion({ui,scope,locate,check}){
       question.input.focus();
       tell('查字问题已填好，尚未发送');
     },'line');
-    function update(){
-      preview.textContent=Array.from(quote.value).length>1000?'摘录最多 1000 字':
-        [quote.value&&'摘录 · '+quote.value,'问题 · '+(question.input.value||'还没填写')].filter(Boolean).join('\n');
-    }
-    // 直聊会拼接最多六轮历史，且报到不证明零额外费用。没有隔离且有费用保障的渠道就不投递。
-    const send=button('发送问题',null,'line');
-    send.disabled=true;
-    box.open=!!note.question;
-    box.append(el('summary','问小书童 · 查字'),el('small','暂时无法确认模型直连不会额外扣费，发送已停用。问题可随笔记保存在本机。','muted'),
-      row(lookup,el('small','选字后生成提问，不联网查词','muted')),question.group,el('small','内容预览 · 未发送','muted'),preview,send);
-    question.input.oninput=quote.oninput=update;
-    update();
+    box.append(el('summary','问小书童 · 查字'),el('small','使用鱼搭子模型直连的订阅额度，不使用 API','muted'),
+      row(lookup,el('small','选字后生成问题，由你点击发送','muted')),question.group);
     editor.append(box);
+    const output=el('p',null,'companion-answer');
+    editor.append(output);
+    function showAnswer(){
+      output.hidden=!note.ai;
+      output.textContent=note.ai?'AI 整理 · '+note.ai:'';
+    }
+    showAnswer();
+    connectChat({box,source:note.source,quote,question:question.input,lookup,signal:chat.signal,scope,check,
+      answer:(model,at,text)=>{
+        const time=new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+        note.ai=[note.ai,model+' · '+time+'（北京时间）\n'+text].filter(Boolean).join('\n\n');
+        dirty=true;
+        showAnswer();
+        if(box.open)output.scrollIntoView({block:'nearest'});
+      }});
     return question.input;
   }
-  function write(note){
+  function write(savedNote){
+    chat?.abort();
+    chat=new AbortController();
+    const note={...savedNote};
     clearTimeout(refreshTimer);
     dirty=false;
     editor.dataset.id=note.id;
@@ -249,7 +261,6 @@ export function createCompanion({ui,scope,locate,check}){
     quote.input.readOnly=!note.manual;
     const thought=field('我的感悟',note.thought,'记下自己的想法…',12000);
     editor.replaceChildren(el('small',citation(note.source),'muted'),quote.group,thought.group);
-    if(note.ai)editor.append(el('p','AI 整理 · '+note.ai));
     const question=ask(note,quote.input);
     const save=button('保存到本机',()=>run(async signal=>{
       if(!quote.input.value.trim()&&!thought.input.value.trim()&&!note.ai&&!question.value.trim())return tell('请先摘录或写点感悟');
