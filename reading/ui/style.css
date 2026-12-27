@@ -111,7 +111,7 @@ h2{font-size:23px;letter-spacing:.025em}
 .companion-link .icon{width:22px;height:22px;stroke-width:1.6}
 #shelf-companion span{font-size:13px;font-weight:400;border-left:1px solid #78968970;padding-left:8px;margin-left:3px}
 #back{justify-self:start}
-.pager{justify-content:center;border:0;border-top:1px solid var(--line);padding:0 12px env(safe-area-inset-bottom)}
+.pager{grid-row:4;justify-content:center;border:0;border-top:1px solid var(--line);padding:0 12px env(safe-area-inset-bottom)}
 #seek{flex:1;min-width:45px;max-width:530px;height:38px;accent-color:var(--green);cursor:pointer}
 #percent{font:14px system-ui;text-align:center;color:var(--muted);min-width:42px}
 #review-location{grid-row:2;display:flex;justify-content:center;gap:8px;background:var(--pale);color:var(--green)}

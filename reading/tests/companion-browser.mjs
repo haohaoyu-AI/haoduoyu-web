@@ -432,3 +432,43 @@ test('明确拒绝入库时保留原笔记并提示删减',async t=>{
   assert.equal(await box.getByText('核对入库结果').count(),0);
   assert.ok(await box.getByText('编辑').isEnabled());
 });
+
+test('回看、返回、从这里继续读和独立页失焦快捷键',async t=>{
+  const page=await browser.newPage({viewport:{width:320,height:640}});
+  t.after(()=>page.close());
+  const html=await readFile(new URL('index.html',base),'utf8');
+  await page.setContent(html.replace(/<link[^>]+>|<script.*?<\/script>/g,''));
+  await page.addStyleTag({content:css});
+  const code=await build({stdin:{resolveDir:fileURLToPath(base),contents:`
+    import {createReader} from './reader.mjs';
+    import {createUI} from './common.mjs';
+    const ui=createUI(document,new AbortController().signal);
+    ui.$('library').hidden=true;
+    ui.$('reader').hidden=false;
+    const progress=window.progress={chapter:1,offset:.6,saved:true};
+    const doc={chapters:['甲','乙'].map(title=>({title,paragraphs:Array(80).fill('山中问答')}))};
+    const reader=window.reader=createReader({ui,sync:{reading(){},read:()=>progress,change:(_,row)=>Object.assign(progress,row)},
+      saveSettings(){},returnTo:s=>reader.locate({...s,returning:true}),back:()=>window.left=true});
+    window.ready=reader.open({id:'test',title:'山'},doc,new AbortController());
+    window.jump=()=>reader.locate({bookId:'test',chapter:0,paragraph:3,offset:0});
+  `},bundle:true,write:false,target:'chrome113'});
+  await page.addScriptTag({content:code.outputFiles[0].text});
+  await page.evaluate(()=>window.ready);
+  assert.ok(await page.evaluate(()=>document.querySelector(".pager").getBoundingClientRect().top>=document.getElementById("viewport").getBoundingClientRect().bottom));
+  await page.evaluate(()=>window.jump());
+  await page.locator('#viewport').evaluate(n=>{n.scrollTop=800;window.dispatchEvent(new Event('pagehide'));});
+  await page.click('#return-position');
+  await page.waitForSelector('#reader-companion:enabled');
+  assert.equal(await page.locator('#text h1').textContent(),'乙');
+  assert.equal(await page.evaluate(()=>progress.offset),.6);
+  await page.evaluate(()=>window.jump());
+  await page.click('#continue-here');
+  assert.equal(await page.evaluate(()=>progress.chapter),0);
+  assert.doesNotMatch(await page.locator('.kicker').textContent(),/选字后/);
+  await page.evaluate(()=>document.activeElement.blur());
+  await page.keyboard.press('ArrowRight');
+  await page.waitForSelector('#reader-companion:enabled');
+  assert.equal(await page.locator('#text h1').textContent(),'乙');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(()=>window.left),true);
+});
