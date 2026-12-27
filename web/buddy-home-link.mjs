@@ -2,7 +2,7 @@
 import {apiNetwork} from './core/api.mjs';
 
 const curve={name:'ECDH',namedCurve:'P-256'},hex=/^[0-9a-f]{64}$/;
-const sessions=new Map(),encoder=new TextEncoder();
+const sessions=new Map();
 const encode=buffer=>btoa(String.fromCharCode(...new Uint8Array(buffer)));
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const stopped=()=>new DOMException('已停止同步','AbortError');
@@ -19,7 +19,7 @@ async function openBox({keyPair,id,version},who,box) {
   if(!box||box.key?.length!==88||box.iv?.length!==16||typeof box.data!=='string'||box.data.length>160000)throw bad();
   const publicKey=await crypto.subtle.importKey('raw',bytes(box.key),curve,false,[]);
   const secret=await crypto.subtle.deriveKey({name:'ECDH',public:publicKey},keyPair.privateKey,{name:'AES-GCM',length:256},false,['decrypt']);
-  const additionalData=encoder.encode(['buddy-home-1',who,id,version].join('\n'));
+  const additionalData=new TextEncoder().encode(['buddy-home-1',who,id,version].join('\n'));
   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(box.iv),additionalData},secret,bytes(box.data));
   const d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(plain));
   if(d.who!==who||d.version!==version||d.id!==id||!hex.test(d.revision)||!Array.isArray(d.messages)||d.messages.length>60)throw bad();
