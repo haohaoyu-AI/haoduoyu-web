@@ -30,11 +30,13 @@ import { registerCloudCaptions } from "./cloud-captions.mjs";
 import {installRecordingLibrary} from "./recording-hooks.mjs";
 import {backToResults, returningToResults, searchKey} from "./site-search.mjs";
 import {readingBack, readingPopstate} from "./reading-room.mjs";
+import {buddyChatCloseMenu} from "./pages/fish-buddy-chat.mjs";
 import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
 // 安卓返回键、Windows 侧键和页面上的返回箭头都走这里：先关盖在上面的，再回这一页的主界面，再回打开它的那一页，
 // 最后回首页。已经在首页就返回 false，由 App 自己决定离开。
 // 写手排行榜点开的明细：返回先收它，榜单、筛选和位置都不动。
 const writerDetail = () => $('dialog.writer-detail[open]');
+const buddyMenuOpen = () => state.page === "buddy" && $("#buddy-chat-menu:not([hidden])");
 function workbenchBack() {
   if (readingBack()) return true;
   const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
@@ -47,6 +49,7 @@ function workbenchBack() {
   else if ($('#rl-sheet-layer')) return true;
   else if ($(".shell.menu-open")) setMenu(false);
   else if ($(".module-menu[open]")) $(".module-menu[open]").open = false;
+  else if (buddyMenuOpen()) buddyChatCloseMenu();
   else if (!state.me) return false; // 登录页下面没有可回的
   else if (backToResults()) return true;
   else if (diaryBack()) return true;
@@ -232,8 +235,11 @@ function handlePopstate() {
   if (readingPopstate()) return;
   // 弹窗、小菜单开着时，浏览器的返回只关它，页面不换。
   const modal = $("#overlay")?.firstChild;
-  if ((modal || runtime.activePopover || writerDetail()) && undoRouteStep()) {
-    if (runtime.activePopover) closePopover(); else if (modal) requestCloseModal(); else writerDetail().close();
+  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen()) && undoRouteStep()) {
+    if (runtime.activePopover) closePopover();
+    else if (modal) requestCloseModal();
+    else if (writerDetail()) writerDetail().close();
+    else buddyChatCloseMenu();
     return;
   }
   const results = returningToResults();

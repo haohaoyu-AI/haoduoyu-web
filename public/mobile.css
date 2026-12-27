@@ -1476,25 +1476,22 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
   .mobile-bar .reading-entry { font-size:13px; padding-inline:3px; min-width:36px; }
 }
 
-/* 鱼搭子极简一屏聊天：手机上藏掉顶栏版本号，聊天区铺满顶栏与底栏之间，键盘弹出/收起与语音条互不遮挡。 */
+/* 让聊天和底栏按真实高度分配空间，键盘或宿主收起底栏时，不留空位。 */
+@media (max-width:767px), (pointer:coarse) {
+  .shell:has(#buddy-chat) .workspace { height:100%; }
+  .shell:has(#buddy-chat) #main.content { padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  .shell:has(#buddy-chat) .mobile-nav { position:static; flex:none; }
+  .shell:has(#buddy-chat) #fish-buddy { max-width:100%; }
+  .shell:has(#buddy-chat) #buddy-chat { border:0; border-radius:0; box-shadow:none; }
+  #buddy-chat .buddy-chat-text { font-size:16px; }
+  .shell:has(.nav-record) .buddy-chat-tools > :is([data-nav=review],[data-nav=ai-reports]) { display:flex; }
+  .buddy-chat-tools > :is([data-nav=settings],[data-action=site-search]) { display:flex; }
+  .buddy-chat-sync:has(.is-offline,.sync-conflicts) { display:flex; align-items:center; gap:8px; padding:4px 10px; }
+  .buddy-chat-sync .sync-conflicts { min-height:40px; }
+  .buddy-chat-sync .sync-conflicts::before { content:none; }
+}
 @media (max-width:767px) {
-  .shell:has(#fish-buddy[data-chat="true"]) .mobile-bar .mobile-build-info { display:none; }
-  .shell:has(#fish-buddy[data-chat="true"]) { height:var(--mobile-viewport-height,100dvh); min-height:0; overflow:hidden; }
-  .shell:has(#fish-buddy[data-chat="true"]) .workspace { display:flex; flex-direction:column; height:100%; min-height:0; overflow:hidden; }
-  .shell:has(#fish-buddy[data-chat="true"]) .mobile-bar { flex:none; }
-  .shell:has(#fish-buddy[data-chat="true"]) #main.content {
-    flex:1 1 auto; min-height:0; display:flex; flex-direction:column; overflow:hidden;
-    padding:0 0 calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom)) 0;
-  }
-  /* 安卓 App 里键盘弹起时网页自己不知道，只是底栏被 App 藏掉（行内 display:none）：那时也不留底栏的空位。 */
-  html[data-mobile-keyboard="true"] .shell:has(#fish-buddy[data-chat="true"]) #main.content,
-  .shell:has(#fish-buddy[data-chat="true"]):has(.mobile-nav[style*="display: none"]) #main.content { padding-bottom:0; }
-  .shell:has(#fish-buddy[data-chat="true"]) #page-header { flex:none; margin:0; }
-  .shell:has(#fish-buddy[data-chat="true"]) #page-content,
-  .shell:has(#fish-buddy[data-chat="true"]) #fish-buddy { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; max-width:100%; }
-  .shell:has(#fish-buddy[data-chat="true"]) #buddy-chat {
-    flex:1 1 auto; min-height:0; height:100%; border:0; border-radius:0; box-shadow:none;
-  }
+  .shell:has(#buddy-chat) { top:var(--mobile-viewport-top,0px); }
   #buddy-chat .buddy-chat-tab { min-height:34px; min-width:0; }
   #buddy-chat .buddy-chat-more-btn { min-width:36px; min-height:36px; }
   #buddy-chat .buddy-chat-prog-sum { min-height:28px; min-width:0; }
@@ -1505,16 +1502,11 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
   #buddy-chat .buddy-chat-send { min-height:36px; min-width:0; }
 }
 @media (min-width:768px) and (pointer:coarse) {
-  .shell:has(.nav-record):has(#fish-buddy[data-chat="true"]) .mobile-bar .mobile-build-info { display:none; }
-  .shell:has(.nav-record):has(#fish-buddy[data-chat="true"]) .workspace {
-    display:flex; flex-direction:column; height:var(--mobile-viewport-height,100dvh); min-height:0; overflow:hidden;
-  }
-  .shell:has(.nav-record):has(#fish-buddy[data-chat="true"]) #main.content {
-    flex:1 1 auto; min-height:0; display:flex; flex-direction:column; overflow:hidden;
-    padding:0 0 calc(84px + env(safe-area-inset-bottom)) 0;
-  }
-  .shell:has(.nav-record):has(#fish-buddy[data-chat="true"]) :is(#page-content,#fish-buddy,#buddy-chat) {
-    flex:1 1 auto; min-height:0; display:flex; flex-direction:column; max-width:100%;
-  }
-  .shell:has(.nav-record):has(#fish-buddy[data-chat="true"]) #buddy-chat { height:100%; border-inline:0; border-radius:0; box-shadow:none; }
+  .shell:has(#buddy-chat) { top:var(--buddy-viewport-top,0px); height:calc(var(--buddy-viewport-height,100dvh) - var(--page-inset) * 2); }
+  .shell:has(.nav-record):has(#buddy-chat) { --page-inset:0px; width:100%; margin:0; border:0; border-radius:0; }
+  .shell:has(#buddy-chat[data-keyboard]) .mobile-nav:not(:has(.is-recording)) { display:none; }
+}
+/* 安卓浏览器也可能直接把整个窗口缩短，键盘高度差为零。打字时给输入区和消息让位。 */
+@media (max-height:360px) and (pointer:coarse) {
+  .shell:has(#buddy-chat-form:focus-within) .mobile-nav:not(:has(.is-recording)) { display:none; }
 }
