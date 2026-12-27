@@ -264,3 +264,28 @@ test('回答到达前换登录，旧面板不显示也不保存',async t=>{
   assert.equal(await box.locator('article').count(),0);
   assert.doesNotMatch(await box.innerText(),/迟来的回答|春風/);
 });
+
+test('模型列表慢时可先查字，登录复核期间切走不发出',async t=>{
+  let release;
+  const {box,open,page,click}=await setup(t,route=>{
+    assert.equal(route.request().method(),'GET');
+    return new Promise(resolve=>{release=async()=>{
+      await route.fulfill({json:{data:{models:['cli-sol'],grant:'ok'}}});
+      resolve();
+    };});
+  });
+  await open(sample);
+  await box.locator('.companion-ask summary').click();
+  await box.getByText(/正在确认设备和模型/).waitFor();
+  await click('查字');
+  assert.match(await box.getByLabel('我的问题').inputValue(),/春風又綠/);
+  await release();
+  await box.getByLabel('直连模型').selectOption('cli-sol');
+  await page.evaluate(()=>{
+    const root=document.body.shadowRoot;
+    root.querySelector('.companion-ask .primary').click();
+    root.querySelector('.companion [aria-pressed]:last-child').click();
+  });
+  await click('写笔记');
+  await box.getByText(/本次没有发送/).waitFor();
+});

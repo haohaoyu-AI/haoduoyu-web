@@ -58,21 +58,22 @@ export function connectChat({box,source,quote,question,lookup,signal,scope,check
   controls.append(select,refresh);
   box.append(controls,el('small','发送内容预览','muted'),preview,send,status);
   const original=quote.readOnly;
-  let grant='',pending,timer,busy=false,finished='';
+  let grant='',pending,timer,busy=false,loading=false,finished='';
   const active=()=>!signal.aborted&&box.isConnected;
   const fields=()=>({title:source.title,chapterTitle:source.chapterTitle,quote:quote.value,question:question.value});
   function update(){
     const text=readingQuestion(fields());
     preview.textContent=text||(question.value.trim()?'内容太长，请缩短摘录或问题':'填写问题后可预览发送内容');
     send.textContent=pending?'查询回答':'发送问题';
-    send.disabled=busy||(!pending&&(!text||!select.value||!grant||text===finished));
-    select.disabled=refresh.disabled=lookup.disabled=question.readOnly=busy||!!pending;
+    send.disabled=loading||busy||(!pending&&(!text||!select.value||!grant||text===finished));
+    select.disabled=refresh.disabled=loading||busy||!!pending;
+    lookup.disabled=question.readOnly=busy||!!pending;
     quote.readOnly=original||question.readOnly;
   }
   async function load(){
-    if(busy||pending||!active())return;
+    if(loading||busy||pending||!active())return;
     const prior=select.value;
-    busy=true;
+    loading=true;
     update();
     status.textContent='正在确认设备和模型…';
     try{
@@ -86,7 +87,7 @@ export function connectChat({box,source,quote,question,lookup,signal,scope,check
     }catch(error){
       grant='';
       if(active())status.textContent=error.rejected?error.message:'无法连接，请稍后刷新模型';
-    }finally{busy=false;update();}
+    }finally{loading=false;update();}
   }
   function clearReceipt(){
     clearTimeout(timer);
@@ -101,7 +102,7 @@ export function connectChat({box,source,quote,question,lookup,signal,scope,check
   }
   async function submit(event){
     // 定时器只允许查回执。唯一的 POST 必须从本人的发送按钮进入。
-    if(busy||!active()||(!pending&&!event))return;
+    if(loading||busy||!active()||(!pending&&!event))return;
     clearTimeout(timer);
     const input=fields(),text=readingQuestion(input),model=select.value;
     if(!pending&&(!text||text!==preview.textContent||text===finished||!grant||!model))return;
@@ -115,8 +116,9 @@ export function connectChat({box,source,quote,question,lookup,signal,scope,check
         if(old)pending={...old,key};
         else{
           status.textContent='正在确认登录…';
-          if(!await check(signal)||!active()||!box.open||document.hidden){
-            if(active())status.textContent='未能确认登录，没有发送';
+          if(!await check(signal)||!active()||!box.open||document.hidden||box.closest('[hidden]')||
+            readingQuestion(fields())!==text||select.value!==model){
+            if(active())status.textContent='请重新核对登录和发送内容，本次没有发送';
             return;
           }
           const entry={id:crypto.randomUUID(),model,start:Date.now()};
