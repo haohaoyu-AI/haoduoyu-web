@@ -92,6 +92,19 @@ async function run({origin,today},width,height,skin){
     await shot('note-progress');
     await el(sel+' .nw-task[aria-checked=true]').click();
     await page.waitForFunction(s=>document.querySelector(s+' [data-nw-progress]')?.textContent.includes('0/2'),sel);
+    await el(sel+' '+taskSelector).click();
+    // Simulate a separate device writing between the compact and expanded reads.
+    const external=async completed=>{
+      const row=(await api('ideas/organize?tasks='+id)).tasks.find(t=>t.id===actual.tasks[0].id);
+      await api('todos/'+row.id,'PATCH',{completed,version:row.version});
+      await el(sel+' '+taskSelector).click();
+      await el(sel+' [data-nw-toggle="'+row.id+'"][aria-checked='+completed+']').waitFor();
+      await page.waitForFunction(([s,label])=>document.querySelector(s+' [data-nw-progress]')?.textContent.includes(label),
+        [sel,completed?'1/2':'0/2']);
+      await el(sel+' '+taskSelector).click();
+    };
+    await external(true);
+    await external(false);
     await go('todos');
     await el('[data-note-origin-for="'+actual.tasks[0].id+'"] button').click();
     await el('.nw-original mark').waitFor();
@@ -209,6 +222,38 @@ async function run({origin,today},width,height,skin){
     await el(pair+' [data-nw-toggle="'+recurringId+'"][aria-checked=true]').waitFor();
     assert.equal((await api('todos?date='+today)).items.find(t=>t.id===recurringId).completed,true);
     assert.equal((await api('unscheduled-todos')).items.filter(t=>t.text==='浇花'&&t.period!==today.slice(0,7)).length,1);
+    const reminder='交照片',sourceId=await seed(reminder),tomorrow=shift(today,1),due=shift(today,3);
+    const saved=await api('ideas/organize','POST',{id:sourceId,request_id:randomUUID(),version:1,choices:[
+      {kind:'todo',start:0,end:reminder.length,text:reminder,date:null,due_date:due}]});
+    const scheduled=saved.tasks[0],menu='[data-action=todo-menu][data-id="'+scheduled+'"]';
+    await api('unscheduled-todos/'+scheduled+'/move','POST',{date:today,version:1});
+    await go('todos');
+    const shiftTask=async()=>{
+      await el('[data-tp=star][data-id="'+scheduled+'"]').waitFor();
+      await el(menu).click();
+      await el('[data-todo-move="'+tomorrow+'"]').click();
+      await el('.toast.has-action:has-text("已改到")').waitFor();
+      await el('.tp-due-row [data-tp="open-day"][data-id="'+scheduled+'"]').waitFor();
+      const current=(await api('todos/plan')).items.find(t=>t.id===scheduled);
+      assert.equal(current.date,tomorrow);
+      assert.equal(current.due_date,due);
+      assert.equal((await api('ideas/organize?note='+sourceId)).tasks[0].id,scheduled);
+    };
+    await shiftTask();
+    await el('.toast.has-action:has-text("已改到") button').click();
+    await el(menu).waitFor();
+    let retrace=0;
+    page.on('request',req=>{if(req.method()==='POST'&&req.url().endsWith('/todos/plan/schedule'))retrace++;});
+    let dropped=false;
+    await page.route('**/api/v1/todos/plan/schedule',async route=>{
+      const response=await route.fetch();
+      dropped=response.status()===200;
+      await route.abort('connectionreset');
+    },{times:1});
+    await shiftTask();
+    assert.ok(dropped);
+    assert.equal(retrace,1,'recover a lost receipt with one read, without a duplicate move');
+    await go('notes');
     await organize();await el('[data-nw-check="0"]').check();
     await el('[data-nw-preview]').click();
     assert.equal(await el('.nw-say').textContent(),book);

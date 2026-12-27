@@ -3,7 +3,7 @@ import {consistentRead,mutate} from './storage.mjs';
 import {limitPublicBusiness} from './public-business.mjs';
 import {beijingDay,shift} from './lib/time.mjs';
 import {dueSoon} from '../shared/todo-period.mjs';
-import {changeSchedule,datedDetails} from './todo-schedule.mjs';
+import {changeSchedule,datedDetails,readScheduleReceipt} from './todo-schedule.mjs';
 import {resolveTodoLineage,todoOrigins,TODO_CARRY_DAYS} from './todo-lineage.mjs';
 import {activeHabitIds,habitSnapshot,changeHabit,uuid} from './todo-habits.mjs';
 
@@ -54,6 +54,11 @@ async function star(store,user,input,today) {
 }
 
 async function plan(store,user,today,query) {
+  if(query.size===2&&query.has('id')&&query.has('schedule_version')) {
+    const id=query.get('id'),version=Number(query.get('schedule_version'));
+    if(!uuid(id)||!Number.isSafeInteger(version)||version<1||String(version)!==query.get('schedule_version'))invalid();
+    return readScheduleReceipt(store,user,id,version);
+  }
   if(query.size===1&&query.has('id')) {
     const id=query.get('id');
     if(!uuid(id))invalid();

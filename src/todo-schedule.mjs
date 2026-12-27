@@ -28,20 +28,33 @@ export async function datedDetails(store,user,rows) {
   });
 }
 
+async function scheduleState(store,user,id,version) {
+  const entry=key(user,id,version);
+  const prior=await store.get("SELECT detail_json FROM audit WHERE id=? AND action='todo.schedule'",entry);
+  const row=await store.get('SELECT id,text,date,completed,note,created_at,updated_at,deleted_at,version FROM matrix_todos WHERE user_id=? AND id=?',user,id);
+  if(!row)fail(404,'NOT_FOUND','待办不存在');
+  const source=await store.get('SELECT id,text,note,completed,period,due_date,recurrence,created_at,updated_at,deleted_at,version FROM matrix_unscheduled_todos WHERE user_id=? AND id=?',user,id);
+  const saved=prior&&JSON.parse(prior.detail_json);
+  if(saved&&(row.version!==version+1||saved.to===null&&source?.version!==saved.source_version))conflict();
+  return {entry,saved,row,source};
+}
+// Confirm an interrupted move without making a second write. Only the exact,
+// still-current revision is usable, including the returned undated item.
+export async function readScheduleReceipt(store,user,id,version) {
+  const {saved,row,source}=await scheduleState(store,user,id,version);
+  if(!saved)return {confirmed:false};
+  return {confirmed:true,date:saved.date,to:saved.to,todo:clean(row),source:source&&clean(source)};
+}
+
 // The dated version guards the whole operation, including the undated row and its note.
 // The audit entry also distinguishes an intentional return from an unrelated deletion.
 export async function changeSchedule(store,user,input) {
   const {id,date,version,to}=input;
   if(Object.keys(input).sort().join()!=='date,id,to,version'||!validDate(date)||version<1||
     to!==null&&(!validDate(to)||to.startsWith('0000')||to===date))fail(400,'VALIDATION_ERROR','请选择另一天。');
-  const entry=key(user,id,version);
-  const prior=await store.get('SELECT detail_json FROM audit WHERE id=?',entry);
-  const row=await store.get('SELECT id,text,date,completed,note,created_at,updated_at,deleted_at,version FROM matrix_todos WHERE user_id=? AND id=?',user,id);
-  if(!row)fail(404,'NOT_FOUND','待办不存在');
-  const source=await store.get('SELECT id,text,note,completed,period,due_date,recurrence,created_at,updated_at,deleted_at,version FROM matrix_unscheduled_todos WHERE user_id=? AND id=?',user,id);
-  if(prior) {
-    const saved=JSON.parse(prior.detail_json);
-    if(saved.to!==to||saved.date!==date||row.version!==version+1||to===null&&source?.version!==saved.source_version)conflict();
+  const {entry,saved,row,source}=await scheduleState(store,user,id,version);
+  if(saved) {
+    if(saved.to!==to||saved.date!==date)conflict();
     return {replayed:true,data:{todo:clean(row),source:source&&clean(source)}};
   }
   if(row.deleted_at||row.completed||row.version!==version||row.date!==date||source&&!source.deleted_at)conflict();

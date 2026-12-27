@@ -68,7 +68,10 @@ export function habitRow(row, future = false) {
     (future ? "" : priorityTools(row)) + (expanded ? habitTrail(row, model.today, future) : "") + noteOrigin(withPlan(row)) + "</li>";
 }
 export function planReminders(future, day) {
-  const today = bjtDate(), present = new Set([...day.items, ...liveHabits()].map(x => x.id));
+  const today = bjtDate();
+  // A move leaves a tombstone in the old day's cache. It must not hide the
+  // reminder for the same id on its new execution day.
+  const present = new Set([...day.items, ...liveHabits()].filter(x => !x.deleted_at && !x.deleted).map(x => x.id));
   const unique = new Map([...future.filter(x => !x.deleted && !x.deleted_at && !x.completed),
     ...scheduledRows().filter(x => x.date > today)].map(row => [row.id, row]));
   return [...unique.values()]

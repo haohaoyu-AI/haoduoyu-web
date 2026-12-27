@@ -165,13 +165,29 @@ async function resumeHabit(row, model) {
   toast("习惯已恢复，之前的记录还在。");
 }
 
+async function sendSchedule(change, model) {
+  try { return await planRequest("/schedule", change, model); }
+  catch (error) {
+    check(model);
+    if (error.name === "AbortError" || error.status >= 400 && error.status < 500) throw error;
+    try {
+      const status = await planRequest("?id=" + encodeURIComponent(change.id) + "&schedule_version=" + change.version, null, model);
+      if (status.confirmed && status.date === change.date && status.to === change.to &&
+          status.todo?.id === change.id && status.todo.version === change.version + 1) return status;
+    } catch (lookup) {
+      if (lookup.name === "AbortError" || lookup.status === 409) throw lookup;
+    }
+    check(model);
+    throw Object.assign(new Error("还没能确认改期结果，请联网后刷新核对，先别重复移动。"), { code: "SCHEDULE_UNCONFIRMED" });
+  }
+}
 export async function reschedule(row, to, model = planView()) {
   const ready = await Promise.all(["todo", "unscheduled_todo"].map(kind => settleQueuedTodo(kind, row.id)));
   check(model);
   if (ready.includes(false)) throw new Error("这项待办还在同步，等一下再改期。");
   const offline = getOfflineRuntime(), token = offline?.captureRateLimitContext?.();
   model.seq++;
-  const result = await planRequest("/schedule", { id: row.id, date: row.date, version: row.version, to }, model);
+  const result = await sendSchedule({ id: row.id, date: row.date, version: row.version, to }, model);
   markCalendarChanged();
   const day = todosState.days.get(row.date);
   if (day) {
@@ -297,7 +313,7 @@ export async function finishLinkedTask({ row, habit, today }) {
     if (currentPlan(model) && state.page === "todos") { paintTodos(); void loadTodos(); }
   };
   reload();
-  actionToast("待办已完成", "撤销", async () => {
+  actionToast(row.date > today ? "已提前完成，计入" + planDayName(row.date) : "待办已完成", "撤销", async () => {
     if (!currentPlan(model)) return;
     await update(false, saved.version);
     reload();

@@ -129,6 +129,8 @@ async function undoTodoMove({ day, item, removed, copy, owner }) {
   if (todoSessionActive(owner)) paintTodos();
 }
 function moveTodoFailure(error, left) {
+  if (error?.code === "SCHEDULE_UNCONFIRMED") return error.message;
+  if (error?.status === 409) return "待办状态已变化，请刷新核对日期。";
   if (left) return "没移成，原来那条还在；新的地方可能多了一条一样的，看一下再删。";
   return todoNetworkLost(error) ? "没有网络，没移成，原来那条还在。" : `没移成，原来那条还在。${error?.message || ""}`;
 }

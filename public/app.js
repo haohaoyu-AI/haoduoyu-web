@@ -8849,7 +8849,8 @@ function habitRow(row, future = false) {
   ) + dateBadges(row) + todoFocusMeta(row.id) + (row.note ? `<small class="tp-note">${e(row.note)}</small>` : "") + "</div>" + action2 + (future ? "" : priorityTools(row)) + (expanded ? habitTrail(row, model.today, future) : "") + noteOrigin(withPlan(row)) + "</li>";
 }
 function planReminders(future, day11) {
-  const today2 = bjtDate(), present = new Set([...day11.items, ...liveHabits()].map((x) => x.id));
+  const today2 = bjtDate();
+  const present = new Set([...day11.items, ...liveHabits()].filter((x) => !x.deleted_at && !x.deleted).map((x) => x.id));
   const unique = new Map([
     ...future.filter((x) => !x.deleted && !x.deleted_at && !x.completed),
     ...scheduledRows().filter((x) => x.date > today2)
@@ -10936,6 +10937,8 @@ async function undoTodoMove({ day: day11, item, removed: removed4, copy, owner: 
   if (todoSessionActive(owner3)) paintTodos();
 }
 function moveTodoFailure(error2, left) {
+  if (error2?.code === "SCHEDULE_UNCONFIRMED") return error2.message;
+  if (error2?.status === 409) return "待办状态已变化，请刷新核对日期。";
   if (left) return "没移成，原来那条还在；新的地方可能多了一条一样的，看一下再删。";
   return todoNetworkLost(error2) ? "没有网络，没移成，原来那条还在。" : `没移成，原来那条还在。${error2?.message || ""}`;
 }
@@ -11908,13 +11911,29 @@ async function resumeHabit(row, model) {
   refreshFutureTodos({ plan: false });
   toast("习惯已恢复，之前的记录还在。");
 }
+async function sendSchedule(change3, model) {
+  try {
+    return await planRequest("/schedule", change3, model);
+  } catch (error2) {
+    check2(model);
+    if (error2.name === "AbortError" || error2.status >= 400 && error2.status < 500) throw error2;
+    try {
+      const status = await planRequest("?id=" + encodeURIComponent(change3.id) + "&schedule_version=" + change3.version, null, model);
+      if (status.confirmed && status.date === change3.date && status.to === change3.to && status.todo?.id === change3.id && status.todo.version === change3.version + 1) return status;
+    } catch (lookup) {
+      if (lookup.name === "AbortError" || lookup.status === 409) throw lookup;
+    }
+    check2(model);
+    throw Object.assign(new Error("还没能确认改期结果，请联网后刷新核对，先别重复移动。"), { code: "SCHEDULE_UNCONFIRMED" });
+  }
+}
 async function reschedule(row, to, model = planView()) {
   const ready = await Promise.all(["todo", "unscheduled_todo"].map((kind) => settleQueuedTodo(kind, row.id)));
   check2(model);
   if (ready.includes(false)) throw new Error("这项待办还在同步，等一下再改期。");
   const offline = getOfflineRuntime(), token = offline?.captureRateLimitContext?.();
   model.seq++;
-  const result = await planRequest("/schedule", { id: row.id, date: row.date, version: row.version, to }, model);
+  const result = await sendSchedule({ id: row.id, date: row.date, version: row.version, to }, model);
   markCalendarChanged();
   const day11 = todosState.days.get(row.date);
   if (day11) {
@@ -12050,7 +12069,7 @@ async function finishLinkedTask({ row, habit, today: today2 }) {
     }
   };
   reload();
-  actionToast("待办已完成", "撤销", async () => {
+  actionToast(row.date > today2 ? "已提前完成，计入" + planDayName(row.date) : "待办已完成", "撤销", async () => {
     if (!currentPlan(model)) return;
     await update2(false, saved.version);
     reload();
@@ -49980,6 +49999,14 @@ function decorate() {
 function mountTasks(node4, id2, rows2, session, m = null) {
   if (node4) mountedTasks.set(node4, { id: id2, rows: rows2, session, m });
 }
+function updateProgress(id2, tasks) {
+  const info = summaries.get(id2);
+  if (!info) return;
+  const done3 = tasks.filter((t) => t.completed).length, habits = tasks.filter((t) => t.habit).length;
+  if (info.total === tasks.length && info.done === done3 && (info.habits || 0) === habits) return;
+  Object.assign(info, { total: tasks.length, done: done3, habits });
+  paintSoon();
+}
 async function expandTasks(button3) {
   const id2 = button3.dataset.nwProgress, parent = button3.closest("[data-note-actions-for]"), session = noteScope();
   const existing = by(parent, ".nw-inline");
@@ -49998,6 +50025,7 @@ async function expandTasks(button3) {
     if (!node4.isConnected) return;
     node4.innerHTML = tasksHtml(tasks);
     mountTasks(node4, id2, tasks, session);
+    updateProgress(id2, tasks);
     if (!tasks.length) {
       node4.textContent = "关联已有变化。";
       invalidate();
@@ -50060,7 +50088,6 @@ async function toggleTask(button3) {
       refreshLinkedAfterClose();
     }
     const { tasks } = await workspaceCall({ tasks: entry.id }, null, { scope: entry.session });
-    const done3 = tasks.filter((t) => t.completed).length;
     for (const list2 of document.querySelectorAll(".nw-task-list")) {
       const owner3 = mountedTasks.get(list2);
       if (owner3?.session !== entry.session || owner3.id !== entry.id) continue;
@@ -50071,11 +50098,8 @@ async function toggleTask(button3) {
       if (counter) counter.textContent = [taskLabel(tasks), owner3.m?.data.references.length ? "引用 " + owner3.m.data.references.length : ""].filter(Boolean).join(" · ");
     }
     by(node4, '[data-nw-toggle="' + task.id + '"]')?.focus({ preventScroll: true });
-    const info = summaries.get(entry.id);
-    if (info) {
-      Object.assign(info, { total: tasks.length, done: done3, habits: tasks.filter((t) => t.habit).length });
-      paintSoon();
-    } else invalidate();
+    if (summaries.get(entry.id)) updateProgress(entry.id, tasks);
+    else invalidate();
   } catch (err) {
     if (entry.session === noteScope()) {
       toast(err?.code === "HABIT_ACTIVE" ? "这件事已设为习惯，请去习惯栏记录。" : err?.status === 409 ? "这件待办已更新，请收起再打开。" : err?.message || "暂时不能更新这件待办。", true);

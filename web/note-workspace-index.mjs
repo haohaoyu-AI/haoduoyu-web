@@ -106,6 +106,14 @@ function decorate(){
 export function mountTasks(node,id,rows,session,m=null){
   if(node)mountedTasks.set(node,{id,rows,session,m});
 }
+function updateProgress(id,tasks){
+  const info=summaries.get(id);
+  if(!info)return;
+  const done=tasks.filter(t=>t.completed).length,habits=tasks.filter(t=>t.habit).length;
+  if(info.total===tasks.length&&info.done===done&&(info.habits||0)===habits)return;
+  Object.assign(info,{total:tasks.length,done,habits});
+  paintSoon();
+}
 export async function expandTasks(button) {
   const id=button.dataset.nwProgress,parent=button.closest('[data-note-actions-for]'),session=noteScope();
   const existing=by(parent,'.nw-inline');
@@ -118,6 +126,7 @@ export async function expandTasks(button) {
     if(!node.isConnected)return;
     node.innerHTML=tasksHtml(tasks);
     mountTasks(node,id,tasks,session);
+    updateProgress(id,tasks);
     if(!tasks.length){node.textContent='关联已有变化。';invalidate();}
   }catch(error){if(node.isConnected)node.textContent=error?.message||'请重试。';}
 }
@@ -170,7 +179,6 @@ export async function toggleTask(button){
       refreshLinkedAfterClose();
     }
     const {tasks}=await workspaceCall({tasks:entry.id},null,{scope:entry.session});
-    const done=tasks.filter(t=>t.completed).length;
     for(const list of document.querySelectorAll('.nw-task-list')){
       const owner=mountedTasks.get(list);
       if(owner?.session!==entry.session||owner.id!==entry.id)continue;
@@ -181,8 +189,7 @@ export async function toggleTask(button){
       if(counter)counter.textContent=[taskLabel(tasks),owner.m?.data.references.length?'引用 '+owner.m.data.references.length:''].filter(Boolean).join(' · ');
     }
     by(node,'[data-nw-toggle="'+task.id+'"]')?.focus({preventScroll:true});
-    const info=summaries.get(entry.id);
-    if(info){Object.assign(info,{total:tasks.length,done,habits:tasks.filter(t=>t.habit).length});paintSoon();}
+    if(summaries.get(entry.id))updateProgress(entry.id,tasks);
     else invalidate();
   }catch(err){
     if(entry.session===noteScope()){
