@@ -472,3 +472,41 @@ test('回看、返回、从这里继续读和独立页失焦快捷键',async t=>
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(()=>window.left),true);
 });
+
+test('回前台续查，回答落盘后清回执，锁定清屏再打开能恢复',async t=>{
+  let ready=false,posts=0;
+  const {box,click,page,open}=await setup(t,route=>{
+    const req=route.request(),id=new URL(req.url()).searchParams.get('id');
+    if(req.method()==='POST')posts++;
+    if(!id)return route.fulfill({json:{data:{models:['cli-sol'],grant:'yes'}}});
+    return route.fulfill({json:{data:{id,found:true,model:'cli-sol',state:ready?'done':'taken',answer:'前台回答',at:new Date().toISOString()}}});
+  });
+  await open(sample);
+  await box.getByLabel('我的感悟').fill('我的想法');
+  await click('查字');await click('发送问题');
+  await box.getByText(/等待.*回答/).waitFor();
+  const hide=value=>page.evaluate(value=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value});
+    document.dispatchEvent(new Event('visibilitychange'));
+  },value);
+  await hide(true);
+  ready=true;
+  await hide(false);
+  await box.getByText(/前台回答/).waitFor();
+  assert.equal(await page.evaluate(()=>sessionStorage.length),0);
+  await page.evaluate(()=>panelApi.close());
+  assert.equal(await page.locator('.companion').innerHTML(),'');
+  await open(null);
+  await box.getByText(/前台回答/).waitFor();
+  assert.equal(await box.getByLabel('我的感悟').inputValue(),'我的想法');
+  assert.equal(posts,1);
+});
+
+test('草稿写入失败有明确提示，编辑框中的文字保留',async t=>{
+  const {box,page,open}=await setup(t);
+  await open(sample);
+  await page.evaluate(()=>{Storage.prototype.setItem=()=>{throw new DOMException('满','QuotaExceededError');};});
+  await box.getByLabel('我的感悟').fill('保留文字');
+  await box.getByText(/本机草稿存储不可用/).waitFor();
+  assert.equal(await box.getByLabel('我的感悟').inputValue(),'保留文字');
+});
