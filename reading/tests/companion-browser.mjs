@@ -321,7 +321,7 @@ test('窄屏直接查字带本句，默认折叠预览，模型按账号记忆�
   }));
   const preview=box.locator('.companion-preview p');
   assert.equal(await preview.isVisible(),false);
-  await box.getByText('将发送：所选原文和这个问题').click();
+  await box.getByText('将发送：所在句子和这个问题').click();
   assert.match(await preview.innerText(),/春風又綠江南岸。/);
   assert.equal(await box.getByLabel('书中原文').inputValue(),'風');
   await open(word);

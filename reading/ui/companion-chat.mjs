@@ -60,7 +60,8 @@ export function connectChat({box,source,quote,note,persist,excerpt,question,look
   };
   const preview=el('p');
   const details=el('details',null,'companion-preview');
-  details.append(el('summary','将发送：所选原文和这个问题'),preview);
+  const summary=el('summary');
+  details.append(summary,preview);
   const status=el('p',null,'companion-status');
   status.setAttribute('role','status');
   const send=button('发送问题',submit,'primary');
@@ -73,7 +74,10 @@ export function connectChat({box,source,quote,note,persist,excerpt,question,look
   const active=()=>!signal.aborted&&box.isConnected;
   const fields=()=>({title:source.title,chapterTitle:source.chapterTitle,quote:excerpt(),question:question.value});
   function update(){
-    const text=readingQuestion(fields());
+    const input=fields();
+    const text=readingQuestion(input);
+    summary.textContent=!input.quote?'将发送：书名、章节和这个问题':
+      '将发送：'+(input.quote===quote.value?'所选原文':'所在句子')+'和这个问题';
     preview.textContent=pending?.text||text||(question.value.trim()?'内容太长，请缩短摘录或问题':'填写问题后可预览发送内容');
     send.textContent=pending?'查询回答':'发送问题';
     send.disabled=loading||busy||(!pending&&(!text||!select.value||!grant||text===finished));
