@@ -1122,6 +1122,31 @@ test('月小结按自然月保留原稿和来源，换助理修订，网页与�
   assert.equal((await read('?month='+month+'&version=3')).status,404);
 });
 
+test('月稿经新旧连接交叉保存，保留首行缩进与末行换行，原文重试和并发不重复增版',async t=>{
+  const app=await setup(t),one=await app.connect('写作'),two=await app.connect('修订');
+  const route='/assistant/monthly',month='2024-10';
+  const legacy=draft=>api(app,one,'POST',route,draft);
+  const save=draft=>app.tool(two.token,'save_monthly_summary',draft);
+  const read=version=>app.tool(two.token,'get_monthly_summary',{month,version});
+  const first={month,version:1,markdown:'  - 九月回顾\n  - 十月计划\n'};
+  const next={month,version:2,markdown:'    保留这一行的缩进。  \n\n'};
+  assert.deepEqual(await legacy({...first,version:0}),first);
+  assert.deepEqual(await save(await read()),first);
+  assert.deepEqual(await save({...next,version:1}),next);
+  assert.deepEqual(await legacy(await read()),next);
+  const draft={month,version:2,markdown:'\n\n## 本月回顾\r\n\r\n- 这是合成练习。\r\n'};
+  const third={...draft,version:3};
+  assert.deepEqual(await Promise.all([legacy(draft),save(draft)]),[third,third]);
+  const race=await Promise.all([legacy({...third,markdown:'第一位的修订\n'}),save({...third,markdown:'第二位的修订\n'})]);
+  assert.equal(race.filter(item=>item.version===4).length,1);
+  assert.equal(race.filter(item=>/内容已更新/.test(item.error)).length,1);
+  assert.deepEqual(await read(1),first);
+  assert.deepEqual(await read(2),next);
+  assert.deepEqual(await read(3),third);
+  assert.deepEqual(await read(),race.find(item=>item.version===4));
+  for(const markdown of ['  \n',null,['错误类型'],'好'.repeat(6000)+'\n'])assert.ok((await save({month,version:4,markdown})).error);
+  assert.equal((await read()).version,4);
+});
 test('月小结校验月份、范围、版本和归属，不接受空稿，不开放未登录或关闭日记的写入',async t=>{
   const app=await setup(t),agent=await app.connect('合成连接'),url='/api/v1/assistant/monthly';
   const headers={Origin:app.origin,'X-Public-Business':'1'},owner={cookie:app.cookie};

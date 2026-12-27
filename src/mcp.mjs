@@ -446,7 +446,8 @@ async function callTool(name,args,dispatch) {
     if(typeof month!=='string'||!/^\d{4}-\d{2}$/.test(month))throw new Error('需要 month（YYYY-MM）');
     if(name==='get_monthly_summary')return life(dispatch)('/assistant/monthly?month='+month+
       (args.version===undefined?'':'&version='+whole(args.version,'version')),'GET');
-    return life(dispatch)('/assistant/monthly','POST',{month,version:whole(args.version,'version'),markdown:str(args.markdown)});
+    // 与旧连接共用月稿的原文校验和判重。首行缩进、行尾空格及换行都可能影响 Markdown。
+    return life(dispatch)('/assistant/monthly','POST',{month,version:whole(args.version,'version'),markdown:args.markdown});
   }
   if(name==='list_weekly_summaries')return life(dispatch)('/assistant/weekly','GET');
   if(name==='get_weekly_summary')return life(dispatch)('/assistant/weekly?week='+monday(day(args.date)),'GET');
