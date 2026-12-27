@@ -7,7 +7,8 @@ import {bjtDate} from "./core/format.mjs";
 import {state, runtime} from "./core/state.mjs";
 import {storage} from "./core/storage.mjs";
 import {openModal, closeModal} from "./ui/modal.mjs";
-import {toast} from "./ui/toast.mjs";
+import {canPlan,planRequest} from "./core/todo-plan-store.mjs";
+import {actionToast,toast} from "./ui/toast.mjs";
 
 const focus = {session: null, todaySeconds: 0, fetchedAt: 0, loaded: false, busy: false, tags: null, tagsAt: 0, message: "", todoTotals: new Map(),
   todoTags: new Map(), pendingIds: new Set(), finishing: false, listeners: new Set(),
@@ -53,6 +54,7 @@ function changed() { paintFocusChips(); paintFocusPanel(); for (const callback o
 function accept(current) {
   const session = current?.session;
   if (session !== null && (typeof session !== "object" || typeof session?.id !== "string" || !Number.isFinite(session.focused_seconds))) return false;
+  if (session && session.id !== focus.review?.row.id) focus.review = null;
   focus.session = session; focus.todaySeconds = Number.isFinite(current.today?.total_seconds) ? current.today.total_seconds : focus.todaySeconds;
   focus.fetchedAt = Date.now(); focus.loaded = true;
   return true;
@@ -62,12 +64,16 @@ export function notifyFocusHost() {
   try { window.chrome?.webview?.postMessage('focus-changed'); } catch {}
 }
 let refreshSeq = 0, readingFocus, lastFocusRead = 0;
-const focusOwner = () => JSON.stringify([runtime.sessionEpoch,state.me?.id,state.me?.recordingScope]);
+const focusOwner = () => JSON.stringify([runtime.sessionEpoch,state.me?.id,state.me?.recordingScope,canPlan()]);
 function checkFocusOwner() {
   const owner = focusOwner();
   if (focus.owner !== owner) {
     ++refreshSeq;
-    Object.assign(focus,{owner,session:null,todaySeconds:0,loaded:false,message:""});
+    Object.assign(focus,{owner,session:null,todaySeconds:0,loaded:false,message:"",review:null,busy:false,finishing:false,
+      finishFailed:null,tags:null,tagsAt:0,todoTotals:new Map(),todoTags:new Map(),pendingIds:new Set(),
+      stats:{period:"week",data:null,error:false,seq:0}});
+    draft = {minutes:25,todo:null};
+    liveTodo = null;
     readingFocus = null;
     lastFocusRead = 0;
   }
@@ -138,15 +144,19 @@ function lastMinutes() {
   return raw !== null && raw !== "" && DURATIONS.includes(value) ? value : 25;
 }
 async function focusTags() {
+  const owner = checkFocusOwner();
   // 五分钟内用缓存；碎碎念里新建的标签过一会儿就能选到。读失败不缓存，下次再试。
   if (focus.tags && Date.now() - focus.tagsAt < 300000) return focus.tags;
   try {
     const available = (await api("/widget-settings"))?.available;
+    if (owner !== focusOwner()) return [];
     if (Array.isArray(available)) { focus.tags = available.filter(tag => typeof tag === "string" && tag !== "全部"); focus.tagsAt = Date.now(); }
   } catch { /* 用上次的或默认的 */ }
   return focus.tags || ["工作", "生活"];
 }
 export async function openFocusPanel({todo = null} = {}) {
+  checkFocusOwner();
+  if (todo) focus.review = null;
   draft = {minutes: lastMinutes(), todo};
   focus.message = "";
   openModal("专注", `<div id="focus-panel" class="focus-panel"></div>`);
@@ -179,6 +189,7 @@ ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}
     applyBarHeights(root);
     return;
   }
+  if (focus.review) { paintFocusReview(root, focus.review); return; }
   root.innerHTML = `<div class="focus-start">
 ${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.text)}${
   draft.todo.seconds ? `<small>已累计 ${formatDuration(draft.todo.seconds)}</small>` : ""}</p>` : ""}
@@ -188,6 +199,62 @@ ${chips("minutes", DURATIONS.map(n => [String(n), n ? n + " 分钟" : "不限时
   ${icon("timer", 17)}${globalThis.navigator?.onLine === false ? "开始计时（仅本机）" : "开始专注"}</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
   applyBarHeights(root);
+}
+
+// The timer has already been saved. Nothing in this step changes a task without a click.
+export function setTodoFocusHandler(handler) { focus.completeTodo = handler; }
+function offerFocusReview(row) {
+  if (!row.todo_id || !canPlan()) return;
+  const review = focus.review = {row,owner:focusOwner(),loading:true};
+  const current = () => review === focus.review && review.owner === focusOwner();
+  if (!$("#focus-panel")) actionToast("专注已记下", "查看待办", async () => {
+    if (current()) await openFocusPanel();
+  });
+  void planRequest("?id=" + encodeURIComponent(row.todo_id)).then(result => {
+    if (current()) review.task = result;
+  }).catch(() => {}).finally(() => {
+    if (current()) { review.loading = false; paintFocusPanel(); }
+  });
+}
+function paintFocusReview(root, review) {
+  const {row,task} = review, busy = review.saving ? "disabled" : "";
+  const text = task?.row.text || row.todo_text || "";
+  const label = review.loading ? "正在核对待办…" : !task ? "待办暂时不可用" :
+    task.habit ? "记一次" : task.row.completed ? "待办已完成" : "完成待办";
+  const canComplete = task && (task.habit || !task.row.completed);
+  root.innerHTML = `<div class="focus-now"><p class="focus-now-state">本轮专注已保存</p>
+    <p class="focus-now-clock">${clock(row.focused_seconds)}</p><p class="focus-now-todo">${e(text)}</p>
+    <div class="focus-actions tp-after">
+    <button class="btn" type="button" data-after-focus="later" ${busy}>稍后继续</button>
+    <button class="btn" type="button" data-after-focus="again" ${busy}>再来一轮</button>
+    <button class="btn primary" type="button" data-after-focus="complete" ${canComplete ? busy : "disabled"}>${label}</button></div>
+    <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
+  applyBarHeights(root);
+  for (const button of root.querySelectorAll("[data-after-focus]")) button.addEventListener("click", async () => {
+    const current = () => review === focus.review && review.owner === focusOwner();
+    if (!current() || review.saving || focus.session) return;
+    const action = button.dataset.afterFocus;
+    if (action === "again") {
+      focus.review = null;
+      draft = {minutes:(row.planned_seconds || 0) / 60,todo:{id:task?.row.id || row.todo_id,text}};
+      await startFocus();
+      return;
+    }
+    if (action === "complete") {
+      if (!canComplete || !focus.completeTodo) return;
+      review.saving = true;
+      paintFocusPanel();
+      try { await focus.completeTodo(task); }
+      catch (error) {
+        if (current()) { review.saving = false; focus.message = error.message; paintFocusPanel(); }
+        return;
+      }
+    }
+    if (current()) {
+      focus.review = null;
+      if (root.isConnected) closeModal();
+    }
+  });
 }
 
 // ---- 面板里的小统计：今天合计（大字）+ 本周 / 本月合计和每日条形图 ----
@@ -233,12 +300,12 @@ function applyBarHeights(root) {
 }
 async function loadFocusStats() {
   if (!state.me || !$("#focus-panel")) return;
-  const stats = focus.stats, seq = ++stats.seq, period = stats.period;
+  const owner = focusOwner(), stats = focus.stats, seq = ++stats.seq, period = stats.period;
   try {
     const data = await api("/focus/summary?" + new URLSearchParams({period, date: bjtDate()}));
-    if (seq !== stats.seq) return; // 点得快时只认最后一次
+    if (owner !== focusOwner() || stats !== focus.stats || seq !== stats.seq) return; // 点得快时只认最后一次
     stats.data = {...data, period}; stats.error = false;
-  } catch { if (seq !== stats.seq) return; stats.error = true; }
+  } catch { if (owner !== focusOwner() || stats !== focus.stats || seq !== stats.seq) return; stats.error = true; }
   paintFocusStats();
 }
 // 开始、暂停、结束（本机或别的设备）后，开着的面板里的统计跟着重读。
@@ -278,28 +345,33 @@ function panelMessage(text) {
 
 async function write(path, body, method = "POST") {
   if (focus.busy) return null;
+  const owner = focusOwner();
+  ++refreshSeq; readingFocus = null;
   focus.busy = true; paintFocusPanel();
   try {
     const row = await api(path, {method, body});
+    if (owner !== focusOwner()) return null;
     focus.message = "";
     notifyFocusHost();
     return row;
   } catch (error) {
+    if (owner !== focusOwner()) return null;
     if (error.code === "VERSION_CONFLICT" || error.code === "FOCUS_ACTIVE" || error.code === "FOCUS_FINISHED") {
       await refreshFocus(true);
-      panelMessage(error.code === "FOCUS_ACTIVE" ? "另一台设备已经开始了专注，可以在这里接着操作。" : "专注在其他设备上有变化，已刷新。");
+      if (owner === focusOwner()) panelMessage(error.code === "FOCUS_ACTIVE" ? "另一台设备已经开始了专注，可以在这里接着操作。" : "专注在其他设备上有变化，已刷新。");
     } else panelMessage(error.message || "没有保存，请重试");
     return null;
-  } finally { focus.busy = false; paintFocusPanel(); } // 失败（断网）时按钮也要恢复可点
+  } finally { if (owner === focusOwner()) { focus.busy = false; paintFocusPanel(); } } // 失败（断网）时按钮也要恢复可点
 }
 export async function startFocus() {
-  checkFocusOwner();
+  const owner = checkFocusOwner();
   if (focus.session || focus.busy || focus.finishing) return;
   if (globalThis.navigator?.onLine === false) return localFocus("start");
   const body = {id: crypto.randomUUID(), device: deviceName()};
   if (draft.minutes) body.planned_minutes = draft.minutes;
   if (draft.todo) { body.todo_id = draft.todo.id; body.todo_text = draft.todo.text.slice(0, 500); }
   const row = await write("/focus/sessions", body);
+  if (owner !== focusOwner()) return;
   if (row) await refreshFocus(true);
   else changed();
 }
@@ -308,8 +380,13 @@ async function act(action, extra = {}) {
   if (!s || focus.busy || focus.finishing || focus.owner !== focusOwner()) return;
   if (s.local) return localFocus(action);
   if (globalThis.navigator?.onLine === false) return panelMessage("已离线，联网后再操作共享专注。");
+  const owner = focusOwner();
   const row = await write(`/focus/sessions/${s.id}/${action}`, {version: s.version, device: deviceName(), ...extra});
-  if (row && action === "finish") toast(`专注结束，本次 ${formatDuration(row.focused_seconds)}`);
+  if (owner !== focusOwner()) return;
+  if (row && action === "finish") {
+    if (row.todo_id && canPlan()) offerFocusReview(row);
+    else toast(`专注结束，本次 ${formatDuration(row.focused_seconds)}`);
+  }
   await refreshFocus(true);
 }
 export const pauseFocus = () => act("pause");
@@ -326,22 +403,26 @@ async function finishOnTime() {
   if (globalThis.navigator?.onLine === false) return;
   // 失败（断网、限流）后同一次专注一分钟内不再重试，免得每秒都发请求。
   if (focus.finishFailed?.id === s.id && Date.now() - focus.finishFailed.at < 60000) return;
+  const owner = focusOwner();
   focus.finishing = true;
   try {
     // 不带 end_at：网站按计划时长算出到点时刻，不看本机时钟。
     const body = {version: s.version, device: deviceName()};
     const row = await api(`/focus/sessions/${s.id}/finish`, {method: "POST", body}).catch(() => null);
+    if (owner !== focusOwner()) return;
     if (row) {
+      offerFocusReview(row);
       notifyFocusHost();
       toast(`专注时间到，本次 ${formatDuration(row.focused_seconds)}`);
       try { navigator.vibrate?.([200, 100, 200]); } catch {}
     } else focus.finishFailed = {id: s.id, at: Date.now()};
     await refreshFocus(true);
-  } finally { focus.finishing = false; }
+  } finally { if (owner === focusOwner()) focus.finishing = false; }
 }
 
 let ticking = 0, polling = 0;
 function tick() {
+  checkFocusOwner();
   if (!focus.session) return;
   paintFocusChips();
   const todayNode = $("#focus-panel [data-focus-today]");
@@ -372,10 +453,11 @@ export function startFocusClock() {
   // 页面先画完、启动时的请求都发完，再读专注状态。
   setTimeout(poll, 1500);
 }
-export function focusSnapshot() { return {session: focus.session, today_seconds: Math.floor(todayTotal())}; }
+export function focusSnapshot() { checkFocusOwner(); return {session: focus.session, today_seconds: Math.floor(todayTotal())}; }
 
 // ---- 待办上的专注时间和标签 ----
 export function todoFocusMeta(id) {
+  checkFocusOwner();
   const seconds = focus.todoTotals.get(id), tag = focus.todoTags.get(id);
   const live = focus.session?.todo_id === id;
   return `<span class="todo-focus-meta" data-focus-todo="${e(id)}">${metaInner(tag, seconds, live)}</span>`;
@@ -394,24 +476,30 @@ function paintTodoMeta() {
 let metaTimer = 0;
 /** 待办列表画完后调用：补读还没读过的待办的累计专注和标签。 */
 export function loadTodoMeta() {
+  const owner = checkFocusOwner();
   clearTimeout(metaTimer);
   metaTimer = setTimeout(async () => {
+    if (owner !== focusOwner() || !state.me) return;
+    const pending = focus.pendingIds;
     const ids = [...new Set($$("[data-focus-todo]").map(node => node.dataset.focusTodo))]
-      .filter(id => (focus.metaStale || !focus.todoTotals.has(id)) && !focus.pendingIds.has(id)).slice(0, 200);
+      .filter(id => (focus.metaStale || !focus.todoTotals.has(id)) && !pending.has(id)).slice(0, 200);
     focus.metaStale = false;
     if (!ids.length) { paintTodoMeta(); return; }
-    ids.forEach(id => focus.pendingIds.add(id));
+    ids.forEach(id => pending.add(id));
     try {
-      const [totals, tags] = await Promise.all([api("/focus/todos?ids=" + ids.join(",")), api("/todo-tags?ids=" + ids.join(","))]);
+      const opts = canPlan() ? {headers:{"X-Todo-Lineage":"1"}} : {};
+      const [totals, tags] = await Promise.all([api("/focus/todos?ids=" + ids.join(","), opts), api("/todo-tags?ids=" + ids.join(","))]);
+      if (owner !== focusOwner() || pending !== focus.pendingIds) return;
       for (const id of ids) { focus.todoTotals.set(id, 0); focus.todoTags.delete(id); }
       for (const row of Array.isArray(totals?.todos) ? totals.todos : []) if (Number.isFinite(row?.seconds)) focus.todoTotals.set(row.todo_id, row.seconds);
       const tagMap = tags?.tags && typeof tags.tags === "object" ? tags.tags : {};
       for (const [id, tag] of Object.entries(tagMap)) if (typeof tag === "string") focus.todoTags.set(id, tag);
     } catch (error) {
+      if (owner !== focusOwner() || pending !== focus.pendingIds) return;
       // 4xx（没权限、参数不对）重试也没用：记成已读，免得每次重画都再请求。断网等情况下次再试。
       if (error?.status >= 400 && error.status < 500) for (const id of ids) focus.todoTotals.set(id, 0);
     }
-    finally { ids.forEach(id => focus.pendingIds.delete(id)); }
+    finally { ids.forEach(id => pending.delete(id)); }
     paintTodoMeta();
   }, 60);
 }
@@ -419,13 +507,13 @@ export function loadTodoMeta() {
 let liveTodo = null;
 onFocusChange(session => {
   const current = session?.todo_id ?? null;
-  if (liveTodo && liveTodo !== current) { focus.todoTotals.delete(liveTodo); loadTodoMeta(); }
+  if (liveTodo && liveTodo !== current) { focus.todoTotals.delete(liveTodo); refreshTodoMeta(); }
   liveTodo = current;
   paintTodoMeta();
 });
-export function forgetTodoTotals() { focus.todoTotals.clear(); loadTodoMeta(); }
+export function forgetTodoTotals() { focus.todoTotals.clear(); refreshTodoMeta(); }
 /** 网站有变化（别的设备结束专注、改标签）：画面上的待办重读累计和标签，旧数字先留着不闪。 */
-export function refreshTodoMeta() { focus.metaStale = true; loadTodoMeta(); }
+export function refreshTodoMeta() { focus.metaStale = true; focus.pendingIds = new Set(); loadTodoMeta(); }
 export function todoFocusMenuItems(attributes) {
   return `<button data-action="todo-focus-start" ${attributes}>开始专注</button><button data-action="todo-tag" ${attributes}>设置标签</button>`;
 }
@@ -435,7 +523,8 @@ export function startTodoFocus({id, text}) {
   void openFocusPanel({todo: {id, text, seconds: focus.todoTotals.get(id) || 0}});
 }
 export async function openTodoTag({id, text}) {
-  const tags = await focusTags(), current = focus.todoTags.get(id) ?? "";
+  const owner = checkFocusOwner(), tags = await focusTags(), current = focus.todoTags.get(id) ?? "";
+  if (owner !== focusOwner()) return;
   openModal("设置标签", `<div id="todo-tag-panel" data-id="${e(id)}"><p class="muted">${e(text || "")}</p>
 <div class="focus-chips">${[["", "不设标签"], ...tags.map(tag => [tag, tag])].map(([value, label]) =>
   `<button class="btn small${value === current ? " is-on" : ""}" type="button" data-action="todo-tag-pick" data-id="${e(id)}" ` +
@@ -443,12 +532,14 @@ export async function openTodoTag({id, text}) {
 <p class="form-message" role="alert"></p></div>`);
 }
 export async function pickTodoTag({target}) {
-  const id = target.dataset.id, tag = target.dataset.value || null;
+  const owner = checkFocusOwner(), id = target.dataset.id, tag = target.dataset.value || null;
   try {
     const saved = await api("/todo-tags/" + encodeURIComponent(id), {method: "PUT", body: {tag}});
+    if (owner !== focusOwner()) return;
     if (typeof saved?.tag === "string") focus.todoTags.set(id, saved.tag); else focus.todoTags.delete(id);
     closeModal(); paintTodoMeta();
   } catch (error) {
+    if (owner !== focusOwner()) return;
     const node = $("#todo-tag-panel .form-message"); if (node) node.textContent = error.message || "没有保存，请重试";
   }
 }

@@ -1,3 +1,5 @@
+import {returnedToPool} from './todo-schedule.mjs';
+import {requireOrdinaryTodo} from './todo-habits.mjs';
 import {bodyFor,fail,now} from './security.mjs';
 import {authenticateBusiness as authenticate,requireBusinessUser as requireUser,requireBusinessCsrf as requireCsrf} from './business-access.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
@@ -82,10 +84,17 @@ async function write(store,actor,operation,id,input) {
   }
   const current=await find(store,actor.id,id);
   if(!current)throw fail(404,'NOT_FOUND','待办不存在');
+  // An active habit is counted through /todos/plan/log, never by completing,
+  // moving, repeating or deleting its backing task through a different entry.
+  const recovery=operation==='completed'&&!input.completed&&current.completed;
+  if(!recovery)await requireOrdinaryTodo(store,actor.id,id);
   if(operation==='move'||operation==='complete-today') {
     const complete=operation==='complete-today';
-    const target=await store.get('SELECT id,date,text,completed,version,created_at,updated_at,deleted_at FROM matrix_todos WHERE user_id=? AND id=?',actor.id,id);
+    const notes=Object.hasOwn(current,'note');
+    let target=await store.get('SELECT id,date,text,completed,version,created_at,updated_at,deleted_at'+(notes?',note':'')+' FROM matrix_todos WHERE user_id=? AND id=?',actor.id,id);
     const link=target&&await store.get('SELECT template_id FROM matrix_todo_template_links WHERE user_id=? AND todo_id=?',actor.id,id);
+    const returned=target?.deleted_at&&!current.deleted_at&&!link&&await returnedToPool(store,actor.id,id,target.version)?target:null;
+    if(returned)target=null;
     if(target && target.deleted_at!==null)throw fail(410,'TODO_DELETED','目标日期中的同一待办已删除，请核对当前状态');
     if(target&&(target.date!==input.date||target.text!==current.text||link))
       throw fail(409,'IDEMPOTENCY_CONFLICT','已有同一标识的不同待办，请核对当前状态');
@@ -100,8 +109,15 @@ async function write(store,actor,operation,id,input) {
     const stamp=now();
     const completed=complete?true:Boolean(current.completed);
     const todo=target?(complete&&!target.completed?{...target,completed:1,version:target.version+1,updated_at:stamp}:target):
-      {id,date:input.date,text:current.text,completed,version:1,created_at:stamp,updated_at:stamp,deleted_at:null};
-    if(!target)store.queue('INSERT INTO matrix_todos(user_id,id,date,text,completed,version,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)',actor.id,id,input.date,current.text,Number(completed),stamp,stamp);
+      {id,date:input.date,text:current.text,completed,version:(returned?.version||0)+1,created_at:returned?.created_at||stamp,updated_at:stamp,deleted_at:null,
+        ...(current.note?{note:current.note}:{})};
+    if(returned) {
+      store.queue('UPDATE matrix_todos SET text=?,note=?,date=?,completed=?,version=version+1,updated_at=?,deleted_at=NULL WHERE user_id=? AND id=? AND version=? AND deleted_at IS NOT NULL',
+        current.text,current.note||'',input.date,Number(completed),stamp,actor.id,id,returned.version);
+      store.expectChange();
+    } else if(!target&&current.note)store.queue('INSERT INTO matrix_todos(user_id,id,date,text,completed,version,created_at,updated_at,note) VALUES(?,?,?,?,?,1,?,?,?)',
+      actor.id,id,input.date,current.text,Number(completed),stamp,stamp,current.note);
+    else if(!target)store.queue('INSERT INTO matrix_todos(user_id,id,date,text,completed,version,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)',actor.id,id,input.date,current.text,Number(completed),stamp,stamp);
     else if(complete&&!target.completed) {
       store.queue('UPDATE matrix_todos SET completed=1,version=version+1,updated_at=? WHERE user_id=? AND id=? AND version=? AND deleted_at IS NULL',stamp,actor.id,id,target.version);
       store.expectChange();

@@ -1,3 +1,6 @@
+import { canPlan, liveHabits, mayCopyOffline, planUnverified } from "../core/todo-plan-store.mjs";
+import { state } from "../core/state.mjs";
+import { noTodoNetwork } from "./todo-kept-words.mjs";
 import { api } from "../core/api.mjs";
 import { bjtDate } from "../core/format.mjs";
 import { periodFits } from "../../shared/todo-period.mjs";
@@ -12,7 +15,8 @@ export async function commandCandidates(dayItems = []) {
   let future = [];
   try {
     const data = await api("/unscheduled-todos", { patient: true });
-    future = (data.items || []).filter(row => !row.deleted_at && !row.deleted && !row.completed)
+    const habits = new Set(liveHabits().map(row => row.id));
+    future = (planUnverified() ? [] : data.items || []).filter(row => !row.deleted_at && !row.deleted && !row.completed && !habits.has(row.id))
       .map(row => ({ row, item: { id: row.id, text: row.text, where: "future", ...(row.period ? { period: row.period } : {}) } }));
   } catch { /* 今日 alone still works */ }
   const all = [...today, ...future].slice(0, 150);
@@ -20,7 +24,7 @@ export async function commandCandidates(dayItems = []) {
 }
 
 /** Carries out a confirmed reading. Returns the message to show and, for a deletion, how to take it back. */
-export async function runTodoCommand(proposal, rows) {
+export async function runTodoCommand(proposal, rows, reschedule) {
   const row = rows.get(proposal.id);
   if (!row) throw new Error("这条待办已经找不到了，请刷新后再说一次");
   const id = encodeURIComponent(row.id), today = bjtDate();
@@ -34,11 +38,18 @@ export async function runTodoCommand(proposal, rows) {
       return { message: `已删除：${row.text}`, undo: () => api(`/todos/${id}/restore`,
         { method: "POST", body: { date: row.date, version: saved.version } }) };
     }
+    if (noTodoNetwork() && !mayCopyOffline(row)) throw new Error("请联网后再改期，以保留原有记录和关联。");
+    if (state.me?.login && (!canPlan() || !reschedule)) throw new Error("正在核对账号，请稍后再改期。");
+    if (canPlan() && reschedule) {
+      await reschedule(row, proposal.date);
+      return { message: `已改到 ${proposal.date}：${row.text}` };
+    }
     // A day's to-do has no move of its own: it is added on the new day, then taken off the old one.
     await api("/todos", { method: "POST", body: { id: crypto.randomUUID(), date: proposal.date, text: row.text } });
     await api(`/todos/${id}`, { method: "DELETE", body: { date: row.date, version: row.version } });
     return { message: `已改到 ${proposal.date}：${row.text}` };
   }
+  if (planUnverified() || liveHabits().some(h => h.id === row.id)) throw new Error("请先在未来待办里核对安排和习惯。");
   if (proposal.action === "complete") {
     await api(`/unscheduled-todos/${id}/complete-today`, { method: "POST", body: { date: today, version: row.version } });
     return { message: `已标为完成：${row.text}` };

@@ -22,7 +22,7 @@ const marks=list=>list.map(()=>'?').join(',');
 
 export const isIdeaRoute=route=>route==='/ideas'||route.startsWith('/ideas/');
 
-async function ideaRows(store,owner,ids=null) {
+export async function ideaRows(store,owner,ids=null) {
   const pattern='%'+JSON.stringify(IDEA_LABEL)+'%';
   const candidates=ids??(await store.all(
     'SELECT entry_id FROM matrix_note_entry_labels WHERE user_id=? AND label=? '+

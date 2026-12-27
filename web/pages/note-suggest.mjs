@@ -8,6 +8,20 @@ const IDEA_LABEL = "想法池";
 // "AI 读碎碎念": after a 碎碎念 is sent it is read once; under it the page may offer a to-do it states or implies
 // ("要不要约小黑见个面？") and suggested labels. Nothing is added or labelled until the person taps it.
 const readings = new Map();
+let workflow=null;
+export function registerNoteWorkflow(handler){workflow=handler;}
+export function adviceForNote(note){
+  const r=readings.get(note.id);
+  if(!r?.key||r.owner!==workflow?.scope()||r.original!==note.text.trim())return null;
+  return {todos:r.todo?[r.todo]:r.todos,labels:r.labels,idea:r.idea,uses:r.uses||[],next:r.next};
+}
+export function clearNoteWorkflow(){
+  for(const [id,r] of readings)if(r.key){clearTimeout(r.leaving);readings.delete(id);}
+}
+export function quietNoteAdvice(id){
+  const r=readings.get(id);
+  if(r?.key){clearTimeout(r.leaving);r.status='quiet';repaint();}
+}
 const painters = new Set();
 let paintNotes = () => {};
 const repaint = () => { paintNotes(); for (const paint of painters) paint(); };
@@ -82,7 +96,11 @@ export async function suggestForNote(item, labels) {
   await readNote(item, key, { text, labels, current: item.labels || [] }, 0);
 }
 async function readNote(item, key, body, tries) {
-  const reading = { key, status: "reading", todo: null, todos: [], picked: [], labels: [], idea: "", done: {}, error: "" };
+  const reading = { key, owner:workflow?.scope(), original:body.text,
+    status: "reading", todo: null, todos: [], picked: [], labels: [], idea: "", done: {}, error: "" };
+  if(readings.size>=100&&!readings.has(item.id)){
+    for(const [id,r] of readings)if(r.key&&r.status==='quiet'){readings.delete(id);break;}
+  }
   readings.set(item.id, reading); repaint();
   try {
     const data = await api("/note-suggest", { method: "POST", body });
@@ -91,7 +109,10 @@ async function readNote(item, key, body, tries) {
     const todos = Array.isArray(data.todos) ? data.todos.filter(todo => todo?.text) : data.todo ? [data.todo] : [];
     // idea (2026-12-06): a passing 点子 can go into 想法池; offered only when the note is not already there.
     const idea = typeof data.idea === "string" && !(item.labels || []).includes(IDEA_LABEL) ? data.idea.trim() : "";
-    if (!data.needs_model || !todos.length && !data.labels?.length && !idea) { readings.delete(item.id); repaint(); return; }
+    if(reading.owner!==workflow?.scope()){readings.delete(item.id);repaint();return;}
+    reading.next=data.next;
+    reading.uses=Array.isArray(data.uses)?data.uses:[];
+    if (!data.needs_model || !todos.length && !data.labels?.length && !idea && !reading.uses.length) { readings.delete(item.id); repaint(); return; }
     Object.assign(reading, { status: "ready", todo: todos.length === 1 ? todos[0] : null, todos: todos.length > 1 ? todos : [],
       picked: todos.map(() => true), labels: data.labels || [], idea });
   } catch (error) {
@@ -157,7 +178,8 @@ function headline(reading) {
 export function paintNoteSuggestion(node, item) {
   const reading = readings.get(item.id);
   let box = node.querySelector(":scope > .note-suggest");
-  if (!reading || reading.status === "quiet" || item.deleted) { box?.remove(); return; }
+  if (!reading || reading.status === "quiet" || item.deleted || reading.key&&(
+      reading.owner!==workflow?.scope()||item.serverText!==undefined&&String(item.serverText).trim()!==reading.original)) { box?.remove(); return; }
   if (!box) { box = document.createElement("div"); box.className = "note-suggest"; box.setAttribute("role", "status"); node.append(box);
     box.addEventListener("pointerdown", () => stayLonger(box.dataset.suggestFor)); }
   box.dataset.suggestFor = item.id;
@@ -180,7 +202,6 @@ export function paintNoteSuggestion(node, item) {
     head.append(close);
   }
   const parts = [head];
-  // One row per offer: a tag, what was read, and either the button or what was done.
   const row = (tag, text, when, action, label, done) => {
     const line = make("div", "note-suggest-item");
     const body = make("span", "note-suggest-text", text); if (when) body.append(make("em", "", when));
@@ -229,6 +250,7 @@ export function paintNoteSuggestion(node, item) {
     }
     if (reading.labels.length) row("标签", reading.labels.join("、"), "", "labels", "贴上", reading.done.labels ? "✓ 已贴上" : "");
     if (reading.idea) parts.push(ideaRow(reading, item, inPool));
+    if(reading.uses?.length&&reading.owner)row("素材","按原话挑选片段","","organize","查看建议");
     if (reading.error) parts.push(make("p", "note-suggest-error", reading.error));
   }
   box.replaceChildren(...parts);
@@ -242,7 +264,9 @@ function ideaRow(reading, item, inPool) {
   if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
   else {
     const button = make("button", "note-suggest-btn", "放进想法池"); button.type = "button"; button.disabled = Boolean(reading.busy);
-    button.dataset.noteIdea = "add"; button.dataset.noteId = item.id; line.append(button);
+    if(reading.owner){button.dataset.noteSuggest="idea";button.dataset.noteSuggestId=item.id;button.textContent="选原句";}
+    else {button.dataset.noteIdea = "add"; button.dataset.noteId = item.id;}
+    line.append(button);
   }
   return line;
 }
@@ -260,6 +284,10 @@ async function addTodo(todo) {
 export async function actOnNoteSuggestion(target, { relabel, current }) {
   const id = target.dataset.noteSuggestId, reading = readings.get(id), action = target.dataset.noteSuggest;
   if (!reading || reading.busy) return;
+  if(reading.key&&reading.owner!==workflow?.scope())return;
+  if(['organize','idea'].includes(action)&&reading.owner){
+    workflow.open(id,action==='idea'?{mode:'idea'}:{});return;
+  }
   if (action === "retry") { if (reading.status === "failed") void reading.retry?.(); return; }
   if (action === "dismiss") { readings.delete(id); repaint(); return; }
   if (action === "pick") {
@@ -271,7 +299,15 @@ export async function actOnNoteSuggestion(target, { relabel, current }) {
   }
   reading.busy = true; reading.error = ""; repaint();
   try {
-    if (action === "todo" && reading.todo) {
+    if(reading.owner&&reading.key&&(action==='todo'||action==='todos')){
+      const chosen=action==='todo'?[reading.todo]:reading.todos.filter((_,i)=>reading.picked[i]!==false);
+      if(!chosen.length||chosen.some(t=>!t))throw Error("请先勾选待办。");
+      const result=await workflow.link(id,reading.owner,reading.original,chosen);
+      const added={};
+      for(const [i,todo] of reading.todos.entries())if(chosen.includes(todo))added[i]=whenLabel(todo);
+      reading.done={...reading.done,...(action==='todo'?{todo:whenLabel(reading.todo)}:{todos:added})};
+      if(result.skipped)reading.error='已有的关联已保留，没有重复添加。';
+    } else if (action === "todo" && reading.todo) {
       reading.done = { ...reading.done, todo: await addTodo(reading.todo) };
     } else if (action === "todos" && reading.todos.length) {
       // Added one by one; ones already added stay marked if a later one fails, so a retry adds only the rest.

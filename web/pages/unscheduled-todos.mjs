@@ -1,3 +1,6 @@
+import {canPlan,liveHabits,planUnverified,planView,withPlan} from "../core/todo-plan-store.mjs";
+import {typedHabit} from "../core/todo-planning.mjs";
+import {dateBadges,groupBlock,habitRow,noteOrigin,plannerBar,scheduledList} from "./todo-plan-ui.mjs";
 import {loadTodoMeta, todoFocusMeta} from "../focus-controller.mjs";
 import {api,apiNetwork} from '../core/api.mjs';
 import {$,e,icon,tipAttrs} from '../core/dom.mjs';
@@ -53,7 +56,7 @@ export function renderUnscheduledTodos() {
 <button class="icon-btn primary" type="submit" ${tipAttrs('添加')} ${v.pending?'disabled':''}>${icon('plus',20)}</button></form>
 <p id="todo-future-heard" class="todo-future-heard" aria-live="polite">${e(heardText(v))}</p>
 <p id="todo-future-status" class="daily-todo-status" role="status"></p><p id="todo-future-error" class="form-message" role="alert"></p>
-<ul id="todo-future-items" class="daily-todo-items"></ul></section>`;
+<div id="tp-future-bar"></div><ul id="todo-future-items" class="daily-todo-items"></ul></section>`;
 }
 export function futureTodoView() { return current(); }
 export function futureRepainting() { return paintingFuture; }
@@ -102,7 +105,8 @@ function futurePanel(item,v,off) {
     (v.picking[item.id]?dateField(item,v,off):'') +
     `<div class="todo-future-panel-row"><span class="todo-future-panel-label">大概什么时候</span><div class="todo-future-chips">${periods}</div></div>` +
     `<div class="todo-future-panel-row"><span class="todo-future-panel-label">重复</span><div class="todo-future-chips">${repeats}</div></div>` +
-    (item.recurrence?timesRow(item,1,off):'') +
+    (canPlan()?`<button type="button" class="btn small" data-tp="goal" data-id="${id}" ${off}>设为习惯 · 按次数或天数</button>`:
+      item.recurrence?timesRow(item,1,off):'') +
     `<div class="todo-future-panel-row"><span class="todo-future-panel-label">截止日（前三天起每天出现在今日）</span><div class="todo-future-schedule">` +
     `<input class="input" type="date" data-future-due-id="${id}" value="${e(v.dues[item.id]??item.due_date??'')}" ` +
     `aria-label="${e(item.text)} 的截止日" ${off}>` +
@@ -151,7 +155,7 @@ function groupRow(group) {
     `<span class="todo-future-times${full?' is-full':''}">${timesLabel(group)}</span></div>` +
     `<button class="todo-row-menu icon-button todo-future-more" type="button" data-action="todo-future-menu" data-id="${e(lead.id)}" ` +
     `aria-expanded="${open}" aria-controls="todo-future-panel-${e(lead.id)}" aria-label="事项操作：${e(group.text)}">⋯</button>` +
-    (open?panel:'') + `</li>`;
+    (open?panel:'') + noteOrigin(lead) + `</li>`;
 }
 function futureRow(item) {
   if(item.group)return groupRow(item.group);
@@ -170,7 +174,7 @@ function futureRow(item) {
     `${todoFocusMeta(item.id)}${keptTextButton(item,{future:true,pending:busy})}${note}</div>` +
     `<button class="todo-row-menu icon-button todo-future-more" type="button" data-action="todo-future-menu" data-id="${e(item.id)}" ` +
     `aria-expanded="${open}" aria-controls="todo-future-panel-${e(item.id)}" aria-label="事项操作：${e(item.text)}">⋯</button>` +
-    (v.uncertain[item.id]?dateField(item,v,''):open?futurePanel(item,v,off):'') + `</li>`;
+    (v.uncertain[item.id]?dateField(item,v,''):open?futurePanel(item,v,off):'') + noteOrigin(withPlan(item)) + `</li>`;
 }
 /** The list in groups: 本周, 下周, 本月, 下个月, 不定; empty groups are left out. */
 export function futureGroups(items,today=bjtDate()) {
@@ -209,9 +213,26 @@ function paintFutureList() {
   if(error)error.textContent=v.error;
   const live=document.activeElement;
   const keep=live?.matches?.('[data-todo-note-input][data-future="1"]')&&live.isConnected&&v.noteEdit?.id===live.dataset.id;
-  const rows=collapseTimes(v.items.filter(x=>!x.deleted_at&&!x.deleted)),groups=futureGroups(rows),only=groups.length===1&&groups[0][0]==='none';
-  if(list&&!keep)list.innerHTML=groups.map(([key,items])=>(only?'':`<li class="todo-future-group" role="presentation">${GROUP_LABEL[key]}` +
+  const planned=canPlan(),active=liveHabits(),ids=new Set(active.map(row=>row.id));
+  const pool=v.items.filter(x=>!x.deleted_at&&!x.deleted&&!ids.has(x.id));
+  const rows=planned?pool:collapseTimes(pool),groups=futureGroups(rows),only=groups.length===1&&groups[0][0]==='none';
+  const unverified=planUnverified();
+  if(planned||unverified) {
+    bridge.bindTodoPlan($('#daily-todos'));
+    const bar=$('#tp-future-bar',root);if(bar)bar.innerHTML=plannerBar(true);
+    if(status&&!v.notice)status.textContent='';
+  }
+  if(list&&!keep&&unverified) {
+    const message=planView().error||!canPlan()?'待核对，暂时只能查看。':'正在核对安排和习惯…';
+    list.innerHTML='<li class="tp-empty muted">'+message+'</li>'+v.items.filter(x=>!x.deleted_at&&!x.deleted).map(item=>
+      `<li class="daily-todo-row"><div class="daily-todo-main"><span class="daily-todo-text">${e(item.text)}</span>${dateBadges(item)}</div>`+
+      noteOrigin(withPlan(item))+'</li>').join('');
+  } else if(list&&!keep){
+    const html=groups.map(([key,items])=>(only?'':`<li class="todo-future-group" role="presentation">${GROUP_LABEL[key]}` +
     `<span class="todo-future-count">${items.length}</span></li>`)+items.map(futureRow).join('')).join('');
+    list.innerHTML=planned?groupBlock("pool","待安排",rows.length,html||'<li class="tp-empty muted">暂时没有待安排的事。</li>')+
+      scheduledList()+(active.length?groupBlock("future-habits","习惯",active.length,active.map(row=>habitRow(row,true)).join("")):""):html;
+  }
   paintSmartTodo(root,{date:FUTURE_SCOPE});
 }
 /** Future to-dos due within three days, or overdue, shown on 今日 until they are done. */
@@ -220,20 +241,25 @@ export function dueTodos(items,today=bjtDate()) {
 }
 function paintDueList() {
   const list=$('#todo-due');if(!list)return;
-  const v=current(),today=bjtDate(),show=!state.todoPanel&&(!state.todoDate||state.todoDate===today);
-  const due=show?dueTodos(v.items,today):[],dueIds=new Set(due.map(x=>x.id));
-  const nudges=show?repeatGroups(v.items,today).filter(group=>needsNudge(group,today)&&!group.open.some(x=>dueIds.has(x.id))):[];
+  const v=current(),today=bjtDate(),show=!planUnverified()&&!state.todoPanel&&(!state.todoDate||state.todoDate===today);
+  const due=show&&!canPlan()?dueTodos(v.items,today):[],dueIds=new Set(due.map(x=>x.id));
+  const tracked=new Set(liveHabits().map(x=>x.id));
+  const eligible=v.items.filter(x=>!tracked.has(x.id)&&(!canPlan()||!dueSoon(x.due_date,today)));
+  const repeats=canPlan()?eligible.flatMap(x=>repeatGroups([x],today)):repeatGroups(eligible,today);
+  const nudges=show?repeats.filter(group=>needsNudge(group,today)&&!group.open.some(x=>dueIds.has(x.id))):[];
   const html=due.map(item=>{
     const check=`due-check-${item.id}`,busy=v.pending||v.uncertain[item.id],over=daysUntil(item.due_date,today)<0;
     return `<li class="daily-todo-row todo-due-row${over?' is-over':''}"><label class="daily-todo-check" for="${e(check)}"><input id="${e(check)}" ` +
       `type="checkbox" data-future-todo-id="${e(item.id)}" ${busy?'disabled':''}></label><div class="daily-todo-main"><label class="daily-todo-text" ` +
-      `for="${e(check)}">${e(item.text)}</label><span class="todo-future-due is-soon${over?' is-over':''}">${dueLabel(item.due_date,today)}</span></div></li>`;
+      `for="${e(check)}">${e(item.text)}</label><span class="todo-future-due is-soon${over?' is-over':''}">${dueLabel(item.due_date,today)}</span></div>` +
+      `${noteOrigin(item)}</li>`;
   }).join('')+nudges.map(group=>{
     const lead=group.open[0],check=`due-check-${lead.id}`,busy=v.pending||v.uncertain[lead.id];
     return `<li class="daily-todo-row todo-due-row todo-due-times"><label class="daily-todo-check" for="${e(check)}"><input id="${e(check)}" ` +
       `type="checkbox" data-future-todo-id="${e(lead.id)}" ${busy?'disabled':''} aria-label="${e(group.text)} 做了一次"></label>` +
       `<div class="daily-todo-main"><label class="daily-todo-text" for="${e(check)}">${e(group.text)}</label>` +
-      `<span class="todo-future-due is-soon">${leftLabel(group)}${group.times>1?`（${group.done.length}/${group.times}）`:''}</span></div></li>`;
+      `<span class="todo-future-due is-soon">${leftLabel(group)}${group.times>1?`（${group.done.length}/${group.times}）`:''}</span></div>` +
+      `${noteOrigin(lead)}</li>`;
   }).join('');
   if(list.innerHTML!==html)list.innerHTML=html;
   list.hidden=!html;
@@ -252,11 +278,11 @@ export async function loadDueTodos() {
   v.loading=true;void showSavedFuture(v,key);
   try {const data=await api('/unscheduled-todos');if(v.owner!==key||owner()!==key||!Array.isArray(data.items))return;v.items=data.items;v.loaded=true;}
   catch {}
-  finally {if(v.owner===key&&owner()===key){v.loading=false;paintUnscheduledTodos();}}
+  finally {if(v.owner===key&&owner()===key){v.loading=false;paintUnscheduledTodos();bridge?.repaintToday?.();}}
 }
 /** Reads 未来待办 again after a change made elsewhere (a sentence on 今日 that completed or moved one). */
-export function refreshFutureTodos() {
-  current().loaded=false;void loadUnscheduledTodos();void loadDueTodos();
+export function refreshFutureTodos({plan=true}={}) {
+  current().loaded=false;void loadUnscheduledTodos({plan});void loadDueTodos();
 }
 /** Auto sync: a change here is still on its way, or a note is being written. */
 export function futureTodosBusy() {
@@ -265,12 +291,13 @@ export function futureTodosBusy() {
 /** Auto sync after another device saved: read the list again in place (未来待办, or the due rows on 今日). */
 export async function syncFutureTodos() {
   if(futureTodosBusy())return false;
-  if(visible())await loadUnscheduledTodos();
+  if(visible())await loadUnscheduledTodos({plan:false}); // syncTodosPage awaits the plan separately.
   else {current().loaded=false;await loadDueTodos();}
   return true;
 }
-export async function loadUnscheduledTodos() {
+export async function loadUnscheduledTodos({plan=true}={}) {
   if(!visible())return;
+  if(plan&&canPlan())void bridge.refreshPlan();
   const v=current(),key=v.owner;if(v.loading)return;v.loading=true;v.error='';paintUnscheduledTodos();
   if(!v.loaded)void showSavedFuture(v,key);
   try {const data=await api('/unscheduled-todos');if(v.owner!==key||owner()!==key||!Array.isArray(data.items))return;
@@ -283,6 +310,8 @@ const GROUP_NAME=Object.fromEntries(ADD_CHOICES);
 /** "认出「下周」，会存成「看电影」" while the sentence names a rough time and the menu still agrees with it. */
 function heardText(v) {
   if(smartTodoActive(FUTURE_SCOPE))return '';
+  const goal=canPlan()&&typedHabit(v.draft,v.manualPeriod?v.newPeriod:"");
+  if(goal)return `将添加习惯「${goal.text}」，每${goal.period==="week"?"周":"月"} ${goal.target} ${goal.unit==="days"?"天":"次"}`;
   const times=readTimes(v.draft);
   if(times&&REPEAT_OF[v.newPeriod]){const span=v.newPeriod==='every_week'?'周':'月';
     return `认出「每${span} ${times.times} 次」，会存成「${times.text}」：本${span}做 ${times.times} 次，做一次勾一次，下${span==='周'?'周':'个月'}重新算`;}
@@ -373,8 +402,14 @@ function timedNetwork(path,options = {}) {
   return apiNetwork(path,{...options,signal:controller.signal}).finally(() => clearTimeout(timer));
 }
 function formatMovedDate(date) { const [,month,day] = date.split('-'); return `${Number(month)}月${Number(day)}日`; }
+function blockedAction(id) {
+  const message=planUnverified()?'还没核对好安排和习惯，请联网后重试。':
+    liveHabits().some(row=>row.id===id)?'这是习惯，请在习惯栏操作。':'';
+  if(message)toast(message,true);
+  return Boolean(message);
+}
 export async function scheduleUnscheduledTodo(id,{complete = false} = {}) {
-  if (!onTodos()) return;
+  if (!onTodos()||blockedAction(id)) return;
   const v=current(),key=v.owner,row=v.items.find(item=>item.id===id && !item.deleted_at && !item.deleted);
   if (!row || v.pending) return;
   const unresolved = v.uncertain[id], original = unresolved?.row || structuredClone(row),
@@ -420,7 +455,7 @@ export async function scheduleUnscheduledTodo(id,{complete = false} = {}) {
     if (v.owner!==key || owner()!==key) return;
     try { guard(); } catch { return; }
     if (result.state==='confirmed') {
-      delete v.uncertain[id]; v.items=v.items.filter(item=>item.id!==id);
+      v.open=""; delete v.uncertain[id]; v.items=v.items.filter(item=>item.id!==id);
       if(result.next?.id&&!v.items.some(item=>item.id===result.next.id))v.items=[...v.items,result.next]; // 每周 / 每月 come back
       let cacheStatus='refresh';
       try { cacheStatus=await offline.acceptMovedTodo({source:result.source,todo:result.todo},token); } catch {}
@@ -430,6 +465,11 @@ export async function scheduleUnscheduledTodo(id,{complete = false} = {}) {
         day.revision++; } }
       const note=cacheStatus==='pending'?'；本地仍有待处理内容，请在设置中处理':cacheStatus==='saved'?'':'；本地缓存待刷新';
       toast(`已移至 ${formatMovedDate(date)}${note}`);
+      if(canPlan()) {
+        planView().collapsed.delete("scheduled");
+        void bridge.refreshPlan();
+        if(!state.todoPanel)bridge?.refreshToday?.();
+      }
     } else if (result.state==='failed') {
       toast(`移动失败，原项已保留：${result.reason}`,true);
     } else if (result.state==='not_started') {
@@ -453,6 +493,7 @@ const done=(v,typed,message)=>{
   if(message){v.notice=message;toast(message);}
 };
 const futureHooks={
+  reschedule:(row,date)=>bridge.reschedule(row,date),
   repaint:()=>paintUnscheduledTodos(),
   plain:(day,text)=>addTyped(text,'none'),
   commandItems:()=>bridge?.todayItems?.()||[],
@@ -468,6 +509,17 @@ export async function submitUnscheduledTodo({data}) {
   if(v.pending)return;if(!typed||typed.length>500){v.error='请填写 1–500 字的内容。';paintUnscheduledTodos();return;}
   // A menu chosen by hand wins; otherwise a sentence with a time in it is read by the model, as on 今日.
   // "每周两次…" is read here, not by the model, so the count is never lost.
+  const goal=canPlan()&&typedHabit(typed,v.manualPeriod?data.period:"");
+  if(goal){
+    const key=v.owner;
+    v.pending=true;v.error="";paintUnscheduledTodos();
+    try {
+      await bridge.saveHabitGoal(goal);
+      if(v.owner===key&&owner()===key)done(v,typed,"已添加习惯");
+    }catch(error){if(v.owner===key&&owner()===key)v.error=error.message;}
+    finally{if(v.owner===key&&owner()===key){v.pending=false;paintUnscheduledTodos();}}
+    return;
+  }
   const times=readTimes(typed);
   if(times&&(times.every||readPeriodWords(typed)?.period?.startsWith('every_')||REPEAT_OF[data.period]))return addTyped(typed,String(data.period||'none'));
   if(!v.manualPeriod&&smartTodoReady(typed,FUTURE_SCOPE))return confirmSmartTodo(FUTURE_DAY);
@@ -498,6 +550,10 @@ async function addTyped(typed,choice) {
 /** A confirmed reading for 未来待办, from either page: a rough time, a repeat or a deadline. */
 export async function addFutureTodo(proposal) {
   const counted=proposal.recurrence&&readTimes(proposal.text);
+  if(canPlan()&&counted?.times>1) {
+    const goal={text:counted.text,unit:"times",target:counted.times,period:proposal.recurrence};
+    return bridge.saveHabitGoal(goal);
+  }
   if(counted&&counted.times>1) {
     const one={...proposal,text:counted.text};let first=null;
     for(let i=0;i<counted.times;i++){const row=await addOne(one);first??=row;}
@@ -543,7 +599,7 @@ function undo(id,key,error) {
   v.error=`时间没保存上，这条先放在「不定」，可以点 ⋯ 再选一次（${error?.message||'请稍后再试'}）`;paintUnscheduledTodos();
 }
 async function change(id,method,body) {
-  if(!visible())return;const v=current(),key=v.owner,row=v.items.find(x=>x.id===id);if(!row||v.pending)return;
+  if(!visible()||blockedAction(id))return;const v=current(),key=v.owner,row=v.items.find(x=>x.id===id);if(!row||v.pending)return;
   v.pending=true;v.error='';paintUnscheduledTodos();
   try {const updated=await api('/unscheduled-todos/'+encodeURIComponent(id),{method,body:{...body,version:row.version}});
     if(v.owner===key&&owner()===key)v.items=v.items.map(x=>x.id===id?updated:x);}
@@ -574,7 +630,7 @@ export function setUnscheduledTodoPeriod(id,period) {
   return savePeriod(id,{period:period||null});
 }
 async function savePeriod(id,change) {
-  if(!visible())return;const v=current(),key=v.owner,row=v.items.find(x=>x.id===id);if(!row||v.pending)return;
+  if(!visible()||blockedAction(id))return;const v=current(),key=v.owner,row=v.items.find(x=>x.id===id);if(!row||v.pending)return;
   if(same(row,change)){v.open='';paintUnscheduledTodos();return;}
   v.pending=true;v.error='';paintUnscheduledTodos();
   try {const updated=await api('/unscheduled-todos/'+encodeURIComponent(id)+'/period',{method:'PATCH',body:{...change,version:row.version}});
@@ -588,6 +644,7 @@ export async function setUnscheduledTodoTimes(id,times) {
   const v=current(),key=v.owner,row=v.items.find(x=>x.id===id);
   if(!row||!row.recurrence||v.pending||!Number.isInteger(times)||times<1||times>MAX_TIMES)return;
   const group=repeatGroups(v.items,bjtDate()).find(g=>g.copies.some(x=>x.id===id));if(!group)return;
+  if(canPlan())return bridge.openHabitGoal(row,{period:row.recurrence,target:times});
   if(times===group.times){v.open='';paintUnscheduledTodos();return;}
   v.pending=true;v.error='';paintUnscheduledTodos();
   try {

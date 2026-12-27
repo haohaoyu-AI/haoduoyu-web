@@ -1748,3 +1748,68 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   .writer-detail-head { margin-inline:calc(-1 * var(--space-16)); padding-inline:var(--space-16); }
   .writer-scroll :is(td,th) { padding:var(--space-4) var(--space-8); }
 }
+
+/* AI 日报 · 原文阅读与查找 */
+#ai-reports .ai-board { grid-template-columns:minmax(0,1fr); }
+#ai-reports .ai-read-filters { display:grid; grid-template-columns:8em minmax(8em,12em) minmax(0,1fr); gap:8px; }
+#ai-reports .ai-read-filters .input { width:100%; min-width:0; min-height:40px; font-size:14px; text-overflow:ellipsis; }
+#ai-reports .ai-read-search { position:relative; min-width:0; }
+#ai-reports .ai-read-search > svg { position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--color-text-secondary); pointer-events:none; }
+#ai-reports .ai-read-search .input { padding-left:36px; }
+#ai-reports .ai-report-panel .ai-calendar-layout { flex-wrap:wrap; margin:10px 0 0; gap:4px; }
+#ai-reports .ai-report-panel #ai-report-date-title, #ai-reports .ai-read-action {
+  background:none; border:0; padding:4px 0; min-height:40px; color:var(--color-text); cursor:pointer; font:inherit;
+}
+#ai-reports .ai-report-panel #ai-report-date-title { font-size:15px; font-weight:600; margin:0; }
+#ai-reports #ai-report-date-title::after { content:""; display:inline-block; width:6px; height:6px; margin:0 4px 3px 9px;
+  border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); }
+#ai-reports #ai-report-date-title[aria-expanded=true]::after { transform:rotate(225deg); margin-bottom:0; }
+#ai-reports .ai-read-action { color:var(--color-primary); font-size:14px; }
+#ai-reports [data-ai-range] { margin-left:auto; }
+#ai-reports .ai-calendar-layout [hidden], #ai-reports .ai-read-tools [hidden] { display:none; }
+#ai-reports[data-ai-tab=reports] #ai-report-calendar:not([hidden]) { display:block; }
+#ai-reports .ai-calendar-grid { margin:0 auto 10px; gap:2px; font-size:13px; color:var(--color-text-secondary); }
+#ai-reports .ai-calendar-grid .btn { width:100%; min-width:0; min-height:40px; padding:0; font-size:14px; }
+#ai-reports .ai-calendar-grid [data-has-report] { position:relative; font-weight:700; }
+#ai-reports .ai-calendar-grid [data-has-report]::after { content:""; position:absolute; left:calc(50% - 2px); bottom:3px;
+  width:4px; height:4px; border-radius:50%; background:currentColor; }
+#ai-reports .ai-read-tools { display:flex; flex-wrap:wrap; align-items:center; gap:0 12px; }
+#ai-reports #ai-report-list-status { flex:1; margin:0; color:var(--color-text-secondary); font-size:13px; overflow-wrap:anywhere; }
+#ai-reports .ai-read-day > h3 { margin:10px 0 0; padding:10px 0 0; border-top:1px solid var(--color-divider); font-size:15px; font-weight:600; }
+#ai-reports .ai-read-item > summary {
+  display:grid; grid-template-columns:36px minmax(0,1fr) 18px; align-items:center; gap:12px; padding:14px 0; cursor:pointer; list-style:none;
+}
+#ai-reports .ai-read-item > summary::before { display:none; }
+#ai-reports .ai-read-item > summary::-webkit-details-marker { display:none; }
+#ai-reports .ai-read-item > summary > svg { color:var(--color-text-secondary); }
+#ai-reports .ai-read-item[open] > summary > svg { transform:rotate(90deg); }
+#ai-reports .ai-read-face { position:relative; display:grid; place-items:center; width:36px; height:36px; border-radius:50%; overflow:hidden;
+  color:var(--color-primary); background:var(--color-primary-muted); font-size:15px; font-weight:600; }
+#ai-reports .ai-read-face img { position:absolute; inset:0; object-fit:cover; }
+#ai-reports .ai-read-copy, #ai-reports .ai-weekly-sign { overflow-wrap:anywhere; }
+#ai-reports .ai-read-meta { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 6px; font-size:13px; color:var(--color-text-secondary); }
+#ai-reports .ai-read-meta strong { font-size:14px; }
+#ai-reports .ai-read-title { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:16px; line-height:1.5; }
+#ai-reports .ai-read-item[open] .ai-read-title { position:absolute; width:1px; height:1px; clip-path:inset(50%); }
+#ai-reports .ai-read-item .ai-report-markdown { font-size:16px; line-height:1.85; margin:0 0 14px 48px; }
+#ai-reports .ai-weekly-note { margin:0 0 12px; font-size:14px; line-height:1.7; color:var(--color-text-secondary); }
+#ai-reports .ai-weekly-sign { font-size:14px; }
+#ai-reports .ai-weekly-state { font-size:13px; font-weight:600; color:var(--color-text-secondary); }
+#ai-reports .ai-weekly-state[data-active=true] { color:var(--color-success); }
+#ai-reports .review-weekly-week > summary { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; cursor:pointer; }
+#ai-reports .review-weekly-body pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+@media (max-width:660px) {
+  #ai-reports .ai-read-filters { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  #ai-reports .ai-read-search { grid-column:1/-1; }
+  #ai-reports .ai-read-filters .input, #ai-reports .ai-read-action { min-height:44px; }
+  #ai-reports .ai-read-item > summary { align-items:start; gap:8px; }
+  #ai-reports .ai-read-item > summary > svg { margin-top:12px; }
+  #ai-reports .ai-read-item .ai-report-markdown { margin-left:0; }
+}
+@media (max-width:375px) {
+  #ai-reports .ai-report-panel .ai-calendar-layout { gap:0; }
+  #ai-reports .ai-report-panel #ai-report-date-title { font-size:14px; }
+  #ai-reports #ai-report-date-title::after { margin-inline:6px 2px; }
+  #ai-reports .ai-read-tools { gap:0 8px; }
+  #main #ai-reports .ai-report-panel .ai-calendar-step { min-width:36px; width:36px; }
+}

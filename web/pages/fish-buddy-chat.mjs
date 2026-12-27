@@ -386,6 +386,36 @@ export function buddyCompareQuestion() {
   buddyChatRemember(); buddyChatPaint({draft: true});
   buddyChatRoot()?.querySelector(".buddy-chat-text")?.focus?.({preventScroll: true});
 }
+// Uses only the explicitly selected person's existing chat. Never post, queue, approve
+// a device, replace a draft or fall back to an agent or a CLI conversation.
+export async function draftBuddyExcerpt(who,text,stillHere){
+  const view=buddyChatView;
+  if(!BUDDY_CHAT_WHO.includes(who)||!text?.trim()||text.length>BUDDY_CHAT_TEXT_MAX)throw Error("请核对所选原话。");
+  const owner=buddyChatOwner(),session=buddyRuntime.sessionEpoch;
+  const same=()=>owner&&owner===buddyChatOwner()&&session===buddyRuntime.sessionEpoch&&
+    buddyChatSite.page==="buddy"&&stillHere()&&!buddyChatVoice;
+  // Navigation can swap the shell at the next view transition. Await that render,
+  // then join its own read rather than starting a second request.
+  for(let i=0;i<80&&same()&&!(buddyChatHere()&&(view.reading||buddyChatReady()));i++)
+    await new Promise(done=>setTimeout(done,40));
+  if(same()&&view.reading)await view.reading;
+  if(!same()||!buddyChatHere()||!buddyChatReady())throw Error("这台设备暂时无法使用聊天，未放入草稿。");
+  const bound=buddyChatBound(who);
+  buddyChatKeepDraft();
+  if(view.drafts[who])throw Error("这位助手还有未发的草稿，请先处理，原稿已保留。");
+  buddyChatChoose(who);
+  if(view.reading)await view.reading;
+  if(!same()||!bound()||!buddyChatHere()||!buddyChatReady()||view.who!==who)throw Error("对话有变化，未放入草稿。");
+  const gate=buddyChatGateNow(who);
+  if(gate.blocked)throw Error("暂时联系不上这位助手，未放入草稿。");
+  const field=buddyChatRoot()?.querySelector(".buddy-chat-text");
+  if(!field||field.value||view.drafts[who])throw Error("草稿有变化，原稿已保留。");
+  view.drafts[who]=text;
+  view.heard[who]=true;
+  buddyChatRemember();
+  buddyChatPaint({draft:true});
+  field.focus({preventScroll:true});
+}
 function buddyChatMenuHtml() {
   const view = buddyChatView, who = view.who, usable = buddyChatReady();
   const pending = view.pendingTasks > 0 ? `<small class="buddy-chat-menu-badge">${view.pendingTasks} 件待确认</small>` :

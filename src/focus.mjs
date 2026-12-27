@@ -7,6 +7,7 @@ import {dailyNotesOwner} from './daily-notes.mjs';
 import {snapshotDate} from './business-snapshot.mjs';
 import {noteEditor,limitNoteWrites} from './public-note-access.mjs';
 import {BEIJING_OFFSET,DAY,beijingDay,shift} from './lib/time.mjs';
+import {todoPredecessors} from './todo-lineage.mjs';
 import {ensureFocusSchema} from './focus-schema.mjs';
 
 export const FOCUS_ROUTES=['/focus','/widget-settings','/todo-tags'];
@@ -213,8 +214,11 @@ async function handleRead(store,request,route,owner,env,origin,query) {
     const ids=query.has('ids')?query.get('ids').split(',').filter(Boolean).map(value=>id(value,'待办')):null;
     if(ids&&ids.length>200)throw fail(400,'VALIDATION_ERROR','一次最多查 200 条待办');
     if(ids&&!ids.length)return {todos:[]};
+    const prior=ids&&env.verifiedLoginUserId===owner&&request.headers.get('X-Todo-Lineage')==='1'
+      ?await todoPredecessors(store,owner,ids):new Map();
+    const lookup=prior.size?[...new Set([...ids,...[...prior.values()].flatMap(set=>[...set])])]:ids;
     const rows=await store.all('SELECT '+fields+' FROM matrix_focus_sessions WHERE user_id=? AND deleted_at IS NULL AND todo_id IS NOT NULL'+
-      (ids?' AND todo_id IN (SELECT value FROM json_each(?))':'')+' ORDER BY started_at LIMIT ?',owner,...(ids?[JSON.stringify(ids)]:[]),RANGE_ROWS+1);
+      (ids?' AND todo_id IN (SELECT value FROM json_each(?))':'')+' ORDER BY started_at LIMIT ?',owner,...(lookup?[JSON.stringify(lookup)]:[]),RANGE_ROWS+1);
     if(rows.length>RANGE_ROWS)throw fail(413,'FOCUS_TOO_LARGE','待办专注记录太多，请用 ids 指定待办');
     const totals=new Map();
     for(const row of rows) {
@@ -223,7 +227,13 @@ async function handleRead(store,request,route,owner,env,origin,query) {
       item.todo_text=row.todo_text||item.todo_text;item.last_at=row.ended_at||iso(now);
       totals.set(row.todo_id,item);
     }
-    return {todos:[...totals.values()].sort((a,b)=>b.seconds-a.seconds)};
+    const shown=prior.size?ids.map(todo_id=>{
+      const parts=[...(prior.get(todo_id)||[]),todo_id].map(id=>totals.get(id)).filter(Boolean);
+      if(!parts.length)return null;
+      const latest=parts.sort((a,b)=>b.last_at.localeCompare(a.last_at))[0];
+      return {...latest,todo_id,seconds:parts.reduce((sum,x)=>sum+x.seconds,0),sessions:parts.reduce((sum,x)=>sum+x.sessions,0)};
+    }).filter(Boolean):[...totals.values()];
+    return {todos:shown.sort((a,b)=>b.seconds-a.seconds)};
   }
   if(/^\/focus\/sessions\/[^/]+$/.test(route)) {
     queryFor(query,[]);

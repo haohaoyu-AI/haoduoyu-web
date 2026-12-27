@@ -32,6 +32,7 @@ import {backToResults, returningToResults, searchKey} from "./site-search.mjs";
 import {readingBack, readingPopstate} from "./reading-room.mjs";
 import {buddyChatCloseMenu} from "./pages/fish-buddy-chat.mjs";
 import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
+import {installNoteWorkspace} from "./note-workspace.mjs";
 // 安卓返回键、Windows 侧键和页面上的返回箭头都走这里：先关盖在上面的，再回这一页的主界面，再回打开它的那一页，
 // 最后回首页。已经在首页就返回 false，由 App 自己决定离开。
 // 写手排行榜点开的明细：返回先收它，榜单、筛选和位置都不动。
@@ -284,6 +285,7 @@ function registerEvents() {
   document.addEventListener("submit", event => touchSubmit(event, handleFormSubmit));
   window.addEventListener("resize", handleResize);
   window.addEventListener("popstate", handlePopstate);
+  installNoteWorkspace();
 }
 export {
   registerEvents

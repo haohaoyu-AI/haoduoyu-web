@@ -4086,6 +4086,15 @@ export async function openRecordingTools({transfers = false, pick = false} = {})
   }
   return {opened:true,transfers:shown,picker};
 }
+// 已由碎碎念的本人接口确认过来源，只向单条录音接口要详情。
+export async function openNoteRecording(id) {
+  if (!state.me?.login || !state.recordingLibrary || !/^[0-9a-f-]{36}$/.test(id)) throw new Error('请重新进入录音库');
+  const scope = catalogScope();
+  await openRecordingTools();
+  if (scope !== catalogScope()) throw new Error('身份已变化');
+  await openItem(id);
+  return {opened:ui.detail?.id === id && scope === catalogScope()};
+}
 export async function openRecording({id} = {}) {
   const scope = catalogScope();
   await recordingIndex();

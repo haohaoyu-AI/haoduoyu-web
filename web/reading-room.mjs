@@ -1,4 +1,5 @@
 import {state} from "./core/state.mjs";
+import {mountBookExcerpts} from "./note-book.mjs";
 
 // Windows 3.11.10 不允许子框架导航。保留整个工作台和录音，只在点开时载入书房。
 let room = null, moduleAttempt = 0;
@@ -39,6 +40,7 @@ async function loadRoom(current) {
   const {dialog, status} = current;
   const host = document.createElement("div");
   const root = host.attachShadow({mode:"open"});
+  host.className = "reading-host";
   dialog.append(host);
   status.textContent = "正在打开书房…";
   const controller = new AbortController();
@@ -52,6 +54,7 @@ async function loadRoom(current) {
     if (room !== current) return;
     root.append(app);
     current.view = module.mountReading(root, readingBack);
+    current.excerpts = mountBookExcerpts(dialog,root,controller.signal);
     status.parentElement.hidden = true;
     root.getElementById("return-home").focus({preventScroll:true});
   } catch {
@@ -100,6 +103,7 @@ export function dismissReading() {
 // 只借一条同地址历史。浏览器、安卓返回键和 Windows 侧键都按面板 → 阅读 → 书房 → 原页返回。
 export function readingBack() {
   if (!room) return false;
+  if (room.excerpts?.back()) return true;
   if (!room.closing && !room.view?.back()) {
     if (history.state?.readingRoom) {
       room.closing = true;
@@ -112,7 +116,7 @@ export function readingPopstate() {
   if (!room) {
     if (!history.state?.readingRoom) return false;
     openReading();
-  } else if (!room.closing && room.view?.back()) pushRoom();
+  } else if (!room.closing && (room.excerpts?.back()||room.view?.back())) pushRoom();
   else dismissReading();
   return true;
 }

@@ -128,7 +128,7 @@ export async function confirmSmartTodo(day) {
 async function confirmCommand(day, proposal) {
   const sequence = smart.sequence;
   try {
-    const result = await runTodoCommand(proposal, smart.rows);
+    const result = await runTodoCommand(proposal, smart.rows, hooks.reschedule);
     if (sequence !== smart.sequence) return;
     hooks.consume?.(day, smart.sentence);
     Object.assign(smart, { status: "done", busy: false, proposal: null, rows: null, done: result });

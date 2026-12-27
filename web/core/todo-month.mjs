@@ -72,7 +72,10 @@ async function loadTodoMonth(snapshot, controller, expired, deps) {
     }
     if (snapshot.fresh.size === count) snapshot.expiresAt = now() + 60000;
   } catch (error) {
-    if (valid()) snapshot.error = error.message || '月记录读取失败，请重试';
+    if (valid()) {
+      if (error.status === 429) limits.cooldown = Math.max(limits.cooldown, now() + (error.retryAfterMs || 60000));
+      snapshot.error = error.message || '月记录读取失败，请重试';
+    }
   } finally {
     if (snapshot.controller === controller) {
       snapshot.controller = null; snapshot.loading = false;
@@ -93,7 +96,7 @@ export function createTodoMonthLoader({read, seed, active, changed = () => {}, n
     if (!snapshot?.controller) return;
     snapshot.controller.abort(); snapshot.controller = null; snapshot.loading = false;
   }
-  function open(month, nextOwner) {
+  function open(month, nextOwner, {invalidate = false} = {}) {
     if (owner !== nextOwner) {
       cancel(current); months.clear(); owner = nextOwner; current = null; limits.cooldown = 0;
     }
@@ -104,6 +107,7 @@ export function createTodoMonthLoader({read, seed, active, changed = () => {}, n
       months.set(month, snapshot);
     }
     current = snapshot;
+    if (invalidate && !snapshot.loading) snapshot.fresh.clear();
     const count = monthDays(month), deadline = Math.max(snapshot.retryAt, limits.cooldown);
     if (snapshot.fresh.size === count && now() < snapshot.expiresAt) snapshot.error = "";
     const expired = snapshot.fresh.size === count && now() >= snapshot.expiresAt;

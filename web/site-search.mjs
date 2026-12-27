@@ -1,15 +1,17 @@
 // 全局搜索：待办、碎碎念、想法池一起搜。先翻手机里存着的，再问网站要更早的。
 // 搜的字只在这次打开的内存里：不进地址、不进浏览器历史、不存进手机。
-import {api} from './core/api.mjs';
-import {$, $$} from './core/dom.mjs';
+import {api, apiNetwork} from './core/api.mjs';
+import {$, $$, e} from './core/dom.mjs';
 import {bjtDate} from './core/format.mjs';
 import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from './core/daily-notes-state.mjs';
 import {markSearchStep, openedFromSearch, takeSearchStep, updateRoute} from './core/router.mjs';
-import {itemKey, mergeResults} from './core/search-match.mjs';
+import {earlierNoteSources, noteSearchQuery, noteSearchResults} from './core/notes-search.mjs';
+import {revealNoteText} from './notes-preview.mjs';
+import {itemKey, markWords, mergeResults} from './core/search-match.mjs';
 import {runtime, state} from './core/state.mjs';
 import {touchMode, transitionRoute} from './core/touch-feedback.mjs';
 import {renderShell} from './controller.mjs';
-import {currentNotesView, selectNotesView} from './daily-notes-controller.mjs';
+import {currentNotesView, selectNotesView, noteSearchLabels, rememberNotePosition} from './daily-notes-controller.mjs';
 import {searchDiaryNext} from './diary-controller.mjs';
 import {getOfflineRuntime} from './offline/runtime.mjs';
 import {showIdea} from './pages/ideas.mjs';
@@ -26,7 +28,8 @@ const freshHunt = () => ({q: '', terms: [], phase: 'empty', remote: new Map(), e
 let hunt = null; // 这一次搜索，关掉面板也先留着：从结果点过去再返回时用
 let huntPressed = false, huntLate = false;
 const huntInput = () => $('#overlay #gs-input');
-const sameHunt = search => hunt === search && search.epoch === runtime.sessionEpoch;
+const sameHunt = search => hunt === search && search.epoch === runtime.sessionEpoch && state.me &&
+  search.owner === state.me.id && search.login === state.me.login;
 
 // ---- 开和关 ----
 function huntCovered() {
@@ -39,6 +42,10 @@ function showPanel() {
   modal.classList.add('gs-modal'); modal.parentElement.classList.add('gs-backdrop');
   $('.modal-head > div', modal).insertAdjacentHTML('beforeend', searchField);
   const field = huntInput(), scroller = $('.modal-body', modal);
+  scroller.addEventListener('click', event => {
+    const mode = event.target.closest('[data-note-search-mode]');
+    if (mode && hunt && sameHunt(hunt)) huntTyped(false, mode.dataset.noteSearchMode);
+  });
   field.addEventListener('input', event => huntTyped(event.isComposing));
   field.addEventListener('compositionend', () => huntTyped());
   field.addEventListener('keydown', event => {
@@ -67,7 +74,8 @@ export function openSiteSearch() {
   if (huntInput()) { huntInput().focus(); return; }
   if (huntCovered()) return;
   stopAsking();
-  hunt = {...freshHunt(), epoch: runtime.sessionEpoch, local: null, readAt: 0, request: null, timer: 0, step: 0, notesView: ''};
+  hunt = {...freshHunt(), epoch: runtime.sessionEpoch, owner: state.me.id, login: state.me.login,
+    local: null, readAt: 0, request: null, timer: 0, step: 0, notesView: ''};
   showPanel().focus();
   void readPhone(hunt);
   paintHunt();
@@ -86,15 +94,20 @@ async function readPhone(search) {
   search.local = rows;
   paintHunt();
 }
-const huntItems = search => search.terms.length ? mergeResults({local: search.local || undefined, remote: [...search.remote.values()],
+const huntItems = search => search.noteQuery ? noteSearchResults(search, noteSearchLabels) : search.terms.length ?
+  mergeResults({local: search.local || undefined, remote: [...search.remote.values()],
   edges: search.edges, terms: search.terms}) : [];
-function huntTyped(composing = false) {
+function huntTyped(composing = false, mode = '') {
   const search = hunt, q = tidySearch(huntInput()?.value);
-  if (!search || !huntInput() || q === search.q) return;
+  if (!search || !sameHunt(search) || !huntInput() || !mode && q === search.q) return;
   huntPressed = false; // 已经在打字了，手指不在列表上
   stopAsking();
+  const parsed = state.me.login && noteSearchQuery(q, undefined, noteSearchLabels());
+  const noteQuery = mode === 'plain' ? null : parsed;
   const terms = searchTerms(q), size = searchSize(terms), oneWord = size === 1 && HANZI.test(q);
-  Object.assign(search, freshHunt(), {q, terms: size > 1 || oneWord ? terms : [], oneWord, phase: !size ? 'empty' : size < 2 ? 'short' : 'wait'});
+  Object.assign(search, freshHunt(), {q, parsed, noteQuery, before:undefined, oneWord,
+    terms:noteQuery ? searchTerms(noteQuery.words) : size > 1 || oneWord ? terms : [],
+    phase:noteQuery ? 'wait' : !size ? 'empty' : size < 2 ? 'short' : 'wait'});
   if (Date.now() - search.readAt > LOCAL_MS) void readPhone(search);
   if (search.phase === 'wait') search.timer = setTimeout(() => void ask(search), composing ? COMPOSING_MS : TYPING_MS);
   paintHunt();
@@ -106,13 +119,33 @@ function askNow() {
   clearTimeout(hunt.timer);
   void ask(hunt);
 }
+async function askNotes(search, before, request, current) {
+  const query = search.noteQuery;
+  // 只在明确问最早的一条时接着核实，限制每次的翻页次数，更多由人决定。
+  for (let page = 0; page < 3; page++) {
+    if (!current() || !huntInput()) return;
+    search.before = before;
+    const data = await apiNetwork('/note-entries/search', {method:'POST', body:{...query, before}, signal:request.signal, silent:true});
+    if (!current()) return;
+    for (const item of data.items) search.remote.set(itemKey(item), item);
+    for (const name of Object.keys(before || {life:1, work:1, legacyLife:1, legacyWork:1}))
+      search.edges[name] = data.next[name] || null;
+    search.next = query.first ? earlierNoteSources(data.next, huntItems(search)[0]) : data.next;
+    if (!query.first || !Object.keys(search.next).length) break;
+    before = search.next;
+  }
+  if (before) search.open.add('note');
+  search.phase = 'done';
+}
 async function ask(search, before) {
+  if (!sameHunt(search) || !huntInput()) return;
   const request = search.request = new AbortController(), current = () => sameHunt(search) && search.request === request;
   search.before = before; search.phase = 'wait'; paintHunt();
   let tooLong = false;
   const timer = setTimeout(() => { tooLong = true; request.abort(); }, PATIENT_MS);
   try {
     if (globalThis.navigator?.onLine === false) throw Object.assign(new Error('没有连上网'), {code: 'NETWORK_UNAVAILABLE'});
+    if (search.noteQuery) return await askNotes(search, before, request, current);
     const data = await api('/search', {method: 'POST', body: {q: search.q, ...(before ? {before} : {})}, signal: request.signal,
       context: {silent: true, controller: request}});
     if (!current()) return;
@@ -132,15 +165,33 @@ async function ask(search, before) {
     if (current()) { search.request = null; paintHunt(); }
   }
 }
+function noteSearchContext(search, more) {
+  if (!search.parsed) return search.phase === 'empty' && state.me.login ?
+    '<p class="gs-hint">找碎碎念可以试试「上个月 #工作 开会」或「第一次提到青团」。</p>' : '';
+  const query = search.noteQuery;
+  const switcher = '<button type="button" class="btn text" data-note-search-mode="' + (query ? 'plain' : 'notes') + '">' +
+    (query ? '按原句搜全部' : '按条件搜碎碎念') + '</button>';
+  if (!query) return switcher;
+  const {start,end,label,first,words} = query;
+  const filters = [start === end ? start : start + ' 至 ' + end, label && '#' + label, words, first && '第一次提到'].filter(Boolean);
+  const incomplete = first && more && search.phase === 'done' ? '还没查完，继续核对最早的一条。' : '';
+  return '<div class="gs-note-filters"><span>碎碎念 · ' + e(filters.join(' · ')) + '</span>' + switcher + '</div>' + incomplete;
+}
 function paintHunt() {
   const search = hunt, results = $('#overlay #gs-results');
-  if (!search || !results) return;
+  if (!search || !sameHunt(search) || !results) return;
   if (huntPressed) { huntLate = true; return; }
   huntLate = false;
-  const items = huntItems(search);
-  const shown = {...search, more: Object.keys(search.next).length > 0, diary: state.diaryPage && search.q,
+  const more = Object.keys(search.next).length > 0;
+  const verifying = search.noteQuery?.first && (search.phase === 'wait' || more && search.phase === 'done');
+  const items = verifying ? [] : huntItems(search);
+  const shown = {...search, more, diary: state.diaryPage && search.q,
     recordings: state.recordingLibrary === true && search.q};
-  const status = $('#overlay #gs-status'), text = searchStatus(shown, items.length), html = searchBody(shown, items);
+  const status = $('#overlay #gs-status'), text = searchStatus(shown, items.length);
+  const body = verifying && search.phase === 'done' ?
+    '<button type="button" class="btn gs-older" data-action="search-older" data-key="older">继续核对</button>' :
+    searchBody(shown, items);
+  const html = noteSearchContext(search, more) + body;
   if (status.innerHTML !== text) status.innerHTML = text;
   if (search.html !== html || !results.firstChild) {
     const key = results.contains(document.activeElement) ? document.activeElement.dataset.key : '';
@@ -155,7 +206,8 @@ function leaveFor(page, key, prepare) {
   const search = hunt;
   stopAsking();
   if (search.phase === 'wait') search.phase = 'stopped';
-  Object.assign(search, {focus: key, scroll: $('#overlay .modal-body')?.scrollTop || 0, notesView: currentNotesView(), step: markSearchStep()});
+  Object.assign(search, {focus: key, scroll: $('#overlay .modal-body')?.scrollTop || 0, notesView: currentNotesView(),
+    restoreNotes: rememberNotePosition(), step: markSearchStep()});
   state.page = page;
   prepare?.();
   updateRoute(true, {mode: 'search'});
@@ -182,20 +234,34 @@ function openTodo(item) {
   });
 }
 function openNote(item) {
+  const search = hunt;
+  let marked = null, original = '';
   leaveFor('notes', itemKey(item), () => {
     selectNotesView('today');
     setDailyNotesRouteCategory(item.category === 'work' ? 'work' : 'life');
     setDailyNotesRouteDate(item.date);
   });
-  reveal(() => item.source.startsWith('legacy') ? $('#notes-legacy-saved') :
-    $(`#daily-notes :is(#notes-entry-list,#notes-unpublished) [data-note-entry="${CSS.escape(item.id)}"]`));
+  reveal(() => {
+    if (!sameHunt(search)) return null;
+    const article = item.source.startsWith('legacy') ? $('#notes-legacy-saved') :
+      $(`#daily-notes :is(#notes-entry-list,#notes-unpublished) [data-note-entry="${CSS.escape(item.id)}"]`);
+    const body = article?.querySelector('.note-entry-reader');
+    if (!body || !body.getClientRects().length) return null;
+    if (body !== marked || body.textContent !== original) {
+      marked = body; original = body.textContent;
+      if (search.terms.length) body.innerHTML = markWords(original, search.terms);
+      revealNoteText(body);
+    }
+    const hit = body.querySelector('mark');
+    return hit && body.clientHeight > window.innerHeight * 0.55 ? hit : article;
+  });
 }
 export function openSearchResult({target}) {
   const search = hunt, item = search && huntItems(search).find(row => itemKey(row) === target.dataset.key);
   if (!item || !sameHunt(search)) return;
   if (['todo', 'future', 'template'].includes(item.source)) openTodo(item);
   // 想法池那一页没有存进手机，断网时改看写下它的那一天。
-  else if (item.idea && search.phase !== 'offline') { leaveFor('ideas', itemKey(item)); reveal(() => showIdea(item.id)); }
+  else if (item.idea && !search.noteQuery && search.phase !== 'offline') { leaveFor('ideas', itemKey(item)); reveal(() => showIdea(item.id)); }
   else openNote(item);
 }
 export function openSearchElsewhere({target}) {
@@ -238,6 +304,7 @@ export function returningToResults() {
   return () => {
     if (!sameHunt(search) || huntCovered()) return;
     const {scroll, focus} = search;
+    search.restoreNotes?.();
     showPanel().value = search.q;
     search.html = '';
     paintHunt();
@@ -252,7 +319,7 @@ export function returningToResults() {
 let revealing = null;
 function reveal(find) {
   revealing?.abort();
-  const here = location.href, started = Date.now(), mine = revealing = new AbortController(), {signal} = mine;
+  const here = location.href, epoch = runtime.sessionEpoch, started = Date.now(), mine = revealing = new AbortController(), {signal} = mine;
   let shown = null, since = 0;
   // 人一动手就不再抢着滚。
   for (const type of ['pointerdown', 'wheel', 'keydown']) window.addEventListener(type, () => mine.abort(), {passive: true, signal});
@@ -260,7 +327,7 @@ function reveal(find) {
   const finish = () => mine.abort();
   function look() {
     if (signal.aborted) return;
-    if (location.href !== here || !state.me) { finish(); return; }
+    if (location.href !== here || !state.me || epoch !== runtime.sessionEpoch) { finish(); return; }
     const node = find();
     // 先画的是手机里的，网站的到了会整块换掉：换了就再滚一次。
     const box = node?.getClientRects()[0];

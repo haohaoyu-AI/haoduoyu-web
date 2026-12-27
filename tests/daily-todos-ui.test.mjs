@@ -1316,3 +1316,142 @@ test('断网时写的备注关掉页面也还在，联网打开就能存', async
   assert.equal(again.run("siteRows.get('note-completion').note"), '合成新备注');
   assert.equal([...localStore.keys()].filter(key => key.includes('todo-words')).length, 0);
 });
+
+test('a carried task has one row and a stable note origin through starring, folding, and removing the star', () => {
+  const c=client();
+  c.put("copy",item("copy","2026-10-23",{text:"取书"}));
+  c.run(`Object.assign(state.me,{login:true,recordingScope:"owner"});
+    todoDay().items=[copy];const model=planView();model.ready=true;
+    model.byId.set(copy.id,{root_id:"original",original_date:"2026-10-19"})`);
+  const rows=()=>c.run("dayRows(todoDay())");
+  assert.match(rows(),/之前没做完的[\s\S]*1 件未完成[\s\S]*顺延自 10月19日/);
+  assert.doesNotMatch(rows(),/今日重点 1|tp-list-priority/);
+  c.run("model.collapsed.add('carry')");
+  assert.match(rows(),/id="tp-list-carry" hidden/);
+  c.run("model.stars=[{id:copy.id,on:true,source:'manual',version:1}]");
+  const pinned=rows();
+  assert.equal((pinned.match(/data-todo-id="copy"/g)||[]).length,1);
+  assert.match(pinned,/今日重点[\s\S]*顺延自 10月19日[\s\S]*data-action="todo-focus-start"/);
+  assert.match(pinned,/data-note-origin-for="copy" data-note-origin-root="original" hidden/);
+  assert.doesNotMatch(pinned,/之前没做完的/);
+  c.run("model.stars[0].on=false");
+  assert.match(rows(),/之前没做完的[\s\S]*取书/);
+});
+
+test('late owner plan, star and focus responses cannot replace the next login', async () => {
+  const c=client();
+  c.run(`Object.assign(state.me,{login:true,recordingScope:"first"});
+    let finishRead,finishStar,finishFocusRead;
+    apiNetwork=(path,opts)=>new Promise(resolve=>{if(opts.method)finishStar=resolve;else finishRead=resolve});
+    api=()=>new Promise(resolve=>finishFocusRead=resolve);
+    const previousPlan=planView(),readingPlan=readPlan(),savingPlan=changeStars(previousPlan,["first-row"],true,"manual").catch(error=>error.name);
+    const readingClock=refreshFocus(true);
+    runtime.sessionEpoch++;state.me={id:'synthetic-todo-user',login:true,recordingScope:"second"};
+    planView().stars=[{id:'second-row',on:true}];
+    finishStar([{id:'first-row',on:true}]);finishRead({today:bjtDate(),items:[{id:'private'}],origins:[],stars:[],habits:[]});
+    finishFocusRead({session:{id:"first-focus",status:"running",focused_seconds:7}})`);
+  assert.equal(await c.run("readingPlan"),false);
+  assert.equal(await c.run("savingPlan"),"AbortError");
+  await c.run("readingClock");
+  assert.equal(c.run("planView().stars[0].id"),"second-row");
+  assert.equal(c.run("planView().items.length"),0);
+  assert.equal(c.run("focusSnapshot().session"),null);
+});
+
+test('scheduled reminders keep the original deadline and disappear on the execution day when the real row is present', () => {
+  const c=client();
+  c.run(`Object.assign(state.me,{login:true,recordingScope:"owner"});
+    const planned={id:"story",text:"交稿",date:"2026-10-24",due_date:"2026-10-26",scheduled:true};
+    planView().ready=true;planView().items=[planned]`);
+  assert.match(c.run("dayRows(todoDay())"),/10月24日执行[\s\S]*10\/26 截止/);
+  c.run("futureTodoView().items=[{...planned,date:null}]");
+  assert.equal((c.run("dayRows(todoDay())").match(/data-note-origin-for="story"/g)||[]).length,1);
+  c.run("planned.date='2026-10-23';todoDay().items=[planned]");
+  assert.equal((c.run("dayRows(todoDay())").match(/data-note-origin-for="story"/g)||[]).length,1);
+});
+
+test('offline scope initialization keeps the authenticated read, changing an existing scope drops it', async () => {
+  const c=client();
+  c.run(`Object.assign(state.me,{login:true,recordingScope:"owner"});
+    let offlineScope=null,finishRead;
+    getOfflineRuntime=()=>({state:{scope:offlineScope}});
+    apiNetwork=()=>new Promise(resolve=>finishRead=resolve);
+    const firstPlan=planView(),pendingPlanRead=readPlan();offlineScope="verified";
+    finishRead({today:bjtDate(),items:[],origins:[],stars:[{id:'one',on:true}],habits:[]})`);
+  assert.equal(await c.run("pendingPlanRead"),true);
+  assert.equal(c.run("firstPlan===planView()&&planView().stars[0].on"),true);
+  assert.equal(c.run("offlineScope='changed';firstPlan===planView()"),false);
+  assert.equal(c.run("planView().stars.length"),0);
+});
+
+test('离线改期只允许查明无关联的普通待办，未知、已关联和顺延项都在原地保留',async()=>{
+  const make = (proof,extra={})=>{
+    const c=client({online:false});
+    todoSite(c,[item('note-task','2026-10-23',extra)]);
+    c.run("Object.assign(state.me,{login:true,recordingScope:'owner'});planView().ready=true;planView().byId.set('note-task',todoDay().items[0])");
+    if(proof)c.nodes.set('#todo-items [data-note-origin-for="note-task"]',{dataset:{noteOriginRoot:'note-task',...proof}});
+    return c;
+  };
+  const move="moveTodo({id:'note-task',date:'2026-10-23',to:'2026-10-24'})";
+  for(const c of [make(),make({}),make({noteOriginRoot:'other',noteUnlinked:'1'}),
+    make({noteUnlinked:'1'},{original_date:'2026-10-21'}),make({noteUnlinked:'1'},{scheduled:true})]) {
+    assert.equal(await c.run(move),false);
+    assert.equal(c.run('siteCalls.length'),0);
+    assert.match(c.run('todoDay().error'),/联网后再改期/);
+    assert.equal(c.run("todoDay().items[0].id"),'note-task');
+  }
+  for(const stale of ["planView().ready=false","planView().error='503'","planView().byId.clear()","runtime.sessionEpoch++"]){
+    const c=make({noteUnlinked:'1'});
+    c.run(stale);
+    assert.equal(await c.run(move),false);
+    assert.equal(c.run('siteCalls.length'),0);
+  }
+  const plain=make({noteUnlinked:'1'});
+  assert.equal(await plain.run(move),true);
+  assert.deepEqual(JSON.parse(plain.run('liveRows()')),[['2026-10-24','Synthetic note-task','']]);
+});
+
+test('登录后联网改期使用保留编号的安排接口，原稿、选中日期与原文挂点不变',async()=>{
+  const c=client();
+  todoSite(c,[item('note-task','2026-10-23')]);
+  c.run(`Object.assign(state.me,{login:true,recordingScope:'owner'});
+    todoDay().draft='未提交的字';todoDay("2026-10-24").loaded=true;
+    const scheduleCalls=[];apiNetwork=async(path,options)=>{
+      if(!options.method)return {today:bjtDate(),items:[],origins:[],stars:[],habits:[]};
+      scheduleCalls.push([path,options.body.id]);return {todo:{...todoDay().items[0],date:options.body.to,version:2,updated_at:"2026-10-23T07:30:00.000Z"}};
+    }`);
+  assert.equal(await c.run("moveTodo({id:'note-task',date:'2026-10-23',to:'2026-10-24'})"),true);
+  assert.deepEqual(JSON.parse(c.run('JSON.stringify(scheduleCalls)')),[['/todos/plan/schedule','note-task']]);
+  assert.equal(c.run('siteCalls.length'),0);
+  assert.equal(c.run('todoDay().draft'),'未提交的字');
+  assert.equal(c.run('todoDate()'),'2026-10-23');
+  assert.match(c.run("dayRows(todoDay('2026-10-24'))"),/data-note-origin-for="note-task" data-note-origin-root="note-task"/);
+});
+
+test('旧版误勾选的活跃习惯仍留在习惯栏，提供明确的恢复入口',()=>{
+  const c=client();
+  c.run(`Object.assign(state.me,{login:true,recordingScope:"owner"});
+    const legacyHabit={id:"reading",active:true,completed:true,text:"阅读",unit:"days",period:"week",target:3,records:[],item_version:2};
+    planView().habits=[legacyHabit];planView().expanded.add(legacyHabit.id)`);
+  assert.match(c.run('dayRows(todoDay())'),/已被勾选[\s\S]*恢复习惯[\s\S]*修改目标/);
+  assert.doesNotMatch(c.run('dayRows(todoDay())'),/data-tp="log"/);
+});
+
+test('计划未读到或 503 时未来事项只读，重试确认后才显示对应操作',async()=>{
+  const c=client(),list={innerHTML:''},bar={innerHTML:''};
+  c.nodes.set('#todo-future',{querySelector:sel=>sel==='#todo-future-items'?list:sel==='#tp-future-bar'?bar:null});
+  c.run(`Object.assign(state.me,{login:true,recordingScope:'owner'});state.todoPanel='future';
+    futureTodoView().items=[{id:"weekly",text:"读书",version:1,completed:false}];
+    paintSmartTodo=()=>{};paintFutureList();`);
+  assert.match(list.innerHTML,/正在核对安排和习惯[\s\S]*读书/);
+  assert.doesNotMatch(list.innerHTML,/data-future-todo-id|todo-future-menu/);
+  await c.run('apiNetwork=async()=>{throw Object.assign(new Error("暂时不可用"),{status:503})};readPlan()');
+  c.run('paintFutureList()');
+  assert.match(bar.innerHTML,/联网后重试[\s\S]*data-tp="retry"/);
+  assert.doesNotMatch(list.innerHTML,/data-future-todo-id|todo-future-menu/);
+  await c.run(`apiNetwork=async()=>({items:[],stars:[],origins:[],today:bjtDate(),
+    habits:[{id:"weekly",text:"读书",unit:"days",period:"week",target:3,active:true,records:[]}]});readPlan()`);
+  c.run('paintFutureList()');
+  assert.match(list.innerHTML,/习惯[\s\S]*data-tp="log"/);
+  assert.doesNotMatch(list.innerHTML,/data-future-todo-id|todo-future-menu/);
+});

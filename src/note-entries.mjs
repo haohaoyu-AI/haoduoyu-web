@@ -9,6 +9,7 @@ import {noteEditor,limitNoteWrites} from './public-note-access.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {NOTE_ENTRY_LIMITS,noteEntryId,noteEntryCategory,noteEntryQuery,noteEntryInput,noteEntryTextInput,noteLabel} from './note-entry-validation.mjs';
 import {handleNoteLabels} from './note-labels.mjs';
+import {handleNoteSearch} from './note-search.mjs';
 import {handleNoteMonth} from './note-month.mjs';
 import {handleLabelBackfill} from './label-backfill.mjs';
 
@@ -261,7 +262,8 @@ export async function handleNoteEntries(db,request,route,env,origin,initialRevis
   const textPatch=/^\/note-entries\/([^/]+)\/text$/.exec(route);
   if(textPatch&&request.method==='PATCH')return updateNoteText(db,request,owner,noteEntryId(textPatch[1]),env,origin);
   if(route==='/note-entries/labels')return handleNoteLabels(db,request,owner,env,origin,initialRevision);
-  if(route==='/note-entries/month')return handleNoteMonth(db,request,owner,initialRevision);
+  if(route==='/note-entries/search')return handleNoteSearch(db,request,owner,origin,session);
+  if(route==='/note-entries/month')return handleNoteMonth(db,request,owner,initialRevision,session?.userId===owner);
   if(route==='/note-entries/label-backfill')return handleLabelBackfill(db,request,owner,env,origin);
   if(request.method==='GET')return readEntries(db,request,route,owner,env,origin,initialRevision);
   return writeEntry(db,request,route,owner,env,origin,session);

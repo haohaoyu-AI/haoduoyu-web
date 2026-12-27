@@ -3172,3 +3172,70 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
   #diary .dj-memory-rail, #diary .dj-memory-story { animation:dj-revisit-in .17s ease-out; }
   @keyframes dj-revisit-in { from { opacity:0; transform:translateY(-3px); } }
 }
+
+/* 每日待办 · 重点、顺延、安排和习惯 */
+#daily-todos .tp-bar, #daily-todos .tp-heading, #daily-todos .tp-goal-tools, #daily-todos .tp-record,
+#daily-todos .tp-summary { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+#daily-todos .tp-bar { justify-content:flex-end; margin:0 0 8px; }
+#daily-todos .tp-heading { text-align:left; width:100%; min-height:44px; font-size:14px; font-weight:600; }
+#daily-todos .tp-chevron { display:inline-block; font-size:19px; width:14px; text-align:center; }
+#daily-todos .tp-heading[aria-expanded="true"] .tp-chevron { transform:rotate(90deg); }
+#daily-todos .tp-heading small, #daily-todos .tp-count, #daily-todos .tp-original,
+#daily-todos .tp-note, #daily-todos .tp-empty { color:var(--ink-2); font-size:12px; font-weight:400; }
+#daily-todos .tp-heading small { margin-left:auto; }
+#daily-todos .tp-group > ul { margin:0; padding:0 0 6px; }
+#daily-todos .tp-group > ul[hidden] { display:none; }
+#daily-todos .tp-empty { padding:4px 8px 12px; }
+#daily-todos .tp-priority .tp-heading, #daily-todos .tp-habit .tp-met,
+#daily-todos .tp-star[aria-pressed="true"], #daily-todos .tp-tools button:hover { color:var(--site-accent); }
+#daily-todos .tp-priority .daily-todo-row { background:var(--site-accent-soft); }
+#daily-todos .tp-due-row, #daily-todos .tp-habit, #daily-todos .tp-scheduled-row { min-height:58px; padding-block:8px; }
+#daily-todos .tp-tools { display:inline-flex; align-items:center; flex:none; }
+#daily-todos .tp-star, #daily-todos .tp-timer { display:inline-grid; place-items:center; font-size:23px; min-width:36px; min-height:40px; padding:0; color:var(--ink-2); }
+#daily-todos .tp-dates { width:100%; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+#daily-todos .tp-dates .btn { padding:0; min-height:30px; }
+#daily-todos .tp-habit { flex-wrap:wrap; }
+#daily-todos .tp-habit .daily-todo-main { flex:1 1 0; }
+#daily-todos .tp-habit-title { display:grid; text-align:left; max-width:100%; min-height:40px; }
+#daily-todos .tp-habit-title small, .tp-modal small { display:block; margin-top:4px; font-size:12px; color:var(--ink-2); }
+#daily-todos .tp-add { border-radius:99px; background:var(--site-surface-warm); color:var(--site-accent); }
+#daily-todos .tp-note, .tp-modal, #focus-panel .focus-now-todo { overflow-wrap:anywhere; }
+#daily-todos .tp-trail { flex:0 0 100%; min-width:0; padding-block:6px; font-size:13px; }
+#daily-todos .tp-week { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; margin-bottom:8px; }
+#daily-todos .tp-week span { display:grid; gap:4px; text-align:center; color:var(--ink-2); padding-block:7px; border-radius:8px; background:var(--site-surface-warm); }
+#daily-todos .tp-week .tp-hit { color:var(--site-accent); background:var(--site-accent-soft); }
+#daily-todos .tp-record { justify-content:space-between; border-bottom:1px solid var(--color-divider); }
+#daily-todos .tp-goal-tools { justify-content:flex-end; }
+.tp-modal label { display:grid; gap:6px; }
+.tp-modal .tp-goal-fields { display:grid; gap:8px; grid-template-columns:1.3fr 1fr 1fr; margin-block:12px; }
+.tp-modal .input { width:100%; min-width:0; }
+.tp-modal .tp-choice { grid-template-columns:auto minmax(0,1fr); gap:12px; align-items:center; padding:12px 0; border-top:1px solid var(--color-divider); }
+.tp-modal .tp-choice input { accent-color:var(--site-accent); width:18px; height:18px; }
+#daily-todos .tp-summary { font-weight:600; margin:10px 0; justify-content:space-between; }
+#daily-todos .tp-summary span, #daily-todos .tp-carry-mark { font-size:12px; font-weight:400; }
+#daily-todos #todo-calendar .todo-calendar-day.is-all-done:not(.is-selected) { background:color-mix(in srgb,var(--skin-success,#458266) 14%,var(--site-card-bg)); }
+#daily-todos #todo-calendar .todo-calendar-day.tp-partial:not(.is-selected) { background:var(--site-accent-soft); }
+#daily-todos #todo-calendar .todo-calendar-day.tp-open:not(.is-selected) { background:var(--skin-warning-bg,#fcf0dc); }
+#daily-todos #todo-calendar .todo-calendar-day.is-selected { outline:2px solid var(--site-accent); outline-offset:-2px; }
+#focus-panel .tp-after { flex-wrap:wrap; }
+#focus-panel .tp-after .btn { min-width:100px; }
+@media (max-width:767px) {
+  #daily-todos #todo-calendar .todo-calendar-grid { min-width:0; gap:4px 2px; }
+  #daily-todos #todo-calendar .todo-calendar-day { min-height:62px; align-items:center; padding:5px 0; gap:1px; border-radius:8px; }
+  #daily-todos #todo-calendar .todo-calendar-day-head { flex-direction:column; gap:1px; }
+  #daily-todos #todo-calendar :is(.todo-calendar-task,.todo-calendar-more) { display:none; }
+  #daily-todos #todo-calendar .todo-calendar-day-head small, #daily-todos .tp-carry-mark { font-size:10px; }
+  #daily-todos #todo-calendar .todo-calendar-day-head small::before { content:none; }
+  #daily-todos .todo-cal-tools { flex-wrap:wrap; }
+  #daily-todos .tp-group .daily-todo-row, #daily-todos #todo-items > .daily-todo-row { padding-inline:0; gap:4px; }
+  #daily-todos .tp-scheduled-row .daily-todo-main { flex-basis:100%; }
+  #daily-todos .tp-star, #daily-todos .tp-timer { min-height:44px; min-width:38px; }
+  #daily-todos .tp-add { padding-inline:8px; }
+  #daily-todos #todo-items.daily-todo-items:not(:empty) { padding-inline:10px; }
+  #daily-todos .tp-priority .daily-todo-row { padding-inline:4px; }
+}
+#daily-todos #tp-calendar-habits:empty { display:none; }
+#daily-todos #tp-calendar-habits li { padding:10px 12px; font-size:14px; overflow-wrap:anywhere; }
+#daily-todos #tp-calendar-habits small { display:block; margin-top:4px; color:var(--ink-2); }
+#daily-todos .tp-week small { white-space:nowrap; }
+#daily-todos .tp-bar .btn, #daily-todos .tp-record .btn { min-height:36px; }

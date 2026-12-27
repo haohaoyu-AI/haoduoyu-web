@@ -54,10 +54,12 @@ import {validateArticlePipelineQueryMultiplicity} from './article-pipeline-query
 import {handleSnapshot} from './snapshot.mjs';
 import {handleNoteEntries} from './note-entries.mjs';
 import {isIdeaRoute,handleIdeas} from './idea-pool.mjs';
+import {handleNoteWorkspace} from './note-workspace.mjs';
 import {handleSiteSearch} from './site-search.mjs';
 import {handleBodySummary,BODY_SUMMARY_ROUTES} from './body-summary.mjs';
 import {handleWorkbenchSnapshot} from './workbench-snapshot.mjs';
 import {handleWorkReminders} from './work-reminders.mjs';
+import {handleTodoPlan} from './todo-plan.mjs';
 import {isFocusRoute,handleFocus} from './focus.mjs';
 import {handleAiReports} from './ai-reports.mjs';
 import {handleContentReview} from './content-review.mjs';
@@ -575,7 +577,9 @@ async function handle(request,env,trace) {
       return handleOpenaiReview(db,request,route,env,origin,state.revision);
     if(route==='/review'||route.startsWith('/review/'))
       return handleContentReview(db,request,route,env,origin,state.revision,trace);
+    if(route==='/todos/plan'||route.startsWith('/todos/plan/'))return handleTodoPlan(db,request,route,env,origin,admitted?.session,state.revision);
     if(isFocusRoute(route))return handleFocus(db,request,route,env,origin,state.revision);
+    if(route==='/ideas/organize')return handleNoteWorkspace(db,request,env,origin,admitted?.session,state.revision);
     if(route==='/work-reminders'||route.startsWith('/work-reminders/'))
       return handleWorkReminders(db,request,route,env,origin,state.revision);
     if(route==='/memos'||route.startsWith('/memos/'))

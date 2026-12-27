@@ -1,3 +1,5 @@
+import { canPlan, mayCopyOffline } from "../core/todo-plan-store.mjs";
+import { reschedule } from "./todo-planner.mjs";
 import { api } from "../core/api.mjs";
 import { $, e } from "../core/dom.mjs";
 import { bjtDate } from "../core/format.mjs";
@@ -127,6 +129,8 @@ async function undoTodoMove({ day, item, removed, copy, owner }) {
   if (todoSessionActive(owner)) paintTodos();
 }
 function moveTodoFailure(error, left) {
+  if (error?.code === "SCHEDULE_UNCONFIRMED") return error.message;
+  if (error?.status === 409) return "待办状态已变化，请刷新核对日期。";
   if (left) return "没移成，原来那条还在；新的地方可能多了一条一样的，看一下再删。";
   return todoNetworkLost(error) ? "没有网络，没移成，原来那条还在。" : `没移成，原来那条还在。${error?.message || ""}`;
 }
@@ -135,9 +139,14 @@ export async function moveTodo({ id, date, owner = todoOwner(), to }) {
   const context = todoActionContext({ id, date, owner });
   if (!context || !canMoveTodo(context.item) || todoBusy(context.day, id) || to !== "future" && (!validTodoDate(to) || to === date)) return false;
   const { day } = context, active = () => todoSessionActive(owner);
+  const offlineMove = noTodoNetwork();
   const say = text => { if (active()) { day.error = text; paintTodos(); } };
   // 备注要直接写到网站上，断网时带着备注移，备注会落下：先不移。
-  if (noTodoNetwork() && (context.item.note || todoNoteDraft(day, id))) { say("没有网络，带备注的这条要联网后才能移。"); return false; }
+  if (offlineMove && (context.item.note || todoNoteDraft(day, id))) { say("没有网络，带备注的这条要联网后才能移。"); return false; }
+  if (offlineMove && (!mayCopyOffline(context.item) || todoTagOf(id))) {
+    say("要保留原有记录和关联，请联网后再改期。原待办还在。"); return false;
+  }
+  if (state.me?.login && !canPlan()) { say("正在核对账号，请稍后再改期。"); return false; }
   // 刚点的 +1 还在路上：等它记好，不然带过去的是旧次数。
   if (day.countWrites?.has(id)) { say("次数还在保存，等一下再移。"); return false; }
   const ticket = { item: context.item, phase: "moving", timer: null };
@@ -157,6 +166,10 @@ export async function moveTodo({ id, date, owner = todoOwner(), to }) {
   paintTodos();
   let copy = null, removing = false;
   try {
+    if (canPlan() && (!offlineMove || !noTodoNetwork())) {
+      await reschedule(item, to === "future" ? null : to);
+      return true;
+    }
     if (await carriedToToday(item, date)) { day.error = "这条已经自动带到今天了，请在今天那条上改日子。"; return false; }
     if (!active()) return false;
     copy = await addMovedCopy(item, to);
