@@ -1120,6 +1120,17 @@ test('月小结按自然月保留原稿和来源，换助理修订，网页与�
   assert.deepEqual((await read('?from=2024-01&to=2024-01')).data.items,[next]);
   assert.deepEqual((await app.tool(two.token,'list_weekly_summaries')).items,[]);
   assert.equal((await read('?month='+month+'&version=3')).status,404);
+  // 备份还原到空库后仍能读到不同作者提交的初稿、当前稿和跨年的下一份。
+  const target=await fixture(t,{bootstrap:false});
+  const backup=await app.call('/api/v1/backup',{cookie:app.cookie});
+  await restoreIntoEmptyDatabase(target.db,backup.data,{allowEmptyRestore:true});
+  const settings={...app.env,DB:target.db};
+  const login=await app.call('/api/v1/auth/login',{method:'POST',headers:{Origin:app.origin},body:{username:USERNAME,password:PASSWORD},settings});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const after=async query=>(await app.call(url+query,{cookie,settings})).data;
+  assert.deepEqual(await after('?month='+month+'&version=1'),first);
+  assert.deepEqual(await after('?month='+month),second);
+  assert.deepEqual((await after('?from=2023-12&to=2024-01')).items,[next,second]);
 });
 
 test('月稿经新旧连接交叉保存，保留首行缩进与末行换行，原文重试和并发不重复增版',async t=>{
