@@ -1,4 +1,5 @@
 import { api } from "../core/api.mjs";
+import { captureLogin } from "../core/state.mjs";
 import { bjtDate } from "../core/format.mjs";
 import { periodChoices } from "../../shared/todo-period.mjs";
 import { TODO_PARSE_HINT } from "../../shared/todo-parse-hint.mjs";
@@ -12,6 +13,15 @@ const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 export const FUTURE_SCOPE = "future";
 const smart = { sentence: "", date: "", status: "", proposal: null, error: "", busy: false, sequence: 0, rows: null, done: null };
 let hooks = null, smartRequest = null;
+let smartLogin = captureLogin();
+function smartCurrent(sequence = smart.sequence) {
+  if (sequence !== smart.sequence) return false;
+  if (smartLogin()) return true;
+  clearSmartTodo();
+  hooks = null;
+  smartLogin = captureLogin();
+  return false;
+}
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -60,11 +70,11 @@ export function smartTodoWanted(text) {
 }
 /** True while a proposal for this exact sentence is on screen for this scope, so pressing Enter again confirms it. */
 export function smartTodoReady(text, scope) {
-  return smart.status === "ready" && smart.sentence === text && !smart.busy && (scope === undefined || smart.date === scope);
+  return smartCurrent() && smart.status === "ready" && smart.sentence === text && !smart.busy && (scope === undefined || smart.date === scope);
 }
 /** True while a sentence typed in this scope is being read or waits for confirmation. */
 export function smartTodoActive(scope) {
-  return Boolean(smart.status) && smart.date === scope;
+  return smartCurrent() && Boolean(smart.status) && smart.date === scope;
 }
 export function clearSmartTodo() {
   smart.sequence++;
@@ -77,6 +87,7 @@ export function clearSmartTodo() {
  * saveDaily(day, text, note) stores a 常用 item and adds it today; saveFuture(day, proposal, label) adds to 未来待办;
  * plain(day, text) adds the sentence as typed; repaint(). */
 export async function startSmartTodo(day, sentence, given) {
+  smartCurrent();
   hooks = given;
   smartRequest?.abort();
   const sequence = ++smart.sequence, { signal } = smartRequest = new AbortController();
@@ -85,27 +96,33 @@ export async function startSmartTodo(day, sentence, given) {
   try {
     if (TODO_COMMAND_HINT.test(sentence) && hooks.commandItems) {
       const { rows, items } = await commandCandidates(hooks.commandItems(day));
+      if (!smartCurrent(sequence)) return;
       const reading = items.length ? await api("/todo-command", { method: "POST", body: { text: sentence, items }, signal }) : null;
-      if (sequence !== smart.sequence) return;
+      if (!smartCurrent(sequence)) return;
       if (reading?.needs_model && reading.action !== "none") {
         Object.assign(smart, { status: "ready", proposal: { ...reading, kind: "command" }, rows });
+        hooks.repaint(); return;
+      }
+      if (reading?.needs_model && reading.action === "none") {
+        Object.assign(smart, { status: "error", error: "没有匹配到要调整的待办" });
         hooks.repaint(); return;
       }
       if (!TODO_PARSE_HINT.test(sentence)) { clearSmartTodo(); hooks.repaint(); await hooks.plain(day, sentence); return; }
     }
     const context = day.date === FUTURE_SCOPE ? "future" : "today";
     const data = await api("/todo-parse", { method: "POST", body: { text: sentence, context }, signal });
-    if (sequence !== smart.sequence) return;
+    if (!smartCurrent(sequence)) return;
     if (!data.needs_model) { clearSmartTodo(); hooks.repaint(); await hooks.plain(day, sentence, data); return; }
     smart.status = "ready"; smart.proposal = data;
   } catch (error) {
-    if (sequence !== smart.sequence) return;
+    if (!smartCurrent(sequence)) return;
     smart.status = "error"; smart.error = error?.message || "没能读懂这句话";
   }
   hooks.repaint();
 }
 
 export async function confirmSmartTodo(day) {
+  if (!smartCurrent()) return;
   const proposal = smart.proposal;
   if (!proposal || smart.busy || !hooks || smart.date !== day.date) return;
   smart.busy = true; smart.error = ""; hooks.repaint();
@@ -119,9 +136,11 @@ export async function confirmSmartTodo(day) {
       else await hooks.save(day, { id: crypto.randomUUID(), date, text }, note);
     } else if (target === "day") await hooks.saveElsewhere(day, { id: crypto.randomUUID(), date: proposal.date, text }, smartDayLabel(proposal.date), note);
     else await hooks.saveFuture(day, proposal, smartPlace(proposal, day.date).replace(/^加到 /, ""));
-    if (sequence === smart.sequence) clearSmartTodo();
+    if (!smartCurrent(sequence)) return;
+    clearSmartTodo();
   } catch (error) {
-    if (sequence === smart.sequence) { smart.busy = false; smart.error = error?.message || "添加失败，请稍后再试"; }
+    if (!smartCurrent(sequence)) return;
+    smart.busy = false; smart.error = error?.message || "添加失败，请稍后再试";
   }
   hooks.repaint();
 }
@@ -129,22 +148,31 @@ async function confirmCommand(day, proposal) {
   const sequence = smart.sequence;
   try {
     const result = await runTodoCommand(proposal, smart.rows, hooks.reschedule);
-    if (sequence !== smart.sequence) return;
+    if (!smartCurrent(sequence)) return;
     hooks.consume?.(day, smart.sentence);
     Object.assign(smart, { status: "done", busy: false, proposal: null, rows: null, done: result });
     hooks.refresh?.();
     const shown = smart.sequence;
     setTimeout(() => { if (smart.sequence === shown && smart.status === "done") { clearSmartTodo(); hooks?.repaint(); } }, result.undo ? 10000 : 4000);
   } catch (error) {
-    if (sequence === smart.sequence) { smart.busy = false; smart.error = error?.message || "没能完成，请稍后再试"; }
+    if (!smartCurrent(sequence)) return;
+    smart.busy = false; smart.error = error?.message || "没能完成，请稍后再试";
   }
   hooks.repaint();
 }
 async function undoCommand() {
+  if (!smartCurrent()) return;
+  const sequence = smart.sequence;
   const done = smart.done; if (!done?.undo || smart.busy) return;
   smart.busy = true; hooks.repaint();
-  try { await done.undo(); Object.assign(smart, { busy: false, done: { message: "已撤销" } }); hooks.refresh?.(); }
-  catch (error) { smart.busy = false; smart.error = error?.message || "没能撤销"; }
+  try {
+    await done.undo();
+    if (!smartCurrent(sequence)) return;
+    Object.assign(smart, { busy: false, done: { message: "已撤销" } }); hooks.refresh?.();
+  } catch (error) {
+    if (!smartCurrent(sequence)) return;
+    smart.busy = false; smart.error = error?.message || "没能撤销";
+  }
   hooks.repaint();
 }
 const COMMAND_VERB = { delete: "删掉", complete: "标为完成", reschedule: "改到" };
@@ -159,6 +187,7 @@ function commandSummary(proposal) {
   return [[`${COMMAND_VERB[proposal.action]}${target ? " " + target : ""}`, "todo-smart-day"], [`${place} · ${proposal.text}`, "todo-smart-text"]];
 }
 async function plainSmartTodo(day) {
+  if (!smartCurrent()) return;
   const sentence = smart.sentence;
   if (!sentence || smart.busy || smart.date !== day.date) return; // 连点两下也只加一次
   clearSmartTodo(); hooks.repaint();
@@ -181,6 +210,7 @@ function hint(proposal, scope) {
 }
 /** Kept right under the page's add form; drawn again on every repaint of that page. */
 export function paintSmartTodo(root, day) {
+  smartCurrent();
   const future = day.date === FUTURE_SCOPE, id = future ? "todo-smart-future" : "todo-smart";
   const form = root.querySelector(future ? "#todo-future-form" : "#todo-form");
   let row = root.querySelector("#" + id);
@@ -205,9 +235,10 @@ export function paintSmartTodo(root, day) {
     if (tip) parts.push(el("p", "todo-smart-hint", tip));
   } else parts.push(el("p", "todo-smart-error", `${smart.error}，可以按原文添加。`));
   if (smart.error && smart.status === "ready") parts.push(el("p", "todo-smart-error", smart.error));
+  const sequence = smart.sequence;
   const actions = el("div", "todo-smart-actions"), button = (label, className, run) => {
     const node = el("button", className, label); node.type = "button"; node.disabled = smart.busy;
-    node.addEventListener("click", run); actions.append(node);
+    node.addEventListener("click", event => { if (smartCurrent(sequence)) run(event); }); actions.append(node);
   };
   const command = smart.proposal?.kind === "command";
   if (smart.status === "done") {

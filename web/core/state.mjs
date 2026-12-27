@@ -11,3 +11,9 @@ export {
   runtime,
   state
 };
+
+// 留下发起这次操作的登录范围。重新登录同一个人也要作废上次尚未返回的结果。
+export function captureLogin() {
+  const epoch = runtime.sessionEpoch, owner = state.me?.id, login = state.me?.login;
+  return () => epoch === runtime.sessionEpoch && owner === state.me?.id && login === state.me?.login;
+}
