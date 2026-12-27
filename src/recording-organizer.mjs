@@ -86,7 +86,7 @@ async function ask(db,env,owner,system,user) {
   return runReviewAi(db,owner,env,'recording',{},async choice=>{
     const from=Date.now();
     try {
-      return await askOpenAi({env,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,system,user,
+      return await askOpenAi({env,beforeSend:choice.beforeSend,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,system,user,
         maxTokens:MAX_OUT,timeoutMs:Math.max(1000,until-from)});
     }catch(error) {
       if(error?.code==='REVIEW_AI_TIMEOUT')error.aiUsage={model:choice.model,input_tokens:system.length+user.length,

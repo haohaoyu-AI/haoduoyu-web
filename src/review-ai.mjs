@@ -290,10 +290,11 @@ async function run(db,owner,env,feature,override,call,options={}) {
       return {...await call({...choice,...entry,model,effort,beforeSend:()=>beforeManualSend(entry)}),model};
     },choice.preferred,once&&choice.route?1:2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route,backup:choice.backup,
       failover:!once||Boolean(choice.route)});
-    await recheck();
+    // 录音整理已投递的这一步仍要保存，避免再次付费。后续每一步及重试仍在发送前核对会话。
+    if(feature!=='recording')await recheck();
     await record(db,owner,'run',log,{...common,phase:'finished',status:'succeeded',elapsed_ms:Date.now()-started,
       input_tokens:result.input_tokens,output_tokens:result.output_tokens,effort_ignored:result.effortIgnored,notice:result.notice});
-    await guard.check();
+    if(feature!=='recording')await guard.check();
     options.onGuard?.(guard);
     return {...result,model:result.model,effort:result.effortIgnored?'':common.effort};
   } catch(error) {

@@ -571,7 +571,7 @@ async function organize(db,env,owner,transcript,lecture) {
   if(!transcript)return {ok:false,error:'没有文字可以整理'};
   try {
     const result=lecture?await organizeLecture(env,transcript):await runReviewAi(db,owner,env,'recording',{},
-      choice=>askOpenAi({env,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,
+      choice=>askOpenAi({env,beforeSend:choice.beforeSend,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,
       system:ORGANIZE_SYSTEM,user:transcript.slice(0,60000),maxTokens:4000}));
     const parsed=parseOrganized(result.text,transcript);
     if(!parsed)return {ok:false,error:'整理结果无法读取'};
