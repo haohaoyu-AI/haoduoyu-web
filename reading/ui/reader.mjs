@@ -325,7 +325,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(Math.abs(x)>75&&Math.abs(x)>Math.abs(y)*2)go(current.index-Math.sign(x));
   },{passive:true});
   ui.root.addEventListener('keydown',e=>{
-    if(!current||root.hidden||!root.contains(e.target)||$('panel').open||e.defaultPrevented||
+    const noFocus=ui.root===document&&e.target===document.body&&!document.querySelector('dialog[open]');
+    if(!current||root.hidden||(!root.contains(e.target)&&!noFocus)||$('panel').open||e.defaultPrevented||
       e.isComposing||e.metaKey||e.altKey||e.ctrlKey||e.shiftKey||e.target===seek)return;
     if(e.key==='Escape'&&!e.repeat){e.preventDefault();back();}
     if(e.key==='Enter'&&e.target===view&&!e.repeat){
