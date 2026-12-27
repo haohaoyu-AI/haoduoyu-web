@@ -32,6 +32,9 @@ function seal(list,env) {
 }
 async function read(store,env,record=recordId) {
   const row=await store.get('SELECT detail_json FROM audit WHERE id=?',record);
+  return decodeKeys(row,env);
+}
+function decodeKeys(row,env) {
   if(!row)return [];
   const key=encryptionKey(env);
   try {
@@ -43,6 +46,16 @@ async function read(store,env,record=recordId) {
 function defaultEntries(env) {
   return ['openai','gemini'].map(type=>({type,key:env[type==='openai'?'OPENAI_API_KEY':'GEMINI_API_KEY']?.trim()}))
     .filter(r=>r.key&&/^[\x21-\x7e]{20,512}$/.test(r.key)).map(r=>({...r,id:'env-'+createHash('sha256').update(r.key).digest('hex')}));
+}
+// 首家等待期间可能删除或替换备用钥匙。与登录和设置取同一份数据库快照，再按当前列表判断内置钥匙是否启用。
+export async function checkSendingKey(db,env,entry,guard) {
+  const claude=entry.type==='claude';
+  const row=await storeFor(db).get(`SELECT (SELECT detail_json FROM audit WHERE id=?) AS detail_json
+    WHERE ${guard.where}`,claude?claudeRecordId:recordId,...guard.args);
+  if(!row)guard.changed();
+  const list=decodeKeys(row.detail_json===null?null:row,env);
+  const active=claude||list.length?list:defaultEntries(env);
+  if(!active.some(k=>k.id===entry.id&&k.type===entry.type&&k.key===entry.key&&k.baseUrl===entry.baseUrl))guard.changed();
 }
 // 只返回实际启用的内置服务名，密钥、散列和地址均不进入响应。
 const snapshot=(keys,env,troubles)=>({keys:keys.map(({id,type,note,key})=>({id,type,note,last4:key.slice(-4),...keyState(troubles.get(id))})),

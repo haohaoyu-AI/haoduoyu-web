@@ -1,6 +1,6 @@
 import {digest,fail} from './security.mjs';
 import {statement} from './storage.mjs';
-import {providerKeys,restAfterAutoFailure} from './ai-keys.mjs';
+import {checkSendingKey,providerKeys,restAfterAutoFailure} from './ai-keys.mjs';
 import {readProviderSettings} from './ai-provider-settings.mjs';
 import {cappedAccounts,recordUsage} from './ai-usage.mjs';
 import {chooseResource,readResources,resourceOwner,resourceStopReason} from './ai-resources.mjs';
@@ -61,16 +61,12 @@ async function recheck({db,owner,env,feature,choice,options,checkSettings,guard}
     if(!matches(row,current)||current.checkedAt<row.checkedAt)changed();
   }
   // 查询凭据期间也可能有变更，不能沿用请求开始时的设置、登录或钥匙。
-  if(row.entry) {
-    const held=await providerKeys(db,env);
-    const keys=held.builtinActive?[...held.builtin,...held.entries]:held.entries;
-    if(!keys.some(k=>k.id===row.entry.id&&k.type===row.provider))changed();
-  }
   if(!await checkSettings())changed();
   const settings=await readProviderSettings(db);
   if(settings.version!==choice.providerSettings.version||settings.automatic[feature]!==owner||
     JSON.stringify(settings.routes[feature])!==JSON.stringify(choice.providerSettings.routes[feature])||!resourceOwner(owner,env,actor))changed();
-  await guard.check();
+  if(row.entry)await checkSendingKey(db,env,row.entry,guard);
+  else await guard.check();
   const reason=resourceStopReason(current,Date.now(),{received,input});
   if(reason)received?changed():pause(reason);
   return current;

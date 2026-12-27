@@ -1,5 +1,5 @@
 import {aiRunGuard} from './ai-run-guard.mjs';
-import {answerError,anyKeys,claudeKeys,withKeys,checkedFetch,availableKeys,keysExhausted,lostContact,routedKeys,turnedDown} from './ai-keys.mjs';
+import {checkSendingKey,answerError,anyKeys,claudeKeys,withKeys,checkedFetch,availableKeys,keysExhausted,lostContact,routedKeys,turnedDown} from './ai-keys.mjs';
 import {automaticRoute,automaticSender} from './ai-auto-route.mjs';
 import {randomUUID} from 'node:crypto';
 import {bodyFor,fail,digest,stable} from './security.mjs';
@@ -260,9 +260,10 @@ async function run(db,owner,env,feature,override,call,options={}) {
     version:choice.providerSettings.version,entity:entity.settings(),actor:actorId(owner),at:snapshot.at
   });
   const checkMode=selected?null:checkManualMode(db,owner,feature,choice);
-  const beforeSend=async()=>{
+  const recheck=async entry=>{
     if(checkMode)await checkMode();
-    await guard.check();
+    if(entry&&checkMode)await checkSendingKey(db,env,entry,guard);
+    else await guard.check();
   };
   if(!selected)await start();
   // 记录里写实际用到的模型：换了钥匙，模型也可能跟着换。
@@ -273,10 +274,10 @@ async function run(db,owner,env,feature,override,call,options={}) {
       await withKeys(db,env,'text',async entry=>{
       const model=common.model=choice.modelOf(entry),effort=common.effort=effortFor(feature,entry,choice.effort);
       common.provider=entry.type;
-      return {...await call({...choice,...entry,model,effort,beforeSend}),model};
+      return {...await call({...choice,...entry,model,effort,beforeSend:()=>recheck(entry)}),model};
     },choice.preferred,once&&choice.route?1:2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route,backup:choice.backup,
       failover:!once||Boolean(choice.route)});
-    await beforeSend();
+    await recheck();
     await record(db,owner,'run',log,{...common,phase:'finished',status:'succeeded',elapsed_ms:Date.now()-started,
       input_tokens:result.input_tokens,output_tokens:result.output_tokens,effort_ignored:result.effortIgnored,notice:result.notice});
     await guard.check();
