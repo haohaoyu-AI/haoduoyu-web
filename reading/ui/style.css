@@ -253,3 +253,6 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .companion-status{color:var(--green)}
 .companion-status:empty{display:none}
 .companion .companion-confirm{position:sticky;bottom:0;padding:14px;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px #0002}
+.companion aside{margin-top:14px}
+.companion aside .control{font-size:13px;color:var(--muted)}
+.companion summary{padding:12px 0;color:var(--green);cursor:pointer}

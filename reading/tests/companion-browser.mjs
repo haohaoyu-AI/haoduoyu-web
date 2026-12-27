@@ -87,3 +87,18 @@ test('本机摘录、感悟、编辑、返回、来源、分账号与删除',asy
   await page.evaluate(()=>panelApi.close());
   assert.equal(await page.locator('.companion').allTextContents().then(a=>a.join('')),'');
 });
+test('关联只读本机，排除自身，关闭后记住选择',async t=>{
+  const {page,box,open,click,save}=await setup(t);
+  await save(sample,'旧感悟');
+  await click('编辑');
+  assert.equal(await box.locator('summary').count(),0);
+  await open({...sample,bookId:'local-b',quote:'又見春風'});
+  await box.locator('summary').click();
+  assert.match(await box.locator('details').innerText(),/旧感悟/);
+  await click('关闭关联提示');
+  await page.evaluate(()=>mount());
+  await open(sample);
+  assert.equal(await box.locator('summary').count(),0);
+  await click('开启关联提示');
+  assert.equal(await box.locator('summary').count(),1);
+});

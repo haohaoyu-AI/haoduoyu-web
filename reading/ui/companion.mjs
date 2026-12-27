@@ -1,4 +1,5 @@
 import {el,button} from './common.mjs';
+import {related} from './companion-links.mjs';
 import {notes} from './companion-store.mjs';
 
 const citation=s=>'《'+s.title+'》'+(s.author?' · '+s.author:'')+' · '+s.chapterTitle;
@@ -23,7 +24,11 @@ export function createCompanion({ui,scope,locate,check}){
   dialog.setAttribute('aria-label','小书童');
   ui.app.append(dialog);
   let session,source,all,editor,listing,status,tabs,prompt,dirty,busy;
+  const preference='hdy-companion-links-'+scope;
+  let suggest=true,refreshTimer;
+  try{suggest=localStorage.getItem(preference)!=='off';}catch{/* 本次打开仍可切换 */}
   function close(){
+    clearTimeout(refreshTimer);
     session?.abort();
     session=source=all=editor=listing=status=tabs=prompt=null;
     dirty=busy=false;
@@ -98,6 +103,7 @@ export function createCompanion({ui,scope,locate,check}){
       all=all.filter(n=>n.id!==note.id);
       if(editor.dataset.id===note.id){reset();tab('全部笔记');}
       item.remove();
+      editor.querySelectorAll("details").forEach(node=>node.remove());
       tell('已删除本机笔记');
     })),'line');
     item.append(row(edit,remove));
@@ -110,7 +116,39 @@ export function createCompanion({ui,scope,locate,check}){
     if(source)write({id:crypto.randomUUID(),revision:0,source,thought:'',ai:'',manual:!source.quote});
     else tabs.firstChild.hidden=true;
   }
+  function suggestions(note,quote,thought){
+    const box=el('aside');
+    const results=el('div');
+    const toggle=button('',()=>{
+      suggest=!suggest;
+      try{localStorage.setItem(preference,suggest?'on':'off');}catch{/* 只在本次生效 */}
+      refresh();
+    },'control');
+    function refresh(){
+      if(!box.isConnected)return;
+      toggle.textContent=suggest?'关闭关联提示':'开启关联提示';
+      results.replaceChildren();
+      if(!suggest)return;
+      for(const {note:old,matches} of related(all,note.id,quote.value+' '+thought.value)){
+        const detail=el('details');
+        detail.append(el('summary','也写过「'+matches[0]+'」 · '+old.source.title),
+          el('small',citation(old.source),'muted'));
+        if(old.source.quote)detail.append(el('blockquote',old.source.quote));
+        if(old.thought)detail.append(el('p','我的感悟 · '+old.thought));
+        if(old.ai)detail.append(el('p','AI 整理 · '+old.ai));
+        results.append(detail);
+      }
+    }
+    box.append(results,toggle);
+    editor.append(box);
+    refresh();
+    return ()=>{
+      clearTimeout(refreshTimer);
+      if(suggest)refreshTimer=setTimeout(refresh,350);
+    };
+  }
   function write(note){
+    clearTimeout(refreshTimer);
     dirty=false;
     editor.dataset.id=note.id;
     tabs.firstChild.hidden=false;
@@ -131,7 +169,8 @@ export function createCompanion({ui,scope,locate,check}){
     editor.replaceChildren(el('small',citation(note.source),'muted'),quote.group,thought.group);
     if(note.ai)editor.append(el('p','AI 整理 · '+note.ai));
     editor.append(save);
-    editor.oninput=()=>{dirty=true;};
+    const update=suggestions(note,quote.input,thought.input);
+    editor.oninput=()=>{dirty=true;update();};
     tab('写笔记');
   }
   function open(pick){
