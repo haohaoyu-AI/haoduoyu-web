@@ -2,7 +2,8 @@ import {catalog,searchCatalog} from '../library/index.mjs';
 import {createSync,fileID,openStore} from './store.mjs';
 import {button,el,createUI} from './common.mjs';
 import {icon,jacket} from './art.mjs';
-import {createReader} from './reader.mjs';
+import {createCompanion} from './companion.mjs';
+import {canLocate,createReader} from './reader.mjs';
 
 export function mountReading(root,onBack){
 const lifetime=new AbortController();
@@ -11,16 +12,20 @@ const {$,app,panel,notify}=ui;
 const scroll=onBack?app:window;
 const home=()=>onBack?onBack():location.assign('/');
 if(onBack)$('return-home').onclick=e=>{e.preventDefault();onBack();};
-for(const mark of root.querySelectorAll('[data-icon]'))mark.innerHTML=icon(mark.dataset.icon);
+const companionIcon='<svg viewBox="0 0 24 24" aria-hidden="true" class="icon"><path d="M6 10V8a6 6 0 0 1 12 0v2M10 8v1m4-1v1M2 11q5 0 10 3 5-3 10-3v8q-5 0-10 3-5-3-10-3zM12 14v8"/></svg>';
+for(const mark of root.querySelectorAll('[data-icon]')){
+  mark.innerHTML=mark.dataset.icon==='companion'?companionIcon:icon(mark.dataset.icon);
+}
 const query=$('query');
 const page=$('library');
-let session, store, sync, reader, opening, requestedId, locked=false;
+let session, store, sync, reader, companion, opening, requestedId, locked=false;
 let screen='discover', filter='全部', library=[], drive=[];
 let lastFocus, oldScroll=0;
 
 function destroy(){
   if(locked)return;
   locked=true;
+  companion?.close();
   lifetime.abort();
   opening?.abort();
   sync?.stop();
@@ -207,17 +212,37 @@ function choosePosition(row){
       choice('云端 · 第 '+(row.chapter+1)+' 节',false),choice('本机 · 第 '+(row.recovery.chapter+1)+' 节',true));
   });
 }
-async function open(book,file){
-  if(opening||locked||page.hidden)return;
-  lastFocus=root.activeElement?.getAttribute('aria-label');
-  oldScroll=onBack?app.scrollTop:window.scrollY;
+async function locate(source){
+  if(locked)return false;
+  const book=[...library,...drive,...catalog].find(item=>item.id===source?.bookId);
+  if(!book){
+    notify('本机找不到这本书，请先导入同一版本或刷新书库');
+    return false;
+  }
+  if(opening){
+    notify('正在打开书籍，请稍后再试');
+    return false;
+  }
+  if(reader.active()!==book.id)return open(book,null,source);
+  const found=await reader.locate(source);
+  if(!found)notify('找不到这条笔记的原文位置');
+  return !!found;
+}
+async function open(book,file,source){
+  if(opening||locked||(page.hidden&&!source))return false;
+  const switching=page.hidden;
+  if(!switching){
+    lastFocus=root.activeElement?.getAttribute('aria-label');
+    oldScroll=onBack?app.scrollTop:window.scrollY;
+  }
   const controller=new AbortController(), {signal}=controller;
   $('toast').hidden=true;
   opening=controller;
   requestedId=book?.id;
   $('busy-label').textContent=file?'正在导入本机…':'正在打开《'+book.title+'》';
   $('busy').hidden=false;
-  page.inert=true;
+  const background=switching?$('reader'):page;
+  background.inert=true;
   $('cancel').focus();
   let doc;
   try{
@@ -225,6 +250,7 @@ async function open(book,file){
     signal.throwIfAborted();
     doc=await openDocument(blob,{name:file?.name||book.title+'.'+(book.format||'txt'),signal});
     signal.throwIfAborted();
+    if(source&&!canLocate(doc,source))throw new Error('找不到这条笔记的原文位置');
     if(!doc.renderPage)await reader.prepare(signal);
     if(file){
       const id=await fileID(file);
@@ -235,7 +261,7 @@ async function open(book,file){
     }
     signal.throwIfAborted();
     const pending=sync.read(book.id);
-    if(pending.recovery){
+    if(pending.recovery&&!source){
       const which=await choosePosition(pending);
       signal.throwIfAborted();
       if(which===null){doc.close?.();return;}
@@ -246,21 +272,31 @@ async function open(book,file){
     $('reader').hidden=false;
     if(!onBack){
       document.title=book.title+' · 好多鱼书房';
-      history.pushState({reading:true},'',location.pathname+'#read');
+      if(!switching)history.pushState({reading:true},'',location.pathname+'#read');
     }
-    reader.open(book,doc,controller);
+    const ready=reader.open(book,doc,controller,source);
+    if(source){
+      const found=await ready;
+      if(!found)notify('暂时无法显示这条笔记的原文');
+      return !!found;
+    }
   }catch(err){
     doc?.close?.();
     if(!signal.aborted&&!locked){
       const reason=err.name==='QuotaExceededError'?'本机空间不足，无法导入':err.name==='TimeoutError'?'读取超时，请稍后重试':
         err instanceof TypeError?'暂时无法读取，请检查网络或文件格式':err.message;
+      if(source){
+        notify(reason);
+        return false;
+      }
       panel('暂时打不开这本书',el('p',reason),button(file?'重新选文件':'重试',()=>{
         $('panel').close();
         if(file)$('file').click();else open(book);
       },'primary'));
     }
+    return false;
   }finally{
-    if(opening===controller){requestedId=null;opening=null;page.inert=false;$('busy').hidden=true;}
+    if(opening===controller){requestedId=null;opening=null;background.inert=false;$('busy').hidden=true;}
   }
 }
 async function bootstrap(){
@@ -271,14 +307,29 @@ async function bootstrap(){
   const settings=await store.get('prefs','reader');
   if(locked)return;
   sync=createSync({store,remote,notify,redraw:draw,cloud:session.sync!==false});
-  reader=createReader({ui,sync,settings,leave:fromReader,back:onBack||(()=>history.back()),
+  let generation=0;
+  async function check(){
+    if(locked||document.hidden||app.dataset.checking)return false;
+    const ticket=generation;
+    try{
+      const current=await remote('session');
+      if(locked)return false;
+      if(current.scope!==session.scope){lock();return false;}
+      if(ticket!==generation||document.hidden)return false;
+      session=current;
+      return true;
+    }catch{return false;}
+  }
+  companion=createCompanion({ui,scope:session.scope,locate,check});
+  reader=createReader({ui,sync,settings,companion,leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
   library=await store.get('books');
   if(locked)return;
   await sync.init();
   if(locked)return;
-  for(const node of [query,$('import'),$('search').querySelector('button')])node.disabled=false;
+  for(const node of [query,$('shelf-companion'),$('import'),$('search').querySelector('button')])node.disabled=false;
   for(const key of ['shelf','discover'])$(key).onclick=()=>switchTab(key);
+  $('shelf-companion').onclick=()=>companion.open(null);
   query.oninput=()=>{filter='全部';draw();};
   $('search').onsubmit=event=>{event.preventDefault();query.blur();draw();};
   $('import').onclick=()=>{
@@ -294,10 +345,12 @@ async function bootstrap(){
   };
   $('cancel').onclick=()=>opening?.abort();
   if(!onBack)window.addEventListener('popstate',()=>{
-    if(!locked&&page.hidden)reader.exit();
+    if(!locked&&page.hidden){
+      if(companion.back())history.pushState({reading:true},'',location.pathname+'#read');
+      else {opening?.abort();reader.exit();}
+    }
     else if(location.hash)history.replaceState(null,'',location.pathname);
   },{signal:ui.signal});
-  let generation=0;
   async function loadDrive(ticket){
     let result;
     try {result=session.drive===false?{books:[]}:await remote('drive');}catch{ /* A failed refresh can't confirm access. */ }
@@ -307,6 +360,8 @@ async function bootstrap(){
     const lost=id=>id?.startsWith('drive-')&&!drive.some(book=>book.id===id);
     if(lost(requestedId))opening?.abort();
     if(lost(reader.active())){
+      companion.close();
+      opening?.abort();
       reader.exit();
       if(!onBack)history.replaceState(null,'',location.pathname);
       notify('此云盘版本已变更或暂时不可用');
@@ -349,6 +404,7 @@ bootstrap().catch(()=>{
 });
 function back(){
   if(locked)return false;
+  if(companion?.back())return true;
   if($('panel').open)$('panel').close();
   else if(opening)opening.abort();
   else if(reader?.active())reader.exit();
