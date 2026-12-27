@@ -28,9 +28,11 @@ async function latest(db,owner,id) {
   if (!row) return null;
   try { return {...JSON.parse(row.detail_json),saved_at:row.created_at}; } catch { return null; }
 }
-async function record(db,owner,action,id,detail) {
-  await statement(db,'INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)',
-    randomUUID(),actorId(owner),'body-summary.'+action,id,JSON.stringify(detail),new Date().toISOString()).run();
+async function record(db,owner,action,id,detail,guard) {
+  const result=await statement(db,`INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at)
+    SELECT ?,?,?,?,?,? WHERE ${guard?.where??'1'}`,
+    randomUUID(),actorId(owner),'body-summary.'+action,id,JSON.stringify(detail),new Date().toISOString(),...guard?.args??[]).run();
+  if(guard&&result.meta?.changes!==1)guard.changed();
 }
 /** Monday-based Beijing weeks: the last complete one, and the current one up to today. */
 export function bodySummaryWeeks(now = Date.now()) {
@@ -79,7 +81,7 @@ function parse(output) {
     alerts:(Array.isArray(data?.alerts) ? data.alerts : []).slice(0,4).map(item => text(item,120)).filter(Boolean)};
 }
 
-async function generate(db,owner,env,week,context,actor) {
+async function generate(db,owner,env,week,context,actor,onGuard) {
   const from = shift(week.start,-7 * LOOKBACK_WEEKS);
   const [rows,before] = await consistentRead(db,async store => [await entriesFor(store,owner,from,week.end),
     await store.get(`SELECT 1 AS found FROM matrix_note_entries WHERE user_id=? AND category IN ('life','work') AND deleted_at IS NULL
@@ -99,7 +101,7 @@ async function generate(db,owner,env,week,context,actor) {
       `previous 只按这 ${recorded.length} 周平均）：` : `更早的记录还不满 ${MIN_COMPARE_WEEKS} 个整周，不够比较：previous 必须为 null，不要写“和之前比”这一节。` +
       `下面的更早记录只用来判断哪些情况是第一次出现：`,...(earlier.length ? earlier.map(line) : ['（没有）'])].join('\n');
   const result = await runReviewAi(db,owner,env,'body',{},choice => askOpenAi({env,...choice,
-    system:SYSTEM,user,maxTokens:choice.effort ? 8000 : 2500}),{actor});
+    system:SYSTEM,user,maxTokens:choice.effort ? 8000 : 2500}),{actor,onGuard});
   const summary = parse(result.text);
   if (!comparable) { summary.previous = null; summary.sections = summary.sections.filter(section => !/之前/.test(section.title)); }
   return {...base,...summary,previous_weeks:comparable ? recorded.length : 0,format:SUMMARY_FORMAT,model:result.model};
@@ -145,7 +147,9 @@ export async function handleBodySummary(db,request,route,owner,env,origin) {
   // Opening the page on two devices at once should not pay twice; only an explicit redo replaces a summary.
   if (fresh(saved) && !input.redo && (week.complete || saved.week_end === week.end)) return json(saved);
   const context = (await latest(db,owner,entity.context()))?.text || '';
-  const summary = await generate(db,owner,env,week,context,actor);
-  await record(db,owner,'saved',id,summary);
+  let guard;
+  const summary = await generate(db,owner,env,week,context,actor,value=>{guard=value;});
+  await record(db,owner,'saved',id,summary,guard);
+  await guard?.check();
   return json({...summary,saved_at:summary.generated_at});
 }

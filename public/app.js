@@ -196,9 +196,14 @@ var init_constants = __esm({
 // web/core/state.mjs
 var state_exports = {};
 __export(state_exports, {
+  captureLogin: () => captureLogin,
   runtime: () => runtime,
   state: () => state
 });
+function captureLogin() {
+  const epoch2 = runtime.sessionEpoch, owner3 = state.me?.id, login = state.me?.login;
+  return () => epoch2 === runtime.sessionEpoch && owner3 === state.me?.id && login === state.me?.login;
+}
 var state, runtime;
 var init_state = __esm({
   "web/core/state.mjs"() {
@@ -1681,16 +1686,16 @@ function transactionAPI(transaction, schedule) {
   };
 }
 function keepTransactionAlive(transaction, name) {
-  let stopped = false, finished2 = false;
+  let stopped2 = false, finished2 = false;
   const queue = [];
   const schedule = (operation2) => new Promise((resolve, reject) => {
     queue.push({ operation: operation2, resolve, reject });
   });
   function pulse() {
-    if (stopped) return;
+    if (stopped2) return;
     const request2 = transaction.objectStore(name).count();
     request2.onsuccess = () => {
-      if (stopped) return;
+      if (stopped2) return;
       for (const task of queue.splice(0)) {
         try {
           idbRequest(task.operation()).then(task.resolve, task.reject);
@@ -1705,7 +1710,7 @@ function keepTransactionAlive(transaction, name) {
   return { schedule, finish: () => {
     finished2 = true;
   }, stop: () => {
-    stopped = true;
+    stopped2 = true;
     for (const task of queue.splice(0)) task.reject(new Error("Offline transaction ended"));
   } };
 }
@@ -3253,8 +3258,8 @@ function parseRetryAfter(value, now = Date.now()) {
 function retryAfterDelay(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(DEFAULT_RETRY_AFTER, Math.ceil(value))) : DEFAULT_RETRY_AFTER;
 }
-function retryUntil(now, delay) {
-  return Math.min(Number.MAX_SAFE_INTEGER - 1, Math.max(0, now) + retryAfterDelay(delay));
+function retryUntil(now, delay2) {
+  return Math.min(Number.MAX_SAFE_INTEGER - 1, Math.max(0, now) + retryAfterDelay(delay2));
 }
 var DEFAULT_RETRY_AFTER, MAX_TIMER_DELAY;
 var init_retry_after = __esm({
@@ -3368,8 +3373,8 @@ function operationFor(input, uuid6, time3) {
 }
 async function digest(value) {
   const canonical5 = (node4) => Array.isArray(node4) ? node4.map(canonical5) : node4 && typeof node4 === "object" ? Object.fromEntries(Object.keys(node4).sort().map((key) => [key, canonical5(node4[key])])) : node4;
-  const bytes = new TextEncoder().encode(JSON.stringify(canonical5(value)));
-  const hash2 = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  const bytes2 = new TextEncoder().encode(JSON.stringify(canonical5(value)));
+  const hash2 = await globalThis.crypto.subtle.digest("SHA-256", bytes2);
   return [...new Uint8Array(hash2)].map((value2) => value2.toString(16).padStart(2, "0")).join("");
 }
 async function memoHash(row, kind) {
@@ -3740,9 +3745,9 @@ function processingMethods(context) {
       return conflicts.record({ operation: operation2, remote, reason: deleted(remote) ? "deleted" : error2.code || "version" });
     }
     const attempts = operation2.attempts + 1;
-    const delay = RETRY_DELAYS[Math.min(attempts - 1, RETRY_DELAYS.length - 1)];
+    const delay2 = RETRY_DELAYS[Math.min(attempts - 1, RETRY_DELAYS.length - 1)];
     const status = [401, 403].includes(error2.status) ? "paused" : error2.status && error2.status < 500 && error2.status !== 429 ? "blocked" : "unknown";
-    const next = error2.status === 429 ? retryUntil(now(), Math.max(delay, retryAfterDelay(error2.retryAfterMs))) : now() + delay;
+    const next = error2.status === 429 ? retryUntil(now(), Math.max(delay2, retryAfterDelay(error2.retryAfterMs))) : now() + delay2;
     if (error2.status === 429) {
       if (context.rateLimitScope !== operation2.scope) context.rateLimitedUntil = 0;
       context.rateLimitScope = operation2.scope;
@@ -3972,8 +3977,8 @@ function identity3(scope3, getScope) {
   if (getScope() !== scope3) fail2("OFFLINE_SCOPE_CHANGED", "当前身份范围已变化，请重新核实；原本地内容已保留。");
 }
 function budget(limits, crypto2) {
-  let bytes = 0, hashBytes = 0, requests = 0;
-  const encoder = new TextEncoder();
+  let bytes2 = 0, hashBytes = 0, requests = 0;
+  const encoder2 = new TextEncoder();
   return {
     response(value) {
       let text;
@@ -3983,15 +3988,15 @@ function budget(limits, crypto2) {
         fail2("OFFLINE_SNAPSHOT_INVALID", "工作台快照无法解析。");
       }
       requireValue(typeof text === "string");
-      const size = encoder.encode(text).byteLength;
-      bytes += size;
-      if (size > limits.maxResponseBytes || bytes > limits.maxBatchBytes) fail2("OFFLINE_SNAPSHOT_LIMIT", "本次完整快照超过本机读取预算，未覆盖本地数据。", 413);
+      const size = encoder2.encode(text).byteLength;
+      bytes2 += size;
+      if (size > limits.maxResponseBytes || bytes2 > limits.maxBatchBytes) fail2("OFFLINE_SNAPSHOT_LIMIT", "本次完整快照超过本机读取预算，未覆盖本地数据。", 413);
     },
     request() {
       if (++requests > limits.maxRequests) fail2("OFFLINE_SNAPSHOT_LIMIT", "本次完整快照请求数超过预算，未覆盖本地数据。", 413);
     },
     async hash(value) {
-      const input = encoder.encode(canonical2(value));
+      const input = encoder2.encode(canonical2(value));
       hashBytes += input.byteLength;
       if (hashBytes > limits.maxHashBytes) fail2("OFFLINE_SNAPSHOT_LIMIT", "本次完整快照哈希预算不足，未覆盖本地数据。", 413);
       if (!crypto2?.subtle) fail2("OFFLINE_CRYPTO_UNAVAILABLE", "无法核实快照哈希，未覆盖本地数据。");
@@ -4512,13 +4517,13 @@ async function failedAttempt(context, scope3, generation2, initial, failure3) {
     active3(context, scope3, generation2);
     const row = await tx.get("meta", initial.key);
     if (row?.value?.lease_token !== initial.token) return;
-    const failures = Math.min(5, (row.value.failures || 0) + 1), delay = Math.max(RETRY_MS * 2 ** (failures - 1), failure3.retryAfterMs || 0);
+    const failures = Math.min(5, (row.value.failures || 0) + 1), delay2 = Math.max(RETRY_MS * 2 ** (failures - 1), failure3.retryAfterMs || 0);
     await tx.put("meta", { key: initial.key, value: {
       ...row.value,
       lease_token: null,
       lease_until: 0,
       failures,
-      retry_at: Math.max(context.now() + Math.min(delay, 36e5), failure3.rateLimitedUntil || 0)
+      retry_at: Math.max(context.now() + Math.min(delay2, 36e5), failure3.rateLimitedUntil || 0)
     } });
   });
 }
@@ -4624,7 +4629,7 @@ function createDailyNotesContext({
   uuid: uuid6 = () => crypto.randomUUID(),
   setTimer = setTimeout,
   clearTimer = clearTimeout,
-  delay = 700
+  delay: delay2 = 700
 }) {
   const context = { pages: /* @__PURE__ */ new Map(), disposed: false, options: { load: load2, put, remove, restore, onSaved, uuid: uuid6 } };
   const pages = context.pages;
@@ -4674,7 +4679,7 @@ function createDailyNotesContext({
       item.timer = setTimer(() => {
         item.timer = null;
         void context.save(item.date);
-      }, delay);
+      }, delay2);
     }
   }
   const matches3 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted === true : operation2.kind === "restore" ? value.deleted === false : value.deleted === false && value.text === operation2.text);
@@ -4934,10 +4939,10 @@ function checked(body4, method2, labelsV1) {
   return structuredClone(body4);
 }
 function createNoteMutations(context) {
-  async function mutate(path3, options3, route2, guard) {
+  async function mutate(path3, options3, route2, guard2) {
     const { state: state2, cache: cache2, outbox: outbox2, now } = context, owner3 = state2.scope, generation2 = context.generation;
     const active6 = () => {
-      guard();
+      guard2();
       if (!owner3 || owner3 !== state2.scope || generation2 !== context.generation)
         throw failure2("身份范围已变化，本次修改未保存。", "OFFLINE_SCOPE_CHANGED");
     };
@@ -5135,8 +5140,8 @@ function safeDraft(row) {
   return Object.fromEntries(fields.filter((key) => row[key] !== void 0).map((key) => [key, structuredClone(row[key])]));
 }
 async function digest2(value) {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const bytes2 = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes2), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 async function verifiedPut({ operation: operation2, value, receipt }) {
   if (operation2?.kind !== "put" || !saveIdPattern.test(operation2.saveId) || !isNoteApiRow(value) || !value.can_edit || value.deleted || value.labels_version !== 3 || value.version !== operation2.version + 1 || value.text !== operation2.text || value.change_seq < 1 || value.save_id !== void 0 && value.save_id !== operation2.saveId || operation2.labels !== void 0 && !sameLabels(value.labels, operation2.labels)) return false;
@@ -5915,23 +5920,23 @@ function checkedInput(raw, kind, createId) {
 }
 function memoReads(context) {
   async function project(path3) {
-    const route2 = memoRoute(path3), guard = scoped(context);
+    const route2 = memoRoute(path3), guard2 = scoped(context);
     if (!route2 || route2.kind === "groups") throw fail3("此备忘录尚未缓存。", "OFFLINE_CACHE_MISS");
     const result = await context.db.transaction(["entities", "outbox", "conflicts", "meta"], "readonly", async (tx) => {
-      guard.check();
-      const cap = await tx.get("meta", entityKey(guard.scope, "memo-capability"));
-      const entities = (await tx.getAll("entities")).filter((row) => row.scope === guard.scope);
+      guard2.check();
+      const cap = await tx.get("meta", entityKey(guard2.scope, "memo-capability"));
+      const entities = (await tx.getAll("entities")).filter((row) => row.scope === guard2.scope);
       const records = {
-        operations: (await tx.getAll("outbox")).filter((row) => row.scope === guard.scope),
-        conflicts: (await tx.getAll("conflicts")).filter((row) => row.scope === guard.scope)
+        operations: (await tx.getAll("outbox")).filter((row) => row.scope === guard2.scope),
+        conflicts: (await tx.getAll("conflicts")).filter((row) => row.scope === guard2.scope)
       };
       const canEdit = cap?.can_edit === true;
       if (route2.kind === "notes") {
-        const entity = entities.find((row) => row.key === keyFor(guard.scope, "notes", route2.id));
+        const entity = entities.find((row) => row.key === keyFor(guard2.scope, "notes", route2.id));
         if (!entity || typeof offlineValue(entity)?.body !== "string") throw fail3("请联网读取此笔记正文。", "OFFLINE_CACHE_MISS");
         const document2 = memoDocument(entity, records, canEdit);
         if (!document2) throw fail3("笔记已不在当前缓存范围。", "OFFLINE_CACHE_MISS");
-        guard.check();
+        guard2.check();
         return document2;
       }
       const values = (kind) => entities.filter((row) => row.entity_id.startsWith(kind === "groups" ? "memo-group:" : "memo-note:")).map((row) => memoDocument(row, records, canEdit, true)).filter(Boolean).sort((a3, b) => a3.position - b.position || a3.id.localeCompare(b.id));
@@ -5941,10 +5946,10 @@ function memoReads(context) {
         can_edit: canEdit,
         ...cap?.draft_scope ? { draft_scope: cap.draft_scope } : {}
       };
-      guard.check();
+      guard2.check();
       return data2;
     });
-    guard.check();
+    guard2.check();
     return result;
   }
   return { project };
@@ -5952,23 +5957,23 @@ function memoReads(context) {
 function memoCache(context) {
   const serverFence3 = (rows2, route2) => JSON.stringify(rows2.filter((row) => row.server && row.entity_id.startsWith("memo-") && (route2.kind === "index" || row.entity_id === "memo-note:" + route2.id)).map((row) => [row.entity_id, Object.fromEntries(fields3.map((field2) => [field2, row.server[field2]]))]).sort((a3, b) => a3[0].localeCompare(b[0])));
   async function fence(path3) {
-    const guard = scoped(context), route2 = memoRoute(path3);
+    const guard2 = scoped(context), route2 = memoRoute(path3);
     const rows2 = await context.db.transaction(["entities"], "readonly", (tx) => tx.getAll("entities"));
-    guard.check();
-    return serverFence3(rows2.filter((row) => row.scope === guard.scope), route2);
+    guard2.check();
+    return serverFence3(rows2.filter((row) => row.scope === guard2.scope), route2);
   }
   async function remember(path3, value, { baseline } = {}) {
-    const route2 = memoRoute(path3), guard = scoped(context);
+    const route2 = memoRoute(path3), guard2 = scoped(context);
     if (!route2) return value;
     if (route2.kind === "index" && (!Array.isArray(value?.groups) || !Array.isArray(value.notes) || typeof value.can_edit !== "boolean")) throw fail3("备忘录索引不完整，未覆盖本机内容。");
     await context.db.transaction(["entities", "meta"], "readwrite", async (tx) => {
-      guard.check();
-      const initial = (await tx.getAll("entities")).filter((row) => row.scope === guard.scope);
+      guard2.check();
+      const initial = (await tx.getAll("entities")).filter((row) => row.scope === guard2.scope);
       if (baseline !== void 0 && baseline !== serverFence3(initial, route2))
         throw fail3("本机刚确认了新版本，请重新读取备忘录。", "OFFLINE_CACHE_CHANGED");
       const collections2 = route2.kind === "index" ? [["groups", value.groups], ["notes", value.notes]] : [[route2.kind, [value]]];
       for (const [kind, rows2] of collections2) for (const raw of rows2) {
-        const server = checked2(raw, kind, route2.kind === "notes"), key = keyFor(guard.scope, kind, server.id);
+        const server = checked2(raw, kind, route2.kind === "notes"), key = keyFor(guard2.scope, kind, server.id);
         const old = await tx.get("entities", key);
         if (old?.server?.version > server.version) throw fail3("本机已有较新备忘录，请重读。", "OFFLINE_CACHE_CHANGED");
         const complete = kind === "groups" || typeof server.body === "string";
@@ -5976,7 +5981,7 @@ function memoCache(context) {
         await tx.put("entities", {
           ...old,
           key,
-          scope: guard.scope,
+          scope: guard2.scope,
           entity_id: (kind === "groups" ? "memo-group:" : "memo-note:") + server.id,
           server: stored,
           remote_index: server,
@@ -5984,31 +5989,31 @@ function memoCache(context) {
         });
       }
       if (route2.kind === "index") await tx.put("meta", {
-        key: entityKey(guard.scope, "memo-capability"),
+        key: entityKey(guard2.scope, "memo-capability"),
         can_edit: value.can_edit,
         ...value.draft_scope ? { draft_scope: value.draft_scope } : {},
         verified_at: context.now()
       });
-      guard.check();
+      guard2.check();
     });
-    guard.check();
+    guard2.check();
     return context.project(path3);
   }
   return { remember, fence };
 }
 function memoWrites(context) {
   async function mutate(path3, options3, assertActive) {
-    const route2 = memoRoute(path3), guard = scoped(context, assertActive);
+    const route2 = memoRoute(path3), guard2 = scoped(context, assertActive);
     if (!route2 || !["notes", "groups"].includes(route2.kind) || options3.method?.toUpperCase() !== "PUT") {
       throw fail3("备忘录删除和恢复需联网确认。", "OFFLINE_UNSUPPORTED");
     }
     const body4 = checkedInput(options3.body, route2.kind, context.uuid);
-    const cap = await context.db.transaction(["meta"], "readonly", (tx) => tx.get("meta", entityKey(guard.scope, "memo-capability")));
-    guard.check();
+    const cap = await context.db.transaction(["meta"], "readonly", (tx) => tx.get("meta", entityKey(guard2.scope, "memo-capability")));
+    guard2.check();
     if (cap?.can_edit !== true) throw fail3("请先联网确认备忘录编辑权限。", "OFFLINE_SCOPE_REQUIRED");
-    const key = keyFor(guard.scope, route2.kind, route2.id);
+    const key = keyFor(guard2.scope, route2.kind, route2.id);
     const old = await context.db.transaction(["entities"], "readonly", (tx) => tx.get("entities", key));
-    guard.check();
+    guard2.check();
     const visible3 = offlineValue(old);
     if (visible3?.deleted_at || visible3?.deleted) throw fail3("笔记已删除，请联网核对后恢复。", "OFFLINE_MEMO_DELETED");
     const local = {
@@ -6021,7 +6026,7 @@ function memoWrites(context) {
       deleted_at: null
     };
     const result = await context.outbox.enqueue({
-      scope: guard.scope,
+      scope: guard2.scope,
       entity_type: route2.kind === "notes" ? "memo_note" : "memo_group",
       entity_id: route2.id,
       method: "PUT",
@@ -6029,11 +6034,11 @@ function memoWrites(context) {
       body: body4,
       base: old?.server || null,
       local,
-      assertActive: guard.check,
+      assertActive: guard2.check,
       ...route2.kind === "notes" ? { protocol: 2, depends_on: ["memo-group:" + body4.group_id] } : {},
       ...options3.offlineUnknown ? { initial_status: "unknown" } : {}
     });
-    guard.check();
+    guard2.check();
     return localDocument({
       local: { ...result.entity.local, can_edit: true },
       server: result.entity.server,
@@ -6525,8 +6530,8 @@ function stateActions(context) {
 function pauseFailedRead(context, stage, error2) {
   if (!context.windowedSnapshot || !["identity", "cache", "snapshot"].includes(stage) || [401, 403].includes(error2.status)) return;
   context.readFailures = Math.min(5, (context.readFailures || 0) + 1);
-  const delay = Math.min(READ_PAUSE_MAX_MS, 6e4 * 2 ** (context.readFailures - 1));
-  context.readPauseUntil = Math.max(context.readPauseUntil || 0, context.now() + delay, error2.rateLimitedUntil || 0);
+  const delay2 = Math.min(READ_PAUSE_MAX_MS, 6e4 * 2 ** (context.readFailures - 1));
+  context.readPauseUntil = Math.max(context.readPauseUntil || 0, context.now() + delay2, error2.rateLimitedUntil || 0);
 }
 async function pauseRefused(context, stage, error2, owner3, active6) {
   const { now } = context;
@@ -6674,11 +6679,11 @@ function syncActions(context) {
       const next = Math.min(...operations.map((row) => row.next_attempt_at || 0));
       const deadline = Math.max(context.cooldownUntil || 0, context.readPauseUntil || 0, await outbox2.cooldown(owner3));
       if (context.stopped || state2.scope !== owner3 || context.generation !== generation2) return;
-      const delay = Math.min(MAX_TIMER_DELAY, Math.max(100, next - now(), deadline - now()));
+      const delay2 = Math.min(MAX_TIMER_DELAY, Math.max(100, next - now(), deadline - now()));
       clearTimeout(context.timer);
       context.timer = setTimeout(() => {
         if (!context.stopped) void sync({ rerun: true });
-      }, delay);
+      }, delay2);
       context.timer?.unref?.();
     }).catch((error2) => {
       if (!context.stopped && state2.scope === owner3 && context.generation === generation2) {
@@ -6689,13 +6694,13 @@ function syncActions(context) {
   }
   return { sync, scheduleRetry, scheduleHistory };
 }
-async function unmanaged(context, path3, options3, guard) {
+async function unmanaged(context, path3, options3, guard2) {
   const { generation: generation2, state: state2 } = context;
   const lectureProbe = path3 === "/recordings/enabled" && (options3.method || "GET").toUpperCase() === "GET" && options3.headers?.["X-Recording-Client"] === "android-v1";
   const verifiedPublic = () => state2.identity?.publicBusiness === true && !state2.identity.login && Boolean(state2.scope) && state2.verifiedScope === state2.scope;
   const publicProbe = lectureProbe && verifiedPublic();
   try {
-    guard();
+    guard2();
     return await context.request(path3, options3);
   } catch (error2) {
     if (lectureProbe && (generation2 !== context.generation || error2.staleSession)) throw error2;
@@ -6704,9 +6709,9 @@ async function unmanaged(context, path3, options3, guard) {
     throw error2;
   }
 }
-async function mutateMemo(context, path3, options3, guard) {
-  const value = await context.memos.mutate(path3, options3, guard);
-  guard();
+async function mutateMemo(context, path3, options3, guard2) {
+  const value = await context.memos.mutate(path3, options3, guard2);
+  guard2();
   await context.refresh();
   context.broadcast();
   if (context.online()) context.scheduleRetry();
@@ -6727,14 +6732,14 @@ async function rememberRead(context, path3, value, baseline, memo2) {
 function labelRequestOptions(path3, options3, features) {
   return features.labelsV1 && path3.startsWith("/note-entries") ? { ...options3, headers: { ...options3.headers, "X-Note-Labels-Version": "1" } } : options3;
 }
-async function readCachedOffline(context, path3, guard) {
+async function readCachedOffline(context, path3, guard2) {
   const { state: state2, cache: cache2, features } = context;
   state2.verifiedScope = null;
   state2.online = false;
   const memo2 = features.memos && memoRoute(path3);
   if (memo2) {
     const value = await context.memos.project(path3);
-    guard();
+    guard2();
     await context.refresh();
     return answeredFromPhone(value);
   }
@@ -6752,42 +6757,42 @@ function phoneStock(context, path3) {
 }
 async function offlineDispatch(context, mutate, path3, input = {}, readRetried = false) {
   const { state: state2, features } = context;
-  const { offlineGuard: guard = () => {
+  const { offlineGuard: guard2 = () => {
   }, requireNetwork = false, patient = false, ...options3 } = input;
-  guard();
+  guard2();
   const method2 = (options3.method || "GET").toUpperCase(), route2 = writableRoute(path3, options3, features);
   const memo2 = features.memos && memoRoute(path3);
   const noteRoute = noteMutationRoute(path3, options3, features);
-  if (noteRoute) return context.noteMutations.mutate(path3, options3, noteRoute, guard);
+  if (noteRoute) return context.noteMutations.mutate(path3, options3, noteRoute, guard2);
   if (path3 === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context.authenticate(options3) : identityOrSaved(context);
   if (["/auth/login", ...SIGN_OUT_PATHS].includes(path3) && method2 === "POST") {
     const value = await context.request(path3, labelRequestOptions(path3, options3, features));
     await context.invalidate({ forget: true, drop: SIGN_OUT_PATHS.includes(path3) });
     return value;
   }
-  if (route2) return mutate(path3, options3, route2, guard);
-  if (memo2 && method2 === "PUT") return mutateMemo(context, path3, options3, guard);
-  if (method2 !== "GET" || !offlineReadRoute(path3)) return unmanaged(context, path3, options3, guard);
+  if (route2) return mutate(path3, options3, route2, guard2);
+  if (memo2 && method2 === "PUT") return mutateMemo(context, path3, options3, guard2);
+  if (method2 !== "GET" || !offlineReadRoute(path3)) return unmanaged(context, path3, options3, guard2);
   if (offlineReadRoute(path3).kind === "todo") context.lastTodoPath = path3;
-  return managedRead(context, path3, options3, guard, { requireNetwork, patient }, () => readRetried ? null : offlineDispatch(context, mutate, path3, input, true));
+  return managedRead(context, path3, options3, guard2, { requireNetwork, patient }, () => readRetried ? null : offlineDispatch(context, mutate, path3, input, true));
 }
-async function managedRead(context, path3, options3, guard, { requireNetwork, patient }, again) {
+async function managedRead(context, path3, options3, guard2, { requireNetwork, patient }, again) {
   const { state: state2, cache: cache2, features } = context, memo2 = features.memos && memoRoute(path3);
   const stocked = requireNetwork || patient ? void 0 : () => phoneStock(context, path3);
   try {
     if (context.online() && state2.identity) {
       const flight = context.verifyScope();
       if (await (stocked ? orStock(context, flight, stocked) : flight) === LATE) {
-        guard();
-        return readCachedOffline(context, path3, guard);
+        guard2();
+        return readCachedOffline(context, path3, guard2);
       }
     }
-    guard();
+    guard2();
     const owner3 = state2.scope, generation2 = context.generation;
     const baseline = owner3 ? await (memo2 ? context.memos.fence(path3) : cache2.fence(path3)) : void 0;
-    guard();
+    guard2();
     const value = await context.request(path3, { ...labelRequestOptions(path3, options3, features), ...stocked ? { stocked } : {} });
-    guard();
+    guard2();
     if (owner3 !== state2.scope || generation2 !== context.generation) throw fail4("身份范围已变化，本次读取已取消。", "OFFLINE_SCOPE_CHANGED");
     if (offlineReadRoute(path3).kind === "todo") state2.partial = false;
     if (!state2.scope) return value;
@@ -6803,17 +6808,17 @@ async function managedRead(context, path3, options3, guard, { requireNetwork, pa
       if (retried) return retried;
     }
     if (requireNetwork || !networkFailure(error2)) throw error2;
-    return readCachedOffline(context, path3, guard);
+    return readCachedOffline(context, path3, guard2);
   }
 }
 function mutationActions(context) {
   const { state: state2, cache: cache2, now, uuid: uuid6, outbox: outbox2 } = context;
-  async function mutate(path3, options3, route2, guard) {
-    guard();
+  async function mutate(path3, options3, route2, guard2) {
+    guard2();
     if (!state2.scope || !state2.identity) throw fail4("请先联网读取此工作台，再保存离线内容。", "OFFLINE_SCOPE_REQUIRED");
     const owner3 = state2.scope, generation2 = context.generation;
     const active6 = () => {
-      guard();
+      guard2();
       if (owner3 !== state2.scope || generation2 !== context.generation)
         throw fail4("身份范围已变化，本次修改未保存，输入已保留。", "OFFLINE_SCOPE_CHANGED");
     };
@@ -7063,13 +7068,13 @@ function createOfflineRuntime(options3) {
     const scope3 = context.state.scope;
     return scope3 && context.state.verifiedScope === scope3 ? { scope: scope3, generation: context.generation } : null;
   }
-  async function recordRateLimit(token, delay) {
+  async function recordRateLimit(token, delay2) {
     const active6 = () => {
       if (!token || context.generation !== token.generation || context.state.scope !== token.scope || context.state.verifiedScope !== token.scope) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
     };
     try {
       active6();
-      const deadline = Math.min(context.now() + STORED_COOLDOWN_MAX_MS, retryUntil(context.now(), delay));
+      const deadline = Math.min(context.now() + STORED_COOLDOWN_MAX_MS, retryUntil(context.now(), delay2));
       context.cooldownUntil = Math.max(context.cooldownUntil || 0, deadline);
       await context.outbox.setCooldown(token.scope, context.cooldownUntil, active6);
       active6();
@@ -7161,8 +7166,8 @@ function captureOfflineRateLimitContext() {
   const token = singleton?.captureRateLimitContext();
   return token ? { runtime: singleton, token } : null;
 }
-async function recordOfflineRateLimit(captured, delay) {
-  if (captured?.runtime === singleton) await singleton.recordRateLimit(captured.token, delay);
+async function recordOfflineRateLimit(captured, delay2) {
+  if (captured?.runtime === singleton) await singleton.recordRateLimit(captured.token, delay2);
 }
 function onOfflineRuntime(callback) {
   readyListeners.add(callback);
@@ -7418,7 +7423,7 @@ async function apiTransport(path3, opts, alive, rejectAuthHeaders) {
     });
     throw Object.assign(new Error("当前请求未获授权。"), { status: response.status, code: "AUTH_DENIED" });
   }
-  if (response.ok && path3 !== "/search" && path3 !== "/note-entries/search" && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
+  if (response.ok && path3 !== "/search" && path3 !== "/note-entries/search" && !/^\/buddy\/chat\/(aya|erha)\/home$/.test(path3) && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
     if (["/auth/login", "/auth/logout", "/auth/password", "/auth/setup", "/auth/sign-out", "/auth/sign-out-everywhere"].includes(path3))
       resetSessionIndexes();
     else clearArticleIndexes();
@@ -9493,6 +9498,14 @@ var init_todo_command = __esm({
 });
 
 // web/pages/todo-smart.mjs
+function smartCurrent(sequence3 = smart.sequence) {
+  if (sequence3 !== smart.sequence) return false;
+  if (smartLogin()) return true;
+  clearSmartTodo();
+  hooks = null;
+  smartLogin = captureLogin();
+  return false;
+}
 function smartDayLabel(date2, today2 = bjtDate()) {
   if (date2 === today2) return "今天";
   if (date2 === shiftDay(today2, 1)) return "明天";
@@ -9524,10 +9537,10 @@ function smartTodoWanted(text) {
   return TODO_PARSE_HINT.test(text) || TODO_COMMAND_HINT.test(text);
 }
 function smartTodoReady(text, scope3) {
-  return smart.status === "ready" && smart.sentence === text && !smart.busy && (scope3 === void 0 || smart.date === scope3);
+  return smartCurrent() && smart.status === "ready" && smart.sentence === text && !smart.busy && (scope3 === void 0 || smart.date === scope3);
 }
 function smartTodoActive(scope3) {
-  return Boolean(smart.status) && smart.date === scope3;
+  return smartCurrent() && Boolean(smart.status) && smart.date === scope3;
 }
 function clearSmartTodo() {
   smart.sequence++;
@@ -9536,6 +9549,7 @@ function clearSmartTodo() {
   Object.assign(smart, { sentence: "", date: "", status: "", proposal: null, error: "", busy: false, rows: null, done: null });
 }
 async function startSmartTodo(day11, sentence, given) {
+  smartCurrent();
   hooks = given;
   smartRequest?.abort();
   const sequence3 = ++smart.sequence, { signal: signal2 } = smartRequest = new AbortController();
@@ -9544,10 +9558,16 @@ async function startSmartTodo(day11, sentence, given) {
   try {
     if (TODO_COMMAND_HINT.test(sentence) && hooks.commandItems) {
       const { rows: rows2, items } = await commandCandidates(hooks.commandItems(day11));
+      if (!smartCurrent(sequence3)) return;
       const reading = items.length ? await api("/todo-command", { method: "POST", body: { text: sentence, items }, signal: signal2 }) : null;
-      if (sequence3 !== smart.sequence) return;
+      if (!smartCurrent(sequence3)) return;
       if (reading?.needs_model && reading.action !== "none") {
         Object.assign(smart, { status: "ready", proposal: { ...reading, kind: "command" }, rows: rows2 });
+        hooks.repaint();
+        return;
+      }
+      if (reading?.needs_model && reading.action === "none") {
+        Object.assign(smart, { status: "error", error: "没有匹配到要调整的待办" });
         hooks.repaint();
         return;
       }
@@ -9560,7 +9580,7 @@ async function startSmartTodo(day11, sentence, given) {
     }
     const context = day11.date === FUTURE_SCOPE ? "future" : "today";
     const data2 = await api("/todo-parse", { method: "POST", body: { text: sentence, context }, signal: signal2 });
-    if (sequence3 !== smart.sequence) return;
+    if (!smartCurrent(sequence3)) return;
     if (!data2.needs_model) {
       clearSmartTodo();
       hooks.repaint();
@@ -9570,13 +9590,14 @@ async function startSmartTodo(day11, sentence, given) {
     smart.status = "ready";
     smart.proposal = data2;
   } catch (error2) {
-    if (sequence3 !== smart.sequence) return;
+    if (!smartCurrent(sequence3)) return;
     smart.status = "error";
     smart.error = error2?.message || "没能读懂这句话";
   }
   hooks.repaint();
 }
 async function confirmSmartTodo(day11) {
+  if (!smartCurrent()) return;
   const proposal = smart.proposal;
   if (!proposal || smart.busy || !hooks || smart.date !== day11.date) return;
   smart.busy = true;
@@ -9592,12 +9613,12 @@ async function confirmSmartTodo(day11) {
       else await hooks.save(day11, { id: crypto.randomUUID(), date: date2, text }, note);
     } else if (target === "day") await hooks.saveElsewhere(day11, { id: crypto.randomUUID(), date: proposal.date, text }, smartDayLabel(proposal.date), note);
     else await hooks.saveFuture(day11, proposal, smartPlace(proposal, day11.date).replace(/^加到 /, ""));
-    if (sequence3 === smart.sequence) clearSmartTodo();
+    if (!smartCurrent(sequence3)) return;
+    clearSmartTodo();
   } catch (error2) {
-    if (sequence3 === smart.sequence) {
-      smart.busy = false;
-      smart.error = error2?.message || "添加失败，请稍后再试";
-    }
+    if (!smartCurrent(sequence3)) return;
+    smart.busy = false;
+    smart.error = error2?.message || "添加失败，请稍后再试";
   }
   hooks.repaint();
 }
@@ -9605,7 +9626,7 @@ async function confirmCommand(day11, proposal) {
   const sequence3 = smart.sequence;
   try {
     const result = await runTodoCommand(proposal, smart.rows, hooks.reschedule);
-    if (sequence3 !== smart.sequence) return;
+    if (!smartCurrent(sequence3)) return;
     hooks.consume?.(day11, smart.sentence);
     Object.assign(smart, { status: "done", busy: false, proposal: null, rows: null, done: result });
     hooks.refresh?.();
@@ -9617,23 +9638,26 @@ async function confirmCommand(day11, proposal) {
       }
     }, result.undo ? 1e4 : 4e3);
   } catch (error2) {
-    if (sequence3 === smart.sequence) {
-      smart.busy = false;
-      smart.error = error2?.message || "没能完成，请稍后再试";
-    }
+    if (!smartCurrent(sequence3)) return;
+    smart.busy = false;
+    smart.error = error2?.message || "没能完成，请稍后再试";
   }
   hooks.repaint();
 }
 async function undoCommand() {
+  if (!smartCurrent()) return;
+  const sequence3 = smart.sequence;
   const done3 = smart.done;
   if (!done3?.undo || smart.busy) return;
   smart.busy = true;
   hooks.repaint();
   try {
     await done3.undo();
+    if (!smartCurrent(sequence3)) return;
     Object.assign(smart, { busy: false, done: { message: "已撤销" } });
     hooks.refresh?.();
   } catch (error2) {
+    if (!smartCurrent(sequence3)) return;
     smart.busy = false;
     smart.error = error2?.message || "没能撤销";
   }
@@ -9645,6 +9669,7 @@ function commandSummary(proposal) {
   return [[`${COMMAND_VERB[proposal.action]}${target ? " " + target : ""}`, "todo-smart-day"], [`${place2} · ${proposal.text}`, "todo-smart-text"]];
 }
 async function plainSmartTodo(day11) {
+  if (!smartCurrent()) return;
   const sentence = smart.sentence;
   if (!sentence || smart.busy || smart.date !== day11.date) return;
   clearSmartTodo();
@@ -9666,6 +9691,7 @@ function hint(proposal, scope3) {
   return "";
 }
 function paintSmartTodo(root2, day11) {
+  smartCurrent();
   const future = day11.date === FUTURE_SCOPE, id2 = future ? "todo-smart-future" : "todo-smart";
   const form = root2.querySelector(future ? "#todo-future-form" : "#todo-form");
   let row = root2.querySelector("#" + id2);
@@ -9686,7 +9712,8 @@ function paintSmartTodo(root2, day11) {
   if (smart.status === "reading") parts2.push(el("span", "todo-smart-wait hdy-wait", "正在看这句话…"));
   else if (smart.status === "done") parts2.push(el("p", "todo-smart-line", smart.done?.message || ""));
   else if (smart.status === "ready") {
-    parts2.push(el("span", "todo-smart-kicker", smart.proposal.kind === "command" ? "AI 理解为：处理已有的待办" : "AI 理解为"));
+    if (smart.proposal.local) parts2.push(el("p", "todo-smart-hint", smart.proposal.notice));
+    parts2.push(el("span", "todo-smart-kicker", smart.proposal.local ? "按本地规则识别，请确认" : smart.proposal.kind === "command" ? "AI 理解为：处理已有的待办" : "AI 理解为"));
     const line = el("p", "todo-smart-line");
     const pieces = smart.proposal.kind === "command" ? commandSummary(smart.proposal) : summary(smart.proposal, day11.date);
     for (const [text, className] of pieces) line.append(el("span", className, text));
@@ -9695,11 +9722,14 @@ function paintSmartTodo(root2, day11) {
     if (tip) parts2.push(el("p", "todo-smart-hint", tip));
   } else parts2.push(el("p", "todo-smart-error", `${smart.error}，可以按原文添加。`));
   if (smart.error && smart.status === "ready") parts2.push(el("p", "todo-smart-error", smart.error));
+  const sequence3 = smart.sequence;
   const actions2 = el("div", "todo-smart-actions"), button3 = (label, className, run) => {
     const node4 = el("button", className, label);
     node4.type = "button";
     node4.disabled = smart.busy;
-    node4.addEventListener("click", run);
+    node4.addEventListener("click", (event) => {
+      if (smartCurrent(sequence3)) run(event);
+    });
     actions2.append(node4);
   };
   const command = smart.proposal?.kind === "command";
@@ -9722,10 +9752,11 @@ function paintSmartTodo(root2, day11) {
   parts2.push(actions2);
   row.replaceChildren(...parts2);
 }
-var WEEKDAYS, FUTURE_SCOPE, smart, hooks, smartRequest, el, shiftDay, countLabel, FUTURE_LABEL, COMMAND_VERB, PERIOD_NAME;
+var WEEKDAYS, FUTURE_SCOPE, smart, hooks, smartRequest, smartLogin, el, shiftDay, countLabel, FUTURE_LABEL, COMMAND_VERB, PERIOD_NAME;
 var init_todo_smart = __esm({
   "web/pages/todo-smart.mjs"() {
     init_api();
+    init_state();
     init_format();
     init_todo_period();
     init_todo_parse_hint();
@@ -9735,6 +9766,7 @@ var init_todo_smart = __esm({
     FUTURE_SCOPE = "future";
     smart = { sentence: "", date: "", status: "", proposal: null, error: "", busy: false, sequence: 0, rows: null, done: null };
     hooks = null, smartRequest = null;
+    smartLogin = captureLogin();
     el = (tag3, className, text) => {
       const node4 = document.createElement(tag3);
       if (className) node4.className = className;
@@ -10110,8 +10142,8 @@ function paintDueList() {
   const v = current(), today2 = bjtDate(), show = !planUnverified() && !state.todoPanel && (!state.todoDate || state.todoDate === today2);
   const due = show && !canPlan() ? dueTodos(v.items, today2) : [], dueIds = new Set(due.map((x) => x.id));
   const tracked = new Set(liveHabits().map((x) => x.id));
-  const eligible2 = v.items.filter((x) => !tracked.has(x.id) && (!canPlan() || !dueSoon(x.due_date, today2)));
-  const repeats = canPlan() ? eligible2.flatMap((x) => repeatGroups([x], today2)) : repeatGroups(eligible2, today2);
+  const eligible3 = v.items.filter((x) => !tracked.has(x.id) && (!canPlan() || !dueSoon(x.due_date, today2)));
+  const repeats = canPlan() ? eligible3.flatMap((x) => repeatGroups([x], today2)) : repeatGroups(eligible3, today2);
   const nudges = show ? repeats.filter((group) => needsNudge(group, today2) && !group.open.some((x) => dueIds.has(x.id))) : [];
   const html = due.map((item) => {
     const check3 = `due-check-${item.id}`, busy3 = v.pending || v.uncertain[item.id], over = daysUntil(item.due_date, today2) < 0;
@@ -10232,13 +10264,13 @@ function moved(row, date2, source, todo, complete = false) {
 function unchanged(row, source) {
   return source?.id === row.id && source.text === row.text && source.version === row.version && source.completed === row.completed && source.deleted_at === null;
 }
-async function verifyFutureMove(row, date2, { readSource, readDay, guard = () => {
+async function verifyFutureMove(row, date2, { readSource, readDay, guard: guard2 = () => {
 }, complete = false }) {
   try {
     const source = await readSource(row.id);
-    guard();
+    guard2();
     const day11 = await readDay(date2);
-    guard();
+    guard2();
     const todo = Array.isArray(day11?.items) ? day11.items.find((item) => item.id === row.id) : null;
     if (moved(row, date2, source, todo, complete)) return { state: "confirmed", source, todo };
     const compatible = !todo || todo.date === date2 && todo.text === row.text && (complete || todo.completed === row.completed) && todo.deleted_at === null && !todo.template_id;
@@ -10247,12 +10279,12 @@ async function verifyFutureMove(row, date2, { readSource, readDay, guard = () =>
     return { state: "unknown" };
   }
 }
-async function planFutureMove(row, date2, { checkReady, move, readSource, readDay, guard = () => {
+async function planFutureMove(row, date2, { checkReady, move, readSource, readDay, guard: guard2 = () => {
 }, priorUncertain = false, complete = false }) {
   if (!validTodoDate(date2)) return { state: "not_started", reason: "请选择有效日期" };
   try {
     await checkReady(row);
-    guard();
+    guard2();
   } catch (error2) {
     if (error2.staleSession) return { state: "cancelled" };
     if (priorUncertain) return { state: "unknown" };
@@ -10260,7 +10292,7 @@ async function planFutureMove(row, date2, { checkReady, move, readSource, readDa
       return { state: "not_started", reason: error2.message || "请稍后重试" };
     try {
       const source = await readSource(row.id);
-      guard();
+      guard2();
       if (source?.id === row.id && source.deleted_at === null) return { state: "failed", reason: error2.message || "暂时无法核对数据" };
     } catch {
     }
@@ -10268,7 +10300,7 @@ async function planFutureMove(row, date2, { checkReady, move, readSource, readDa
   }
   try {
     const result2 = await move(row.id, { date: date2, version: row.version });
-    guard();
+    guard2();
     if (moved(row, date2, result2?.source, result2?.todo, complete)) return { state: "confirmed", ...result2 };
   } catch (error2) {
     if (error2.staleSession) return { state: "unknown" };
@@ -10276,13 +10308,13 @@ async function planFutureMove(row, date2, { checkReady, move, readSource, readDa
     if (!priorUncertain && error2.status >= 400 && error2.status < 500 && ![408, 425].includes(error2.status)) {
       try {
         const source = await readSource(row.id);
-        guard();
+        guard2();
         if (source?.id === row.id && source.deleted_at === null) return { state: "failed", reason: error2.message || "请稍后重试" };
       } catch {
       }
     }
   }
-  const result = await verifyFutureMove(row, date2, { readSource, readDay, guard, complete });
+  const result = await verifyFutureMove(row, date2, { readSource, readDay, guard: guard2, complete });
   return result.state === "retryable" ? { state: "unknown" } : result;
 }
 function timedNetwork(path3, options3 = {}) {
@@ -10314,7 +10346,7 @@ async function scheduleUnscheduledTodo(id2, { complete = false } = {}) {
     toast("未执行移动：请联网并确认数据后重试", true);
     return;
   }
-  const guard = () => {
+  const guard2 = () => {
     const currentToken = offline?.captureRateLimitContext();
     if (v.owner !== key || owner() !== key || !token || !currentToken || currentToken.scope !== token.scope || currentToken.generation !== token.generation)
       throw Object.assign(new Error("账号或数据范围已变化"), { staleSession: true });
@@ -10322,26 +10354,26 @@ async function scheduleUnscheduledTodo(id2, { complete = false } = {}) {
   const readSource = (sourceId) => timedNetwork("/unscheduled-todos/" + encodeURIComponent(sourceId));
   const readDay = (day11) => timedNetwork("/todos?date=" + encodeURIComponent(day11));
   const services = {
-    guard,
+    guard: guard2,
     readSource,
     readDay,
     complete: finishing,
     move: (sourceId, body4) => timedNetwork("/unscheduled-todos/" + encodeURIComponent(sourceId) + (finishing ? "/complete-today" : "/move"), { method: "POST", body: body4 }),
     async checkReady(item) {
-      guard();
+      guard2();
       const index = await timedNetwork("/workbench-snapshot/scope");
-      guard();
+      guard2();
       if (index?.complete !== true || index.projection !== "current" || index.scope_id !== token.scope) throw new Error("无法核对当前数据范围");
       const queue = await offline.queue();
-      guard();
+      guard2();
       const ids = ["unscheduled_todo:" + item.id, "todo:" + item.id];
       const pending = (value) => value.operations.some((op) => ids.includes(op.entity_id)) || value.conflicts.some((conflict) => ids.includes(conflict.entity_id || conflict.operation?.entity_id));
       if (pending(queue)) throw new Error("该待办有未同步内容，请同步后重试");
       const source = await readSource(item.id);
-      guard();
+      guard2();
       if (!unchanged(item, source)) throw new Error("待办已变化，请刷新后重试");
       const latest2 = await offline.queue();
-      guard();
+      guard2();
       if (pending(latest2)) throw new Error("该待办有未同步内容，请同步后重试");
     }
   };
@@ -10353,7 +10385,7 @@ async function scheduleUnscheduledTodo(id2, { complete = false } = {}) {
     } else result = await planFutureMove(original, date2, services);
     if (v.owner !== key || owner() !== key) return;
     try {
-      guard();
+      guard2();
     } catch {
       return;
     }
@@ -10369,7 +10401,7 @@ async function scheduleUnscheduledTodo(id2, { complete = false } = {}) {
       }
       if (v.owner !== key || owner() !== key) return;
       try {
-        guard();
+        guard2();
       } catch {
         return;
       }
@@ -10872,11 +10904,11 @@ function watchTodoMoves() {
   });
 }
 async function carriedCopyId(id2) {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("haoduoyu-todo-carry-v1:" + id2)));
-  bytes[6] = bytes[6] & 15 | 80;
-  bytes[8] = bytes[8] & 63 | 128;
-  const hex = [...bytes.slice(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  const bytes2 = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("haoduoyu-todo-carry-v1:" + id2)));
+  bytes2[6] = bytes2[6] & 15 | 80;
+  bytes2[8] = bytes2[8] & 63 | 128;
+  const hex2 = [...bytes2.slice(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex2.slice(0, 8)}-${hex2.slice(8, 12)}-${hex2.slice(12, 16)}-${hex2.slice(16, 20)}-${hex2.slice(20, 32)}`;
 }
 async function carriedToToday(item, date2) {
   const today2 = bjtDate(), days2 = Math.min(366, Math.round((Date.parse(today2) - Date.parse(date2)) / 864e5));
@@ -11300,9 +11332,9 @@ async function saveNoteFresh({ id: id2, text, base, version: version2, latest: l
 }
 async function sendNote({ id: id2, text, base, version: version2, latest: latest2, active: active6 }) {
   let lastError = null;
-  for (const delay of [null, ...NOTE_RETRY_DELAYS]) {
-    if (delay !== null) {
-      await pause(delay);
+  for (const delay2 of [null, ...NOTE_RETRY_DELAYS]) {
+    if (delay2 !== null) {
+      await pause(delay2);
       const fresh = await latest2().catch(() => null);
       if (!fresh) throw lastError;
       if ((fresh.note || "") === text) return fresh;
@@ -11504,8 +11536,8 @@ async function sendText({ id: id2, text, base, type, latest: latest2, active: ac
   if (!active6()) throw new DOMException("请求已取消", "AbortError");
   if (!settled2 && type === "todo") throw new Error("这项待办上一步还在同步，请等几秒再保存。");
   let lastError = null;
-  for (const delay of NOTE_RETRY_DELAYS) {
-    if (delay) await pause(delay);
+  for (const delay2 of NOTE_RETRY_DELAYS) {
+    if (delay2) await pause(delay2);
     const fresh = await latest2().catch((error2) => {
       if (todoNetworkLost(error2)) throw error2;
       return null;
@@ -13518,7 +13550,7 @@ function createEntriesContext({
   uuid: uuid6 = () => crypto.randomUUID(),
   setTimer = setTimeout,
   clearTimer = clearTimeout,
-  delay = 400,
+  delay: delay2 = 400,
   manualSave = false,
   multiLabels = false
 }) {
@@ -13627,7 +13659,7 @@ function createEntriesContext({
       item.timer = setTimer(() => {
         item.timer = null;
         void context.save(item.id);
-      }, delay);
+      }, delay2);
     }
   }
   function merge(item, value) {
@@ -14423,6 +14455,7 @@ function firstLimitToday() {
   return told !== today2;
 }
 function failureKind(error2) {
+  if (error2?.code?.startsWith("AI_AUTO_")) return "paused";
   if (error2?.code === "REVIEW_AI_LIMIT") return /（0 次）/.test(error2.message) ? "" : "limit";
   if (error2?.name === "AbortError" || SILENT.has(error2?.code) || [400, 401, 403, 404, 410, 413].includes(error2?.status)) return "";
   return "retry";
@@ -14519,7 +14552,8 @@ async function readNote2(item, key, body4, tries) {
   } catch (error2) {
     if (readings.get(item.id) !== reading) return;
     const kind = failureKind(error2);
-    if (kind === "retry") Object.assign(reading, {
+    if (kind === "paused") Object.assign(reading, { status: "failed", message: error2.message });
+    else if (kind === "retry") Object.assign(reading, {
       status: "failed",
       message: tries ? error2?.message || "" : "",
       retry: () => readNote2(item, key, body4, tries + 1)
@@ -17214,8 +17248,8 @@ var init_recording_labels = __esm({
 });
 
 // web/recording-transfers.mjs
-function transferSize(bytes) {
-  const n = Math.max(0, Number(bytes) || 0);
+function transferSize(bytes2) {
+  const n = Math.max(0, Number(bytes2) || 0);
   return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : (n ? Math.max(1, Math.round(n / 1024)) : 0) + " KB";
 }
 function transferClock(ms) {
@@ -17289,19 +17323,19 @@ function transferStoredFile(slot, id2, parts2) {
   const reading = transferView.reading.get(slot);
   transferView.reading.delete(slot);
   if (!reading) return;
-  const bytes = parts2.reduce((sum, part) => sum + (part.blob?.size || 0), 0), last2 = parts2.at(-1);
-  transferView.live.set(id2, { left: bytes, staged: 0, size: 0 });
+  const bytes2 = parts2.reduce((sum, part) => sum + (part.blob?.size || 0), 0), last2 = parts2.at(-1);
+  transferView.live.set(id2, { left: bytes2, staged: 0, size: 0 });
   transferChange((rows2) => [...rows2.filter((row) => row.id !== id2), {
     id: id2,
     owner: reading.owner,
     name: reading.name,
     key: reading.key,
-    bytes,
+    bytes: bytes2,
     parts: parts2.length,
     durationMs: last2 ? last2.startMs + last2.durationMs : 0,
     at: Date.now(),
     state: "sending",
-    left: bytes
+    left: bytes2
   }]);
 }
 function transferFailedFile(slot, problem2) {
@@ -17390,10 +17424,10 @@ function transferSegment(id2, size) {
   Object.assign(live4, { staged: 0, size, active: true });
   transferPaintSoon();
 }
-function transferPart(id2, bytes) {
+function transferPart(id2, bytes2) {
   const live4 = transferView.live.get(id2);
   if (!live4) return;
-  live4.staged = bytes;
+  live4.staged = bytes2;
   transferPaintSoon();
 }
 function transferSegmentDone(id2, size) {
@@ -18318,15 +18352,15 @@ function fishIcon(item, on2) {
 }
 function tagsFor(item, detail = false) {
   const label = state.diaryPage && item.mode === "diary" && !item.category && item.drive_state === "done" && item.status === "done" && !item.deleted_at ? "已存 Drive" : recordingMessage(item.status_label);
-  const bad = item.status === "failed" || label.includes("没转") || label.includes("还没传");
-  const wait = !bad && (item.pendingKind || ["recording", "transcribing", "organizing"].includes(item.status) || label.startsWith("已存好，之后"));
+  const bad2 = item.status === "failed" || label.includes("没转") || label.includes("还没传");
+  const wait = !bad2 && (item.pendingKind || ["recording", "transcribing", "organizing"].includes(item.status) || label.startsWith("已存好，之后"));
   const organizingNow = !detail && organizeRunning(item.id);
   const tags = [], busyLabel = wait && label.startsWith("正在"), fish = fishIcon(item, organizingNow || busyLabel);
   if (label) {
     let text = label;
     if (detail && item.mode === "long" && !item.readOnly && item.status === "done" && (item.organized || item.markdown))
       text = "AI 整理好了（要点 · 提纲 · 金句）";
-    tags.push([bad ? "bad" : wait ? "wait" : "ok", bad ? "alert" : busyLabel ? fish : wait ? "clock" : "check", text]);
+    tags.push([bad2 ? "bad" : wait ? "wait" : "ok", bad2 ? "alert" : busyLabel ? fish : wait ? "clock" : "check", text]);
   }
   if (organizingNow) tags.push(["wait", fish, organizeWords(organizing(item.id))]);
   if (item.mode === "long" && item.status === "done" && item.drive_state === "pending") tags.push(["wait", "cloud", "等待存入 Drive"]);
@@ -18844,8 +18878,8 @@ async function importFiles(files, { again = false } = {}) {
     if (!files.length) return;
   }
   if (first) lockTake("import");
-  const say2 = (message, bad) => {
-    if (bad || !transferIsOpen()) toast2(message, bad);
+  const say2 = (message, bad2) => {
+    if (bad2 || !transferIsOpen()) toast2(message, bad2);
   };
   try {
     await importRecordings(files, { say: say2, track: {
@@ -20177,7 +20211,7 @@ function beginSlice(session) {
     chunks.push(event.data);
     if (session.recorder === recorder && session.watch) heardTake(session);
   });
-  const stopped = new Promise((resolve) => recorder.addEventListener("stop", () => {
+  const stopped2 = new Promise((resolve) => recorder.addEventListener("stop", () => {
     session.segEnd = Date.now();
     resolve();
   }, { once: true }));
@@ -20189,7 +20223,7 @@ function beginSlice(session) {
   session.segPaused = 0;
   session.pausedBeforeSeg = session.pausedTotal || 0;
   session.chunks = chunks;
-  session.recorderStopped = stopped;
+  session.recorderStopped = stopped2;
   session.stopMeter = monitorRecording(recorder);
   armRotate(session);
   paintClock();
@@ -21212,17 +21246,17 @@ async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, note
 function readLegacyRows(rows2) {
   const guards = new Map(rows2.filter((row) => row.finish && row.id === row.recordingId + ":finish" && row.guard212 && !row.owner).map((row) => [row.recordingId, row.guard212]));
   return rows2.map((raw) => {
-    const row = { ...raw, [legacyQueue]: true }, guard = guards.get(row.recordingId);
+    const row = { ...raw, [legacyQueue]: true }, guard2 = guards.get(row.recordingId);
     if (compactOwner(raw)) row.owner = compactOwner(raw);
-    if (!guard) return row;
-    row[legacyGuard] = guard;
-    if (row.finish) row.owner = guard.owner;
-    else if (row.pick && KIND_CHOICES.includes(guard.stage)) {
+    if (!guard2) return row;
+    row[legacyGuard] = guard2;
+    if (row.finish) row.owner = guard2.owner;
+    else if (row.pick && KIND_CHOICES.includes(guard2.stage)) {
       delete row.pick;
       delete row.refused;
-      row.mode = guard.stage;
+      row.mode = guard2.stage;
       row.localOnly = true;
-    } else if (row.pick) row.pick = ["rec", "ask", "hold"].includes(guard.stage) ? guard.stage : "incomplete";
+    } else if (row.pick) row.pick = ["rec", "ask", "hold"].includes(guard2.stage) ? guard2.stage : "incomplete";
     return row;
   });
 }
@@ -21241,12 +21275,12 @@ async function protectLegacy(id2, stage, expected, compact2 = false) {
       let valid3 = false, protectedNow = false;
       get.onsuccess = () => {
         const mine2 = get.result.filter((row) => row.recordingId === id2);
-        const finish = mine2.find((row) => row.id === id2 + ":finish"), guard = finish?.guard212;
-        if (!voiceCanSend(owner3) || mine2.some((row) => row.drop || (row === finish ? !row.finish || (guard ? guard.owner !== owner3 || row.owner : (compactOwner(row) || row.owner) !== owner3) : row.finish || row.owner !== owner3 || !row.pick))) return;
-        if (guard && KIND_CHOICES.includes(guard.stage)) return;
+        const finish = mine2.find((row) => row.id === id2 + ":finish"), guard2 = finish?.guard212;
+        if (!voiceCanSend(owner3) || mine2.some((row) => row.drop || (row === finish ? !row.finish || (guard2 ? guard2.owner !== owner3 || row.owner : (compactOwner(row) || row.owner) !== owner3) : row.finish || row.owner !== owner3 || !row.pick))) return;
+        if (guard2 && KIND_CHOICES.includes(guard2.stage)) return;
         const parts2 = mine2.filter((row) => !row.finish);
         if (!parts2.length) return;
-        if (compact2 && !guard) {
+        if (compact2 && !guard2) {
           if (!compactOwner(finish)) {
             const minimal = { ...finish, id: id2 + ":finish", recordingId: id2, finish: true, owner: "!" + owner3 };
             if (minimal.localOnly === false) delete minimal.localOnly;
@@ -21256,14 +21290,14 @@ async function protectLegacy(id2, stage, expected, compact2 = false) {
           return;
         }
         const sizes = legacySizes(parts2);
-        valid3 = Boolean(sizes && sizes === legacySizes(expected) && (!guard || sizes === guard.sizes));
+        valid3 = Boolean(sizes && sizes === legacySizes(expected) && (!guard2 || sizes === guard2.sizes));
         const next = {
           ...finish,
           id: id2 + ":finish",
           recordingId: id2,
           finish: true,
           localOnly: false,
-          guard212: { owner: owner3, stage: valid3 ? stage : "incomplete", sizes: guard?.sizes ?? sizes }
+          guard212: { owner: owner3, stage: valid3 ? stage : "incomplete", sizes: guard2?.sizes ?? sizes }
         };
         delete next.owner;
         store.put(next);
@@ -23583,6 +23617,10 @@ var init_ideas = __esm({
 
 // web/body-summary-controller.mjs
 function paintBodySummary(root2, label) {
+  if (!view3.current()) {
+    view3.card?.replaceChildren();
+    view3 = blankSummary();
+  }
   const section = root2.querySelector("#body-summary");
   if (!section) return;
   const wasHidden = section.hidden;
@@ -23593,48 +23631,63 @@ function paintBodySummary(root2, label) {
   if (wasHidden || !section.childElementCount) draw(section);
 }
 async function load(section) {
+  const { current: current4 } = view3;
   view3.error = "";
   view3.loading = (async () => {
     try {
-      view3.data = await api("/body-summary");
+      const data2 = await api("/body-summary");
+      if (!current4()) return;
+      view3.data = data2;
       view3.loadedAt = Date.now();
       if (view3.data.configured && !view3.data.last) await generate(section, "last", false);
     } catch (error2) {
-      view3.error = error2.message || "小结读取失败";
+      if (current4()) view3.error = error2.message || "小结读取失败";
     } finally {
-      view3.loading = null;
-      draw(card2(section));
+      if (current4()) {
+        view3.loading = null;
+        draw(card2(section));
+      }
     }
   })();
   draw(section);
 }
 async function generate(section, week2, redo) {
+  const { current: current4 } = view3;
+  if (!current4() || view3.busy) return;
   view3.busy = week2;
   view3.error = "";
   draw(card2(section));
   try {
     const saved = await api("/body-summary", { method: "POST", body: { week: week2, redo } });
+    if (!current4()) return;
     view3.data = { ...view3.data, [week2]: saved };
   } catch (error2) {
-    view3.error = error2.message || "生成失败，请稍后再试";
+    if (current4()) view3.error = error2.message || "生成失败，请稍后再试";
   } finally {
-    view3.busy = "";
-    draw(card2(section));
+    if (current4()) {
+      view3.busy = "";
+      draw(card2(section));
+    }
   }
 }
 async function saveContext(section, text) {
+  const { current: current4 } = view3;
+  if (!current4() || view3.busy) return;
   view3.busy = "context";
   view3.error = "";
   draw(card2(section));
   try {
     const saved = await api("/body-summary/context", { method: "PUT", body: { text } });
+    if (!current4()) return;
     view3.data = { ...view3.data, context: saved.text };
     view3.contextOpen = false;
   } catch (error2) {
-    view3.error = error2.message || "保存失败";
+    if (current4()) view3.error = error2.message || "保存失败";
   } finally {
-    view3.busy = "";
-    draw(card2(section));
+    if (current4()) {
+      view3.busy = "";
+      draw(card2(section));
+    }
   }
 }
 function shown(data2) {
@@ -23673,10 +23726,11 @@ function body2(summary3) {
   return nodes;
 }
 function contextEditor(section) {
+  const { current: current4 } = view3;
   const details = el2("details", "body-summary-context");
   details.open = view3.contextOpen;
   details.addEventListener("toggle", () => {
-    view3.contextOpen = details.open;
+    if (current4()) view3.contextOpen = details.open;
   });
   const area = el2("textarea", "input");
   area.maxLength = 600;
@@ -23686,11 +23740,12 @@ function contextEditor(section) {
   const save = el2("button", "btn text", view3.busy === "context" ? "保存中…" : "保存说明");
   save.type = "button";
   save.disabled = Boolean(view3.busy);
-  save.addEventListener("click", () => saveContext(section, area.value));
+  save.addEventListener("click", () => current4() && saveContext(section, area.value));
   details.append(el2("summary", "", "背景说明"), area, save);
   return details;
 }
 function draw(section) {
+  const { current: current4 } = view3;
   const data2 = view3.data, summary3 = shown(data2);
   const head = el2("div", "body-summary-head"), title = el2("h3", "", "大小便周小结");
   const meta = el2("span", "body-summary-meta", summary3 ? `${short(summary3.week_start)}–${short(summary3.week_end)}${summary3.complete ? "" : " · 本周未完"}` : "");
@@ -23698,8 +23753,10 @@ function draw(section) {
   const parts2 = [head];
   if (data2?.configured) parts2.push(el2("p", "body-summary-how", "AI 每周自动整理一次，打开就有，不用点；点「更新到今天」会重新生成本周的。"));
   if (view3.loading && !data2) parts2.push(el2("p", "body-summary-note hdy-wait", "正在读取…"));
-  else if (data2 && !data2.configured) parts2.push(el2("p", "body-summary-note", "服务器还没有配置 AI，暂时不能生成小结。"));
-  else if (view3.busy === "last" || view3.busy === "current") parts2.push(el2("p", "body-summary-note hdy-wait", "正在整理记录，大约需要半分钟…"));
+  else if (data2 && !data2.configured) {
+    parts2.push(el2("p", "body-summary-note", data2.paused || "当前没有可用的 AI，暂时不能生成小结。"));
+    if (summary3 && !summary3.empty) parts2.push(...body2(summary3));
+  } else if (view3.busy === "last" || view3.busy === "current") parts2.push(el2("p", "body-summary-note hdy-wait", "正在整理记录，大约需要半分钟…"));
   else if (summary3?.empty) parts2.push(el2("p", "body-summary-note", "这一周没有相关记录。"));
   else if (summary3) parts2.push(...body2(summary3));
   if (view3.error) parts2.push(el2("p", "body-summary-error", view3.error));
@@ -23708,7 +23765,7 @@ function draw(section) {
     const refresh2 = el2("button", "btn text", "更新到今天");
     refresh2.type = "button";
     refresh2.disabled = Boolean(view3.busy || view3.loading);
-    refresh2.addEventListener("click", () => generate(section, "current", true));
+    refresh2.addEventListener("click", () => current4() && generate(section, "current", true));
     const stamp4 = summary3?.generated_at ? el2("span", "body-summary-meta", `生成于 ${time2(summary3.generated_at)}`) : null;
     actions2.append(...[stamp4, refresh2].filter(Boolean));
     parts2.push(actions2, contextEditor(section));
@@ -23716,14 +23773,16 @@ function draw(section) {
   parts2.push(el2("p", "body-summary-foot", "只整理你写下的记录，不是诊断。"));
   section.replaceChildren(...parts2);
 }
-var BODY_SUMMARY_LABEL, STATS, REFRESH_MS, view3, el2, short, time2, card2;
+var BODY_SUMMARY_LABEL, STATS, REFRESH_MS, blankSummary, view3, el2, short, time2, card2;
 var init_body_summary_controller = __esm({
   "web/body-summary-controller.mjs"() {
     init_api();
+    init_state();
     BODY_SUMMARY_LABEL = "大小便记录";
     STATS = [["bowel", "排便"], ["normal", "正常"], ["loose", "偏稀"], ["hard", "偏硬"], ["accidents", "漏出"], ["discomfort", "不舒服"]];
     REFRESH_MS = 5 * 6e4;
-    view3 = { data: null, loadedAt: 0, loading: null, busy: "", error: "", contextOpen: false, card: null };
+    blankSummary = () => ({ data: null, loadedAt: 0, loading: null, busy: "", error: "", contextOpen: false, card: null, current: captureLogin() });
+    view3 = blankSummary();
     el2 = (tag3, className, text) => {
       const node4 = document.createElement(tag3);
       if (className) node4.className = className;
@@ -24179,12 +24238,12 @@ async function tryDraftRequest(work) {
 }
 async function copyId(record, tag3 = "draft") {
   const source = JSON.stringify(["haoduoyu-draft-copy", record.key, record.write_id ?? "", record.saved_at ?? 0, tag3]);
-  const hex = Array.from(
+  const hex2 = Array.from(
     new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source))),
     (byte) => byte.toString(16).padStart(2, "0")
   ).join("");
-  const variant = (8 + parseInt(hex[16], 16) % 4).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  const variant = (8 + parseInt(hex2[16], 16) % 4).toString(16);
+  return `${hex2.slice(0, 8)}-${hex2.slice(8, 12)}-5${hex2.slice(13, 16)}-${variant}${hex2.slice(17, 20)}-${hex2.slice(20, 32)}`;
 }
 function draftBaseVersion(row, server) {
   const put = row.pending?.kind === "put" ? row.pending : null;
@@ -24450,14 +24509,14 @@ function configurePendingDrafts(value) {
     if (document.visibilityState === "visible") scheduleDraftCleanup(2e3);
   });
 }
-function scheduleDraftCleanup(delay = 1500, force = false) {
+function scheduleDraftCleanup(delay2 = 1500, force = false) {
   clearTimeout(pendingTimer);
   pendingForceNext ||= force;
   pendingTimer = setTimeout(() => {
     const forced = pendingForceNext;
     pendingForceNext = false;
     void runDraftCleanup(forced);
-  }, delay);
+  }, delay2);
 }
 function pendingDraftLock(work) {
   const locks = globalThis.navigator?.locks;
@@ -27703,7 +27762,7 @@ function createAutoSync({
     return id2;
   };
   const page = { seen: null, missed: false, wanted: null, syncedAt: 0, lastCheck: -Infinity, failed: "", signedOut: false };
-  let running = null, again = false, timer = 0, deferTimer = 0, stopped = false, retryAt = 0;
+  let running = null, again = false, timer = 0, deferTimer = 0, stopped2 = false, retryAt = 0;
   const visible3 = () => document2.visibilityState !== "hidden";
   const status = () => {
     const { behind = false, slow = false } = reads3();
@@ -27716,21 +27775,21 @@ function createAutoSync({
   function schedule() {
     timers.clearTimeout(timer);
     timer = 0;
-    if (!stopped && visible3()) timer = later(() => {
+    if (!stopped2 && visible3()) timer = later(() => {
       void check3("interval");
     }, reads3().behind ? Math.min(INTERRUPTED_MS, interval) : interval);
   }
-  function defer(step, delay = DEFER_MS) {
+  function defer(step, delay2 = DEFER_MS) {
     timers.clearTimeout(deferTimer);
     deferTimer = 0;
-    if (!stopped && visible3()) deferTimer = later(() => {
+    if (!stopped2 && visible3()) deferTimer = later(() => {
       deferTimer = 0;
       void run(step);
-    }, delay);
+    }, delay2);
   }
   const { compare: compare3 } = syncSteps(page, { readMarker: readMarker2, refresh: refresh2, editing, reads: reads3, markBehind, now, defer });
   function run(step) {
-    if (running || stopped || !visible3()) return running;
+    if (running || stopped2 || !visible3()) return running;
     running = (async () => {
       try {
         await step();
@@ -27740,7 +27799,7 @@ function createAutoSync({
         retryAt = now() + Math.max(0, Number(error2?.retryAfterMs) || 0);
       } finally {
         running = null;
-        if (!stopped && !page.signedOut) {
+        if (!stopped2 && !page.signedOut) {
           status();
           schedule();
         }
@@ -27753,7 +27812,7 @@ function createAutoSync({
     return running;
   }
   function check3(reason) {
-    if (stopped) return;
+    if (stopped2) return;
     if (!visible3()) {
       timers.clearTimeout(timer);
       timers.clearTimeout(deferTimer);
@@ -27775,7 +27834,7 @@ function createAutoSync({
     return run(compare3);
   }
   function recheck() {
-    if (stopped || page.signedOut || !visible3() || now() < retryAt) return;
+    if (stopped2 || page.signedOut || !visible3() || now() < retryAt) return;
     if (running) {
       again = true;
       return;
@@ -27785,7 +27844,7 @@ function createAutoSync({
   }
   function pageRead2(event) {
     if (event === "answered") return recheck();
-    if (stopped || running || page.signedOut) return;
+    if (stopped2 || running || page.signedOut) return;
     status();
     if (event === "behind") schedule();
   }
@@ -27800,7 +27859,7 @@ function createAutoSync({
     check: () => check3("manual"),
     pageRead: pageRead2,
     stop() {
-      stopped = true;
+      stopped2 = true;
       timers.clearTimeout(timer);
       timers.clearTimeout(deferTimer);
       stopWaking();
@@ -27890,10 +27949,14 @@ async function loadProviders() {
 async function sendProviders(name, path3, body4, method2 = "POST") {
   const mine2 = providerBox();
   if (mine2.busy) throw Object.assign(new Error("上一步还没做完，稍等一下再点"), { waiting: true });
+  const current4 = () => {
+    if (mine2 !== providerBox()) throw Object.assign(new Error("登录已切换"), { stale: true });
+  };
   mine2.busy = name;
   emitProviders();
   try {
     const data2 = await apiNetwork("/ai-providers" + path3, { method: method2, body: body4 });
+    current4();
     providerTurn++;
     if (data2.providers) {
       mine2.view = data2;
@@ -27902,8 +27965,10 @@ async function sendProviders(name, path3, body4, method2 = "POST") {
     } else if (data2.notices && mine2.view) mine2.view = { ...mine2.view, notices: mine2.view.notices.map((item) => data2.notices.some((left) => left.id === item.id) ? item : { ...item, seen: true }) };
     return data2;
   } catch (error2) {
+    current4();
     if (error2.status === 409 && ["VERSION_CONFLICT", "KEY_CHANGED"].includes(error2.code)) {
       const view5 = await apiNetwork("/ai-providers").catch(() => null);
+      current4();
       if (view5) {
         providerTurn++;
         mine2.view = view5;
@@ -28010,26 +28075,45 @@ function remainingHtml(card4) {
   return `<div class="ai-left${low ? " is-low" : ""}"><p><span>估算剩余</span><b>${text}</b><small>${from}</small></p>
     ${known3 ? `<progress max="100" value="${percent3}" aria-label="估算剩余 ${percent3}%"></progress>` : ""}
     ${missing4 ? `<p class="ai-tip is-warn">没算上 ${roughly(missing4)} 次未计价的，实际会更少。</p>` : ""}
-    ${low && !card4.exhausted ? '<p class="ai-tip is-warn">不到 20% 了，记得充值。</p>' : ""}</div>`;
+    ${low && !card4.exhausted ? '<p class="ai-tip is-warn">不到 20% 了，请核对官网余额。</p>' : ""}</div>`;
 }
 function capLine({ account: account2 }) {
   if (account2.cap_usd === null) return "";
   if (account2.cap_usd === 0) return '<p class="ai-tip is-warn">上限填的是 0，这家不会用。</p>';
   return account2.over_cap ? `<p class="ai-tip is-warn">到了你设的上限 ${usd(account2.cap_usd)}，${cardDay(account2.period.resets_on)}起再用。</p>` : `<p class="ai-tip">上限 ${usd(account2.cap_usd)}，到了就不再用这家。</p>`;
 }
+function resourceBlock({ resources: resources2, account: account2 }) {
+  if (!resources2) return "";
+  const reference = account2.gift_usd == null ? "未填" : usd(account2.gift_usd);
+  const kindRows = (kind) => {
+    const list2 = resources2.filter((item) => item.kind === kind && !item.reported);
+    const direct = kind === "cli" && resources2.some((item) => item.kind === "cli" && item.reported) ? '<span class="ai-tip">直聊已连接 · 自动使用待核实</span>' : "";
+    if (!list2.length) return direct || '<span class="ai-tip">待核实 · 余额和有效期未知</span>';
+    return direct + list2.map((item) => {
+      const left = kind === "api" ? usd(item.remaining) : item.remaining + " 单位";
+      const status = item.verified ? `已核实余额 · ${e(left)}` : "待核实";
+      return `<div class="ai-tip"><b>${status}</b> · ${e(item.model)}
+        ${item.verified ? `<p>有效至 ${atTime(item.expires_at)} · ${atTime(item.checked_at)} 核对</p>` : ""}
+        ${item.verified && item.features.length ? `<p>适用 · ${e(item.features.join("、"))}</p>` : ""}
+        ${item.reason ? `<p class="ai-tip is-warn">${e(item.reason)}</p>` : "<p>已确认不会额外扣款</p>"}</div>`;
+    }).join("");
+  };
+  return `<div class="ai-resources"><div><b>API 赠额</b> <span class="ai-tip">每月参考 ${reference}</span>${kindRows("api")}</div>
+    <div><b>CLI 订阅</b>${kindRows("cli")}</div></div>`;
+}
 function usageBlock(card4, ui2) {
   const { account: account2, id: id2 } = card4, { usage, period } = account2;
   if (account2.id && account2.id !== id2) return `<div class="ai-usage"><p class="ai-tip">和 ${KEY_PAGES[account2.id]?.[0] || e(account2.id)} 是同一个账号，用量和上限看那张卡。</p></div>`;
-  if (!card4.keys.length && !usage.calls && account2.quota_usd === null && account2.cap_usd === null && !account2.calibration) return "";
+  if (!card4.resources && !card4.keys.length && !usage.calls && account2.quota_usd === null && account2.cap_usd === null && !account2.calibration) return "";
   const open = ui2.accounts[id2], models = usage.models.map((item) => `<li><b>${e(item.model || "未知模型")}</b><span>${costText(item)}</span>
     ${sizeText(item) ? `<small>${sizeText(item)}</small>` : ""}</li>`).join("");
-  return `<div class="ai-usage">${remainingHtml(card4)}
-    <p class="ai-usage-line"><span>${cardDay(period.start)}起</span><b>${costText(usage)}</b></p>${capLine(card4)}
+  return `<div class="ai-usage">${resourceBlock(card4)}${remainingHtml(card4)}
+    <p class="ai-usage-line"><span>网站估算 · ${cardDay(period.start)}起</span><b>${costText(usage)}</b></p>${capLine(card4)}
     ${account2.remaining_usd !== null || usage.estimated_usd !== null ? `<p class="ai-tip">${e(account2.note)}。</p>` : ""}
     ${models ? `<details class="ai-models" data-ai-fold="models:${e(id2)}"${flagAttr("open", ui2.folds["models:" + id2])}><summary>按模型看</summary>
       <ul>${models}</ul></details>` : ""}
     <div class="ai-usage-actions">${aiButton(
-    open ? "收起" : account2.quota_usd === null && account2.cap_usd === null ? "填额度和上限" : "改额度和上限",
+    open ? "收起" : card4.resources ? "设置赠额和上限" : "设置额度和上限",
     "account",
     { provider: id2, more: ` aria-expanded="${Boolean(open)}"` }
   )}${card4.billing_url ? `<a class="btn small" href="${e(card4.billing_url)}" target="_blank" rel="noopener noreferrer">官网看余额</a>` : ""}</div>
@@ -28040,10 +28124,11 @@ function accountForms(card4, draft3, ui2) {
   const field2 = (name, label, more2) => `<label>${label}<input class="input" type="number" name="${name}" data-f="account:${e(id2)}:${name}"
     value="${e(draft3[name] ?? "")}" ${more2}></label>`;
   return `<form class="ai-form ai-account" data-ai-form="account" data-provider="${e(id2)}" novalidate>
-    ${field2("quota_usd", "每月额度（美元）", 'inputmode="decimal" min="0.01" step="0.01" placeholder="可不填"')}
+    ${card4.resources ? field2("gift_usd", "每月赠额参考（美元）", 'inputmode="decimal" min="0" step="0.01" placeholder="可不填"') : ""}
+    ${field2("quota_usd", "每月估算额度（美元）", 'inputmode="decimal" min="0.01" step="0.01" placeholder="可不填"')}
     ${field2("reset_day", "每月几号重新算", 'inputmode="numeric" min="1" max="31" step="1" placeholder="1"')}
-    ${field2("cap_usd", "每月上限（美元）", 'inputmode="decimal" min="0" step="0.01" placeholder="不限"')}
-    <p class="ai-tip">用到上限就换下一家。正在跑的几次拦不住，可能会超出一些；未计价的用量和实时字幕不算在里面。</p>
+    ${field2("cap_usd", "网站每月上限（美元）", 'inputmode="decimal" min="0" step="0.01" placeholder="不限"')}
+    <p class="ai-tip">${card4.resources ? "参考赠额不计入估算，不能证明到账。" : ""}手动校准只影响估算。网站上限不拦截已开始的调用，也不含未计价用量和实时字幕。</p>
     <div class="form-actions"><button class="btn primary" type="submit" data-f="${e(save)}"${flagAttr('aria-disabled="true"', ui2.busy)}>${ui2.busy === save ? "正在保存…" : "保存"}</button>${aiButton("取消", "account", { provider: id2, kind: "btn" })}</div>
     ${aiMessage(ui2.messages["account:" + id2])}</form>
     <form class="ai-form ai-account" data-ai-form="calibrate" data-provider="${e(id2)}" novalidate>
@@ -28068,19 +28153,22 @@ function noticeStrip(notices) {
     ${aiButton("知道了", "seen")}</div>` : "";
 }
 function renderProviderCards(box, ui2) {
-  const top = "<h2>我的钥匙</h2>", { view: view5 } = box;
+  const top = "<h2>我的钥匙与 AI 资源</h2>", { view: view5 } = box;
   if (!view5) return top + (box.error ? `<p role="alert">${e(box.error)}</p>${aiButton("重试", "reload")}` : '<p class="hdy-wait" role="status">正在读取…</p>');
   const shown2 = { ...ui2, busy: box.busy, builtinActive: view5.providers.some((card4) => card4.builtin?.active) };
   const main = view5.providers.filter((card4) => card4.provider !== "compatible"), others = view5.providers.filter((card4) => card4.provider === "compatible");
   const adding = ui2.form?.kind === "add" && ui2.form.provider === "compatible", trouble = others.find((card4) => !["ok", "none"].includes(card4.state));
-  return `${top}${noticeStrip(view5.notices)}<p class="ai-tip">钥匙加密保存在网站上，这里只显示最后 4 位。</p>
+  const refresh2 = aiButton(box.loading ? "正在刷新…" : "刷新状态", "reload", { busy: box.busy || box.loading });
+  return `<div class="ai-resource-head">${top}${refresh2}</div>${box.error ? `<p class="ai-tip is-warn" role="alert">刷新失败，仍显示上次结果</p>` : ""}
+    ${noticeStrip(view5.notices)}<p class="ai-tip">钥匙加密保存在网站上，这里只显示最后 4 位。</p>
+    <p class="ai-tip">钥匙能用不代表赠额到账。手填和估算只供参考。自动选用会在调用前核对额度与扣费限制。时间为北京时间。</p>
     ${main.map((card4) => providerCard(card4, shown2)).join("")}
     <details class="ai-others" data-ai-fold="others"${flagAttr("open", ui2.folds.others || adding)}><summary><b>其他服务</b><span>${others.length ? `${others.length} 家${trouble ? " · " + e(trouble.name + " " + CHIPS[trouble.state][0]) : ""}` : "DeepSeek 这类兼容 OpenAI 的"}</span></summary>
     ${others.map((card4) => providerCard(card4, shown2)).join("")}
     ${adding ? keyForm({ provider: "compatible", id: "compatible" }, shown2) : aiButton("添加其他服务", "add", { provider: "compatible", kind: "btn" })}
     ${adding ? "" : aiMessage(ui2.messages["form:compatible"])}</details>`;
 }
-var CHIPS, KEY_PAGES, USES, usd, roughly, cardDay, bjDay, flagAttr, sizeText, aiMessage, stateChip;
+var CHIPS, KEY_PAGES, USES, usd, roughly, cardDay, bjDay, flagAttr, sizeText, aiMessage, stateChip, atTime;
 var init_ai_provider_cards = __esm({
   "web/pages/ai-provider-cards.mjs"() {
     init_dom();
@@ -28113,21 +28201,34 @@ var init_ai_provider_cards = __esm({
       const [text, tone] = exhausted ? ["已用完", "bad"] : CHIPS[state2] || CHIPS.busy;
       return `<span class="ai-chip${tone ? " is-" + tone : ""}">${text}</span>`;
     };
+    atTime = (stamp4) => new Intl.DateTimeFormat("zh-CN", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    }).format(stamp4);
   }
 });
 
 // web/ai-key-settings.mjs
-function paintKeys() {
-  const node4 = keyPanel();
-  if (node4) repaintBox(node4, keyContents(), showKey);
-}
-function aiKeyPanel() {
+function keyContents() {
   const box = providerBox();
   if (keyEpoch !== box.epoch) {
     keyUi = freshKeyUi();
     typedKey = "";
     keyEpoch = box.epoch;
-  } else if (!keyPanel()) {
+  }
+  return renderProviderCards(box, keyUi);
+}
+function paintKeys() {
+  const node4 = keyPanel();
+  if (node4) repaintBox(node4, keyContents(), showKey);
+}
+function aiKeyPanel() {
+  if (!keyPanel()) {
     keyUi = { ...keyUi, form: null, tested: {}, messages: {} };
     typedKey = "";
   }
@@ -28151,7 +28252,7 @@ async function keyAct(name, path3, body4, { key, done: done3 = "", method: metho
     if (done3) sayKey(key, done3);
     return data2;
   } catch (error2) {
-    sayKey(key, error2.message || "没有保存，请重试", true);
+    if (!error2.stale) sayKey(key, error2.message || "没有保存，请重试", true);
     return null;
   }
 }
@@ -28185,7 +28286,7 @@ async function testKey(id2, provider) {
     const good = test.state === "ok", tone = ["invalid", "quota", "denied"].includes(test.state) ? "bad" : "warn";
     tested("测试：" + (good ? "能用（看不出余额）" : test.message), good ? "good" : tone);
   } catch (error2) {
-    tested(error2.message || "没测成，请重试", "bad");
+    if (!error2.stale) tested(error2.message || "没测成，请重试", "bad");
   }
 }
 async function dropKey(id2, provider) {
@@ -28214,6 +28315,7 @@ async function saveAccount(id2) {
   if (!keyUi.accounts[id2]) return;
   const clash = catchUpAccount(id2), draft3 = keyUi.accounts[id2];
   if (clash) return sayKey("account:" + id2, clash, true);
+  const mine2 = providerBox();
   const body4 = Object.fromEntries(editedFields(draft3).map((name) => [name, dollarsOf(draft3[name])]));
   if (Object.values(body4).some(Number.isNaN)) return sayKey("account:" + id2, "请填数字", true);
   if (!Object.keys(body4).length) return sayKey("account:" + id2, "没有改动");
@@ -28223,6 +28325,7 @@ async function saveAccount(id2) {
     { expected_version: providerBox().view.version, accounts: { [id2]: body4 } },
     { key: "account:" + id2, method: "PUT" }
   );
+  if (mine2 !== providerBox() || !keyUi.accounts[id2]) return;
   if (!data2) {
     const said = catchUpAccount(id2);
     if (said) sayKey("account:" + id2, said, true);
@@ -28264,11 +28367,11 @@ function registerKeySettings(onChanged) {
   const own3 = (target) => target?.closest?.("#ai-key-settings");
   document.addEventListener("click", (event) => {
     const target = event.target.closest?.("#ai-key-settings [data-ai-do]");
-    if (target) keyActions[target.dataset.aiDo]?.(target.dataset);
+    if (target && keyEpoch === providerBox().epoch) keyActions[target.dataset.aiDo]?.(target.dataset);
   });
   document.addEventListener("input", (event) => {
     const { target } = event, form = target.closest?.("#ai-key-settings [data-ai-form]");
-    if (!form) return;
+    if (!form || keyEpoch !== providerBox().epoch) return;
     if (form.dataset.aiForm !== "key") {
       const id2 = form.dataset.provider;
       keyUi.accounts = { ...keyUi.accounts, [id2]: { ...keyUi.accounts[id2], [target.name]: target.value } };
@@ -28278,6 +28381,7 @@ function registerKeySettings(onChanged) {
   document.addEventListener("submit", (event) => {
     if (!own3(event.target)) return;
     event.preventDefault();
+    if (keyEpoch !== providerBox().epoch) return;
     const { aiForm: kind, provider } = event.target.dataset;
     if ([...event.target.elements || []].some((field2) => field2.validity?.badInput))
       return sayKey((kind === "calibrate" ? "calibrate:" : "account:") + provider, "请填数字", true);
@@ -28293,7 +28397,7 @@ function registerKeySettings(onChanged) {
     if (target.dataset?.aiFold && own3(target)) keyUi.folds = { ...keyUi.folds, [target.dataset.aiFold]: target.open };
   }, true);
 }
-var keysChanged, freshKeyUi, keyUi, keyEpoch, typedKey, keyPanel, showKey, keyContents, providerCardOf, dollarsOf, ACCOUNT_FIELDS, accountTexts, editedFields, keyActions;
+var keysChanged, freshKeyUi, keyUi, keyEpoch, typedKey, keyPanel, showKey, providerCardOf, dollarsOf, ACCOUNT_FIELDS, accountTexts, editedFields, keyActions;
 var init_ai_key_settings = __esm({
   "web/ai-key-settings.mjs"() {
     init_ai_providers_store();
@@ -28308,14 +28412,16 @@ var init_ai_key_settings = __esm({
       const field2 = node4?.querySelector?.("input[name=key]");
       if (field2 && field2.value !== typedKey) field2.value = typedKey;
     };
-    keyContents = () => renderProviderCards(providerBox(), keyUi);
     providerCardOf = (id2) => providerBox().view?.providers.find((card4) => card4.id === id2);
     dollarsOf = (value) => value === "" || value === null || value === void 0 ? null : Number(value);
-    ACCOUNT_FIELDS = { quota_usd: "每月额度", reset_day: "重新算的日子", cap_usd: "每月上限" };
-    accountTexts = (account2) => Object.fromEntries(Object.keys(ACCOUNT_FIELDS).map((name) => [name, account2?.[name] === null || !account2 ? "" : String(account2[name])]));
+    ACCOUNT_FIELDS = { gift_usd: "每月赠额参考", quota_usd: "每月额度", reset_day: "重新算的日子", cap_usd: "每月上限" };
+    accountTexts = (account2) => Object.fromEntries(Object.keys(ACCOUNT_FIELDS).map((name) => [name, account2?.[name] == null ? "" : String(account2[name])]));
     editedFields = (draft3) => Object.keys(ACCOUNT_FIELDS).filter((name) => draft3[name] !== draft3.base[name]);
     keyActions = {
-      reload: () => void loadProviders(),
+      reload: () => {
+        const box = providerBox();
+        if (!box.loading && !box.busy) void loadProviders();
+      },
       add: ({ provider }) => openKeyForm("add", provider),
       replace: ({ provider, id: id2 }) => openKeyForm("replace", provider, id2),
       "cancel-key": ({ provider }) => {
@@ -28361,41 +28467,63 @@ function featureText(feature) {
     ${backup.length ? `<p class="ai-tip">备用：${backup.map((item) => saidProvider(item)).join("，再用 ")}</p>` : feature.fixed || feature.choices.filter((item) => item.allowed).length < 2 ? "" : '<p class="ai-tip">没有备用</p>'}`;
 }
 function providerSelect(feature, draft3, index, cards) {
-  const mine2 = draft3.providers[index]?.provider || "", label = index ? `备用 ${index}` : "先用";
+  const mine2 = draft3.providers[index]?.provider || "", label = draft3.automatic ? `可选服务 ${index + 1}` : index ? `备用 ${index}` : "先用";
   const options3 = feature.choices.map((choice2) => {
     const keyed = cards.some((card4) => card4.provider === choice2.provider && card4.keys.length), taken = draft3.providers.some((item, at2) => at2 !== index && item.provider === choice2.provider);
-    const why = choice2.reason || (keyed || choice2.provider === mine2 ? "" : "还没有钥匙") || (taken && index ? "已经选了" : "");
+    const cli = draft3.automatic && eligible2(cards.find((card4) => card4.provider === choice2.provider), feature).some((row) => row.kind === "cli");
+    const why = choice2.reason || (draft3.automatic && choice2.provider === "compatible" ? "不参与自动选用" : "") || (keyed || cli || choice2.provider === mine2 ? "" : "还没有钥匙") || (taken && index ? "已经选了" : "");
     return `<option value="${choice2.provider}"${pickedAttr(choice2.provider === mine2)}${why && choice2.provider !== mine2 ? " disabled" : ""}>${e(choice2.name)}${why ? `（${e(why)}）` : ""}</option>`;
   }).join("");
   return `<label>${label}<select class="input" data-ai-pick="provider" data-feature="${feature.id}" data-index="${index}"
     data-f="feature:${feature.id}:provider:${index}">${index ? `<option value=""${pickedAttr(!mine2)}>不用</option>` : mine2 ? "" : '<option value="" selected disabled>请选择</option>'}${options3}</select></label>`;
 }
-function modelSelect(feature, draft3, index, models) {
+function modelSelect(feature, draft3, index, { models, cards }) {
   const item = draft3.providers[index];
   if (!item) return "";
-  if (item.provider === "compatible") return '<p class="ai-tip">模型跟着钥匙走</p>';
-  const list2 = models[item.provider], rows2 = (feature.capability === "audio" ? list2?.audio : list2?.text) || [];
+  if (item.provider === "compatible") return `<p class="ai-tip">${draft3.automatic ? "兼容服务不参与自动选用" : "模型跟着钥匙走"}</p>`;
+  const list2 = draft3.automatic ? null : models[item.provider];
+  const rows2 = draft3.automatic ? [...new Set(eligible2(cards.find((card4) => card4.provider === item.provider), feature).map((row) => row.model))].map((id2) => ({ id: id2, plain: true })) : (feature.capability === "audio" ? list2?.audio : list2?.text) || [];
   const usual = feature.providers.find((one) => one.provider === item.provider && !one.model)?.effective_model || DEFAULT_MODELS[item.provider];
+  const normal = draft3.automatic ? "按核实的模型" : `默认${usual ? `（${e(usual)}）` : ""}`;
   const shown2 = item.model && !rows2.some((row) => row.id === item.model) ? [{ id: item.model, plain: true }, ...rows2] : rows2;
   const note = list2?.loading ? "正在读取模型…" : list2?.error ? e(list2.error) : list2 && !list2.live && rows2.length ? "没读到完整列表，先列几个常用的" : "";
   return `<label>模型<select class="input" data-ai-pick="model" data-feature="${feature.id}" data-index="${index}"
-    data-f="feature:${feature.id}:model:${index}"><option value="">默认${usual ? `（${e(usual)}）` : ""}</option>${shown2.map((row) => `<option value="${e(row.id)}"${pickedAttr(row.id === item.model)}>${e(row.plain ? row.id : modelLabel(row))}</option>`).join("")}</select>${note ? `<small>${note}</small>` : ""}</label>`;
+    data-f="feature:${feature.id}:model:${index}"><option value="">${normal}</option>${shown2.map((row) => `<option value="${e(row.id)}"${pickedAttr(row.id === item.model)}>${e(row.plain ? row.id : modelLabel(row))}</option>`).join("")}</select>${note ? `<small>${note}</small>` : ""}</label>`;
 }
 function effortSelect(feature, draft3) {
   if (!feature.effort_supported) return "";
   return `<label class="ai-effort">强度<select class="input" data-ai-pick="effort" data-feature="${feature.id}" data-f="feature:${feature.id}:effort">${EFFORTS.map(([id2, label]) => `<option value="${id2}"${pickedAttr(id2 === draft3.effort)}>${label}</option>`).join("")}</select></label>`;
 }
+function modeSelect(feature, draft3) {
+  if (!feature.automatic) return "";
+  const { id: id2 } = feature;
+  const note = id2 === "diary" ? "日记可能包含录音原文，只用原有 API。" : "没有合适的 API 才考虑已授权的 CLI 订阅。" + (id2 === "todo" ? "录音里找待办不转给 CLI。" : "");
+  return `<label>使用方式<select class="input" data-ai-pick="mode" data-feature="${id2}" data-f="feature:${id2}:mode">
+    <option value="manual"${pickedAttr(!draft3.automatic)}>按原顺序（可能扣费）</option>
+    <option value="auto"${pickedAttr(draft3.automatic)}>自动选用（不额外付费）</option></select></label>
+    ${draft3.automatic ? `<p class="ai-tip">优先用快到期的赠额。${note}不能确认就暂停，发出后不重发。</p>` : ""}
+    ${draft3.automatic && !feature.off && feature.automatic.reason ? `<p class="ai-tip is-warn">当前无法自动选用 · ${e(feature.automatic.reason)}</p>` : ""}`;
+}
+function currentMode2(feature, ui2) {
+  const { automatic, off, now } = feature;
+  if (off) return nowLine(feature, ui2.cards);
+  if (!automatic?.enabled) return (automatic ? '<p class="ai-tip">按原顺序 · 可能扣费</p>' : "") + featureText(feature) + (ui2.keyed ? nowLine(feature, ui2.cards) : "");
+  if (!now) return `<p class="ai-now is-warn">自动选用已暂停 · ${e(automatic.reason)}</p>`;
+  const name = feature.choices.find((item) => item.provider === now.provider)?.name;
+  return `<p class="ai-order"><b>自动选用 · ${e(name)} ${now.kind === "api" ? "API 赠额" : "CLI 订阅"}</b><span>${e(now.model)}</span></p>`;
+}
 function featureEditor(feature, draft3, ui2) {
-  const { cards, models, busy: busy3 } = ui2, { id: id2 } = feature, key = "save-feature::" + id2, allowed2 = feature.choices.filter((item) => item.allowed).length;
-  const rows2 = Array.from({ length: Math.min(allowed2, draft3.providers.length + 1) }, (_2, index) => `<div class="ai-pick">${providerSelect(feature, draft3, index, cards)}${modelSelect(feature, draft3, index, models)}</div>`).join("");
+  const { cards, busy: busy3 } = ui2, { id: id2 } = feature, key = "save-feature::" + id2, allowed2 = feature.choices.filter((item) => item.allowed).length;
+  const canPick = ui2.keyed || draft3.automatic && cards.some((card4) => eligible2(card4, feature).length);
+  const rows2 = Array.from({ length: Math.min(allowed2, draft3.providers.length + 1) }, (_2, index) => `<div class="ai-pick">${providerSelect(feature, draft3, index, cards)}${modelSelect(feature, draft3, index, ui2)}</div>`).join("");
   const tips = [
-    feature.capability === "audio" ? "" : "模型后面是每百万 token 的价格：输入 / 输出。",
-    "没选的服务，这个功能不会用。",
-    id2 === "todo" ? "句子短，便宜的小模型就够。" : ""
+    feature.capability === "audio" || draft3.automatic ? "" : "模型后面是每百万 token 的价格：输入 / 输出。",
+    draft3.automatic ? "保存过服务或模型时只在已选范围内找。没指定时在本人授权的来源中选。" : "没选的服务，这个功能不会用。",
+    id2 === "todo" && !draft3.automatic ? "句子短，便宜的小模型就够。" : ""
   ].join("");
   const off = id2 === "todo" ? `<label class="ai-off"><input type="checkbox" data-ai-pick="off" data-feature="todo" data-f="feature:todo:off"${draft3.off ? " checked" : ""}>全部关闭（待办按原文添加）</label>` : "";
   const reset = feature.custom ? aiButton("恢复原来的顺序", "reset-feature", { id: id2, busy: busy3, kind: "btn text" }) : "";
-  return `<form class="ai-form ai-feature-form" data-ai-form="feature" data-feature="${id2}">${off}${draft3.off ? "" : `${rows2}${effortSelect(feature, draft3)}<p class="ai-tip">${tips}</p>`}
+  return `<form class="ai-form ai-feature-form" data-ai-form="feature" data-feature="${id2}">${off}${draft3.off ? "" : modeSelect(feature, draft3) + (canPick ? rows2 + effortSelect(feature, draft3) + `<p class="ai-tip">${tips}</p>` : "")}
     <div class="form-actions"><button class="btn primary" type="submit" data-f="${key}"${busy3 ? ' aria-disabled="true"' : ""}${ui2.dirty(id2) ? "" : " disabled"}>${busy3 === key ? "正在保存…" : "保存"}</button>${aiButton("取消", "cancel-feature", { id: id2, kind: "btn" })}${reset}</div>${aiMessage(ui2.messages[id2])}</form>`;
 }
 function captionSwitch(feature, ui2) {
@@ -28419,20 +28547,25 @@ function featureSwitch(feature, ui2) {
 function featureRow(feature, ui2) {
   const draft3 = ui2.drafts[feature.id];
   return `<li class="ai-feature" data-ai-feature-row="${feature.id}">
-    <header><h3>${e(feature.name)}</h3>${feature.fixed || draft3 || !ui2.keyed ? "" : aiButton(feature.effort_supported ? "选模型和强度" : "选模型", "edit-feature", { id: feature.id, more: ` aria-label="${e(feature.name)}：选服务、模型"` })}
+    <header><h3>${e(feature.name)}</h3>${feature.fixed || draft3 || !ui2.keyed && !feature.automatic ? "" : aiButton(
+    feature.automatic ? "模式和模型" : feature.effort_supported ? "选模型和强度" : "选模型",
+    "edit-feature",
+    { id: feature.id, more: ` aria-label="${e(feature.name)}：选服务、模型和使用方式"` }
+  )}
     ${ABOUT[feature.id] ? `<p class="ai-tip">${ABOUT[feature.id]}</p>` : ""}</header>
-    ${draft3 ? featureEditor(feature, draft3, ui2) : `${featureText(feature)}${ui2.keyed ? nowLine(feature, ui2.cards) : ""}${featureSwitch(feature, ui2)}${ui2.messages[feature.id] ? aiMessage(ui2.messages[feature.id]) : ""}`}</li>`;
+    ${draft3 ? featureEditor(feature, draft3, ui2) : `${currentMode2(feature, ui2)}${featureSwitch(feature, ui2)}${ui2.messages[feature.id] ? aiMessage(ui2.messages[feature.id]) : ""}`}</li>`;
 }
 function renderFeatureRows(box, ui2) {
   const top = "<h2>每个功能用哪家</h2>", { view: view5 } = box;
   if (!view5) return top + (box.error ? '<p class="muted">上面读到钥匙以后才能选。</p>' : '<p class="hdy-wait" role="status">正在读取…</p>');
   const shown2 = { ...ui2, cards: view5.providers, models: box.models, busy: box.busy, keyed: view5.providers.some((card4) => card4.keys.length) };
-  return `${top}<p class="ai-tip">${shown2.keyed ? "先用第一家；额度用完、钥匙失效或到了上限，自动换下一家，好了再换回来。" : "还没有钥匙，下面这些都用不了。先在上面加一把。"}</p>
+  return `${top}<p class="ai-tip">${shown2.keyed ? "按原顺序会在钥匙用不了时换下一家，可能扣费。" : "还没有钥匙，使用 API 前请先添加。"}
+    在「模式和模型」里可改为自动选用，只用已核实不会额外扣款的来源。语音和录音整理仍按原设置。</p>
     <ul class="ai-features">${view5.features.filter((item) => item.live).map((item) => featureRow(item, shown2)).join("")}
     ${view5.info.map((item) => `<li class="ai-feature is-info">
       <header><h3>${e(item.name)}</h3></header><p class="ai-tip">${e(item.text)}。</p></li>`).join("")}</ul>`;
 }
-var ABOUT, EFFORTS, effortName, DEFAULT_MODELS, pickedAttr, saidProvider, spoken;
+var ABOUT, EFFORTS, effortName, DEFAULT_MODELS, pickedAttr, saidProvider, eligible2, spoken;
 var init_ai_feature_rows = __esm({
   "web/pages/ai-feature-rows.mjs"() {
     init_dom();
@@ -28451,6 +28584,7 @@ var init_ai_feature_rows = __esm({
     DEFAULT_MODELS = { claude: "claude-opus-5-6" };
     pickedAttr = (on2) => on2 ? " selected" : "";
     saidProvider = (item, plain2) => `${e(item.name)}${item.provider === "compatible" ? "" : ` · ${e(item.model || item.effective_model || plain2 || "默认模型")}`}`;
+    eligible2 = (card4, feature) => card4?.resources?.filter((row) => row.verified && !row.reason && !row.reported && row.features.includes(feature.name)) || [];
     spoken = (minutes) => {
       const hours = Math.floor(minutes / 60), left = minutes % 60;
       return hours ? hours + " 小时" + (left ? " " + left + " 分" : "") : left + " 分钟";
@@ -28459,21 +28593,29 @@ var init_ai_feature_rows = __esm({
 });
 
 // web/ai-feature-settings.mjs
+function featureContents() {
+  const box = providerBox();
+  if (featureEpoch !== box.epoch) {
+    featureUi = freshFeatureUi();
+    featureEpoch = box.epoch;
+  }
+  return renderFeatureRows(box, { ...featureUi, dirty: featureDirty });
+}
 function paintFeatures() {
   const node4 = featurePanel();
   if (node4) repaintBox(node4, featureContents());
 }
 function aiFeaturePanel() {
-  const box = providerBox();
-  if (featureEpoch !== box.epoch) {
-    featureUi = freshFeatureUi();
-    featureEpoch = box.epoch;
-  } else if (!featurePanel()) featureUi = { ...featureUi, messages: {} };
+  if (!featurePanel()) featureUi = { ...featureUi, messages: {} };
   return `<section class="card panel ai-settings" id="ai-feature-settings">${featureContents()}</section>`;
 }
 function sayFeature(id2, text, error2 = false) {
   featureUi.messages = { ...featureUi.messages, [id2]: text ? { text, error: error2 } : null };
   paintFeatures();
+}
+function readModels(draft3) {
+  if (draft3?.automatic) return;
+  for (const item of draft3?.providers || []) if (item.provider !== "compatible") void loadProviderModels(item.provider);
 }
 function openFeature(id2) {
   const feature = featureOf(id2);
@@ -28499,6 +28641,7 @@ function pickFeature(target) {
   if (kind === "provider") next.providers = pickProvider(draft3.providers, Number(index), target.value);
   else if (kind === "model") next.providers = draft3.providers.map((item, at2) => at2 === Number(index) ? { ...item, model: target.value } : item);
   else if (kind === "effort") next.effort = target.value;
+  else if (kind === "mode") next.automatic = target.value === "auto";
   else next.off = target.checked;
   featureUi.drafts = { ...featureUi.drafts, [id2]: next };
   sayFeature(id2, "");
@@ -28508,7 +28651,7 @@ function featureClash(id2) {
   const feature = featureOf(id2);
   if (featureUi.bases[id2] === savedChoice(feature)) return "";
   rebaseFeature(id2);
-  const now = feature.off ? "全部关闭" : feature.providers.map((item) => item.name).join("、再用 ") || "还没选";
+  const now = feature.off ? "全部关闭" : feature.automatic?.enabled ? "自动选用" : feature.providers.map((item) => item.name).join("、再用 ") || "还没选";
   return `别处刚改过，现在是：${now}。要用你选的就再点一次保存。`;
 }
 async function sendFeature(id2, name, body4, done3) {
@@ -28522,6 +28665,7 @@ async function sendFeature(id2, name, body4, done3) {
     }
     sayFeature(id2, done3);
   } catch (error2) {
+    if (error2.stale) return;
     if (error2.conflict && featureOf(id2) && featureUi.drafts[id2]) return sayFeature(id2, featureClash(id2) || error2.message, true);
     sayFeature(id2, error2.message || "没有保存，请重试", true);
   }
@@ -28533,7 +28677,11 @@ function saveFeature(id2) {
   if (clash) return sayFeature(id2, clash, true);
   const was = featureDraft(feature), moved2 = !sameJson(routeOf(draft3), routeOf(was));
   if (moved2 && !draft3.providers.length) return sayFeature(id2, "请先选一家", true);
-  return sendFeature(id2, "save-feature::" + id2, { ...moved2 ? { routes: { [id2]: routeOf(draft3) } } : {}, ...draft3.off === was.off ? {} : { todo_off: draft3.off } }, "已保存");
+  return sendFeature(id2, "save-feature::" + id2, {
+    ...moved2 ? { routes: { [id2]: routeOf(draft3) } } : {},
+    ...draft3.off === was.off ? {} : { todo_off: draft3.off },
+    ...draft3.automatic === was.automatic ? {} : { automatic: { [id2]: draft3.automatic } }
+  }, "已保存");
 }
 async function saveHours(target) {
   const { feature: id2, aiHours: name } = target.dataset, hours = Number(target.value), node4 = featurePanel();
@@ -28544,6 +28692,7 @@ async function saveHours(target) {
     sayFeature(id2, "已保存");
     captionsChanged(name);
   } catch (error2) {
+    if (error2.stale) return;
     if (node4) node4.__painted = "";
     sayFeature(id2, error2.message || "没有保存，请重试", true);
   }
@@ -28556,6 +28705,7 @@ async function flipSwitch(target) {
     sayFeature(id2, on2 ? "已打开" : "已关掉");
     captionsChanged(name);
   } catch (error2) {
+    if (error2.stale) return;
     const node4 = featurePanel();
     if (node4) node4.__painted = "";
     sayFeature(id2, error2.message || "没有保存，请重试", true);
@@ -28564,7 +28714,7 @@ async function flipSwitch(target) {
 function registerFeatureSettings() {
   document.addEventListener("click", (event) => {
     const target = event.target.closest?.("#ai-feature-settings [data-ai-do]");
-    if (!target) return;
+    if (!target || featureEpoch !== providerBox().epoch) return;
     const { aiDo: action2, id: id2 } = target.dataset;
     if (action2 === "edit-feature") openFeature(id2);
     else if (action2 === "cancel-feature") {
@@ -28574,6 +28724,7 @@ function registerFeatureSettings() {
     } else if (action2 === "reset-feature") void sendFeature(id2, "reset-feature::" + id2, { routes: { [id2]: null } }, "已恢复原来的顺序");
   });
   document.addEventListener("change", (event) => {
+    if (featureEpoch !== providerBox().epoch) return;
     if (event.target.closest?.("#ai-feature-settings [data-ai-pick]")) pickFeature(event.target);
     else if (event.target.closest?.("#ai-feature-settings [data-ai-switch]")) void flipSwitch(event.target);
     else if (event.target.closest?.("#ai-feature-settings [data-ai-hours]")) void saveHours(event.target);
@@ -28581,10 +28732,10 @@ function registerFeatureSettings() {
   document.addEventListener("submit", (event) => {
     if (!event.target.closest?.("#ai-feature-settings")) return;
     event.preventDefault();
-    void saveFeature(event.target.dataset.feature);
+    if (featureEpoch === providerBox().epoch) void saveFeature(event.target.dataset.feature);
   });
 }
-var freshFeatureUi, featureUi, featureEpoch, featurePanel, featureOf, featureDraft, sameJson, routeOf, featureDirty, featureContents, savedChoice, rebaseFeature, readModels, captionsChanged;
+var freshFeatureUi, featureUi, featureEpoch, featurePanel, featureOf, featureDraft, sameJson, routeOf, featureDirty, savedChoice, rebaseFeature, captionsChanged;
 var init_ai_feature_settings = __esm({
   "web/ai-feature-settings.mjs"() {
     init_ai_providers_store();
@@ -28593,20 +28744,25 @@ var init_ai_feature_settings = __esm({
     featureUi = freshFeatureUi();
     featurePanel = () => document.querySelector("#ai-feature-settings");
     featureOf = (id2) => providerBox().view?.features.find((item) => item.id === id2);
-    featureDraft = (feature) => ({ providers: feature.providers.map(({ provider, model }) => ({ provider, model })), effort: feature.effort, off: Boolean(feature.off) });
+    featureDraft = (feature) => ({
+      providers: feature.providers.map(({ provider, model }) => ({ provider, model })),
+      effort: feature.effort,
+      off: Boolean(feature.off),
+      automatic: Boolean(feature.automatic?.enabled)
+    });
     sameJson = (a3, b) => JSON.stringify(a3) === JSON.stringify(b);
     routeOf = ({ providers, effort }) => ({ providers, effort });
     featureDirty = (id2) => {
       const feature = featureOf(id2);
       return Boolean(feature && featureUi.drafts[id2] && !sameJson(featureUi.drafts[id2], featureDraft(feature)));
     };
-    featureContents = () => renderFeatureRows(providerBox(), { ...featureUi, dirty: featureDirty });
-    savedChoice = (feature) => JSON.stringify([feature.custom ? routeOf(featureDraft(feature)) : feature.effort, Boolean(feature.off)]);
+    savedChoice = (feature) => JSON.stringify([
+      feature.custom ? routeOf(featureDraft(feature)) : feature.effort,
+      Boolean(feature.off),
+      Boolean(feature.automatic?.enabled)
+    ]);
     rebaseFeature = (id2) => {
       featureUi.bases = { ...featureUi.bases, [id2]: savedChoice(featureOf(id2)) };
-    };
-    readModels = (draft3) => {
-      for (const item of draft3?.providers || []) if (item.provider !== "compatible") void loadProviderModels(item.provider);
     };
     captionsChanged = (name) => {
       if (name.startsWith("cloud_captions")) window.dispatchEvent(new Event("haoduoyu:cloud-captions"));
@@ -29309,11 +29465,16 @@ var init_review_ai = __esm({
 });
 
 // web/review-ai-controller.mjs
+function reviewAiView() {
+  if (!aiLogin()) resetReviewAi();
+  return ai;
+}
 function watchReviewAi(listener) {
   listeners2.add(listener);
   return () => listeners2.delete(listener);
 }
 function resetReviewAi() {
+  aiLogin = captureLogin();
   ticket2++;
   ai = { status: "idle", messages: {} };
   account = "";
@@ -29322,6 +29483,7 @@ function resetReviewAi() {
   aiByAccount.clear();
 }
 async function loadReviewAi(nextAccount = "V字", { force = false, silent = false, context } = {}) {
+  reviewAiView();
   const mine2 = ai.data?.account === nextAccount;
   const inFlight = ai.status === "loading" && !aiReadContext?.controller?.signal.aborted;
   if (!force && account === nextAccount && (inFlight || ai.status === "ready" && mine2 && aiReadDone)) return;
@@ -29337,13 +29499,13 @@ async function loadReviewAi(nextAccount = "V字", { force = false, silent = fals
   if (!quiet || !mine2) emit();
   try {
     const data2 = await request("/review/ai?account=" + encodeURIComponent(nextAccount), context ? { context } : {});
-    if (current4 !== ticket2) return;
+    if (current4 !== ticket2 || !aiLogin()) return;
     aiReadDone = true;
     if (data2?.account) aiByAccount.set(data2.account, data2);
     if (silent && quiet && JSON.stringify(data2) === JSON.stringify(ai.data)) return;
     ai = { ...ai, status: "ready", data: data2, error: "", ...ai.dirty ? {} : { draft: structuredClone(data2.settings) } };
   } catch (error2) {
-    if (current4 !== ticket2) return;
+    if (current4 !== ticket2 || !aiLogin()) return;
     if (error2.name === "AbortError") {
       if (!quiet) {
         ai = { ...ai, status: "idle" };
@@ -29357,32 +29519,39 @@ async function loadReviewAi(nextAccount = "V字", { force = false, silent = fals
 }
 async function loadModels() {
   if (ai.models?.length || ai.modelsLoading) return;
+  const same3 = aiLogin;
   ai = { ...ai, modelsLoading: true, modelsError: "" };
   emit();
   try {
     const data2 = await request("/review/ai/models");
+    if (same3 !== aiLogin || !same3()) return;
     ai = { ...ai, models: data2.models || [], modelsLoading: false };
   } catch (error2) {
+    if (same3 !== aiLogin || !same3()) return;
     ai = { ...ai, models: [], modelsLoading: false, modelsError: error2.message || "模型列表读取失败，可稍后再试" };
   }
   emit();
 }
 async function runFeature(feature, once = {}) {
   if (ai.busy || !done2[feature]) return;
+  const same3 = aiLogin;
   ai = { ...ai, busy: feature, options: "" };
   say(feature, "");
   emit();
   try {
     const body4 = { account, ...once.model ? { model: once.model } : {}, ...once.effort ? { effort: once.effort } : {} };
     const result = await request("/review/ai/" + feature, { method: "POST", body: body4 });
+    if (same3 !== aiLogin || !same3()) return;
     say(feature, done2[feature](result));
   } catch (error2) {
+    if (same3 !== aiLogin || !same3()) return;
     say(feature, error2.message || "没有完成，请稍后重试。", true);
   }
   ai = { ...ai, busy: "", once: {} };
   await loadReviewAi(account, { force: true });
 }
 async function changeRule(target, context) {
+  const same3 = aiLogin;
   const id2 = target.dataset.ruleId, status = target.dataset.status;
   const playbook2 = context.playbooks().find((item) => String(item.id) === target.dataset.playbookId);
   if (!playbook2?.content_hash || ai.busy) return;
@@ -29394,9 +29563,11 @@ async function changeRule(target, context) {
       method: "PATCH",
       body: { account: playbook2.account, playbook_id: playbook2.id, expected_hash: playbook2.content_hash, save_id: crypto.randomUUID(), status }
     });
+    if (same3 !== aiLogin || !same3()) return;
     context.applyPlaybook(saved);
     say("rules", status === "trial" ? "已进入试验。之后用了这条的文章会自动对比。" : status === "kept" ? "已采纳，记入规则。" : "已放弃这条。");
   } catch (error2) {
+    if (same3 !== aiLogin || !same3()) return;
     say("rules", error2.status === 409 ? "规则刚刚被更新过，已重新读取，请再点一次。" : error2.message || "没有保存，请重试。", true);
     if (error2.status === 409) context.reload?.();
   }
@@ -29404,6 +29575,10 @@ async function changeRule(target, context) {
   emit();
 }
 function reviewAiClick(target, context = {}) {
+  if (!aiLogin()) {
+    resetReviewAi();
+    return false;
+  }
   const action2 = target.dataset.aiAction, feature = target.dataset.aiFeature;
   if (action2 === "reload") {
     void loadReviewAi(account || context.account, { force: true });
@@ -29426,6 +29601,7 @@ function reviewAiClick(target, context = {}) {
   return false;
 }
 function reviewAiInput(target) {
+  if (!aiLogin()) return false;
   if (target.dataset.aiOnce) {
     ai = { ...ai, once: { ...ai.once, [target.dataset.aiOnce]: target.value } };
     return true;
@@ -29440,33 +29616,37 @@ function reviewAiInput(target) {
   return true;
 }
 async function saveReviewAiSettings() {
-  if (!ai.draft || ai.busy) return;
+  if (!reviewAiView().draft || ai.busy) return;
   if (!Number.isInteger(ai.draft.daily_limit) || ai.draft.daily_limit < 0 || ai.draft.daily_limit > 200) {
     say("settings", "每日上限请填 0 到 200 的整数", true);
     emit();
     return;
   }
-  const sent = ai.draft;
+  const sent = ai.draft, session = aiLogin;
   ai = { ...ai, busy: "settings" };
   say("settings", "");
   emit();
   try {
     const saved = await request("/review/ai/settings", { method: "PUT", body: { daily_limit: sent.daily_limit, vocabulary: sent.vocabulary || "" } });
+    if (session !== aiLogin || !session()) return;
     const withSettings = (data2) => ({ ...data2, settings: saved.settings, usage: { ...data2?.usage, limit: saved.settings.daily_limit } });
     for (const [name, data2] of aiByAccount) aiByAccount.set(name, withSettings(data2));
     const later = ai.draft !== sent;
     ai = { ...ai, dirty: later, draft: later ? ai.draft : structuredClone(saved.settings), data: withSettings(ai.data) };
     say("settings", later ? "" : "已保存");
   } catch (error2) {
+    if (session !== aiLogin || !session()) return;
     say("settings", error2.message || "保存失败，请重试", true);
   }
   ai = { ...ai, busy: "" };
   emit();
 }
-var ai, account, ticket2, aiReadDone, aiReadContext, aiByAccount, listeners2, emit, request, reviewAiView, say, done2;
+var aiLogin, ai, account, ticket2, aiReadDone, aiReadContext, aiByAccount, listeners2, emit, request, say, done2;
 var init_review_ai_controller = __esm({
   "web/review-ai-controller.mjs"() {
+    init_state();
     init_api();
+    aiLogin = captureLogin();
     ai = { status: "idle", messages: {} }, account = "", ticket2 = 0, aiReadDone = false, aiReadContext = null;
     aiByAccount = /* @__PURE__ */ new Map();
     listeners2 = /* @__PURE__ */ new Set();
@@ -29474,7 +29654,6 @@ var init_review_ai_controller = __esm({
       for (const listener of listeners2) listener();
     };
     request = (path3, options3 = {}) => apiNetwork(path3, { ...options3, suppressAuthRedirect: true });
-    reviewAiView = () => ai;
     say = (key, text, error2 = false) => {
       ai = { ...ai, messages: { ...ai.messages, [key]: text ? { text, error: error2 } : null } };
     };
@@ -31781,6 +31960,140 @@ var init_reading_room = __esm({
   }
 });
 
+// web/buddy-home-link.mjs
+function clearBuddyHome() {
+  for (const item of sessions.values()) item.cancel?.abort();
+  sessions.clear();
+}
+function guard(who2, item, signal2) {
+  if (sessions.get(who2) !== item || signal2?.aborted || item.cancel?.signal.aborted) throw stopped();
+}
+async function openBox({ keyPair, id: id2, version: version2 }, who2, box) {
+  if (!box || box.key?.length !== 88 || box.iv?.length !== 16 || typeof box.data !== "string" || box.data.length > 16e4) throw bad();
+  const publicKey = await crypto.subtle.importKey("raw", bytes(box.key), curve, false, []);
+  const secret = await crypto.subtle.deriveKey({ name: "ECDH", public: publicKey }, keyPair.privateKey, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const additionalData = encoder.encode(["buddy-home-1", who2, id2, version2].join("\n"));
+  const plain2 = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(box.iv), additionalData }, secret, bytes(box.data));
+  const d = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain2));
+  if (d.who !== who2 || d.version !== version2 || d.id !== id2 || !hex.test(d.revision) || !Array.isArray(d.messages) || d.messages.length > 60) throw bad();
+  const seen = /* @__PURE__ */ new Set(), messages = d.messages.map((m) => {
+    if (!m || typeof m.id !== "string" || !hex.test(m.id) || seen.has(m.id) || !["me", "buddy"].includes(m.role) || typeof m.text !== "string" || !m.text.trim() || typeof m.at !== "string" || !Number.isFinite(Date.parse(m.at))) throw bad();
+    seen.add(m.id);
+    return { id: "home-" + m.id, role: m.role, epoch: 0, state: "done", at: m.at, text: m.text };
+  });
+  return { version: version2, revision: d.revision, messages, more: d.more === true, busy: typeof d.busy === "boolean" ? d.busy : null };
+}
+function delay(ms, signal2) {
+  return new Promise((resolve, reject) => {
+    if (signal2.aborted) return reject(stopped());
+    const abort = () => {
+      clearTimeout(timer);
+      reject(stopped());
+    };
+    const timer = setTimeout(() => {
+      signal2.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal2.addEventListener("abort", abort, { once: true });
+  });
+}
+async function readBuddyHome({ who: who2, grant, version: version2, revision: revision2, signal: signal2, refresh: refresh2 = false }) {
+  if (signal2?.aborted) throw stopped();
+  if (!["aya", "erha"].includes(who2) || !grant || !hex.test(version2) || !hex.test(revision2) || !globalThis.crypto?.subtle) throw bad();
+  let item = sessions.get(who2);
+  if (item?.version !== version2 || item.grant !== grant || item.observed !== revision2 || item.cancel?.signal.aborted) {
+    item?.cancel?.abort();
+    item = { version: version2, grant, observed: revision2, at: 0 };
+    sessions.set(who2, item);
+  }
+  const now = Date.now();
+  if (item.running) return null;
+  if (!item.id && (now - item.at < 3500 || !refresh2 && item.revision === revision2)) return null;
+  if (item.id && (item.requested !== revision2 || now - item.at > 4e4)) {
+    item.id = null;
+    item.keyPair = null;
+  }
+  item.running = true;
+  const controller = new AbortController(), stop = () => controller.abort();
+  const timer = setTimeout(stop, 19e3);
+  item.cancel = controller;
+  signal2?.addEventListener("abort", stop, { once: true });
+  try {
+    let body4;
+    if (!item.id) {
+      item.at = now;
+      const keyPair = await crypto.subtle.generateKey(curve, false, ["deriveKey"]);
+      const key = encode(await crypto.subtle.exportKey("raw", keyPair.publicKey));
+      guard(who2, item, signal2);
+      item.keyPair = keyPair;
+      item.requested = revision2;
+      item.id = crypto.randomUUID();
+      body4 = { op: "start", id: item.id, key, version: version2, revision: revision2 };
+    } else body4 = { op: "read", id: item.id, version: version2, revision: revision2 };
+    const call = (payload) => apiNetwork("/buddy/chat/" + who2 + "/home", {
+      method: "POST",
+      body: payload,
+      silent: true,
+      cache: "no-store",
+      headers: { "X-Public-Business": "1", "X-Buddy-Chat": "1", "X-Buddy-Grant": grant },
+      signal: controller.signal,
+      rejectAuthHeaders: true
+    });
+    let data2 = await call(body4);
+    guard(who2, item, signal2);
+    for (const ms of [950, 1650, 2450, 4100, 4200]) {
+      if (data2?.id !== item.id) throw bad();
+      if (data2.pending !== true) break;
+      await delay(ms, controller.signal);
+      guard(who2, item, signal2);
+      data2 = await call({ op: "read", id: item.id, version: version2, revision: revision2 });
+      guard(who2, item, signal2);
+    }
+    if (data2?.id !== item.id) throw bad();
+    if (data2.pending === true) return null;
+    let opened;
+    try {
+      opened = await openBox(item, who2, data2.box);
+    } catch {
+      throw bad();
+    }
+    guard(who2, item, signal2);
+    if (opened.revision !== revision2) throw Object.assign(bad(), { code: "HOME_CHANGED" });
+    item.revision = opened.revision;
+    item.at = now;
+    item.id = null;
+    item.keyPair = null;
+    return opened;
+  } catch (error2) {
+    item.id = null;
+    item.keyPair = null;
+    item.at = now;
+    if (signal2?.aborted || sessions.get(who2) !== item) throw stopped();
+    if (controller.signal.aborted) throw bad();
+    throw error2;
+  } finally {
+    clearTimeout(timer);
+    signal2?.removeEventListener("abort", stop);
+    item.running = false;
+    item.cancel = null;
+  }
+}
+async function changeBuddyHome() {
+  throw Object.assign(new Error("请在 Orca 打开这位助手的主聊天，点输入框旁的模型和强度。改好后这里会同步。"), { code: "HOME_READ_ONLY" });
+}
+var curve, hex, sessions, encoder, encode, bytes, stopped, bad;
+var init_buddy_home_link = __esm({
+  "web/buddy-home-link.mjs"() {
+    init_api();
+    curve = { name: "ECDH", namedCurve: "P-256" }, hex = /^[0-9a-f]{64}$/;
+    sessions = /* @__PURE__ */ new Map(), encoder = new TextEncoder();
+    encode = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)));
+    bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+    stopped = () => new DOMException("已停止同步", "AbortError");
+    bad = () => new Error("暂时无法同步主聊天，请稍后重试。");
+  }
+});
+
 // web/fish-buddy-chat.mjs
 function buddyAgentOptions(agents, who2) {
   if (!buddyAgent(who2)) return [];
@@ -31822,6 +32135,46 @@ function buddyChatMerge(messages, outbox2) {
   const mine2 = (Array.isArray(outbox2) ? outbox2 : []).filter((row) => !known3.has(row.id));
   return [...list2, ...mine2].map((row, index) => ({ row, index })).sort((a3, b) => Date.parse(a3.row.at) - Date.parse(b.row.at) || a3.index - b.index).map((item) => item.row);
 }
+function buddyHomeSnapshot(data2, previous) {
+  const home2 = {};
+  for (const who2 of BUDDY_CHAT_WHO) {
+    const info = data2.home?.[who2];
+    if (!data2.chats[who2] || data2.paused || data2.can?.[who2] !== "" || data2.desk?.on?.[who2] !== "all" || typeof info?.version !== "string" || !info.version) continue;
+    const options3 = [];
+    for (const pair of Array.isArray(info.options) ? info.options : []) {
+      const { model, effort } = pair || {};
+      if (typeof model !== "string" || !model.trim() || typeof effort !== "string" || effort && !Object.hasOwn(BUDDY_HOME_EFFORT, effort)) continue;
+      if (!options3.some((item) => item.model === model && item.effort === effort)) options3.push({ model, effort });
+    }
+    const old = previous?.[who2], epoch2 = data2.chats[who2].epoch || 0;
+    const route2 = typeof info.route === "string" && /^[0-9a-f]{32}$/.test(info.route) ? info.route : void 0;
+    home2[who2] = {
+      epoch: epoch2,
+      ...route2 ? { route: route2 } : {},
+      version: info.version,
+      revision: info.revision,
+      history: info.history === true,
+      busy: typeof info.busy === "boolean" ? info.busy : null,
+      options: options3,
+      provider: typeof info.provider === "string" ? info.provider : "",
+      model: typeof info.model === "string" ? info.model : "",
+      effort: typeof info.effort === "string" && Object.hasOwn(BUDDY_HOME_EFFORT, info.effort) ? info.effort : "",
+      // 同一主聊天也可能撤回原话。新修订一到先收起旧文，等这一版的读取确认。
+      recent: info.history === true && old?.history && old.route === route2 && old.version === info.version && old.epoch === epoch2 && old.revision === info.revision ? old.recent : null
+    };
+  }
+  return home2;
+}
+function buddyHomeTimeline(rows2, recent) {
+  if (!recent?.messages?.length) return rows2;
+  const ids = new Set(rows2.map((row) => row.id)), extra = [];
+  for (const row of recent.messages) {
+    if (typeof row?.id !== "string" || !row.id || ids.has(row.id) || row.epoch !== 0 || row.state !== "done" || !["me", "buddy"].includes(row.role) || typeof row.text !== "string" || !Number.isFinite(Date.parse(row.at))) continue;
+    ids.add(row.id);
+    extra.push({ id: row.id, at: row.at, role: row.role, text: row.text, state: "done", tag: row.tag, fromHome: true });
+  }
+  return buddyChatMerge(rows2, extra);
+}
 function buddyChatApply(view5, data2, seq) {
   if (!(seq > view5.applied) || !data2?.chats) return false;
   const now = Date.parse(data2.now);
@@ -31830,6 +32183,7 @@ function buddyChatApply(view5, data2, seq) {
   view5.desk = data2.desk || null;
   view5.paused = data2.paused === true;
   view5.tag = typeof data2.tag === "string" ? data2.tag : "";
+  if (!buddyDirect(data2.model)) view5.home = buddyHomeSnapshot(data2, view5.home);
   if (!Object.hasOwn(BUDDY_CLI, data2.model)) view5.agents = data2.agents || {};
   view5.agentActivity = buddyAgent(data2.model) ? data2.agentActivity || {} : {};
   for (const who2 of buddyDirect(data2.model) ? [data2.model] : BUDDY_CHAT_WHO) {
@@ -31992,7 +32346,7 @@ async function buddyChatSend({ who: who2, id: id2, text, stop = null, post }) {
     return { sent: false, keep: false, code: error2.code, problem: error2.message || "没发出去，请稍后再试。" };
   }
 }
-var BUDDY_CLI, BUDDY_AGENTS, BUDDY_EFFORT, buddyAgent, buddyDirect, buddyChatSelection, BUDDY_CHAT_PEOPLE, BUDDY_CHAT_WHO, BUDDY_CHAT_TEXT_MAX, BUDDY_CHAT_STALE_MS, BUDDY_CHAT_OPEN, BUDDY_CHAT_TAGS, buddyChatTag, buddyChatWhy, buddyChatStage, buddyChatIsOpen, buddyChatSettled, BUDDY_CHAT_ASKS, buddyChatUnread, buddyChatLost;
+var BUDDY_CLI, BUDDY_AGENTS, BUDDY_EFFORT, BUDDY_HOME_EFFORT, buddyAgent, buddyDirect, buddyChatSelection, BUDDY_CHAT_PEOPLE, BUDDY_CHAT_WHO, BUDDY_CHAT_TEXT_MAX, BUDDY_CHAT_STALE_MS, BUDDY_CHAT_OPEN, BUDDY_CHAT_TAGS, buddyChatTag, buddyChatWhy, buddyChatStage, buddyChatIsOpen, buddyChatSettled, BUDDY_CHAT_ASKS, buddyChatUnread, buddyChatLost;
 var init_fish_buddy_chat = __esm({
   "web/fish-buddy-chat.mjs"() {
     BUDDY_CLI = Object.freeze({
@@ -32005,6 +32359,7 @@ var init_fish_buddy_chat = __esm({
     });
     BUDDY_AGENTS = Object.freeze({ "agent-aya": "aya", "agent-erha": "erha" });
     BUDDY_EFFORT = Object.freeze({ low: "低", medium: "中", high: "高", xhigh: "极高" });
+    BUDDY_HOME_EFFORT = Object.freeze({ ...BUDDY_EFFORT, max: "最高", persistent: "持续" });
     buddyAgent = (who2) => Object.hasOwn(BUDDY_AGENTS, who2);
     buddyDirect = (who2) => buddyAgent(who2) || Object.hasOwn(BUDDY_CLI, who2);
     buddyChatSelection = (model, effort) => typeof model === "string" && typeof effort === "string" && Object.hasOwn(BUDDY_CLI, model) && Object.hasOwn(BUDDY_EFFORT, effort) ? { model, effort } : null;
@@ -32089,6 +32444,7 @@ var init_fish_buddy_chat = __esm({
 
 // web/pages/fish-buddy-chat.mjs
 function buddyMain(person2) {
+  if (buddyChatView.home[person2]) return person2;
   const agent = "agent-" + person2;
   return buddyChatView.who === agent || buddyOptions(agent).length ? agent : person2;
 }
@@ -32123,24 +32479,51 @@ function buddyChatViewing(renew = false) {
   return { "X-Buddy-Viewing": "1", ...renew ? { "X-Buddy-Grant": buddyChatView.grant } : {} };
 }
 function buddyChatRemember() {
-  if (!buddyChatView.owner || buddyChatView.owner !== buddyChatOwner()) return;
+  const view5 = buddyChatView;
+  if (!view5.owner || view5.owner !== buddyChatOwner() || view5.session !== runtime.sessionEpoch) return;
+  const drafts = { ...view5.drafts }, heard = { ...view5.heard }, outbox2 = {};
+  for (const who2 of buddyTargets) {
+    if (view5.transient[who2]) {
+      drafts[who2] = "";
+      heard[who2] = false;
+    }
+    outbox2[who2] = view5.outbox[who2].filter((row) => !row.transient);
+  }
   try {
     localStorage.setItem(buddyChatKey(), JSON.stringify({
-      who: buddyChatView.who,
-      pinned: buddyChatView.pinned,
-      choices: buddyChatView.choices,
-      drafts: buddyChatView.drafts,
-      seen: buddyChatView.seen,
-      outbox: buddyChatView.outbox,
-      heard: buddyChatView.heard
+      who: view5.who,
+      pinned: view5.pinned,
+      choices: view5.choices,
+      drafts,
+      seen: view5.seen,
+      outbox: outbox2,
+      heard
     }));
   } catch {
   }
+}
+function buddyChatClearTransient() {
+  const view5 = buddyChatView;
+  if (view5.transient[view5.who]) {
+    const field2 = buddyChatRoot()?.querySelector(".buddy-chat-text");
+    if (field2) field2.value = "";
+  }
+  for (const who2 of buddyTargets) {
+    if (view5.transient[who2]) {
+      view5.drafts[who2] = "";
+      view5.heard[who2] = false;
+    }
+    view5.outbox[who2] = view5.outbox[who2].filter((row) => !row.transient);
+  }
+  view5.transient = {};
+  view5.transientSent.clear();
+  view5.transientGrant = null;
 }
 function buddyChatRecall() {
   const owner3 = buddyChatOwner();
   if (buddyChatView.owner === owner3 && buddyChatView.session === runtime.sessionEpoch) return;
   buddyChatLastUse = buddyChatClock();
+  buddyChatClearTransient();
   buddyChatForget();
   Object.assign(buddyChatView, { session: runtime.sessionEpoch, reading: null, error: "", unreachable: false });
   if (buddyChatView.owner === owner3) return;
@@ -32195,6 +32578,7 @@ function buddyChatRecall() {
       role: "me",
       grant: row.grant || null,
       epoch: Number(row.epoch) || 0,
+      .../^[0-9a-f]{32}$/.test(row.route) ? { route: row.route } : {},
       text: row.text,
       at: row.at,
       kind: row.kind === "stop" ? "stop" : "say",
@@ -32243,7 +32627,7 @@ function buddyChatTheirs(row, who2, gate) {
   const view5 = buddyChatView, confirm2 = row.tag === "need", refused = row.tag === "refused";
   const prog = row.foldedProgress?.length ? `<details class="buddy-chat-prog" data-prog-id="${e(row.id)}"${view5.openProg.has(row.id) ? " open" : ""}><summary class="buddy-chat-prog-sum"><span class="buddy-chat-prog-check" aria-hidden="true">✓</span><span class="buddy-chat-prog-lbl">${e(buddyChatProgressLabel(row.foldedProgress))}</span><span class="buddy-chat-prog-arrow" aria-hidden="true">▸</span></summary><div class="buddy-chat-prog-body">${row.foldedProgress.map((item) => `<p>${buddyChatRich(item.text)}</p>`).join("")}</div></details>` : "";
   const quickOff = !buddyChatReady() || gate.blocked || Boolean(buddyChatVoice) || view5.acting.has("quick:" + row.id);
-  const actions2 = confirm2 && !row.answered ? `<div class="buddy-chat-confirm-bar">${buddyChatConfirmActions(row.text).map((act2) => `<button type="button" class="buddy-chat-confirm-pill${act2.primary ? " is-primary" : ""}" data-action="buddy-chat-quick" data-id="${e(row.id)}" data-reply="${e(act2.reply)}"${quickOff ? " disabled" : ""}>${e(act2.label)}</button>`).join("")}</div>` : "";
+  const actions2 = confirm2 && !row.fromHome && !row.answered ? `<div class="buddy-chat-confirm-bar">${buddyChatConfirmActions(row.text).map((act2) => `<button type="button" class="buddy-chat-confirm-pill${act2.primary ? " is-primary" : ""}" data-action="buddy-chat-quick" data-id="${e(row.id)}" data-reply="${e(act2.reply)}"${quickOff ? " disabled" : ""}>${e(act2.label)}</button>`).join("")}</div>` : "";
   const cls = "buddy-chat-bubble" + (confirm2 ? " is-confirm" : "") + (refused ? " is-refused" : "") + (row.isLiveProgress ? " is-progress" : "");
   return `<div class="buddy-chat-msg buddy" data-id="${e(row.id)}" data-tag="${e(row.tag || "said")}"><div class="${cls}">${prog}<div class="buddy-chat-txt">${buddyChatRich(row.text)}</div>${actions2}</div></div>`;
 }
@@ -32261,8 +32645,10 @@ function buddyChatLog() {
   const view5 = buddyChatView, who2 = view5.who, name = buddyChatName(who2), now = buddyChatNow(), gate = buddyChatGateNow(who2);
   if (view5.device !== "allowed") return buddyChatApplyCard();
   if (!view5.loaded) return view5.error ? `<div class="buddy-chat-card"><p>${e(view5.error)}</p><button class="btn" type="button" data-action="buddy-chat-reload">重新读取</button></div>` : '<p class="buddy-chat-empty hdy-wait">正在读取聊天…</p>';
-  const raw = buddyChatAll(who2), list2 = buddyChatGroupMessages(raw), more2 = view5.olderMore[who2] ?? view5.chats[who2].more;
+  const home2 = view5.home[who2], raw = buddyHomeTimeline(buddyChatAll(who2), home2?.recent);
+  const list2 = buddyChatGroupMessages(raw), more2 = view5.olderMore[who2] ?? view5.chats[who2].more;
   let html = more2 ? `<button type="button" class="btn small text buddy-chat-older" data-action="buddy-chat-older"${view5.acting.has("older") ? " disabled" : ""}>看更早的</button>` : "", last2 = "";
+  if (home2?.recent?.more) html += '<p class="buddy-chat-note">这里只同步最近的主聊天记录，更早的请到 Orca 查看。</p>';
   if (!list2.some((row) => row.role !== "mark")) html += `<p class="buddy-chat-empty">${view5.chats[who2].epoch ? "新对话，从空白开始。" : ""}${Object.hasOwn(BUDDY_CLI, who2) ? e(name) + " · 独立对话<br>只聊天，最多参考这里最近 6 轮。" : "想跟" + e(name) + "说什么，直接说。"}</p>`;
   for (const row of list2) {
     if (row.role === "mark") {
@@ -32310,6 +32696,10 @@ function buddyTabStatus(person2, who2) {
     if (buddyChatReady() && buddyOptions(who2).length) return { state: "available", label: "可切换" };
     return { state: "off", label: "未读取" };
   }
+  if (buddyChatReady() && view5.home[person2] && !view5.unreachable && !view5.error) {
+    if (buddyHomeBusy(person2)) return { state: "busy", label: "在办" };
+    return { state: view5.home[person2].busy === false ? "idle" : "available", label: "主聊天" };
+  }
   const signal2 = view5.people?.[person2];
   if (signal2?.state === "idle" && buddyChatReady() && !buddyDirect(view5.who) && !view5.unreachable && !view5.can[who2] && view5.chats[who2].messages.some((row) => row.role === "me" && row.state === "taken" && !String(row.stage || "").startsWith("hold-")))
     return { state: "busy", label: "回复中" };
@@ -32322,16 +32712,36 @@ function buddyChatTabs() {
     const on2 = person2 === buddyPerson(view5.who);
     const unread = who2 !== view5.who && view5.device === "allowed" && buddyChatUnread(view5.chats[who2].messages, view5.seen[who2]);
     const { state: state2, label } = buddyTabStatus(person2, on2 ? view5.who : who2);
-    const title = buddyChatName(who2) + " · " + label + (on2 && who2 !== view5.who ? " · 打开模型对话" : "");
+    const title = buddyChatName(who2) + " · " + label + (view5.home[person2] ? " · 打开 Orca 主聊天" : on2 && who2 !== view5.who ? " · 打开模型对话" : "");
     return `<button type="button" role="tab" id="buddy-chat-tab-${person2}" class="buddy-chat-tab" aria-selected="${on2}" aria-controls="buddy-chat-log" title="${e(title)}" data-action="buddy-chat-who" data-who="${who2}" data-state="${state2}"><span class="buddy-chat-ava"><img src="${BUDDY_CHAT_AVATAR[person2]}" alt="" width="26" height="26" decoding="async"><i aria-hidden="true"></i></span><span class="buddy-chat-name">${e(buddyChatName(who2))}<small>${e(state2 === "fault" ? "故障" : label)}</small></span>${unread ? '<i class="buddy-chat-dot" role="img" aria-label="有新回信"></i>' : ""}</button>`;
   }).join("");
 }
 function buddyModelRetry(label) {
   return `<button type="button" class="buddy-legacy-label buddy-model-retry" data-action="buddy-chat-reload" title="重新读取可用模型" aria-label="${label}，重新读取可用模型">${label}${icon("refresh", 14)}</button>`;
 }
+function buddyHomeBusy(who2) {
+  const view5 = buddyChatView, info = view5.home[who2];
+  return info?.busy || info?.recent?.busy || view5.chats[who2].messages.some((row) => row.role === "me" && ["queued", "taken"].includes(row.state));
+}
+function buddyHomeDescription(who2, info) {
+  const setting = [info.provider, buddyHomeLabel(info)].filter(Boolean).join(" · ");
+  const hint2 = !info.options.length ? "请到 Orca 打开" + buddyChatName(who2) + "的主聊天，调整模型和推理强度。" : buddyHomeChange ? "正在核对设置。" : buddyHomeBusy(who2) ? "正在办事，办完后可调整。" : info.busy === null ? "暂时无法确认是否空闲。" : "可在发送旁调整模型和强度。";
+  return buddyChatName(who2) + "的 Orca 主聊天 · " + setting + "。" + hint2;
+}
+function buddyHomeSelect(who2, info) {
+  const title = e(buddyHomeDescription(who2, info));
+  const effort = BUDDY_HOME_EFFORT[info.effort];
+  const label = `<span>${e(info.model || "模型未报告")}</span>${effort ? `<small>· ${effort}</small>` : ""}`;
+  if (!info.options.length) return `<details class="buddy-home-info"><summary class="buddy-model-pick" data-active="true" aria-label="${title}" title="${title}">${label}</summary><div class="buddy-home-card"><strong>${buddyChatName(who2)} · Orca 主聊天</strong><p>${e([info.provider, info.model || "模型未报告"].filter(Boolean).join(" · "))}<br>推理强度 · ${effort || "未报告"}</p>请到 Orca 打开${buddyChatName(who2)}的主聊天调整。上方「模型直连」只打开独立对话。</div></details>`;
+  const current4 = info.options.findIndex((pair) => buddyHomePair(pair, info));
+  const locked = buddyHomeLocked(who2);
+  const options3 = info.options.map((pair, i) => `<option value="${i}"${current4 === i ? " selected" : ""}>${e(buddyHomeLabel(pair))}</option>`).join("");
+  return `<label class="buddy-model-pick" data-active="true" title="${title}">${label}<select id="buddy-home-select" data-who="${who2}" aria-label="${title}"${locked ? " disabled" : ""}>${current4 < 0 ? `<option selected disabled value="">${e(buddyHomeLabel(info))}</option>` : ""}${options3}</select></label>`;
+}
 function buddyModelSelect() {
   const view5 = buddyChatView, who2 = view5.who;
   if (!buddyChatReady()) return "";
+  if (view5.home[who2]) return buddyHomeSelect(who2, view5.home[who2]);
   if (!buddyAgent(who2)) {
     if (!BUDDY_CLI[who2] && buddyMain(who2) !== who2) {
       return `<button type="button" class="buddy-model-pick" data-action="buddy-chat-who" data-who="${buddyMain(who2)}" title="保留 Orca 原对话和草稿，打开${buddyChatName(who2)}的模型对话">Orca · 切到模型对话</button>`;
@@ -32347,7 +32757,7 @@ function buddyModelSelect() {
     const value = buddyChoiceKey(pair);
     return `<option value="${value}"${key === value ? " selected" : ""}>${e(BUDDY_CLI[pair.model])} · ${BUDDY_EFFORT[pair.effort]}强度</option>`;
   }).join("");
-  return `<label class="buddy-model-pick" data-active="true" title="切换${buddyChatName(who2)}的模型和强度，下一条生效"><span>${e(label)}</span><select id="buddy-model-select" aria-label="${buddyChatName(who2)}下一条消息的模型和强度">${valid3 ? "" : '<option selected disabled value="">重新选择</option>'}${choices}</select></label>`;
+  return `<label class="buddy-model-pick" data-active="true" title="切换${buddyChatName(who2)}的模型和强度，下一条生效"><span>${view5.home[buddyPerson(who2)] ? "固定 · " : ""}${e(label)}</span><select id="buddy-model-select" aria-label="${buddyChatName(who2)}下一条消息的模型和强度">${valid3 ? "" : '<option selected disabled value="">重新选择</option>'}${choices}</select></label>`;
 }
 function buddyDirectSelect() {
   if (!buddyChatReady()) return "";
@@ -32358,8 +32768,8 @@ function buddyDirectSelect() {
 }
 function buddyHistorySelect() {
   const view5 = buddyChatView;
-  const offline = Object.keys(BUDDY_AGENTS).filter((key) => view5.choices[key] && !buddyOptions(key).length);
-  const history2 = [...BUDDY_CHAT_WHO, ...Object.keys(BUDDY_CLI), ...offline].map((key) => `<option value="${key}">${e(BUDDY_CLI[key] || buddyChatName(key) + (buddyAgent(key) ? " · 模型对话记录" : " · Orca"))}</option>`).join("");
+  const agents = Object.keys(BUDDY_AGENTS).filter((key) => view5.home[buddyPerson(key)] || view5.choices[key] || view5.drafts[key] || view5.outbox[key].length || buddyOptions(key).length);
+  const history2 = [...BUDDY_CHAT_WHO, ...agents, ...Object.keys(BUDDY_CLI)].map((key) => `<option value="${key}">${e(BUDDY_CLI[key] || buddyChatName(key) + (buddyAgent(key) ? " · 固定助手记录" : view5.home[key] ? " · Orca 主聊天" : " · Orca"))}</option>`).join("");
   return `<label class="buddy-chat-popover-item buddy-history">Orca 工具与原对话<select id="buddy-history-select" aria-label="Orca 工具与原对话"><option disabled selected value="">选择记录</option>${history2}</select></label>`;
 }
 function buddyChatBannerHtml() {
@@ -32391,6 +32801,7 @@ function buddyCompareQuestion() {
     return;
   }
   view5.drafts[view5.who] = row.text;
+  view5.transient[view5.who] = true;
   view5.heard[view5.who] = true;
   buddyChatRemember();
   buddyChatPaint({ draft: true });
@@ -32399,16 +32810,18 @@ function buddyCompareQuestion() {
 async function draftBuddyExcerpt(who2, text, stillHere) {
   const view5 = buddyChatView;
   if (!BUDDY_CHAT_WHO.includes(who2) || !text?.trim() || text.length > BUDDY_CHAT_TEXT_MAX) throw Error("请核对所选原话。");
-  const owner3 = buddyChatOwner(), session = runtime.sessionEpoch;
-  const same3 = () => owner3 && owner3 === buddyChatOwner() && session === runtime.sessionEpoch && state.page === "buddy" && stillHere() && !buddyChatVoice;
+  const owner3 = buddyChatOwner(), session = runtime.sessionEpoch, grant = buddyChatReady() ? view5.grant : null;
+  let selection2 = view5.selection;
+  const same3 = () => owner3 && owner3 === buddyChatOwner() && session === runtime.sessionEpoch && selection2 === view5.selection && state.page === "buddy" && stillHere() && !buddyChatVoice;
   for (let i = 0; i < 80 && same3() && !(buddyChatHere() && (view5.reading || buddyChatReady())); i++)
     await new Promise((done3) => setTimeout(done3, 40));
   if (same3() && view5.reading) await view5.reading;
-  if (!same3() || !buddyChatHere() || !buddyChatReady()) throw Error("这台设备暂时无法使用聊天，未放入草稿。");
+  if (!same3() || !buddyChatHere() || !buddyChatReady() || grant && grant !== view5.grant) throw Error("这台设备暂时无法使用聊天，未放入草稿。");
   const bound = buddyChatBound(who2);
   buddyChatKeepDraft();
   if (view5.drafts[who2]) throw Error("这位助手还有未发的草稿，请先处理，原稿已保留。");
   buddyChatChoose(who2);
+  selection2 = view5.selection;
   if (view5.reading) await view5.reading;
   if (!same3() || !bound() || !buddyChatHere() || !buddyChatReady() || view5.who !== who2) throw Error("对话有变化，未放入草稿。");
   const gate = buddyChatGateNow(who2);
@@ -32416,6 +32829,7 @@ async function draftBuddyExcerpt(who2, text, stillHere) {
   const field2 = buddyChatRoot()?.querySelector(".buddy-chat-text");
   if (!field2 || field2.value || view5.drafts[who2]) throw Error("草稿有变化，原稿已保留。");
   view5.drafts[who2] = text;
+  view5.transient[who2] = true;
   view5.heard[who2] = true;
   buddyChatRemember();
   buddyChatPaint({ draft: true });
@@ -32426,11 +32840,12 @@ function buddyChatMenuHtml() {
   const pending = view5.pendingTasks > 0 ? `<small class="buddy-chat-menu-badge">${view5.pendingTasks} 件待确认</small>` : '<span class="buddy-chat-menu-arrow" aria-hidden="true">›</span>';
   const count3 = usable2 && view5.devices.length ? `${view5.devices.length} 台 ›` : "›";
   const compare3 = buddyLastQuestion() ? '<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-chat-compare">上个问题放入草稿</button>' : "";
-  const canNew = usable2 && buddyChatCanReset(view5.desk, who2, view5.chats[who2].epoch);
+  const home2 = usable2 && view5.home[who2];
+  const canNew = usable2 && !home2 && buddyChatCanReset(view5.desk, who2, view5.chats[who2].epoch);
   const newItem = canNew ? `<button type="button" class="buddy-chat-popover-item" role="menuitem" id="buddy-chat-new" data-action="buddy-chat-new"${Boolean(buddyChatVoice) || view5.acting.has("new") || !view5.loaded ? " disabled" : ""}><span>开新对话</span><span class="buddy-chat-menu-arrow" aria-hidden="true">›</span></button>` : "";
   const scope3 = usable2 && view5.loaded ? buddyChatScope(who2, view5.desk?.on?.[who2]) : "开通后可直接和阿雅、二哈聊天和交办。发布、删除、付款、对外发送、改权限仍先在聊天里问你。";
   const note = !buddyAgent(who2) && view5.people?.note ? `<p class="buddy-chat-popover-meta">${e(view5.people.note)}</p>` : "";
-  const separate = usable2 && !buddyDirect(who2) ? "Orca 原对话不能在这里换模型。模型对话和模型直连各自保留记录。" : "";
+  const separate = home2 ? buddyHomeDescription(who2, home2) + "固定助手和模型直连各自保留记录。" : usable2 && !buddyDirect(who2) ? "Orca 原对话不能在这里换模型。模型对话和模型直连各自保留记录。" : "";
   return `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-chat-tasks"><span>碎碎念交办记录</span>${pending}</button><button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-security" data-tab="security"><span>聊天设备管理</span><span class="buddy-chat-menu-sub">${e(count3)}</span></button>${compare3}${newItem}${usable2 ? buddyHistorySelect() : ""}<div class="buddy-chat-popover-sep" role="separator"></div><p class="buddy-chat-popover-meta">${e(scope3 + separate)}</p>${note}`;
 }
 function buddyChatTools() {
@@ -32474,7 +32889,7 @@ ${buddyChatTools()}<div id="buddy-chat-options">${buddyChatMenuHtml()}</div></di
 <form id="buddy-chat-form" class="buddy-chat-compose" data-who="${who2}" novalidate${usable2 ? "" : " hidden"}>
 <div class="buddy-chat-foot" id="buddy-chat-foot">${buddyChatFoot()}</div>
 <div class="buddy-chat-voice" id="buddy-chat-voice"${buddyChatVoice ? "" : " hidden"}>${buddyChatVoiceBar()}</div>
-<div class="buddy-chat-row"><textarea class="buddy-chat-text" name="text" rows="1" maxlength="${BUDDY_CHAT_TEXT_MAX}"${usable2 ? "" : " readonly"} aria-label="跟${e(buddyChatName(who2))}说的话" placeholder="跟${e(buddyChatName(who2))}说…">${e(view5.drafts[who2])}</textarea>
+<div class="buddy-chat-row"><textarea class="buddy-chat-text" name="text" rows="1" maxlength="${BUDDY_CHAT_TEXT_MAX}"${usable2 ? "" : " readonly"} autocomplete="off" aria-label="跟${e(buddyChatName(who2))}说的话" placeholder="跟${e(buddyChatName(who2))}说…">${e(usable2 ? view5.drafts[who2] : "")}</textarea>
 <button type="button" class="buddy-chat-mic" data-action="buddy-chat-mic"${usable2 ? "" : " disabled"}
  aria-label="语音输入：先转成字，核对后再发" title="语音输入：先转成字，核对后再发">${buddyChatMicIcon}</button>
 <div id="buddy-model">${buddyModelSelect()}</div>
@@ -32548,10 +32963,11 @@ function buddyChatPaint({ bottom = false, draft: draft3 = false } = {}) {
     turned = buddyChatSet(root2, "buddy-chat-voice", buddyChatVoiceBar()) && Boolean(voice);
   }
   if (!form || !field2) return;
-  const restored2 = form.hidden && usable2, changed4 = draft3 && field2.value !== view5.drafts[who2];
+  const restored2 = form.hidden && usable2, value = !usable2 && view5.transient[who2] ? "" : view5.drafts[who2];
+  const changed4 = (restored2 || draft3 || !usable2 && view5.transient[who2]) && field2.value !== value;
   form.hidden = !usable2;
   form.dataset.who = who2;
-  if (changed4) field2.value = view5.drafts[who2];
+  if (changed4) field2.value = value;
   if (changed4 || restored2) buddyChatGrow(field2);
   if (restored2 && field2.value) {
     field2.setSelectionRange?.(field2.value.length, field2.value.length);
@@ -32581,7 +32997,99 @@ function buddyChatGrow(field2) {
 }
 function buddyChatKeepDraft() {
   const field2 = buddyChatRoot()?.querySelector(".buddy-chat-text");
-  if (field2 && buddyChatView.owner === buddyChatOwner()) buddyChatView.drafts[buddyChatView.who] = field2.value;
+  if (field2 && buddyChatReady()) buddyChatView.drafts[buddyChatView.who] = field2.value;
+}
+function buddyHomeStop() {
+  buddyHomeReading?.controller.abort();
+  buddyHomeReading = null;
+  clearTimeout(buddyHomeChange?.timer);
+  buddyHomeChange?.controller.abort();
+  buddyHomeChange = null;
+}
+function buddyHomeHere(who2) {
+  return buddyChatHere() && !document.hidden && Boolean(buddyChatView.owner) && buddyChatReady() && buddyChatView.who === who2;
+}
+function buddyHomeLocked(who2) {
+  const view5 = buddyChatView;
+  return !buddyHomeHere(who2) || Boolean(view5.error || buddyHomeChange || buddyChatVoice) || buddyChatGateNow(who2).blocked || view5.home[who2]?.busy !== false || buddyHomeBusy(who2) || view5.outbox[who2].some((row) => ["sending", "unsent"].includes(row.state));
+}
+function buddyHomeExpired(who2, info, error2) {
+  if (!["HOME_CHANGED", "HOME_EXPIRED"].includes(error2?.code)) return false;
+  const current4 = buddyChatView.home[who2];
+  if (current4?.version === info.version && current4.revision === info.revision) {
+    buddyHomeReading?.controller.abort();
+    buddyHomeReading = null;
+    current4.recent = null;
+    buddyChatView.tag = "";
+    buddyChatPaint();
+  }
+  return true;
+}
+async function buddyHomeSync() {
+  const view5 = buddyChatView, who2 = view5.who, info = view5.home[who2];
+  if (!buddyHomeHere(who2) || view5.seq !== view5.applied || view5.error) return;
+  if (buddyHomeChange && (!info || info.epoch !== buddyHomeChange.epoch)) buddyHomeFinish(false);
+  else if (buddyHomeChange?.submitted && buddyHomePair(info, buddyHomeChange)) buddyHomeFinish(true);
+  const { version: version2, revision: revision2, epoch: epoch2 } = info || {};
+  if (buddyHomeReading) {
+    if (info?.history && buddyHomeReading.version === version2 && buddyHomeReading.revision === revision2 && buddyHomeReading.epoch === epoch2) return;
+    buddyHomeReading.controller.abort();
+    buddyHomeReading = null;
+  }
+  if (!info?.history) return;
+  const controller = new AbortController(), bound = buddyChatBound(who2);
+  const job = buddyHomeReading = { controller, version: version2, revision: revision2, epoch: epoch2 };
+  const current4 = () => job === buddyHomeReading && bound() && buddyHomeHere(who2) && view5.home[who2]?.version === version2 && view5.home[who2].revision === revision2 && view5.home[who2].history;
+  try {
+    const result = await readBuddyHome({ who: who2, grant: view5.grant, version: version2, revision: revision2, signal: controller.signal, refresh: !info.recent });
+    if (!current4() || !result || result.version !== version2 || result.revision !== revision2 || !Array.isArray(result.messages)) return;
+    view5.home[who2].recent = result;
+    buddyChatPaint();
+  } catch (error2) {
+    if (!current4()) return;
+    if (buddyChatDenied(error2)) buddyChatClose("unknown");
+    else if (!buddyHomeExpired(who2, info, error2) && !isRequestAbort(error2))
+      toast("暂时没读到主聊天的最新记录。", true, true, controller.signal);
+  } finally {
+    if (job === buddyHomeReading) buddyHomeReading = null;
+  }
+}
+function buddyHomeFinish(confirmed2) {
+  const job = buddyHomeChange;
+  clearTimeout(job.timer);
+  job.controller.abort();
+  buddyHomeChange = null;
+  buddyChatPaint();
+  toast(confirmed2 ? "已核实主聊天的新设置。" : "未能确认设置是否生效，请到 Orca 主聊天核对。", !confirmed2);
+}
+async function buddyHomePick(select) {
+  const view5 = buddyChatView, who2 = view5.who, info = view5.home[who2];
+  if (!info || who2 !== select.dataset.who) return;
+  const pair = info.options.find((_2, i) => String(i) === select.value);
+  const index = info.options.findIndex((option2) => buddyHomePair(option2, info));
+  select.value = index < 0 ? "" : String(index);
+  if (!pair || buddyHomePair(pair, info) || buddyHomeLocked(who2)) return;
+  const controller = new AbortController(), bound = buddyChatBound(who2);
+  const job = buddyHomeChange = { who: who2, ...pair, epoch: info.epoch, controller, submitted: false };
+  const current4 = () => job === buddyHomeChange && bound() && buddyHomeHere(who2);
+  job.timer = setTimeout(() => {
+    if (current4()) buddyHomeFinish(false);
+  }, 2e4);
+  buddyChatPaint();
+  try {
+    await changeBuddyHome({ who: who2, grant: view5.grant, version: info.version, ...pair, signal: controller.signal });
+    if (!current4()) return;
+    job.submitted = true;
+    view5.tag = "";
+    await loadBuddyChat();
+  } catch (error2) {
+    if (!current4()) return;
+    if (buddyChatDenied(error2)) buddyChatClose("unknown");
+    else {
+      buddyHomeExpired(who2, info, error2);
+      buddyHomeFinish(false);
+    }
+  }
 }
 async function buddyChatDevice() {
   const view5 = buddyChatView, current4 = buddyChatBound();
@@ -32608,6 +33116,7 @@ function buddyChatClose(device = "checking") {
     buddyChatRemember();
   }
   buddyChatForget();
+  if (device !== "idle") buddyChatClearTransient();
   Object.assign(buddyChatView, { device, unreachable: false, error: device === "unknown" ? BUDDY_CHAT_UNVERIFIED : "" });
   buddyChatPaint();
   if (device === "checking") void loadBuddyChat().catch(() => {
@@ -32624,6 +33133,8 @@ function buddyChatEnter() {
 }
 function buddyChatForget() {
   buddyChatViewDue = 0;
+  buddyHomeStop();
+  clearBuddyHome();
   clearTimeout(buddyChatTimer);
   buddyChatTimer = 0;
   clearTimeout(buddyChatAccessTimer);
@@ -32639,6 +33150,7 @@ function buddyChatForget() {
     desk: null,
     agents: {},
     agentActivity: {},
+    home: {},
     paused: false,
     acting: /* @__PURE__ */ new Set(),
     menuOpen: false,
@@ -32653,17 +33165,21 @@ function buddyChatForget() {
   buddyChatVoiceEnd("");
   buddyChatPaint();
 }
-async function buddyChatRead() {
+async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(buddyChatView.who), chooseDefault = true) {
   const view5 = buddyChatView, seq = ++view5.seq, current4 = buddyChatBound();
   view5.again = false;
   try {
     const seen = buddyChatReady() ? view5.tag : "";
-    const target = buddyDirect(view5.who) ? "/" + view5.who : "";
+    const target = !discover && buddyDirect(view5.who) ? "/" + view5.who : "";
     const data2 = await buddyChatRequest("/buddy/chat" + target, { headers: { ...buddyChatViewing(), ...seen ? { "X-Buddy-Seen": seen } : {} } });
     if (!current4() || seq !== view5.seq) return;
     if (target && data2?.model !== view5.who) throw new Error("没有收到所选模型的对话");
+    if (!target && data2?.model) throw new Error("没有收到本人对话");
     if (data2?.same === true && data2.device === "allowed" && data2.grant) {
-      if (seq !== view5.seq) return;
+      if (view5.grant && data2.grant !== view5.grant) {
+        buddyChatClose();
+        return;
+      }
       if (!buddyChatSame(view5, data2, seq)) {
         view5.tag = "";
         return await buddyChatRead();
@@ -32683,13 +33199,17 @@ async function buddyChatRead() {
       return;
     }
     if (view5.grant && data2.grant !== view5.grant) buddyChatForget();
+    if (view5.transientGrant && data2.grant !== view5.transientGrant) buddyChatClearTransient();
+    view5.transientGrant = data2.grant;
     if (!buddyChatApply(view5, data2, seq)) return;
     buddySyncChoices(view5);
-    if (!view5.loaded && !view5.pinned && BUDDY_CHAT_WHO.includes(view5.who) && buddyOptions("agent-" + view5.who).length && !view5.drafts[view5.who] && !view5.outbox[view5.who].length && !view5.chats[view5.who].messages.some((r) => ["queued", "taken"].includes(r.state))) {
-      view5.who = buddyMain(view5.who);
+    const person2 = buddyPerson(view5.who);
+    const prefer = chooseDefault && !discover && !view5.loaded && !view5.pinned && BUDDY_CHAT_WHO.includes(person2) && !view5.drafts[view5.who] && !view5.outbox[view5.who].length && !["taken", "queued"].includes(view5.agentActivity?.[view5.who]) && !view5.chats[view5.who].messages.some((r) => ["queued", "taken"].includes(r.state)) ? buddyMain(person2) : view5.who;
+    if (discover || prefer !== view5.who) {
+      view5.who = prefer;
       view5.checkingGrant = data2.grant;
       view5.tag = "";
-      return buddyChatRead();
+      return buddyChatRead(false, discover);
     }
     for (const who2 of buddyTargets) {
       const epoch2 = view5.problem[who2]?.resetEpoch;
@@ -32742,6 +33262,20 @@ async function loadBuddyChat() {
   buddyChatRecall();
   if (!buddyChatRoot() || buddyChatRest()) return;
   buddyChatListen();
+  if (!buddyChatObserver && globalThis.MutationObserver && document.body) {
+    buddyChatObserver = new MutationObserver(() => {
+      if (buddyChatHere()) {
+        buddyChatRecall();
+        return;
+      }
+      buddyChatObserver.disconnect();
+      buddyChatObserver = null;
+      buddyChatForget();
+      buddyChatSized?.stop();
+      buddyChatSized = null;
+    });
+    buddyChatObserver.observe(document.body, { childList: true, subtree: true });
+  }
   buddyChatWideViewport();
   const reading = buddyChatView.reading = buddyChatRead();
   buddyChatWatchAccess();
@@ -32756,6 +33290,7 @@ async function loadBuddyChat() {
     if (buddyChatView.reading === reading) buddyChatView.reading = null;
   }
   buddyChatPaint({ draft: !buddyChatRoot()?.querySelector(".buddy-chat-text")?.matches(":focus") });
+  void buddyHomeSync();
   buddyChatWatch();
   buddyChatWatchAccess();
 }
@@ -32766,9 +33301,13 @@ function buddyChatListen() {
     document.addEventListener("input", buddyChatTyped);
     document.addEventListener("change", (event) => {
       const { id: id2, value } = event.target || {};
-      if (!["buddy-model-select", "buddy-history-select", "buddy-direct-select"].includes(id2) || !buddyChatRoot()?.contains(event.target)) return;
+      if (!["buddy-model-select", "buddy-home-select", "buddy-history-select", "buddy-direct-select"].includes(id2) || !buddyChatRoot()?.contains(event.target)) return;
       buddyChatActivity();
       if (!buddyChatReady()) return;
+      if (id2 === "buddy-home-select") {
+        void buddyHomePick(event.target);
+        return;
+      }
       if (id2 === "buddy-direct-select") {
         if (Object.hasOwn(BUDDY_CLI, value)) {
           buddyChatCloseMenu();
@@ -32799,7 +33338,11 @@ function buddyChatListen() {
       if (buddyChatHere() && !document.hidden && buddyChatView.device === "unknown") void loadBuddyChat().catch(() => {
       });
     });
-    globalThis.addEventListener?.("pagehide", () => buddyChatVoiceEnd(""));
+    globalThis.addEventListener?.("pagehide", () => buddyChatEnter());
+    globalThis.addEventListener?.("pageshow", (event) => {
+      if (event.persisted && buddyChatHere() && !document.hidden && !buddyChatView.reading) void loadBuddyChat().catch(() => {
+      });
+    });
     globalThis.visualViewport?.addEventListener?.("resize", buddyChatViewportResize);
     globalThis.visualViewport?.addEventListener?.("scroll", buddyChatWideViewport);
     let width = globalThis.innerWidth;
@@ -32813,8 +33356,8 @@ function buddyChatListen() {
 function buddyChatWatchAccess() {
   const watching = () => buddyChatReady() || buddyChatView.device === "checking" && buddyChatView.reading && buddyChatView.owner === buddyChatOwner() && buddyChatView.session === runtime.sessionEpoch;
   if (!buddyChatHere() || document.hidden || !watching()) return;
-  const delay = buddyChatView.device === "checking" || buddyChatSpeaking() ? 2e3 : 1e4;
-  const due = buddyChatClock() + delay;
+  const delay2 = buddyChatView.device === "checking" || buddyChatSpeaking() ? 2e3 : 1e4;
+  const due = buddyChatClock() + delay2;
   if (buddyChatAccessTimer && buddyChatAccessAt <= due) return;
   clearTimeout(buddyChatAccessTimer);
   buddyChatAccessAt = due;
@@ -32840,7 +33383,7 @@ function buddyChatWatchAccess() {
     };
     const fallback = setTimeout(() => check3("/buddy/chat", "device"), 500);
     if (await check3(BUDDY_CHAT_DEVICES, "state")) clearTimeout(fallback);
-  }, delay);
+  }, delay2);
 }
 function buddyChatWatch() {
   clearTimeout(buddyChatTimer);
@@ -32849,8 +33392,8 @@ function buddyChatWatch() {
   const view5 = buddyChatView, now = buddyChatNow();
   const messages = (buddyDirect(view5.who) ? [view5.who] : BUDDY_CHAT_WHO).flatMap((who2) => [...view5.chats[who2].messages, ...view5.outbox[who2]]);
   view5.tries = view5.again ? view5.tries + 1 : 0;
-  const delay = buddyChatPollDelay({ device: view5.device, code: view5.code, again: view5.again, tries: view5.tries, messages, now });
-  if (!delay) return;
+  const delay2 = buddyHomeChange?.submitted ? 2e3 : buddyChatPollDelay({ device: view5.device, code: view5.code, again: view5.again, tries: view5.tries, messages, now });
+  if (!delay2) return;
   buddyChatTimer = setTimeout(async () => {
     buddyChatTimer = 0;
     if (!buddyChatHere() || document.hidden) return;
@@ -32863,7 +33406,7 @@ function buddyChatWatch() {
     } catch {
       buddyChatWatch();
     }
-  }, delay);
+  }, delay2);
 }
 function buddyChatVisible() {
   if (!buddyChatHere()) {
@@ -32871,6 +33414,7 @@ function buddyChatVisible() {
     return;
   }
   if (document.hidden) {
+    buddyHomeStop();
     clearTimeout(buddyChatTimer);
     buddyChatTimer = 0;
     clearTimeout(buddyChatAccessTimer);
@@ -32894,6 +33438,8 @@ function buddyChatToggled(event) {
 }
 function buddyChatOutsideClick(event) {
   buddyChatActivity();
+  const info = buddyChatRoot()?.querySelector(".buddy-home-info[open]");
+  if (info && !info.contains(event.target)) info.open = false;
   if (!buddyChatView.menuOpen) return;
   if (event.target?.closest?.(".buddy-chat-tools button,.buddy-chat-tools a")) {
     buddyChatCloseMenu();
@@ -32955,6 +33501,7 @@ function buddyChatTyped(event) {
   if (!buddyChatReady() || !field2?.classList?.contains("buddy-chat-text") || !buddyChatRoot()?.contains(field2)) return;
   const who2 = buddyChatView.who;
   buddyChatView.drafts[who2] = field2.value;
+  if (!field2.value) delete buddyChatView.transient[who2];
   const emptied = !field2.value && buddyChatView.heard[who2], problem2 = Boolean(buddyChatView.problem[who2]);
   if (emptied) buddyChatView.heard[who2] = false;
   if (problem2) buddyChatView.problem[who2] = "";
@@ -32964,6 +33511,13 @@ function buddyChatTyped(event) {
 }
 function buddyChatKeydown(event) {
   buddyChatActivity();
+  if (event.key === "Escape") {
+    const info = buddyChatRoot()?.querySelector(".buddy-home-info[open]");
+    if (info) {
+      info.open = false;
+      return;
+    }
+  }
   if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229 && buddyChatView.menuOpen) {
     buddyChatCloseMenu();
     buddyChatRoot()?.querySelector("#buddy-chat-more")?.focus?.();
@@ -33008,7 +33562,9 @@ function buddyChatInspect(id2) {
 }
 function buddyChatQuickReply(id2, reply) {
   const view5 = buddyChatView, who2 = view5.who, text = String(reply || "").trim();
-  if (!text || !buddyChatReady() || buddyChatVoice) return;
+  if (!text || !buddyChatReady() || buddyChatVoice || buddyHomeChange) return;
+  const need = buddyChatGroupMessages(buddyHomeTimeline(buddyChatAll(who2), view5.home[who2]?.recent)).find((row2) => row2.id === id2 && row2.role === "buddy" && row2.tag === "need" && !row2.fromHome && !row2.answered);
+  if (!need || !buddyChatConfirmActions(need.text).some((action2) => action2.reply === text)) return;
   const gate = buddyChatGateNow(who2);
   if (gate.blocked) {
     view5.problem[who2] = gate.text;
@@ -33034,6 +33590,8 @@ function buddyChatChoose(who2) {
     buddyChatRemember();
     return;
   }
+  view5.selection++;
+  buddyHomeStop();
   buddyChatVoiceEnd("");
   buddyChatKeepDraft();
   const refresh2 = buddyDirect(who2) || buddyDirect(view5.who);
@@ -33049,7 +33607,7 @@ function buddyChatChoose(who2) {
   view5.inspected = null;
   buddyChatRemember();
   buddyChatPaint({ bottom: true, draft: true });
-  if (refresh2) void loadBuddyChat().catch(() => {
+  if (refresh2 || view5.home[who2] || view5.home[view5.previous]) void loadBuddyChat().catch(() => {
   });
   buddyChatRoot()?.querySelector(".buddy-chat-text")?.focus?.({ preventScroll: true });
 }
@@ -33057,6 +33615,7 @@ async function buddyChatDeliver(who2, row) {
   const view5 = buddyChatView, owner3 = view5.owner, current4 = buddyChatBound(who2);
   if (!owner3 || !buddyChatReady()) return;
   if (!row.grant || row.grant !== view5.grant) return;
+  if (row.transient) view5.transientSent.add(row.id);
   Object.assign(row, { state: "sending", problem: "" });
   buddyChatRemember();
   buddyChatPaint({ bottom: who2 === view5.who });
@@ -33071,7 +33630,7 @@ async function buddyChatDeliver(who2, row) {
         ...body4,
         epoch: row.epoch,
         ...buddyAgent(person2) ? { model: row.model, effort: row.effort } : {}
-      }, "", row.grant)
+      }, "", row.grant, row.route)
     });
   } catch (error2) {
     done3 = { sent: false, keep: true, problem: "没收到网站回话，请先核对原编号。" };
@@ -33112,7 +33671,7 @@ async function buddyChatDeliver(who2, row) {
 }
 async function submitBuddyChat({ form }) {
   const view5 = buddyChatView, who2 = view5.who, field2 = form.querySelector(".buddy-chat-text");
-  if (form.dataset.who !== who2 || !field2 || buddyChatVoice || !buddyChatReady()) return;
+  if (form !== buddyChatRoot()?.querySelector("#buddy-chat-form") || form.dataset.who !== who2 || !field2 || buddyChatVoice || buddyHomeChange || !buddyChatReady()) return;
   const text = field2.value.replace(/\r\n?/g, "\n").trim(), gate = buddyChatGateNow(who2);
   if (!text) {
     field2.focus();
@@ -33127,8 +33686,9 @@ async function submitBuddyChat({ form }) {
     toast("这个模型还在回复，请稍候或先停止。");
     return;
   }
-  const row = buddyChatDraftRow(who2, { text, kind: "say", heard: view5.heard[who2] });
+  const row = buddyChatDraftRow(who2, { text, kind: "say", heard: view5.heard[who2], transient: view5.transient[who2] });
   view5.outbox[who2].push(row);
+  delete view5.transient[who2];
   Object.assign(view5.drafts, { [who2]: "" });
   view5.heard[who2] = false;
   view5.problem[who2] = "";
@@ -33178,11 +33738,12 @@ function buddyChatRetry(id2) {
 function buddyChatRestore(who2, row, swap = false) {
   const view5 = buddyChatView;
   if (who2 === view5.who) buddyChatKeepDraft();
-  const text = view5.drafts[who2], heard = view5.heard[who2];
+  const text = view5.drafts[who2], heard = view5.heard[who2], transient2 = view5.transient[who2];
   if (swap || !text) {
     view5.drafts[who2] = row.text;
     view5.heard[who2] = row.heard === true;
-    if (text) Object.assign(row, { text, heard });
+    view5.transient[who2] = row.transient;
+    if (text) Object.assign(row, { text, heard, transient: transient2 });
     else {
       view5.outbox[who2].splice(view5.outbox[who2].indexOf(row), 1);
       return;
@@ -33518,7 +34079,7 @@ async function buddyChatTranscribe(voice) {
   }
   toast("已转成文字，核对后再点发送。");
 }
-var BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, BUDDY_CHAT_AVATAR, buddyTargets, buddyPerson, buddyChoiceKey, buddyOptions, buddyFields, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatAccessTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatClock, buddyChatViewDue, buddyChatAccessAt, buddyChatLastUse, buddyChatSpeaking, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyTabId, buddyChatMicIcon, buddyChatSized, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, buddyChatRevokedHere, buddyChatMicProblem, buddyChatVoiceCancel;
+var BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, BUDDY_CHAT_AVATAR, buddyTargets, buddyPerson, buddyChoiceKey, buddyOptions, buddyFields, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatAccessTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatClock, buddyChatViewDue, buddyChatAccessAt, buddyChatLastUse, buddyChatSpeaking, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyHomePair, buddyHomeLabel, buddyTabId, buddyChatMicIcon, buddyHomeReading, buddyHomeChange, buddyChatObserver, buddyChatSized, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, buddyChatRevokedHere, buddyChatMicProblem, buddyChatVoiceCancel;
 var init_fish_buddy_chat2 = __esm({
   "web/pages/fish-buddy-chat.mjs"() {
     init_api();
@@ -33529,6 +34090,7 @@ var init_fish_buddy_chat2 = __esm({
     init_state();
     init_voice_input();
     init_toast();
+    init_buddy_home_link();
     init_fish_buddy_chat();
     init_buddy_device();
     BUDDY_CHAT_HEADERS = { "X-Public-Business": "1", "X-Buddy-Chat": "1" };
@@ -33562,13 +34124,17 @@ var init_fish_buddy_chat2 = __esm({
       collapsed: /* @__PURE__ */ new Set(),
       openProg: /* @__PURE__ */ new Set(),
       who: "aya",
+      selection: 0,
       pinned: false,
       agents: {},
       choices: {},
+      home: {},
       chats: buddyChatBlank(),
       can: buddyFields(() => "silent"),
       outbox: buddyFields(() => []),
       drafts: buddyFields(() => ""),
+      transient: {},
+      transientSent: /* @__PURE__ */ new Set(),
       older: buddyFields(() => []),
       olderMore: buddyFields(() => null),
       seen: buddyFields(() => ""),
@@ -33592,14 +34158,14 @@ var init_fish_buddy_chat2 = __esm({
     buddyChatSpeaking = () => Boolean(buddyChatVoice && !buddyChatVoice.cancelled);
     buddyChatNow = () => Date.now() + buddyChatView.offset;
     buddyChatName = (who2) => BUDDY_CHAT_PEOPLE[who2].name;
-    buddyChatPost = (who2, body4, more2 = "", grant = buddyChatView.grant) => buddyChatRequest(
+    buddyChatPost = (who2, body4, more2 = "", grant = buddyChatView.grant, route2 = "") => buddyChatRequest(
       "/buddy/chat/" + who2 + more2,
-      { method: "POST", body: body4, headers: { ...BUDDY_CHAT_HEADERS, "X-Buddy-Grant": grant || "" } },
+      { method: "POST", body: body4, headers: { ...BUDDY_CHAT_HEADERS, "X-Buddy-Grant": grant || "", ...route2 ? { "X-Buddy-Route": route2 } : {} } },
       who2
     );
     buddyChatProblem = (who2) => buddyChatView.problem[who2]?.text ?? buddyChatView.problem[who2];
     buddyChatAll = (who2) => [...buddyChatView.older[who2], ...buddyChatMerge(buddyChatView.chats[who2].messages, buddyChatView.outbox[who2])];
-    buddyChatGateNow = (who2 = buddyChatView.who) => buddyChatGate({
+    buddyChatGateNow = (who2 = buddyChatView.who) => buddyHomeChange?.who === who2 ? { blocked: true, text: "正在核对主聊天设置，请稍后再发送。" } : buddyChatGate({
       device: buddyChatView.device,
       can: buddyChatView.can[who2],
       mode: buddyChatView.desk?.on?.[who2],
@@ -33613,14 +34179,18 @@ var init_fish_buddy_chat2 = __esm({
     };
     buddyChatKey = () => "hdy-buddy-chat:" + buddyChatView.owner;
     buddyChatButton = (action2, id2, label) => `<button type="button" class="buddy-chat-act" data-action="${action2}" data-id="${e(id2)}"${buddyChatView.acting.has(id2) ? " disabled" : ""}>${label}</button>`;
+    buddyHomePair = (a3, b) => a3.model === b.model && a3.effort === b.effort;
+    buddyHomeLabel = (info) => [info.model || "模型未报告", BUDDY_HOME_EFFORT[info.effort]].filter(Boolean).join(" · ");
     buddyTabId = (who2) => "buddy-chat-tab-" + (Object.hasOwn(BUDDY_CLI, who2) ? who2 + "-old" : buddyPerson(who2));
     buddyChatMicIcon = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>';
+    buddyHomeReading = null, buddyHomeChange = null, buddyChatObserver = null;
     buddyChatSized = null;
     buddyChatDraftRow = (who2, more2) => ({
       id: crypto.randomUUID(),
       role: "me",
       grant: buddyChatView.grant,
       epoch: buddyChatView.chats[who2].epoch,
+      ...buddyChatView.home[who2]?.route ? { route: buddyChatView.home[who2].route } : {},
       at: new Date(buddyChatNow()).toISOString(),
       state: "sending",
       ...buddyAgent(who2) ? buddyChatView.choices[who2] : {},
@@ -33628,11 +34198,8 @@ var init_fish_buddy_chat2 = __esm({
     });
     buddyChatFind = (id2) => {
       if (!buddyChatReady()) return null;
-      for (const who2 of buddyTargets) {
-        const row = buddyChatAll(who2).find((item) => item.id === id2);
-        if (row) return { who: who2, row };
-      }
-      return null;
+      const who2 = buddyChatView.who, row = buddyChatAll(who2).find((item) => item.id === id2);
+      return row ? { who: who2, row } : null;
     };
     buddyChatCancel = (id2) => buddyChatActing(id2, async () => {
       const found = buddyChatFind(id2), view5 = buddyChatView;
@@ -33642,7 +34209,12 @@ var init_fish_buddy_chat2 = __esm({
         await buddyChatPost(found.who, { id: id2 }, "/cancel");
         if (!current4()) return;
         if (found.row.kind !== "stop") {
-          const row = buddyChatDraftRow(found.who, { text: found.row.text, kind: "say", heard: true });
+          const row = buddyChatDraftRow(found.who, {
+            text: found.row.text,
+            kind: "say",
+            heard: true,
+            transient: Boolean(view5.home[found.who]) || view5.transientSent.has(id2)
+          });
           view5.outbox[found.who].push(row);
           buddyChatRestore(found.who, row);
           buddyChatRemember();
@@ -33658,7 +34230,7 @@ var init_fish_buddy_chat2 = __esm({
     buddyChatNew = () => buddyChatActing("new", async () => {
       buddyChatCloseMenu();
       const view5 = buddyChatView, who2 = view5.who, name = buddyChatName(who2);
-      if (buddyChatVoice || !buddyChatReady()) return;
+      if (buddyChatVoice || !buddyChatReady() || view5.home[who2]) return;
       if (!globalThis.confirm?.("和" + name + "开一个新对话？\n\n新对话从空白开始，" + name + "不会带着前面聊的内容。以前的话还能往上翻到。")) return;
       try {
         const epoch2 = view5.chats[who2].epoch, current4 = buddyChatBound(who2), grant = view5.grant;
@@ -33678,11 +34250,11 @@ var init_fish_buddy_chat2 = __esm({
       buddyChatPaint({ bottom: true });
     });
     buddyChatOlder = () => buddyChatActing("older", async () => {
-      const view5 = buddyChatView, who2 = view5.who, current4 = buddyChatBound(who2);
+      const view5 = buddyChatView, { who: who2, selection: selection2 } = view5, current4 = buddyChatBound(who2);
       if (!buddyChatReady()) return;
       const before = buddyChatAll(who2)[0]?.at || new Date(buddyChatNow()).toISOString();
       const data2 = await buddyChatRequest("/buddy/chat" + (buddyDirect(who2) ? "/" + who2 : "") + "?who=" + who2 + "&before=" + encodeURIComponent(before), {}, who2);
-      if (!current4()) return;
+      if (!current4() || selection2 !== view5.selection || data2?.who && data2.who !== who2) return;
       const known3 = new Set(buddyChatAll(who2).map((row) => row.id));
       view5.older[who2] = [...(Array.isArray(data2?.messages) ? data2.messages : []).filter((row) => !known3.has(row.id)), ...view5.older[who2]];
       view5.olderMore[who2] = data2?.more === true;
@@ -34723,12 +35295,12 @@ function trendMarks(points, x, y, large = false) {
 }
 function figure(result, { key, rolling, kind, title, hint: hint2, format, tick: tick2, height, threshold, daily = true }) {
   const plotted = result.series.filter((day11) => day11.position !== null);
-  const points = result.points.filter((point) => point[key] !== null), curve = plotted.filter((day11) => day11[rolling] !== null);
+  const points = result.points.filter((point) => point[key] !== null), curve2 = plotted.filter((day11) => day11[rolling] !== null);
   const head = `<div class="review-trend-figure-head"><h3>${e(title)}</h3><span class="review-note">${e(hint2)}</span></div>`;
-  if (!points.length && !curve.length) return `<section class="review-trend-figure">${head}
+  if (!points.length && !curve2.length) return `<section class="review-trend-figure">${head}
     <p class="review-trend-empty" role="status">当前范围没有可绘制的有效数据。缺失值不补零。</p></section>`;
   const top = 7, bottom = 89;
-  const values = [...points.map((point) => point[key]), ...curve.map((day11) => day11[rolling]), ...known2(threshold) ? [threshold] : []];
+  const values = [...points.map((point) => point[key]), ...curve2.map((day11) => day11[rolling]), ...known2(threshold) ? [threshold] : []];
   const { y, ticks } = scale(values, kind, top, bottom), x = (position) => `${(position * 100).toFixed(2)}%`;
   const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark).toFixed(2)}%" y2="${y(mark).toFixed(2)}%"/>
     <text x="-8" y="${y(mark).toFixed(2)}%" dy="4" text-anchor="end">${e(tick2(mark))}</text>`).join("");
@@ -34749,7 +35321,7 @@ function figure(result, { key, rolling, kind, title, hint: hint2, format, tick: 
   }
   const best = [...points].sort((a3, b) => b[key] - a3[key])[0];
   const resting = best ? `最高：${readout(best)}` : "";
-  const latest2 = curve.at(-1);
+  const latest2 = curve2.at(-1);
   const curveLabel = latest2 ? `最新近 ${result.rolling.days} 天中位数 ${format(latest2[rolling])}` : "样本不足以画出走势线";
   return `<section class="review-trend-figure">${head}<div class="review-trend-chart"><svg height="${height}" role="img"
     aria-label="${e(title)}：${points.length} 篇文章按北京时间发布时间排列，${curveLabel}。${daily ? "逐日数字见下方表格。" : ""}"
@@ -36447,12 +37019,12 @@ function compareWriters(rows2, { axis, sort = "阅读中位数", direction = -1 
     const x = a3.m[sort].value, y = b.m[sort].value;
     return x == null || y == null ? Number(x == null) - Number(y == null) : (x - y) * direction;
   });
-  const eligible2 = result.filter(writerEligible);
+  const eligible3 = result.filter(writerEligible);
   if (!axis && sort === "阅读中位数" && direction === -1)
-    eligible2.forEach((g2, i) => {
-      g2.rank = i && g2.m[sort].value === eligible2[i - 1].m[sort].value ? eligible2[i - 1].rank : i + 1;
+    eligible3.forEach((g2, i) => {
+      g2.rank = i && g2.m[sort].value === eligible3[i - 1].m[sort].value ? eligible3[i - 1].rank : i + 1;
     });
-  if (eligible2.some((g2) => g2.rank)) result.sort((a3, b) => Number(!a3.rank) - Number(!b.rank));
+  if (eligible3.some((g2) => g2.rank)) result.sort((a3, b) => Number(!a3.rank) - Number(!b.rank));
   return result;
 }
 function articleFigure(key, row) {
@@ -36750,13 +37322,13 @@ function writerBoard(model, view5, links) {
   if (!model.rows.length) return head + `<p class="review-empty">${e(model.account)} 还没有写手数据。这里不会拿另一个号的数来凑。</p>`;
   if (!model.matched.length) return head + `<p class="review-empty">${e(model.account)} 这段时间没有匹配的稿件。换个时间范围或清空筛选再看。</p>`;
   const keys = Object.keys(model.groups[0].m), edit = keys.indexOf("明确弃稿"), risk = keys.indexOf("核查覆盖%");
-  const eligible2 = model.groups.filter(writerEligible), others = model.groups.filter((g2) => !writerEligible(g2));
+  const eligible3 = model.groups.filter(writerEligible), others = model.groups.filter((g2) => !writerEligible(g2));
   const cols = [f.sort, ...writerLead.filter((k) => k !== f.sort)].slice(0, 3);
   const rest = keys.slice(1, edit).filter((k) => !cols.includes(k) && k !== "有效");
   const reading = rest.filter((k) => writerSampleKeys.has(k)), delivery = rest.filter((k) => !writerSampleKeys.has(k));
   const extra = [["阅读与互动", reading], ["交稿与采用", delivery], ["改稿与审稿", keys.slice(edit, risk)], ["平台风险", keys.slice(risk)]];
   const table2 = (groups) => writerRows(groups, cols, cell, { scope: "main", head: true, f, open: view5.open, extra });
-  const unranked = others.length && eligible2.length ? writerSection(
+  const unranked = others.length && eligible3.length ? writerSection(
     "unranked",
     "未参评 · " + others.length + " 组",
     view5.sections.has("unranked") ? table2(others) : "",
@@ -36766,8 +37338,8 @@ function writerBoard(model, view5, links) {
   const cross = () => `<div class="writer-filters">${writerSelect("axis", "写手 ×", Object.entries(axes), f)}${writerSelect("heat", "热力图看", writerHeat.map((k) => [k, k]), f)}</div>
     ${model.parts.length ? writerHeatmap(model, cell) + "<h3>分组明细</h3>" + writerRows(model.parts, writerCross, cell, { scope: "part", f }) : '<p class="review-empty">没有匹配的实发稿件</p>'}`;
   return head + `<section class="writer-rank" aria-label="${e(model.account)} 写手排行">
-    ${writerHighlight(eligible2, f)}
-    ${table2(eligible2.length ? eligible2 : others)}
+    ${writerHighlight(eligible3, f)}
+    ${table2(eligible3.length ? eligible3 : others)}
     <p class="review-note writer-rank-note">主笔已核实、有效稿满 10 篇才参评。取发布满 24 小时后的首次阅读记录，爆文率和扑文率只算已判稿。点名字或数字看稿件。</p></section>` + unranked + writerTotals(model.total, cell) + writerSection("cross", "交叉比较", view5.sections.has("cross") ? cross() : "", view5, model.live.length + " 篇实发，按分组看谁在哪类稿上更好") + writerSection("edit", "改稿与审稿", view5.sections.has("edit") ? writerRows(model.groups, keys.slice(edit, risk), cell, { scope: "main", f }) : "", view5, "几位写手并排看") + writerSection("risk", "平台风险记录", view5.sections.has("risk") ? writerRows(model.groups, keys.slice(risk), cell, { scope: "main", f }) : "", view5, "图片提示不归责主笔") + writerSection("notes", "统计口径与缺失说明", writerNotes, view5);
 }
 function writerFullRecord(r) {
@@ -38427,13 +38999,13 @@ function loadRecordingFlag(initEpoch) {
   cancelRecordingProbe?.();
   const native = hasLectureBridge(), me2 = state.me;
   const active6 = () => initEpoch === runtime.sessionEpoch && sameIdentity(me2, state.me);
-  let pending, asking3, retryTimer, retryMs = 1e4, stopped = false;
+  let pending, asking3, retryTimer, retryMs = 1e4, stopped2 = false;
   const clearRetry = () => {
     clearTimeout(retryTimer);
     window.removeEventListener?.("online", probe);
   };
   cancelRecordingProbe = () => {
-    stopped = true;
+    stopped2 = true;
     clearRetry();
     pending?.abort();
   };
@@ -38441,7 +39013,7 @@ function loadRecordingFlag(initEpoch) {
   if (native) bindLecture(null, true);
   async function probe() {
     clearRetry();
-    if (stopped || !active6() || pending) return;
+    if (stopped2 || !active6() || pending) return;
     const controller = pending = new AbortController();
     const timer = setTimeout(() => controller.abort(), native ? 5e3 : 3e4);
     try {
@@ -38450,7 +39022,7 @@ function loadRecordingFlag(initEpoch) {
         beforeSession: true,
         headers: native ? { "X-Recording-Client": "android-v1" } : {}
       });
-      if (stopped || !active6() || controller.signal.aborted) return;
+      if (stopped2 || !active6() || controller.signal.aborted) return;
       if (typeof flag?.enabled !== "boolean") throw new Error("录音开关暂不可用");
       const hadLibrary = state.recordingLibrary;
       state.pendingRecordingScope = "";
@@ -38459,7 +39031,7 @@ function loadRecordingFlag(initEpoch) {
       const verified = state.recordingLibrary && flag?.diaryPage === true && state.me?.login === true && /^[a-f0-9]{64}$/.test(state.me.recordingScope || "") && flag.diaryScope === state.me.recordingScope;
       if (verified && (!hadDiary || flag.diaryArchive !== true)) {
         await forgetBook();
-        if (stopped || !active6() || controller.signal.aborted) return;
+        if (stopped2 || !active6() || controller.signal.aborted) return;
       }
       state.historyRecordings = verified && flag.historyRecordings === true;
       if (!state.historyRecordings) closeHistory(document.querySelector(".rl-history"), true);
@@ -38475,7 +39047,7 @@ function loadRecordingFlag(initEpoch) {
       if (state.page === "notes") paintDailyNotesPage();
       else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
     } catch (error2) {
-      if (stopped || !active6()) return;
+      if (stopped2 || !active6()) return;
       if ([403, 503].includes(error2?.status)) runtime.diaryUnavailable(error2.code === "DIARY_UNVERIFIED");
       if (!native) {
         if (state.recordingLibrary === null) window.addEventListener("online", probe, { once: true });
@@ -47361,9 +47933,9 @@ async function processNative(id2, event, liveText, recover = false) {
       return;
     }
     if (!row.blob && typeof event?.base64 === "string") {
-      const decoded = atob(event.base64), bytes = new Uint8Array(decoded.length);
-      for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
-      row.blob = new Blob([bytes], { type: "audio/mp4" });
+      const decoded = atob(event.base64), bytes2 = new Uint8Array(decoded.length);
+      for (let i = 0; i < bytes2.length; i++) bytes2[i] = decoded.charCodeAt(i);
+      row.blob = new Blob([bytes2], { type: "audio/mp4" });
       row.duration = Number.isFinite(event.durationMs) && event.durationMs > 0 ? event.durationMs : "unknown";
       await persistNative(row);
       if (liveText) {
@@ -49273,8 +49845,8 @@ async function syncLinkedPage(session) {
   const active6 = () => session === noteScope() && state.page === "todos";
   try {
     const { syncTodosPage: syncTodosPage2 } = await Promise.resolve().then(() => (init_todos(), todos_exports));
-    for (const delay of [0, 350, 1100]) {
-      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    for (const delay2 of [0, 350, 1100]) {
+      if (delay2) await new Promise((resolve) => setTimeout(resolve, delay2));
       if (!active6() || await syncTodosPage2() !== false) return;
     }
   } catch {
@@ -50317,13 +50889,13 @@ function installDraftCapture(page) {
 }
 async function processRecording({ audio }) {
   if (typeof audio !== "string" || !audio || audio.length > 17 * 1024 * 1024) return { error: "录音片段无效", status: 400 };
-  const bytes = Uint8Array.from(atob(audio), (char) => char.charCodeAt(0));
+  const bytes2 = Uint8Array.from(atob(audio), (char) => char.charCodeAt(0));
   const headers3 = { Accept: "application/json", "Content-Type": "audio/mpeg" };
   if (state.me?.csrfToken) headers3["X-CSRF-Token"] = state.me.csrfToken;
   if (state.me?.publicBusiness) headers3["X-Public-Business"] = "1";
   let response;
   try {
-    response = await fetch("/api/v1/recording/process", { method: "POST", credentials: "same-origin", headers: headers3, body: bytes });
+    response = await fetch("/api/v1/recording/process", { method: "POST", credentials: "same-origin", headers: headers3, body: bytes2 });
   } catch {
     return { error: "暂时连不上网站，请检查网络", status: 0 };
   }

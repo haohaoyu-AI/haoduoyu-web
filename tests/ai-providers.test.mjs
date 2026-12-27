@@ -11,7 +11,9 @@ import {currentPeriod} from '../src/ai-provider-settings.mjs';
 import {askOpenAi,runReviewAi,reviewAiSettings,handleReviewAi} from '../src/review-ai.mjs';
 import {transcribeAudio} from '../src/ai-transcribe.mjs';
 import {handleSpeechRealtime} from '../src/speech-realtime.mjs';
+import {handleBodySummary,bodySummaryWeeks} from '../src/body-summary.mjs';
 import {handleTodoParse} from '../src/todo-parse.mjs';
+import {handleTodoCommand} from '../src/todo-assist.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {reviewTransport} from '../src/review-key-transport.mjs';
 import {storeFor} from '../src/storage.mjs';
@@ -1053,4 +1055,160 @@ test('只选 Claude 的旧设置读不懂时保持暂停，单独改上限不清
   assert.equal(raw.routes.todo.providers[0].provider,'claude');assert.equal(raw.routes.todo.effort,'unknown');
   await save({routes:{todo:list('gemini')}});
   assert.equal((await send()).model,'gemini-test');
+});
+
+test('同一句话从待办指令走到日期解析，换提示词也不能另算一次动作',async t=>{
+  const {state,cli,parse,env,db,save,origin,headers}=syntheticResources(t);
+  state.items=[cli('claude')];
+  await save({automatic:{todo:true}});
+  const text='取消明天寄书',items=[{id:'a',text:'寄书',where:'today'}];
+  state.reply={text:'{"action":"none"}'};
+  const response=await handleTodoCommand(db,new Request(origin+'/todo-command',{method:'POST',
+    headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({text,items})}),env,origin);
+  assert.equal((await response.json()).data.action,'none');
+  delete state.reply;
+  await assert.rejects(parse(text),{code:'AI_AUTO_DUPLICATE'});
+  assert.equal(state.sent.length,1);
+});
+
+test('预占当天次数后来源过期，未投递即退回，恢复后再试只占一次',async t=>{
+  const {db,sql,state,cli,save,send}=syntheticResources(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-10-12T03:00:00Z')});
+  const source=cli('openai',{expiresAt:Date.now()+1000});
+  state.items=[source];
+  await save({automatic:{todo:true}});
+  const prepare=db.prepare.bind(db);
+  db.prepare=text=>{
+    const stmt=prepare(text),run=stmt.run.bind(stmt);
+    if(text.includes('INSERT INTO matrix_audit')&&!text.includes('ON CONFLICT'))stmt.run=async()=>{
+      const result=await run();
+      t.mock.timers.tick(1200);
+      return result;
+    };
+    return stmt;
+  };
+  const used=()=>sql.prepare("SELECT count(*) AS n FROM matrix_audit WHERE action='review-ai.run' AND json_extract(detail_json,'$.phase')='started'").get().n;
+  await assert.rejects(send(),{code:'AI_AUTO_PAUSED'});
+  db.prepare=prepare;
+  assert.equal(state.sent.length,0);
+  assert.equal(used(),0);
+  source.expiresAt=Date.now()+3600000;
+  source.checkedAt=Date.now();
+  await send();
+  assert.equal(state.sent.length,1);
+  assert.equal(used(),1);
+});
+
+const ok=text=>Response.json({status:'completed',usage:{input_tokens:10,output_tokens:5},output:[{type:'message',content:[{type:'output_text',text}]}]});
+const outcome=p=>p.then(x=>x.text||x).catch(e=>e.code||e.message);
+function body(t){
+ const a=syntheticResources(t),{owner,headers,sql,db,env,origin}=a,dt=bodySummaryWeeks().last.end;
+ sql.prepare("INSERT INTO matrix_note_entries(user_id,id,category,date,text,version,change_seq,created_at,updated_at) VALUES(?,?,'life',?,?,1,1,?,?)")
+   .run(owner,randomUUID(),dt,'合成复验：肚子',dt+'T03:00:00.000Z',dt+'T03:00:00.000Z');
+ const call=async (input,path='/body-summary')=>(await (await handleBodySummary(db,new Request(origin+path,{method:input?(path.endsWith('context')?'PUT':'POST'):'GET',headers:{...headers,'Content-Type':'application/json'},body:input?JSON.stringify(input):undefined}),path,owner,env,origin)).json()).data;
+ const good=JSON.stringify({headline:'synthetic',stats:{bowel:5,normal:3,loose:1,hard:1,accidents:1,discomfort:2},previous:null,sections:[{title:'合成',points:['合成']}],alerts:[]});
+ return {...a,call,good};
+}
+async function during(pending,signal,change,release){
+ let timer;
+ try {
+  await Promise.race([signal.promise,pending.then(()=>{throw new Error('operation finished before observation')}),
+   new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('observation not reached')),1500)})]);
+  await change();
+ }finally{clearTimeout(timer);release.resolve()}
+ return pending;
+}
+function barrier(db,shouldHold){
+ const signal=Promise.withResolvers(),release=Promise.withResolvers(),before=db.prepare.bind(db);
+ db.prepare=text=>{
+  const stmt=before(text),bind=stmt.bind.bind(stmt);let args=[];
+  stmt.bind=(...v)=>{args=v;return bind(...v)};
+  for(const method of ['all','run','first']){
+   const call=stmt[method].bind(stmt);stmt[method]=async()=>{
+    const result=await call();
+    if(shouldHold(method,text,args)){
+      db.prepare=before;signal.resolve();await release.promise;
+    }
+    return result;
+   };
+  }return stmt;
+ };
+ return (pending,fn)=>during(pending,signal,fn,release);
+}
+test('R01 手动投递前读取设置期间切到自动，停止发送',async t=>{
+ const {env,db,save,add,parse,calls,answer}=syntheticResources(t);delete env.aiResourceBridge;
+ await add('openai');answer.openai=()=>ok('{"text":"late"}');
+ let admitted=false;
+ const pause=barrier(db,(method,text,args)=>{
+   if(method==='run'&&args[2]==='review-ai.run'&&JSON.parse(args[4]).phase==='started')admitted=true;
+   return admitted&&method==='all'&&args[0]==='review-ai:settings';
+ });
+ const result=await pause(outcome(parse('下周一领取合成样本')),async()=>{const page=await save({automatic:{todo:true}});assert.equal(feature(page,'todo').now,null);assert.equal(calls.length,0)});
+ assert.equal(result,'AI_AUTO_CHANGED');assert.equal(calls.length,0);
+});
+for(const automatic of [false,true])test('R02 '+(automatic?'自动转手动':'手动转自动')+'，成功日志写入期间切换，旧摘要不返回也不保存',async t=>{
+ const {call,db,save,add,env,state,cli,answer,good}=body(t);
+ if(automatic){state.items=[cli('openai')];state.reply={text:good};await save({automatic:{body:true}})}
+ else {delete env.aiResourceBridge;await add('openai');answer.openai=()=>ok(good)}
+ const pause=barrier(db,(method,_text,args)=>method==='run'&&args[2]==='review-ai.run'&&JSON.parse(args[4]).status==='succeeded');
+ const result=await pause(outcome(call({week:'last'})),async()=>{await save({automatic:{body:!automatic}});assert.equal((await call()).last,null)});
+ const persisted=(await call()).last?.headline??null;
+ assert.equal(result,'AI_AUTO_CHANGED');assert.equal(persisted,null);
+});
+test('R03 等待首家时删除备用钥匙，不再转投',async t=>{
+ const {env,sql,save,add,parse,calls,answer,api}=syntheticResources(t);delete env.aiResourceBridge;
+ await add('openai','gemini');const view=await save({routes:{todo:list('openai','gemini')}});
+ const oldId=provider(view,'gemini').keys[0].id,signal=Promise.withResolvers(),release=Promise.withResolvers();
+ answer.openai=async()=>{signal.resolve();await release.promise;return new Response('',{status:503})};
+ answer.gemini=()=>Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'{"text":"old source"}'}]}}]});
+ const result=await during(outcome(parse('下周一领取合成样本')),signal,async()=>{
+  const page=await api('POST','/keys/delete',{id:oldId});assert.equal(provider(page,'gemini').keys.length,0);assert.equal(calls.length,1);
+ },release);
+ assert.equal(result,'AI_AUTO_CHANGED');assert.equal(calls.length,1);
+ assert.equal(startedRuns(sql),1);
+});
+test('R04 预占后被拦，确认未投递才退回当日次数',async t=>{
+ const {env,db,save,add,parse,calls,answer,sql}=syntheticResources(t);delete env.aiResourceBridge;
+ await add('openai');answer.openai=()=>ok('{"text":"sample"}');
+ const pause=barrier(db,(method,_text,args)=>method==='run'&&args[2]==='review-ai.run'&&JSON.parse(args[4]).phase==='started');
+ const result=await pause(outcome(parse('下周一领取合成样本')),()=>save({automatic:{todo:true}}));
+ const use=startedRuns(sql);
+ assert.equal(result,'AI_AUTO_CHANGED');assert.equal(calls.length,0);assert.equal(use,0);
+});
+function startedRuns(sql) {
+ return sql.prepare("SELECT count(*) AS n FROM matrix_audit WHERE action='review-ai.run' AND json_extract(detail_json,'$.phase')='started'").get().n;
+}
+test('R04 手动请求已交给网络，结果不明仍计一次',async t=>{
+ const {add,answer,parse,calls,sql}=syntheticResources(t);
+ await add('openai');
+ answer.openai=()=>{throw new Error('合成连接中断');};
+ await assert.rejects(parse('下周一领取合成样本'));
+ assert.equal(calls.length,1);
+ assert.equal(startedRuns(sql),1);
+});
+
+for(const change of ['退出登录','切换模式'])test('R02 摘要保存语句执行前才'+change+'，仍不写入',async t=>{
+  const {call,db,sql,save,add,answer,good,token}=body(t);
+  await add('openai');
+  answer.openai=()=>ok(good);
+  const prepare=db.prepare.bind(db);
+  db.prepare=text=>{
+    const statement=prepare(text),bind=statement.bind.bind(statement);
+    statement.bind=(...args)=>{
+      const bound=bind(...args);
+      if(args[2]==='body-summary.saved') {
+        const run=bound.run.bind(bound);
+        bound.run=async()=>{
+          db.prepare=prepare;
+          if(change==='退出登录')sql.prepare('DELETE FROM matrix_sessions WHERE token_hash=?').run(digest(token));
+          else await save({automatic:{body:true}});
+          return run();
+        };
+      }
+      return bound;
+    };
+    return statement;
+  };
+  await assert.rejects(call({week:'last'}),{code:'AI_AUTO_CHANGED'});
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM matrix_audit WHERE action='body-summary.saved'").get().n,0);
 });

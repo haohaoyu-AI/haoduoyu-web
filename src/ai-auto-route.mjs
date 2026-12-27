@@ -1,6 +1,6 @@
 import {digest,fail} from './security.mjs';
 import {statement} from './storage.mjs';
-import {providerKeys,restAfterAutoFailure} from './ai-keys.mjs';
+import {checkSendingKey,providerKeys,restAfterAutoFailure} from './ai-keys.mjs';
 import {readProviderSettings} from './ai-provider-settings.mjs';
 import {cappedAccounts,recordUsage} from './ai-usage.mjs';
 import {chooseResource,readResources,resourceOwner,resourceStopReason} from './ai-resources.mjs';
@@ -48,7 +48,7 @@ const matches=(row,current)=>current.kind===row.kind&&current.sourceId===row.sou
   current.model===row.model&&current.entry?.id===row.entry?.id&&current.generation===row.generation;
 
 // 发出前按现在的额度和顺序再选一次，只许原来源。收到后只核对该来源，不能因为这次合法用完了余额而作废。
-async function recheck({db,owner,env,feature,choice,options,checkSettings},row,input,received=false) {
+async function recheck({db,owner,env,feature,choice,options,checkSettings,guard},row,input,received=false) {
   const {actor}=options;
   let current;
   if(received) {
@@ -61,17 +61,12 @@ async function recheck({db,owner,env,feature,choice,options,checkSettings},row,i
     if(!matches(row,current)||current.checkedAt<row.checkedAt)changed();
   }
   // 查询凭据期间也可能有变更，不能沿用请求开始时的设置、登录或钥匙。
-  if(row.entry) {
-    const held=await providerKeys(db,env);
-    const keys=held.builtinActive?[...held.builtin,...held.entries]:held.entries;
-    if(!keys.some(k=>k.id===row.entry.id&&k.type===row.provider))changed();
-  }
-  if(actor?.kind==='session'&&actor.tokenHash&&!await statement(db,
-    'SELECT 1 AS active FROM sessions WHERE token_hash=? AND user_id=? AND expires_at>?',actor.tokenHash,owner,new Date().toISOString()).first())changed();
   if(!await checkSettings())changed();
   const settings=await readProviderSettings(db);
   if(settings.version!==choice.providerSettings.version||settings.automatic[feature]!==owner||
     JSON.stringify(settings.routes[feature])!==JSON.stringify(choice.providerSettings.routes[feature])||!resourceOwner(owner,env,actor))changed();
+  if(row.entry)await checkSendingKey(db,env,row.entry,guard);
+  else await guard.check();
   const reason=resourceStopReason(current,Date.now(),{received,input});
   if(reason)received?changed():pause(reason);
   return current;

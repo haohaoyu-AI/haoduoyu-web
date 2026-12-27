@@ -1,4 +1,5 @@
-import {answerError,anyKeys,claudeKeys,withKeys,checkedFetch,availableKeys,keysExhausted,lostContact,routedKeys,turnedDown} from './ai-keys.mjs';
+import {aiRunGuard} from './ai-run-guard.mjs';
+import {checkSendingKey,answerError,anyKeys,claudeKeys,withKeys,checkedFetch,availableKeys,keysExhausted,lostContact,routedKeys,turnedDown} from './ai-keys.mjs';
 import {automaticRoute,automaticSender} from './ai-auto-route.mjs';
 import {randomUUID} from 'node:crypto';
 import {bodyFor,fail,digest,stable} from './security.mjs';
@@ -63,9 +64,14 @@ export async function queueReviewSettings(store,owner,settings) {
   store.queue('INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)',
     randomUUID(),actorId(owner),'review-ai.settings',entity.settings(),JSON.stringify(cleanSettings(settings)),at);
 }
-export async function reviewAiSettings(db,owner) {
+async function settingsSnapshot(db,owner) {
   const saved=(await events(db,owner,entity.settings(),1))[0];
-  try{return cleanSettings(saved??{});}catch{return cleanSettings({});}
+  let settings;
+  try{settings=cleanSettings(saved??{});}catch{settings=cleanSettings({});}
+  return {settings,at:saved?.created_at??null};
+}
+export async function reviewAiSettings(db,owner) {
+  return (await settingsSnapshot(db,owner)).settings;
 }
 /** The model and effort one feature should use: a one-off choice, then the saved default, then the server default.
  * held 是已经读好的 {settings,providerSettings,keys}，设置页一次看全部功能时用，免得每个功能各读一遍库。 */
@@ -145,7 +151,7 @@ export async function askOpenAi({env,type,key,model,effort,system,user,maxTokens
       response=await checkedFetch(env.REVIEW_AI_FETCH||fetch,baseUrl+'/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
         signal:AbortSignal.timeout(timeoutMs),body:JSON.stringify({model,messages:[{role:'system',content:system},{role:'user',content:user}],max_tokens:maxTokens})});
     } catch(error) {
-      if(error?.aiRetry)throw error;
+      if(error?.status||error?.aiRetry)throw error;
       throw lostContact(error?.name==='TimeoutError'?'兼容服务等太久没有回答，没有保存结果':'连不上兼容服务，请检查接口地址');
     }
     if(!response.ok) {
@@ -235,7 +241,8 @@ function checkManualMode(db,owner,feature,choice) {
 /** once：同一件事只发一次。当场被拒绝、没花钱的照样换下一把，结果不明或已经花了钱的不再发第二份。 */
 async function run(db,owner,env,feature,override,call,options={}) {
   const {once=false}=options;
-  const choice=await reviewAiChoice(db,owner,env,feature,override);
+  const snapshot=await settingsSnapshot(db,owner);
+  const choice=await reviewAiChoice(db,owner,env,feature,override,snapshot);
   if(choice.model==='off')throw fail(409,'AI_DISABLED','AI 识别已关闭，未发送');
   const selected=choice.automatic?await automaticRoute(db,owner,env,feature,choice,options):null;
   if(!selected&&choice.provider==='gemini'&&!choice.key)throw fail(503,'GEMINI_NOT_CONFIGURED','服务器还没有配置 Gemini 密钥，未调用 API；可先换回 OpenAI 模型');
@@ -249,25 +256,48 @@ async function run(db,owner,env,feature,override,call,options={}) {
     ...(selected?{notice:selected.kind==='cli'?'自动选用 CLI 订阅':'自动选用 API 赠额'}:{})};
   let reservation;
   const start=async()=>{reservation=await reserveRun(db,owner,log,common,spent.limit);};
-  const beforeSend=selected?null:checkManualMode(db,owner,feature,choice);
+  const guard=aiRunGuard(db,env,options.actor,AUTO_FEATURES.includes(feature)&&{
+    version:choice.providerSettings.version,entity:entity.settings(),actor:actorId(owner),at:snapshot.at
+  });
+  const checkMode=selected?null:checkManualMode(db,owner,feature,choice);
+  const recheck=async entry=>{
+    if(checkMode)await checkMode();
+    if(entry&&checkMode)await checkSendingKey(db,env,entry,guard);
+    else await guard.check();
+  };
+  // 进入调用方后，只有在首次投递前被复核明确拦下，才确定没发出。
+  // 一旦放行，即使下一次尝试被拦或网络结果不明，也保留这一次。
+  let manualState='unsent';
+  const beforeManualSend=async entry=>{
+    try {await recheck(entry);}
+    catch(error) {
+      if(manualState!=='sent')manualState='unsent';
+      if(error?.status===409)throw error;
+      guard.changed();
+    }
+    manualState='sent';
+  };
   if(!selected)await start();
   // 记录里写实际用到的模型：换了钥匙，模型也可能跟着换。
   try {
-    const dispatch=selected&&automaticSender({db,owner,env,feature,choice,options,row:selected,requestId:id,ask:askOpenAi,start,
+    const dispatch=selected&&automaticSender({db,owner,env,feature,choice,options,row:selected,requestId:id,ask:askOpenAi,start,guard,
       checkSettings:async()=>JSON.stringify(await reviewAiSettings(db,owner))===JSON.stringify(choice.settings)});
     const result=selected?{...await call({type:'automatic',dispatch,model,effort:common.effort}),model,notice:common.notice}:
       await withKeys(db,env,'text',async entry=>{
       const model=common.model=choice.modelOf(entry),effort=common.effort=effortFor(feature,entry,choice.effort);
       common.provider=entry.type;
-      return {...await call({...choice,...entry,model,effort,beforeSend}),model};
+      manualState=manualState==='unsent'?'unknown':'sent';
+      return {...await call({...choice,...entry,model,effort,beforeSend:()=>beforeManualSend(entry)}),model};
     },choice.preferred,once&&choice.route?1:2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route,backup:choice.backup,
       failover:!once||Boolean(choice.route)});
-    if(beforeSend)await beforeSend();
+    await recheck();
     await record(db,owner,'run',log,{...common,phase:'finished',status:'succeeded',elapsed_ms:Date.now()-started,
       input_tokens:result.input_tokens,output_tokens:result.output_tokens,effort_ignored:result.effortIgnored,notice:result.notice});
+    await guard.check();
+    options.onGuard?.(guard);
     return {...result,model:result.model,effort:result.effortIgnored?'':common.effort};
   } catch(error) {
-    if(reservation&&selected&&error?.aiNotSent===true) {
+    if(reservation&&(selected?error?.aiNotSent===true:manualState==='unsent')) {
       const detail={...common,phase:'finished',status:'failed',elapsed_ms:Date.now()-started,message:'核对时条件已变化，本次未发送，不计入当日次数'};
       await statement(db,`UPDATE audit SET detail_json=? WHERE id=? AND actor=? AND entity_id=? AND action='review-ai.run'
         AND json_extract(detail_json,'$.id')=? AND json_extract(detail_json,'$.phase')='started'`,
