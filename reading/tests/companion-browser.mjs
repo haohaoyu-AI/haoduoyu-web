@@ -28,15 +28,15 @@ let browser;
 before(async()=>{browser=await chromium.launch();});
 after(()=>browser.close());
 const sample={bookId:'local-a',title:'春日',author:'甲',chapter:1,chapterTitle:'第二章',offset:.4,paragraph:3,quote:'春風又綠'};
-async function setup(t,respond,width=320){
-  const page=await browser.newPage({viewport:{width,height:640},serviceWorkers:'block'});
+async function setup(t,respond,width=320,height=640,mobile=false){
+  const page=await browser.newPage({viewport:{width,height},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile});
   page.setDefaultTimeout(3000);
   const errors=[];
   t.after(async()=>{await page.close();assert.deepEqual(errors,[]);});
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',async route=>{
     const url=route.request().url();
-    if(url==='https://reader.test/')return route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'});
+    if(url==='https://reader.test/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width"><body></body>'});
     if(respond&&url.startsWith('https://reader.test/api/'))return respond(route);
     errors.push(url);return route.abort();
   });
@@ -694,4 +694,122 @@ test('服务端收过却查不到时不再自动查，也不放行重发',async 
   await click('查询回答');
   await box.getByText(/查不到原来的回执/).waitFor();
   assert.equal(sent.length,1);
+});
+
+// 合成键盘：视口从 710 缩到 447。等两帧让重新定位跑完，再量是否完整落在面板可见范围内。
+const models=route=>route.fulfill({json:{data:{models:['cli-sol'],grant:'yes'}}});
+const frames=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+async function resize(page,height,width=360){
+  await page.setViewportSize({width,height});
+  await page.waitForFunction(h=>innerHeight===h,height);
+  await frames(page);
+}
+const cut=(box,...nodes)=>Promise.all(nodes.map(n=>n.evaluate(n=>{
+  const a=n.getBoundingClientRect(),d=n.closest('dialog').getBoundingClientRect();
+  return Math.round(Math.max(0,d.top-a.top,a.bottom-Math.min(d.bottom,innerHeight)));
+})));
+const long={...sample,quote:'霁，是雨停以后天色转晴。山路还湿着，林间的雾慢慢散开，溪水清亮起来，远处传来一声鸟鸣，山谷又安静下来。'};
+for(const way of ['查字后点问题框','提问直接进入','写感悟时改点问题框'])test('键盘弹出后问题框和发送按钮都完整可见：'+way,async t=>{
+  const {page,box,open}=await setup(t,models,360,710,true);
+  const tap=name=>box.getByRole('button',{name,exact:true}).tap();
+  const question=box.getByLabel('我的问题'),send=box.getByRole('button',{name:'发送问题'});
+  await open(long,'霁，是雨停以后天色转晴。');
+  if(way==='提问直接进入')await tap('提问');
+  else{
+    await box.getByLabel('书中原文').evaluate(n=>n.setSelectionRange(0,1));
+    await tap('查字');
+    await box.locator('select:enabled').waitFor();
+    if(way==='写感悟时改点问题框'){
+      await box.getByLabel('我的感悟').tap();
+      await resize(page,447);
+      // 键盘已经开着，不会再有尺寸变化。先摆成只看得到问题框。
+      await question.evaluate(n=>{
+        const d=n.closest('dialog');
+        d.scrollTop+=n.getBoundingClientRect().bottom-d.getBoundingClientRect().bottom+4;
+      });
+      assert.ok((await cut(box,send))[0]>0);
+    }
+    await question.tap();
+  }
+  await resize(page,447);
+  assert.ok(await question.evaluate(n=>n.getRootNode().activeElement===n));
+  assert.deepEqual(await cut(box,question,send),[0,0]);
+});
+test('键盘弹出后感悟框和保存按钮都完整可见',async t=>{
+  const {page,box,open}=await setup(t,models,360,710,true);
+  await open(long);
+  const thought=box.getByLabel('我的感悟'),save=box.getByRole('button',{name:'存为笔记'});
+  await thought.tap();
+  await resize(page,447);
+  assert.deepEqual(await cut(box,thought,save),[0,0]);
+  await box.getByRole('button',{name:'提问',exact:true}).tap();
+  await resize(page,710);
+  await thought.tap();
+  await resize(page,447);
+  assert.deepEqual(await cut(box,thought,save),[0,0]);
+});
+
+test('本人滑动后、只打字、焦点不在框里，都不抢滚动',async t=>{
+  const {page,box,open}=await setup(t,models,360,710,true);
+  const question=box.getByLabel('我的问题'),send=box.getByRole('button',{name:'发送问题'});
+  const top=()=>box.evaluate(n=>n.scrollTop);
+  const back=()=>box.evaluate(n=>{n.scrollTop=0;});
+  await open(long);
+  await box.getByRole('button',{name:'提问',exact:true}).tap();
+  await resize(page,447);
+  // 真触摸滑回顶部，再打字、候选栏让面板又矮一点。
+  const touch=await page.context().newCDPSession(page);
+  const swipe=async()=>{
+    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:180,y:150}]});
+    for(let y=180;y<=390;y+=30)await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:180,y}]});
+    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  };
+  const before=await top();
+  await swipe();
+  await page.waitForFunction(n=>document.body.shadowRoot.querySelector('.companion').scrollTop<n,before);
+  await back();
+  await resize(page,400);
+  assert.equal(await top(),0);
+  // 收起键盘后焦点还在，再点问题框，键盘弹出时重新留在可见处。
+  await resize(page,710);
+  await question.tap();
+  await resize(page,447);
+  assert.deepEqual(await cut(box,question,send),[0,0]);
+  await question.pressSequentially('这句');
+  await box.evaluate(n=>{n.scrollTop-=20;});
+  const typed=await top();
+  await question.pressSequentially('话');
+  await frames(page);
+  assert.equal(await top(),typed);
+  await question.evaluate(n=>n.blur());
+  await back();
+  await resize(page,400);
+  assert.equal(await top(),0);
+});
+test('电脑上缩小窗口不滚动面板，关掉面板后不留监听',async t=>{
+  const {page,box,open,click}=await setup(t,models,1280,900);
+  await open(long);
+  await click('提问');
+  await box.locator('select:enabled').waitFor();
+  await box.evaluate(n=>{n.scrollTop=0;});
+  await resize(page,447,1280);
+  assert.equal(await box.evaluate(n=>n.scrollTop),0);
+  const calls=await page.evaluate(async()=>{
+    let n=0;
+    const old=window.requestAnimationFrame;
+    const match=window.matchMedia;
+    window.matchMedia=()=>({matches:true});
+    panelApi.close();
+    panelApi.open({bookId:'x',title:'书',author:'',chapter:0,chapterTitle:'章',offset:0,paragraph:0,quote:'字'});
+    await new Promise(r=>setTimeout(r,200));
+    window.requestAnimationFrame=fn=>{n++;return old(fn);};
+    const fire=()=>{n=0;window.visualViewport.dispatchEvent(new Event('resize'));return n;};
+    const opened=fire();
+    panelApi.close();
+    const closed=fire();
+    window.requestAnimationFrame=old;
+    window.matchMedia=match;
+    return [opened,closed];
+  });
+  assert.deepEqual(calls,[2,0]);
 });
