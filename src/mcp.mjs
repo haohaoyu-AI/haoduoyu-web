@@ -294,6 +294,7 @@ async function mcp(request,db,origin,dispatch,env) {
   dispatch.owner=ownerDispatch(db,origin,dispatch.handle,owner);
   dispatch.life=loginRequired(env)&&owner?lifeDispatch(db,origin,dispatch.handle,env,key,owner,permissions[2]?.slice(5)??'-'):null;
   dispatch.bodyEnabled=bodyEnabled(env);
+  dispatch.monthlyEnabled=Boolean(dispatch.life&&!dispatch.ownerMismatch&&env.DIARY_PAGE==='1');
   dispatch.recordingTools=dispatch.life&&!dispatch.ownerMismatch&&transferEnabled(env)?recordingTools:[];
   dispatch.transfers=dispatch.life&&!dispatch.ownerMismatch&&transferEnabled(env)?transfers:[];
   dispatch.wroteReport=async id=>Boolean(await db.prepare("SELECT 1 AS yes FROM matrix_audit WHERE entity_id=? AND action='ai-reports.create' AND actor=? LIMIT 1")
@@ -312,7 +313,13 @@ async function rpc(item,origin,dispatch) {
   if(item.method==='initialize')return ok({protocolVersion:item.params?.protocolVersion||'2025-06-18',capabilities:{tools:{}},
     serverInfo:{name:'haoduoyu',version:'1.2.0'},instructions:INSTRUCTIONS});
   if(item.method==='ping')return ok({});
-  if(item.method==='tools/list')return ok({tools:dispatch.life&&!dispatch.ownerMismatch?[...TOOLS,...dispatch.recordingTools.map(({action,...tool})=>tool),...[...(dispatch.bodyEnabled?[bodyTool]:[]),...dispatch.transfers].map(({path,...tool})=>tool)]:TOOLS.filter(tool=>!/(?:_(?:heart_dialogue|day_line|monthly_summar(?:y|ies))|^replace_original_text)$/.test(tool.name))});
+  if(item.method==='tools/list') {
+    const visible=dispatch.monthlyEnabled?TOOLS:TOOLS.filter(tool=>!tool.name.includes('_monthly_summar'));
+    if(!dispatch.life||dispatch.ownerMismatch)
+      return ok({tools:visible.filter(tool=>!/(?:_(?:heart_dialogue|day_line)|^replace_original_text)$/.test(tool.name))});
+    return ok({tools:[...visible,...dispatch.recordingTools.map(({action,...tool})=>tool),
+      ...[...(dispatch.bodyEnabled?[bodyTool]:[]),...dispatch.transfers].map(({path,...tool})=>tool)]});
+  }
   if(item.method==='tools/call') {
     try {
       const args=item.params?.arguments||{},name=item.params?.name;

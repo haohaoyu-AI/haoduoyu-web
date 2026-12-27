@@ -1140,6 +1140,8 @@ test('月小结校验月份、范围、版本和归属，不接受空稿，不�
   const disabled={...app.env,LOGIN_REQUIRED:'0'};
   const listed=await app.rpc(agent.token,'tools/list',{},disabled);
   assert.ok(!listed.json.result.tools.some(tool=>tool.name.includes('monthly_summar')));
+  const diaryOff=await app.rpc(agent.token,'tools/list',{},{...app.env,DIARY_PAGE:'0'});
+  assert.ok(!diaryOff.json.result.tools.some(tool=>tool.name.includes('monthly_summar')));
   assert.ok((await app.tool(agent.token,'save_monthly_summary',valid,disabled)).error);
   assert.deepEqual((await app.call(url,owner)).data.items,[]);
   const results=await Promise.all([write({markdown:'并发甲'}),write({markdown:'并发乙'})]);
