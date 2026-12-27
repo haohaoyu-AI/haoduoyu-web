@@ -48931,784 +48931,6 @@ function registerCloudCaptions() {
   window.addEventListener("haoduoyu-app-ready", installCloudCaptions);
 }
 
-// web/events.mjs
-init_diary_controller();
-init_skin();
-init_unscheduled_todos();
-init_unscheduled_todos();
-init_requests();
-init_controller();
-init_dom();
-init_router();
-init_review_controller();
-init_state();
-init_todos();
-init_todo_templates();
-init_todo_actions();
-init_todo_preferences();
-init_menu();
-init_modal();
-init_popover();
-init_toast();
-init_focus_controller();
-init_daily_notes_controller();
-init_daily_notes_state();
-init_workbench();
-init_recording_hooks();
-init_reading_room();
-init_fish_buddy_chat2();
-init_touch_feedback();
-var writerDetail = () => $("dialog.writer-detail[open]");
-var buddyMenuOpen = () => state.page === "buddy" && $("#buddy-chat-menu:not([hidden])");
-function workbenchBack() {
-  if (readingBack()) return true;
-  const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
-  const collapse = $('#rl-rec-layer [data-rl-action="collapse"]');
-  if (cancel) cancel.click();
-  else if (runtime.activePopover) closePopover();
-  else if ($("#overlay")?.firstChild) requestCloseModal();
-  else if (writerDetail()) writerDetail().close();
-  else if (collapse) collapse.click();
-  else if ($("#rl-sheet-layer")) return true;
-  else if ($(".shell.menu-open")) setMenu(false);
-  else if ($(".module-menu[open]")) $(".module-menu[open]").open = false;
-  else if (buddyMenuOpen()) buddyChatCloseMenu();
-  else if (!state.me) return false;
-  else if (backToResults()) return true;
-  else if (diaryBack()) return true;
-  else if ($(".is-detail .rl-back")) $(".is-detail .rl-back").click();
-  else if ($("#notes-recordings [data-return-library]")) $("#notes-recordings [data-return-library]").click();
-  else if ($(".review-list-fullscreen")) $('[data-review-action="toggle-fullscreen"]')?.click();
-  else if (notesBack()) return true;
-  else if (atHome()) return false;
-  else {
-    const library = state.page === "notes" && librarySelected();
-    if (!stepBack(library)) {
-      if (library) navigate(homePage());
-      else pageUp();
-    }
-  }
-  return true;
-}
-function notesBack() {
-  if (state.page !== "notes" || librarySelected()) return false;
-  const labels5 = $("#notes-labels"), history2 = $("#notes-history");
-  const up = labels5 && !labels5.hidden ? "history" : history2 && !history2.hidden ? "today" : "";
-  const tab = up ? $(`#daily-notes [data-notes-view="${up}"]`) : null;
-  tab?.click();
-  return Boolean(tab);
-}
-function pageUp() {
-  if (!insidePage()) {
-    navigate(homePage());
-    return;
-  }
-  if (state.page === "review") {
-    reviewUp();
-    return;
-  }
-  if (state.page === "notes") setDailyNotesRouteDate("");
-  navigate(state.page);
-}
-async function handleClick(event) {
-  if (event.target.closest?.(".site-back")) {
-    workbenchBack();
-    return;
-  }
-  closeMobileMenuOutside(event.target);
-  closeMediaNavigation(event.target);
-  if (runtime.activePopover?.node.contains(event.target) && event.target.closest("[role=menuitem]")) closePopover();
-  if (runtime.activePopover && !runtime.activePopover.node.contains(event.target) && !runtime.activePopover.trigger.contains(event.target)) {
-    const control = event.target.closest('button,a[href],input,select,textarea,summary,[tabindex]:not([tabindex="-1"])');
-    closePopover();
-    control?.focus();
-  }
-  const target = event.target.closest("[data-action],[data-nav]");
-  if (!target) {
-    if (event.target.classList.contains("modal-backdrop")) requestCloseModal();
-    if (event.target.classList.contains("shell") && $(".shell").classList.contains("menu-open")) setMenu(false);
-    return;
-  }
-  if (runtime.activePopover?.node.contains(target) && !["reset-draft", "draft-sort"].includes(target.dataset.action)) closePopover();
-  if (target.dataset.nav) {
-    if (target.matches(".mobile-nav-item") && target.dataset.nav !== state.page) haptic();
-    event.preventDefault();
-    const link = !target.closest(".nav-item,.mobile-nav-item,.brand");
-    if (target.dataset.nav === "notes" && !target.dataset.notesView && librarySelected()) {
-      if (state.page === "notes" && !target.dataset.notesDate) {
-        $('#daily-notes [data-notes-view="today"]')?.click();
-        return;
-      }
-      selectNotesView("today");
-    }
-    if (state.diaryPage && target.dataset.nav === "notes" && (target.dataset.notesDate || state.page === "ideas"))
-      selectNotesView(target.dataset.notesView);
-    if (target.dataset.notesCategory || target.dataset.notesDate) {
-      if (target.dataset.notesCategory) setDailyNotesRouteCategory(target.dataset.notesCategory);
-      if (target.dataset.notesDate) setDailyNotesRouteDate(target.dataset.notesDate);
-      navigate("notes", void 0, link);
-    } else navigateLink(target.dataset.nav, link);
-    return;
-  }
-  const action2 = target.dataset.action, id2 = target.dataset.id;
-  try {
-    const handler = Object.hasOwn(actions, action2) ? actions[action2] : null;
-    if (handler) await handler({ target, event, action: action2, id: id2 });
-  } catch (err) {
-    if (!err.staleSession && !isRequestAbort(err)) toast(err.message, true);
-  }
-}
-function handleChange(event) {
-  const el3 = event.target;
-  if (el3.name === "workbench-skin" && el3.checked) {
-    chooseSkin(el3.value);
-    return;
-  }
-  if (el3.id === "touch-vibration") {
-    setVibration(el3.checked);
-    return;
-  }
-  if (el3.dataset?.todoId || el3.dataset?.futureTodoId) haptic();
-  if (el3.id === "todo-completed-mode") {
-    changeTodoCompletedMode(el3.value);
-    return;
-  }
-  if (el3.dataset?.futureTodoId) {
-    toggleUnscheduledTodo(el3);
-    return;
-  }
-  if (el3.dataset?.futureExtraId) {
-    addUnscheduledTodoExtra(el3);
-    return;
-  }
-  if (el3.dataset?.futureDateId || el3.dataset?.futureDueId) {
-    inputUnscheduledTodo(el3);
-    return;
-  }
-  if (el3.dataset?.todoId) {
-    toggleTodo(el3);
-    return;
-  }
-  if (el3.id === "todo-date") {
-    selectTodoDate(el3.value);
-    return;
-  }
-  if (el3.id === "global-account" || el3.id === "overview-account") {
-    state.account = el3.value;
-    state.listPage = 1;
-    updateRoute();
-    renderShell();
-  }
-}
-function handleToggle(event) {
-  if (event.target.id === "todo-templates" && event.target.isConnected && event.target.open) loadTodoTemplates();
-}
-function handleInput(event) {
-  const el3 = event.target;
-  inputUnscheduledTodo(el3);
-  inputTodo(el3);
-  inputTodoTemplate(el3);
-}
-function handleKeydown(event) {
-  if (trapMobileMenuFocus(event) || searchKey(event)) return;
-  if (event.key === "Escape") closeMediaNavigation();
-  if (runtime.activePopover) {
-    if (event.key === "Tab") {
-      const current4 = runtime.activePopover;
-      setTimeout(() => {
-        if (runtime.activePopover === current4 && !current4.node.contains(document.activeElement)) closePopover({ restoreFocus: false });
-      }, 0);
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      closePopover();
-      return;
-    }
-    if (runtime.activePopover.menu && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-      event.preventDefault();
-      const items = $$("[role=menuitem]", runtime.activePopover.node), i = items.indexOf(document.activeElement);
-      items[event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (i + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
-      return;
-    }
-  }
-  if (event.key === "Escape" && $(".shell")?.classList.contains("menu-open")) {
-    event.preventDefault();
-    setMenu(false);
-    return;
-  }
-  if (event.key === "Escape" && state.page === "todos" && state.todoPanel && !$("#overlay").firstChild) {
-    event.preventDefault();
-    void setTodoPanel("");
-    return;
-  }
-  if (!$("#overlay").firstChild) return;
-  if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
-    event.preventDefault();
-    requestCloseModal();
-  }
-  if (event.key === "Tab") {
-    const nodes = $$('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]', $(
-      "#overlay"
-    )).filter((el3) => el3.getClientRects().length);
-    if (!nodes.length) return;
-    const first = nodes[0], last2 = nodes.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last2.focus();
-    } else if (!event.shiftKey && document.activeElement === last2) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-}
-function handleResize() {
-  handleResponsiveLayout();
-  closePopover();
-  if ($(".shell")?.classList.contains("menu-open")) setMenu(false);
-  else syncMenu();
-}
-function handlePopstate() {
-  if (settleRoute()) {
-    syncBackButtons();
-    return;
-  }
-  if (readingPopstate()) return;
-  const modal = $("#overlay")?.firstChild;
-  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen()) && undoRouteStep()) {
-    if (runtime.activePopover) closePopover();
-    else if (modal) requestCloseModal();
-    else if (writerDetail()) writerDetail().close();
-    else buddyChatCloseMenu();
-    return;
-  }
-  const results = returningToResults();
-  closeModal();
-  landRoute();
-  const landed = showLanding();
-  if (results) void Promise.resolve(landed).then(results);
-}
-function showLanding() {
-  if (restoreDiaryStep()) return;
-  const from = state.page;
-  readRoute();
-  if (state.me) {
-    updateRoute();
-    if (from === "review" && state.page === "review" && restoreReviewStep()) return;
-    const painted = transitionRoute(renderShell, true);
-    openFocusFromRoute();
-    return painted;
-  }
-}
-function registerEvents2() {
-  window.__haoduoyuBack = workbenchBack;
-  window.addEventListener("haoduoyu-app-ready", () => {
-    paintMobileBuildInfo();
-    const nav2 = $(".mobile-nav");
-    if (nav2 && !nav2.querySelector(".nav-record")) paintNavigation(nav2);
-  });
-  installRecordingLibrary();
-  registerAppVoiceButton();
-  registerCloudCaptions();
-  registerTodosClock();
-  registerTouchPress();
-  startAutoSync();
-  registerTodoGestures(openTodoMenu, canOpenTodoMenu);
-  document.addEventListener("click", handleClick);
-  registerNavigationPress();
-  document.addEventListener("change", handleChange);
-  document.addEventListener("toggle", handleToggle, true);
-  document.addEventListener("input", handleInput);
-  document.addEventListener("keydown", handleKeydown);
-  document.addEventListener("submit", (event) => touchSubmit(event, handleFormSubmit));
-  window.addEventListener("resize", handleResize);
-  window.addEventListener("popstate", handlePopstate);
-}
-
-// web/offline/sw-client.mjs
-var VERSION2 = /^[a-f0-9]{64}$/;
-async function beforeRefresh(page) {
-  const pending = [], failures = [];
-  let collecting = true, dispatchError;
-  const detail = Object.freeze({
-    waitUntil(promise) {
-      if (!collecting) throw new Error("REFRESH_WAIT_CLOSED");
-      pending.push(Promise.resolve(promise));
-    },
-    onFailure(callback) {
-      if (!collecting || typeof callback !== "function") throw new Error("REFRESH_FAILURE_CALLBACK_INVALID");
-      failures.push(callback);
-    }
-  });
-  const fail6 = (error2) => Promise.allSettled(failures.map((callback) => Promise.resolve().then(() => callback(error2))));
-  try {
-    page.dispatchEvent(new page.CustomEvent("haoduoyu:before-refresh", { detail }));
-  } catch (error2) {
-    dispatchError = error2;
-  }
-  collecting = false;
-  const results = await Promise.allSettled(pending);
-  const rejected = results.find((result) => result.status === "rejected");
-  if (dispatchError || rejected) {
-    const error2 = dispatchError || rejected.reason;
-    await fail6(error2);
-    throw error2;
-  }
-  return fail6;
-}
-function updateAction(page, button3, activate) {
-  let preparing = false, activated = false;
-  return async () => {
-    if (preparing || activated) return;
-    preparing = true;
-    button3.disabled = true;
-    let onFailure;
-    try {
-      onFailure = await beforeRefresh(page);
-      activated = activate();
-      if (!activated) throw new Error("REFRESH_ACTIVATION_UNAVAILABLE");
-    } catch (error2) {
-      if (onFailure) await onFailure(error2);
-      button3.textContent = onFailure ? "更新失败，点此重试" : "草稿保存失败，点此重试";
-      button3.setAttribute("aria-label", button3.textContent);
-    } finally {
-      preparing = false;
-      if (!activated) button3.disabled = false;
-    }
-  };
-}
-async function startServiceWorker({
-  navigator: browser = globalThis.navigator,
-  window: page = globalThis.window,
-  document: document2 = globalThis.document,
-  onSyncRequest
-} = {}) {
-  if (!browser?.serviceWorker || !page || !document2) return null;
-  const serviceWorker = browser.serviceWorker;
-  const version2 = document2.querySelector('meta[name="haoduoyu-shell-version"]')?.content;
-  const cleanups = [];
-  let registration, button3, optedIn = false, reloaded = false, destroyed = false;
-  function listen(target, type, callback) {
-    target.addEventListener(type, callback);
-    cleanups.push(() => target.removeEventListener(type, callback));
-  }
-  function announce() {
-    if (VERSION2.test(version2)) serviceWorker.controller?.postMessage({ type: "HAODUOYU_SHELL_CLIENT_VERSION", version: version2 });
-  }
-  function reload() {
-    if (!optedIn || reloaded) return;
-    reloaded = true;
-    page.location.reload();
-  }
-  function notice2() {
-    const waiting3 = registration?.waiting, previousActive = registration?.active;
-    if (!waiting3 || !registration.active || button3) return;
-    button3 = document2.createElement("button");
-    button3.type = "button";
-    button3.className = "sw-update-notice";
-    button3.textContent = "有新版本";
-    button3.setAttribute("aria-label", "有新版本，点此更新");
-    button3.setAttribute("aria-live", "polite");
-    listen(button3, "click", updateAction(page, button3, () => {
-      const active6 = registration.active;
-      const newerActive = active6 !== previousActive && ["activating", "activated"].includes(active6?.state) ? active6 : null;
-      const update2 = registration.waiting || newerActive || (waiting3.state === "activated" ? waiting3 : null);
-      if (destroyed || !update2 || update2.state === "redundant") return false;
-      if (update2.state !== "activated") update2.postMessage({ type: "HAODUOYU_SHELL_ACTIVATE" });
-      optedIn = true;
-      listen(update2, "statechange", () => {
-        if (update2.state === "activated") reload();
-      });
-      if (update2.state === "activated") reload();
-      return true;
-    }));
-    document2.body.append(button3);
-  }
-  function watchInstall() {
-    const installing = registration.installing;
-    if (!installing) return;
-    listen(installing, "statechange", () => {
-      if (installing.state === "installed") notice2();
-    });
-  }
-  listen(serviceWorker, "controllerchange", () => {
-    if (optedIn) reload();
-    else announce();
-  });
-  listen(page, "haoduoyu:native-online", (event) => {
-    if (event.detail?.protocol !== 1 || event.detail?.reason !== "network-restored") return;
-    if (onSyncRequest) onSyncRequest({ source: "native-online" });
-    else page.dispatchEvent(new page.CustomEvent("haoduoyu:sync-request", { detail: { source: "native-online" } }));
-  });
-  try {
-    announce();
-    registration = await serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
-    notice2();
-    watchInstall();
-    listen(registration, "updatefound", watchInstall);
-    listen(page, "online", () => {
-      registration.update().catch(() => {
-      });
-    });
-    listen(document2, "visibilitychange", () => {
-      if (document2.visibilityState === "visible") registration.update().catch(() => {
-      });
-    });
-    return { registration, destroy() {
-      destroyed = true;
-      for (const remove of cleanups) remove();
-      button3?.remove();
-    } };
-  } catch {
-    for (const remove of cleanups) remove();
-    return null;
-  }
-}
-
-// web/desktop-bridge.mjs
-init_recording_library();
-init_api();
-init_state();
-init_todo_count();
-init_daily_notes_state();
-init_daily_notes_controller();
-init_runtime();
-init_controller();
-init_todos_state();
-init_todos();
-init_focus_controller();
-var uuid5 = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-function checkedId(id2) {
-  if (!uuid5.test(id2)) throw new Error("标识无效");
-  return id2;
-}
-function day10(date2) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date2)) throw new Error("日期无效");
-  return date2;
-}
-function notes(category) {
-  if (!["life", "work"].includes(category)) throw new Error("分类无效");
-  const owner3 = state.me;
-  return dailyNotesTransport(category, owner3, () => {
-    if (!owner3?.publicBusiness || state.me?.id !== owner3.id || !state.me.publicBusiness) throw new Error("公开工作区尚未就绪");
-  });
-}
-function installDraftCapture(page) {
-  const fields4 = /* @__PURE__ */ new Map();
-  let previous = "[]";
-  function snapshot() {
-    for (const [editor, edit] of fields4) {
-      if (!editor.isConnected || (editor.value ?? editor.textContent) !== edit.text) fields4.delete(editor);
-    }
-    return [...fields4.values()];
-  }
-  function publish() {
-    const value = snapshot(), encoded = JSON.stringify(value);
-    if (encoded !== previous) page.chrome.webview.postMessage(["app-edit-state", value]);
-    previous = encoded;
-  }
-  new page.MutationObserver(() => {
-    if (fields4.size) publish();
-  }).observe(page.document, { childList: true, subtree: true });
-  page.document.addEventListener("input", (event) => {
-    const editor = event.target;
-    if (!editor.matches?.("textarea,input[type=text],input:not([type]),[contenteditable=true]") || editor.closest("form:has(input[type=password])")) return;
-    const text = editor.value ?? editor.textContent;
-    if (text) fields4.set(editor, { page: page.document.title, label: editor.getAttribute("aria-label") || editor.placeholder || "输入", text, journaled: false });
-    else fields4.delete(editor);
-    publish();
-  }, true);
-  return snapshot;
-}
-async function processRecording({ audio }) {
-  if (typeof audio !== "string" || !audio || audio.length > 17 * 1024 * 1024) return { error: "录音片段无效", status: 400 };
-  const bytes = Uint8Array.from(atob(audio), (char) => char.charCodeAt(0));
-  const headers3 = { Accept: "application/json", "Content-Type": "audio/mpeg" };
-  if (state.me?.csrfToken) headers3["X-CSRF-Token"] = state.me.csrfToken;
-  if (state.me?.publicBusiness) headers3["X-Public-Business"] = "1";
-  let response;
-  try {
-    response = await fetch("/api/v1/recording/process", { method: "POST", credentials: "same-origin", headers: headers3, body: bytes });
-  } catch {
-    return { error: "暂时连不上网站，请检查网络", status: 0 };
-  }
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) {
-    const error2 = payload?.error?.message || "网站没有完成录音整理（HTTP " + response.status + "）";
-    return { error: error2, status: response.status, code: payload?.error?.code || null };
-  }
-  return payload?.data ?? { error: "网站返回内容无法读取", status: response.status };
-}
-function bridgeExtras(workspace, updateTodo) {
-  async function tagged(row, tag3) {
-    if (tag3 !== void 0) return { ...row, tag: tag3 };
-    let known3 = todoTagOf(row.id);
-    if (known3 === null) known3 = (await api("/todo-tags?ids=" + checkedId(row.id)).catch(() => null))?.tags?.[row.id] ?? null;
-    return { ...row, tag: known3 };
-  }
-  async function saveTag(id2, tag3) {
-    const saved = await api("/todo-tags/" + checkedId(id2), { method: "PUT", body: { tag: tag3 || null } });
-    rememberTodoTag(id2, saved.tag);
-    return saved.tag;
-  }
-  async function focusWrite(path3, body4) {
-    const row = await api("/focus" + path3, { method: "POST", body: body4 });
-    notifyFocusHost();
-    void refreshFocus(true);
-    return row;
-  }
-  const focusId = (id2) => "/sessions/" + checkedId(id2);
-  return {
-    async createTodo({ id: id2, date: date2, text, tag: tag3, expectedScope }) {
-      workspace(expectedScope);
-      const row = await updateTodo(api("/todos", { method: "POST", body: { id: checkedId(id2), date: day10(date2), text } }));
-      if (!tag3) return { ...row, tag: null };
-      try {
-        return { ...row, tag: await saveTag(row.id, tag3) };
-      } catch (error2) {
-        return { ...row, tag: null, tag_error: error2?.message || "标签没有保存" };
-      }
-    },
-    async setTodoNote({ id: id2, note, version: version2, expectedScope }) {
-      workspace(expectedScope);
-      return tagged(await updateTodo(api("/todos/" + checkedId(id2) + "/note", { method: "PATCH", body: { note, version: version2 } })));
-    },
-    async setTodoTag({ id: id2, tag: tag3 }) {
-      workspace();
-      return { todo_id: id2, tag: await saveTag(id2, tag3) };
-    },
-    todoTags({ ids }) {
-      workspace();
-      return api("/todo-tags?ids=" + ids.map(checkedId).join(","));
-    },
-    async widgetTags() {
-      workspace();
-      const settings = await api("/widget-settings");
-      return { tags: settings.tags, available: settings.available, version: settings.version };
-    },
-    processRecording: (input) => {
-      workspace();
-      return processRecording(input);
-    },
-    focusCurrent() {
-      workspace();
-      return api("/focus/current");
-    },
-    focusSummary({ period = "day", date: date2, label } = {}) {
-      workspace();
-      const query = new URLSearchParams({ period });
-      if (date2) query.set("date", day10(date2));
-      if (label) query.set("label", label);
-      return api("/focus/summary?" + query);
-    },
-    focusStart({ id: id2 = crypto.randomUUID(), label, todoId, todoText, plannedMinutes, device = "桌面端" } = {}) {
-      workspace();
-      const body4 = { id: checkedId(id2), device };
-      if (label) body4.label = label;
-      if (todoId) {
-        body4.todo_id = checkedId(todoId);
-        body4.todo_text = todoText;
-      }
-      if (plannedMinutes) body4.planned_minutes = plannedMinutes;
-      return focusWrite("/sessions", body4);
-    },
-    focusPause({ id: id2, version: version2, device = "桌面端" }) {
-      workspace();
-      return focusWrite(focusId(id2) + "/pause", { version: version2, device });
-    },
-    focusResume({ id: id2, version: version2, device = "桌面端" }) {
-      workspace();
-      return focusWrite(focusId(id2) + "/resume", { version: version2, device });
-    },
-    focusFinish({ id: id2, version: version2, endAt, device = "桌面端" }) {
-      workspace();
-      return focusWrite(focusId(id2) + "/finish", { version: version2, device, ...endAt ? { end_at: endAt } : {} });
-    },
-    focusRecord({ id: id2, label, todoId, todoText, startedAt, endedAt, focusedSeconds, device = "桌面端" }) {
-      workspace();
-      const body4 = { id: checkedId(id2), started_at: startedAt, ended_at: endedAt, focused_seconds: focusedSeconds, device };
-      if (label) body4.label = label;
-      if (todoId) {
-        body4.todo_id = checkedId(todoId);
-        body4.todo_text = todoText;
-      }
-      return focusWrite("/records", body4);
-    }
-  };
-}
-function installHostEvents(page) {
-  const settings = () => {
-    const button3 = page.document?.querySelector?.('[data-rl-action="desktop-settings"]');
-    if (button3) button3.hidden = page.__haoduoyuRecordingSettings !== true;
-  };
-  settings();
-  page.addEventListener?.("haoduoyu-app-ready", settings);
-  page.addEventListener?.("focus", settings);
-  page.chrome.webview.addEventListener?.("message", (event) => {
-    if (event.data === "focus-changed") void refreshFocus(true);
-    if (event.data === "recording-settings-ready") settings();
-  });
-}
-function installDesktopBridge(page) {
-  if (page !== page.top || page.location.origin !== "https://haoduoyu.xyz" || page.haoduoyuDesktop) return;
-  if (page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== "function") {
-    const retry = () => {
-      if (page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== "function") return;
-      page.removeEventListener?.("haoduoyu-app-ready", retry);
-      page.removeEventListener?.("focus", retry);
-      installDesktopBridge(page);
-    };
-    page.addEventListener?.("haoduoyu-app-ready", retry);
-    page.addEventListener?.("focus", retry);
-    return;
-  }
-  const snapshot = installDraftCapture(page);
-  installHostEvents(page);
-  let changedTimer;
-  function changed4() {
-    if (changedTimer) return;
-    changedTimer = page.setTimeout(() => {
-      changedTimer = 0;
-      page.chrome.webview.postMessage("widget-changed");
-    }, 250);
-  }
-  observeTodoChanges(changed4);
-  observeFloatingNotes(changed4);
-  function workspace(expected) {
-    const runtime2 = getOfflineRuntime();
-    if (!state.me?.publicBusiness || state.me.id !== "public-business") throw new Error("公开工作区尚未就绪");
-    if (expected && (runtime2?.state.scope !== expected || runtime2?.state.verifiedScope !== expected)) throw new Error("旧工作区归属尚未核实");
-  }
-  const readTodos = (date2) => {
-    workspace();
-    return api("/todos?date=" + day10(date2));
-  };
-  async function updateTodo(promise) {
-    const row = await promise;
-    mergeTodo(todoDay(row.date), row);
-    if (state.page === "todos" && !page.document.activeElement?.matches("input,textarea,[contenteditable=true]")) paintTodos();
-    return row;
-  }
-  Object.defineProperty(page, "haoduoyuDesktop", { value: Object.freeze({
-    version: 1,
-    snapshot,
-    recordingIndex,
-    openRecording,
-    openRecordingTools,
-    recordingLabels,
-    recordingTransfers,
-    async flushDrafts() {
-      const resume = await beforeRefresh(page);
-      await resume();
-    },
-    readTodos,
-    ...bridgeExtras(workspace, updateTodo),
-    setCompleted({ id: id2, completed, version: version2, expectedScope }) {
-      workspace(expectedScope);
-      return updateTodo(api("/todos/" + checkedId(id2), { method: "PATCH", body: { completed, version: version2 } }));
-    },
-    async openTodo({ id: id2 }) {
-      checkedId(id2);
-      workspace();
-      await navigate("todos");
-      for (let n = 0; n < 30 && state.page === "todos"; n++) {
-        const row = page.document.querySelector('[data-todo-id="' + id2 + '"]');
-        if (row) {
-          row.focus();
-          break;
-        }
-        await new Promise((resolve) => page.setTimeout(resolve, 50));
-      }
-    },
-    async increment({ id: id2, date: date2, version: version2 }) {
-      const row = (await readTodos(date2)).items.find((item) => item.id === checkedId(id2));
-      const note = row && todoCountChange(row.note, "add");
-      if (!row || row.version !== version2 || note == null) throw new Error("待办已变化，请刷新");
-      return updateTodo(api("/todos/" + id2 + "/note", { method: "PATCH", body: { note, version: version2 } }));
-    },
-    readNotes: ({ date: date2, category }) => notes(category).noteRead("/note-entries?category=" + category + "&date=" + day10(date2)),
-    labels: () => apiNetwork("/note-entries/labels", { headers: { "X-Note-Labels-Version": "3", "X-Note-Labels-Archive": "1" } }),
-    createNote({ id: id2, date: date2, category, text, labels: labels5 }) {
-      if (day10(date2) !== dailyNotesToday()) throw new Error("往日碎碎念保留在本机");
-      return notes(category).noteWrite(
-        "/note-entries/" + checkedId(id2),
-        { method: "PUT", body: { date: date2, category, text, labels: labels5, version: 0, save_id: id2 } }
-      );
-    }
-  }) });
-}
-
-// web/ui/icon-tip.mjs
-var HOLD_MS = 500;
-function installIconTips(doc = globalThis.document) {
-  if (!doc?.addEventListener || doc.iconTipsInstalled) return () => {
-  };
-  doc.iconTipsInstalled = true;
-  let press = null, bubble = null, blockUntil = 0;
-  const hide = () => {
-    bubble?.remove();
-    bubble = null;
-  };
-  const cancel = () => {
-    if (press) clearTimeout(press.timer);
-    press = null;
-    hide();
-  };
-  const release = () => {
-    const shown2 = Boolean(bubble);
-    cancel();
-    blockUntil = shown2 ? Date.now() + 800 : 0;
-  };
-  const show = () => {
-    const target = press?.target;
-    if (!target?.isConnected || !target.dataset.tip) return;
-    bubble = doc.createElement("div");
-    bubble.className = "icon-tip";
-    bubble.setAttribute("role", "tooltip");
-    bubble.textContent = target.dataset.tip;
-    doc.body.append(bubble);
-    const box = target.getBoundingClientRect(), tip = bubble.getBoundingClientRect(), width = doc.documentElement?.clientWidth || 360;
-    const left = Math.min(Math.max(8, box.left + box.width / 2 - tip.width / 2), width - tip.width - 8);
-    const top = box.top - tip.height - 10;
-    bubble.style.left = left + "px";
-    bubble.style.top = (top < 8 ? box.bottom + 10 : top) + "px";
-    blockUntil = Number.POSITIVE_INFINITY;
-  };
-  const handlers = [
-    ["pointerdown", (event) => {
-      cancel();
-      blockUntil = 0;
-      if (event.pointerType === "mouse" || event.isPrimary === false) return;
-      const target = event.target.closest?.("[data-tip]");
-      if (!target || target.disabled) return;
-      press = { target, id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(show, HOLD_MS) };
-    }],
-    ["pointermove", (event) => {
-      if (press && press.id === event.pointerId && !bubble && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel();
-    }],
-    ["pointerup", release],
-    ["pointercancel", release],
-    ["scroll", release],
-    ["click", (event) => {
-      if (Date.now() < blockUntil && event.target.closest?.("[data-tip]")) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-      blockUntil = 0;
-    }],
-    // 安卓长按会弹系统菜单，图标按钮上不要。
-    ["contextmenu", (event) => {
-      if (event.target.closest?.("[data-tip]")) event.preventDefault();
-    }]
-  ];
-  for (const [name, handler] of handlers) doc.addEventListener(name, handler, { capture: true, passive: !["click", "contextmenu"].includes(name) });
-  return () => {
-    cancel();
-    doc.iconTipsInstalled = false;
-    for (const [name, handler] of handlers) doc.removeEventListener(name, handler, { capture: true });
-  };
-}
-
 // web/core/note-segments.mjs
 init_todo_period();
 var dayPattern2 = /(?:\d{4}[年/-])?\d{1,2}[月/-]\d{1,2}[号日]?|今天|今晚|今早|明天|明晚|明早|大后天|后天|[这本下]?(?:周|星期)[一二三四五六日天]/u;
@@ -50603,6 +49825,785 @@ function installNoteWorkspace() {
   observeNotes();
 }
 
+// web/events.mjs
+init_diary_controller();
+init_skin();
+init_unscheduled_todos();
+init_unscheduled_todos();
+init_requests();
+init_controller();
+init_dom();
+init_router();
+init_review_controller();
+init_state();
+init_todos();
+init_todo_templates();
+init_todo_actions();
+init_todo_preferences();
+init_menu();
+init_modal();
+init_popover();
+init_toast();
+init_focus_controller();
+init_daily_notes_controller();
+init_daily_notes_state();
+init_workbench();
+init_recording_hooks();
+init_reading_room();
+init_fish_buddy_chat2();
+init_touch_feedback();
+var writerDetail = () => $("dialog.writer-detail[open]");
+var buddyMenuOpen = () => state.page === "buddy" && $("#buddy-chat-menu:not([hidden])");
+function workbenchBack() {
+  if (readingBack()) return true;
+  const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
+  const collapse = $('#rl-rec-layer [data-rl-action="collapse"]');
+  if (cancel) cancel.click();
+  else if (runtime.activePopover) closePopover();
+  else if ($("#overlay")?.firstChild) requestCloseModal();
+  else if (writerDetail()) writerDetail().close();
+  else if (collapse) collapse.click();
+  else if ($("#rl-sheet-layer")) return true;
+  else if ($(".shell.menu-open")) setMenu(false);
+  else if ($(".module-menu[open]")) $(".module-menu[open]").open = false;
+  else if (buddyMenuOpen()) buddyChatCloseMenu();
+  else if (!state.me) return false;
+  else if (backToResults()) return true;
+  else if (diaryBack()) return true;
+  else if ($(".is-detail .rl-back")) $(".is-detail .rl-back").click();
+  else if ($("#notes-recordings [data-return-library]")) $("#notes-recordings [data-return-library]").click();
+  else if ($(".review-list-fullscreen")) $('[data-review-action="toggle-fullscreen"]')?.click();
+  else if (notesBack()) return true;
+  else if (atHome()) return false;
+  else {
+    const library = state.page === "notes" && librarySelected();
+    if (!stepBack(library)) {
+      if (library) navigate(homePage());
+      else pageUp();
+    }
+  }
+  return true;
+}
+function notesBack() {
+  if (state.page !== "notes" || librarySelected()) return false;
+  const labels5 = $("#notes-labels"), history2 = $("#notes-history");
+  const up = labels5 && !labels5.hidden ? "history" : history2 && !history2.hidden ? "today" : "";
+  const tab = up ? $(`#daily-notes [data-notes-view="${up}"]`) : null;
+  tab?.click();
+  return Boolean(tab);
+}
+function pageUp() {
+  if (!insidePage()) {
+    navigate(homePage());
+    return;
+  }
+  if (state.page === "review") {
+    reviewUp();
+    return;
+  }
+  if (state.page === "notes") setDailyNotesRouteDate("");
+  navigate(state.page);
+}
+async function handleClick(event) {
+  if (event.target.closest?.(".site-back")) {
+    workbenchBack();
+    return;
+  }
+  closeMobileMenuOutside(event.target);
+  closeMediaNavigation(event.target);
+  if (runtime.activePopover?.node.contains(event.target) && event.target.closest("[role=menuitem]")) closePopover();
+  if (runtime.activePopover && !runtime.activePopover.node.contains(event.target) && !runtime.activePopover.trigger.contains(event.target)) {
+    const control = event.target.closest('button,a[href],input,select,textarea,summary,[tabindex]:not([tabindex="-1"])');
+    closePopover();
+    control?.focus();
+  }
+  const target = event.target.closest("[data-action],[data-nav]");
+  if (!target) {
+    if (event.target.classList.contains("modal-backdrop")) requestCloseModal();
+    if (event.target.classList.contains("shell") && $(".shell").classList.contains("menu-open")) setMenu(false);
+    return;
+  }
+  if (runtime.activePopover?.node.contains(target) && !["reset-draft", "draft-sort"].includes(target.dataset.action)) closePopover();
+  if (target.dataset.nav) {
+    if (target.matches(".mobile-nav-item") && target.dataset.nav !== state.page) haptic();
+    event.preventDefault();
+    const link = !target.closest(".nav-item,.mobile-nav-item,.brand");
+    if (target.dataset.nav === "notes" && !target.dataset.notesView && librarySelected()) {
+      if (state.page === "notes" && !target.dataset.notesDate) {
+        $('#daily-notes [data-notes-view="today"]')?.click();
+        return;
+      }
+      selectNotesView("today");
+    }
+    if (state.diaryPage && target.dataset.nav === "notes" && (target.dataset.notesDate || state.page === "ideas"))
+      selectNotesView(target.dataset.notesView);
+    if (target.dataset.notesCategory || target.dataset.notesDate) {
+      if (target.dataset.notesCategory) setDailyNotesRouteCategory(target.dataset.notesCategory);
+      if (target.dataset.notesDate) setDailyNotesRouteDate(target.dataset.notesDate);
+      navigate("notes", void 0, link);
+    } else navigateLink(target.dataset.nav, link);
+    return;
+  }
+  const action2 = target.dataset.action, id2 = target.dataset.id;
+  try {
+    const handler = Object.hasOwn(actions, action2) ? actions[action2] : null;
+    if (handler) await handler({ target, event, action: action2, id: id2 });
+  } catch (err) {
+    if (!err.staleSession && !isRequestAbort(err)) toast(err.message, true);
+  }
+}
+function handleChange(event) {
+  const el3 = event.target;
+  if (el3.name === "workbench-skin" && el3.checked) {
+    chooseSkin(el3.value);
+    return;
+  }
+  if (el3.id === "touch-vibration") {
+    setVibration(el3.checked);
+    return;
+  }
+  if (el3.dataset?.todoId || el3.dataset?.futureTodoId) haptic();
+  if (el3.id === "todo-completed-mode") {
+    changeTodoCompletedMode(el3.value);
+    return;
+  }
+  if (el3.dataset?.futureTodoId) {
+    toggleUnscheduledTodo(el3);
+    return;
+  }
+  if (el3.dataset?.futureExtraId) {
+    addUnscheduledTodoExtra(el3);
+    return;
+  }
+  if (el3.dataset?.futureDateId || el3.dataset?.futureDueId) {
+    inputUnscheduledTodo(el3);
+    return;
+  }
+  if (el3.dataset?.todoId) {
+    toggleTodo(el3);
+    return;
+  }
+  if (el3.id === "todo-date") {
+    selectTodoDate(el3.value);
+    return;
+  }
+  if (el3.id === "global-account" || el3.id === "overview-account") {
+    state.account = el3.value;
+    state.listPage = 1;
+    updateRoute();
+    renderShell();
+  }
+}
+function handleToggle(event) {
+  if (event.target.id === "todo-templates" && event.target.isConnected && event.target.open) loadTodoTemplates();
+}
+function handleInput(event) {
+  const el3 = event.target;
+  inputUnscheduledTodo(el3);
+  inputTodo(el3);
+  inputTodoTemplate(el3);
+}
+function handleKeydown(event) {
+  if (trapMobileMenuFocus(event) || searchKey(event)) return;
+  if (event.key === "Escape") closeMediaNavigation();
+  if (runtime.activePopover) {
+    if (event.key === "Tab") {
+      const current4 = runtime.activePopover;
+      setTimeout(() => {
+        if (runtime.activePopover === current4 && !current4.node.contains(document.activeElement)) closePopover({ restoreFocus: false });
+      }, 0);
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closePopover();
+      return;
+    }
+    if (runtime.activePopover.menu && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      const items = $$("[role=menuitem]", runtime.activePopover.node), i = items.indexOf(document.activeElement);
+      items[event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (i + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+      return;
+    }
+  }
+  if (event.key === "Escape" && $(".shell")?.classList.contains("menu-open")) {
+    event.preventDefault();
+    setMenu(false);
+    return;
+  }
+  if (event.key === "Escape" && state.page === "todos" && state.todoPanel && !$("#overlay").firstChild) {
+    event.preventDefault();
+    void setTodoPanel("");
+    return;
+  }
+  if (!$("#overlay").firstChild) return;
+  if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
+    event.preventDefault();
+    requestCloseModal();
+  }
+  if (event.key === "Tab") {
+    const nodes = $$('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]', $(
+      "#overlay"
+    )).filter((el3) => el3.getClientRects().length);
+    if (!nodes.length) return;
+    const first = nodes[0], last2 = nodes.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last2.focus();
+    } else if (!event.shiftKey && document.activeElement === last2) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+}
+function handleResize() {
+  handleResponsiveLayout();
+  closePopover();
+  if ($(".shell")?.classList.contains("menu-open")) setMenu(false);
+  else syncMenu();
+}
+function handlePopstate() {
+  if (settleRoute()) {
+    syncBackButtons();
+    return;
+  }
+  if (readingPopstate()) return;
+  const modal = $("#overlay")?.firstChild;
+  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen()) && undoRouteStep()) {
+    if (runtime.activePopover) closePopover();
+    else if (modal) requestCloseModal();
+    else if (writerDetail()) writerDetail().close();
+    else buddyChatCloseMenu();
+    return;
+  }
+  const results = returningToResults();
+  closeModal();
+  landRoute();
+  const landed = showLanding();
+  if (results) void Promise.resolve(landed).then(results);
+}
+function showLanding() {
+  if (restoreDiaryStep()) return;
+  const from = state.page;
+  readRoute();
+  if (state.me) {
+    updateRoute();
+    if (from === "review" && state.page === "review" && restoreReviewStep()) return;
+    const painted = transitionRoute(renderShell, true);
+    openFocusFromRoute();
+    return painted;
+  }
+}
+function registerEvents2() {
+  window.__haoduoyuBack = workbenchBack;
+  window.addEventListener("haoduoyu-app-ready", () => {
+    paintMobileBuildInfo();
+    const nav2 = $(".mobile-nav");
+    if (nav2 && !nav2.querySelector(".nav-record")) paintNavigation(nav2);
+  });
+  installRecordingLibrary();
+  registerAppVoiceButton();
+  registerCloudCaptions();
+  registerTodosClock();
+  registerTouchPress();
+  startAutoSync();
+  registerTodoGestures(openTodoMenu, canOpenTodoMenu);
+  document.addEventListener("click", handleClick);
+  registerNavigationPress();
+  document.addEventListener("change", handleChange);
+  document.addEventListener("toggle", handleToggle, true);
+  document.addEventListener("input", handleInput);
+  document.addEventListener("keydown", handleKeydown);
+  document.addEventListener("submit", (event) => touchSubmit(event, handleFormSubmit));
+  window.addEventListener("resize", handleResize);
+  window.addEventListener("popstate", handlePopstate);
+  installNoteWorkspace();
+}
+
+// web/offline/sw-client.mjs
+var VERSION2 = /^[a-f0-9]{64}$/;
+async function beforeRefresh(page) {
+  const pending = [], failures = [];
+  let collecting = true, dispatchError;
+  const detail = Object.freeze({
+    waitUntil(promise) {
+      if (!collecting) throw new Error("REFRESH_WAIT_CLOSED");
+      pending.push(Promise.resolve(promise));
+    },
+    onFailure(callback) {
+      if (!collecting || typeof callback !== "function") throw new Error("REFRESH_FAILURE_CALLBACK_INVALID");
+      failures.push(callback);
+    }
+  });
+  const fail6 = (error2) => Promise.allSettled(failures.map((callback) => Promise.resolve().then(() => callback(error2))));
+  try {
+    page.dispatchEvent(new page.CustomEvent("haoduoyu:before-refresh", { detail }));
+  } catch (error2) {
+    dispatchError = error2;
+  }
+  collecting = false;
+  const results = await Promise.allSettled(pending);
+  const rejected = results.find((result) => result.status === "rejected");
+  if (dispatchError || rejected) {
+    const error2 = dispatchError || rejected.reason;
+    await fail6(error2);
+    throw error2;
+  }
+  return fail6;
+}
+function updateAction(page, button3, activate) {
+  let preparing = false, activated = false;
+  return async () => {
+    if (preparing || activated) return;
+    preparing = true;
+    button3.disabled = true;
+    let onFailure;
+    try {
+      onFailure = await beforeRefresh(page);
+      activated = activate();
+      if (!activated) throw new Error("REFRESH_ACTIVATION_UNAVAILABLE");
+    } catch (error2) {
+      if (onFailure) await onFailure(error2);
+      button3.textContent = onFailure ? "更新失败，点此重试" : "草稿保存失败，点此重试";
+      button3.setAttribute("aria-label", button3.textContent);
+    } finally {
+      preparing = false;
+      if (!activated) button3.disabled = false;
+    }
+  };
+}
+async function startServiceWorker({
+  navigator: browser = globalThis.navigator,
+  window: page = globalThis.window,
+  document: document2 = globalThis.document,
+  onSyncRequest
+} = {}) {
+  if (!browser?.serviceWorker || !page || !document2) return null;
+  const serviceWorker = browser.serviceWorker;
+  const version2 = document2.querySelector('meta[name="haoduoyu-shell-version"]')?.content;
+  const cleanups = [];
+  let registration, button3, optedIn = false, reloaded = false, destroyed = false;
+  function listen(target, type, callback) {
+    target.addEventListener(type, callback);
+    cleanups.push(() => target.removeEventListener(type, callback));
+  }
+  function announce() {
+    if (VERSION2.test(version2)) serviceWorker.controller?.postMessage({ type: "HAODUOYU_SHELL_CLIENT_VERSION", version: version2 });
+  }
+  function reload() {
+    if (!optedIn || reloaded) return;
+    reloaded = true;
+    page.location.reload();
+  }
+  function notice2() {
+    const waiting3 = registration?.waiting, previousActive = registration?.active;
+    if (!waiting3 || !registration.active || button3) return;
+    button3 = document2.createElement("button");
+    button3.type = "button";
+    button3.className = "sw-update-notice";
+    button3.textContent = "有新版本";
+    button3.setAttribute("aria-label", "有新版本，点此更新");
+    button3.setAttribute("aria-live", "polite");
+    listen(button3, "click", updateAction(page, button3, () => {
+      const active6 = registration.active;
+      const newerActive = active6 !== previousActive && ["activating", "activated"].includes(active6?.state) ? active6 : null;
+      const update2 = registration.waiting || newerActive || (waiting3.state === "activated" ? waiting3 : null);
+      if (destroyed || !update2 || update2.state === "redundant") return false;
+      if (update2.state !== "activated") update2.postMessage({ type: "HAODUOYU_SHELL_ACTIVATE" });
+      optedIn = true;
+      listen(update2, "statechange", () => {
+        if (update2.state === "activated") reload();
+      });
+      if (update2.state === "activated") reload();
+      return true;
+    }));
+    document2.body.append(button3);
+  }
+  function watchInstall() {
+    const installing = registration.installing;
+    if (!installing) return;
+    listen(installing, "statechange", () => {
+      if (installing.state === "installed") notice2();
+    });
+  }
+  listen(serviceWorker, "controllerchange", () => {
+    if (optedIn) reload();
+    else announce();
+  });
+  listen(page, "haoduoyu:native-online", (event) => {
+    if (event.detail?.protocol !== 1 || event.detail?.reason !== "network-restored") return;
+    if (onSyncRequest) onSyncRequest({ source: "native-online" });
+    else page.dispatchEvent(new page.CustomEvent("haoduoyu:sync-request", { detail: { source: "native-online" } }));
+  });
+  try {
+    announce();
+    registration = await serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
+    notice2();
+    watchInstall();
+    listen(registration, "updatefound", watchInstall);
+    listen(page, "online", () => {
+      registration.update().catch(() => {
+      });
+    });
+    listen(document2, "visibilitychange", () => {
+      if (document2.visibilityState === "visible") registration.update().catch(() => {
+      });
+    });
+    return { registration, destroy() {
+      destroyed = true;
+      for (const remove of cleanups) remove();
+      button3?.remove();
+    } };
+  } catch {
+    for (const remove of cleanups) remove();
+    return null;
+  }
+}
+
+// web/desktop-bridge.mjs
+init_recording_library();
+init_api();
+init_state();
+init_todo_count();
+init_daily_notes_state();
+init_daily_notes_controller();
+init_runtime();
+init_controller();
+init_todos_state();
+init_todos();
+init_focus_controller();
+var uuid5 = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+function checkedId(id2) {
+  if (!uuid5.test(id2)) throw new Error("标识无效");
+  return id2;
+}
+function day10(date2) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date2)) throw new Error("日期无效");
+  return date2;
+}
+function notes(category) {
+  if (!["life", "work"].includes(category)) throw new Error("分类无效");
+  const owner3 = state.me;
+  return dailyNotesTransport(category, owner3, () => {
+    if (!owner3?.publicBusiness || state.me?.id !== owner3.id || !state.me.publicBusiness) throw new Error("公开工作区尚未就绪");
+  });
+}
+function installDraftCapture(page) {
+  const fields4 = /* @__PURE__ */ new Map();
+  let previous = "[]";
+  function snapshot() {
+    for (const [editor, edit] of fields4) {
+      if (!editor.isConnected || (editor.value ?? editor.textContent) !== edit.text) fields4.delete(editor);
+    }
+    return [...fields4.values()];
+  }
+  function publish() {
+    const value = snapshot(), encoded = JSON.stringify(value);
+    if (encoded !== previous) page.chrome.webview.postMessage(["app-edit-state", value]);
+    previous = encoded;
+  }
+  new page.MutationObserver(() => {
+    if (fields4.size) publish();
+  }).observe(page.document, { childList: true, subtree: true });
+  page.document.addEventListener("input", (event) => {
+    const editor = event.target;
+    if (!editor.matches?.("textarea,input[type=text],input:not([type]),[contenteditable=true]") || editor.closest("form:has(input[type=password])")) return;
+    const text = editor.value ?? editor.textContent;
+    if (text) fields4.set(editor, { page: page.document.title, label: editor.getAttribute("aria-label") || editor.placeholder || "输入", text, journaled: false });
+    else fields4.delete(editor);
+    publish();
+  }, true);
+  return snapshot;
+}
+async function processRecording({ audio }) {
+  if (typeof audio !== "string" || !audio || audio.length > 17 * 1024 * 1024) return { error: "录音片段无效", status: 400 };
+  const bytes = Uint8Array.from(atob(audio), (char) => char.charCodeAt(0));
+  const headers3 = { Accept: "application/json", "Content-Type": "audio/mpeg" };
+  if (state.me?.csrfToken) headers3["X-CSRF-Token"] = state.me.csrfToken;
+  if (state.me?.publicBusiness) headers3["X-Public-Business"] = "1";
+  let response;
+  try {
+    response = await fetch("/api/v1/recording/process", { method: "POST", credentials: "same-origin", headers: headers3, body: bytes });
+  } catch {
+    return { error: "暂时连不上网站，请检查网络", status: 0 };
+  }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error2 = payload?.error?.message || "网站没有完成录音整理（HTTP " + response.status + "）";
+    return { error: error2, status: response.status, code: payload?.error?.code || null };
+  }
+  return payload?.data ?? { error: "网站返回内容无法读取", status: response.status };
+}
+function bridgeExtras(workspace, updateTodo) {
+  async function tagged(row, tag3) {
+    if (tag3 !== void 0) return { ...row, tag: tag3 };
+    let known3 = todoTagOf(row.id);
+    if (known3 === null) known3 = (await api("/todo-tags?ids=" + checkedId(row.id)).catch(() => null))?.tags?.[row.id] ?? null;
+    return { ...row, tag: known3 };
+  }
+  async function saveTag(id2, tag3) {
+    const saved = await api("/todo-tags/" + checkedId(id2), { method: "PUT", body: { tag: tag3 || null } });
+    rememberTodoTag(id2, saved.tag);
+    return saved.tag;
+  }
+  async function focusWrite(path3, body4) {
+    const row = await api("/focus" + path3, { method: "POST", body: body4 });
+    notifyFocusHost();
+    void refreshFocus(true);
+    return row;
+  }
+  const focusId = (id2) => "/sessions/" + checkedId(id2);
+  return {
+    async createTodo({ id: id2, date: date2, text, tag: tag3, expectedScope }) {
+      workspace(expectedScope);
+      const row = await updateTodo(api("/todos", { method: "POST", body: { id: checkedId(id2), date: day10(date2), text } }));
+      if (!tag3) return { ...row, tag: null };
+      try {
+        return { ...row, tag: await saveTag(row.id, tag3) };
+      } catch (error2) {
+        return { ...row, tag: null, tag_error: error2?.message || "标签没有保存" };
+      }
+    },
+    async setTodoNote({ id: id2, note, version: version2, expectedScope }) {
+      workspace(expectedScope);
+      return tagged(await updateTodo(api("/todos/" + checkedId(id2) + "/note", { method: "PATCH", body: { note, version: version2 } })));
+    },
+    async setTodoTag({ id: id2, tag: tag3 }) {
+      workspace();
+      return { todo_id: id2, tag: await saveTag(id2, tag3) };
+    },
+    todoTags({ ids }) {
+      workspace();
+      return api("/todo-tags?ids=" + ids.map(checkedId).join(","));
+    },
+    async widgetTags() {
+      workspace();
+      const settings = await api("/widget-settings");
+      return { tags: settings.tags, available: settings.available, version: settings.version };
+    },
+    processRecording: (input) => {
+      workspace();
+      return processRecording(input);
+    },
+    focusCurrent() {
+      workspace();
+      return api("/focus/current");
+    },
+    focusSummary({ period = "day", date: date2, label } = {}) {
+      workspace();
+      const query = new URLSearchParams({ period });
+      if (date2) query.set("date", day10(date2));
+      if (label) query.set("label", label);
+      return api("/focus/summary?" + query);
+    },
+    focusStart({ id: id2 = crypto.randomUUID(), label, todoId, todoText, plannedMinutes, device = "桌面端" } = {}) {
+      workspace();
+      const body4 = { id: checkedId(id2), device };
+      if (label) body4.label = label;
+      if (todoId) {
+        body4.todo_id = checkedId(todoId);
+        body4.todo_text = todoText;
+      }
+      if (plannedMinutes) body4.planned_minutes = plannedMinutes;
+      return focusWrite("/sessions", body4);
+    },
+    focusPause({ id: id2, version: version2, device = "桌面端" }) {
+      workspace();
+      return focusWrite(focusId(id2) + "/pause", { version: version2, device });
+    },
+    focusResume({ id: id2, version: version2, device = "桌面端" }) {
+      workspace();
+      return focusWrite(focusId(id2) + "/resume", { version: version2, device });
+    },
+    focusFinish({ id: id2, version: version2, endAt, device = "桌面端" }) {
+      workspace();
+      return focusWrite(focusId(id2) + "/finish", { version: version2, device, ...endAt ? { end_at: endAt } : {} });
+    },
+    focusRecord({ id: id2, label, todoId, todoText, startedAt, endedAt, focusedSeconds, device = "桌面端" }) {
+      workspace();
+      const body4 = { id: checkedId(id2), started_at: startedAt, ended_at: endedAt, focused_seconds: focusedSeconds, device };
+      if (label) body4.label = label;
+      if (todoId) {
+        body4.todo_id = checkedId(todoId);
+        body4.todo_text = todoText;
+      }
+      return focusWrite("/records", body4);
+    }
+  };
+}
+function installHostEvents(page) {
+  const settings = () => {
+    const button3 = page.document?.querySelector?.('[data-rl-action="desktop-settings"]');
+    if (button3) button3.hidden = page.__haoduoyuRecordingSettings !== true;
+  };
+  settings();
+  page.addEventListener?.("haoduoyu-app-ready", settings);
+  page.addEventListener?.("focus", settings);
+  page.chrome.webview.addEventListener?.("message", (event) => {
+    if (event.data === "focus-changed") void refreshFocus(true);
+    if (event.data === "recording-settings-ready") settings();
+  });
+}
+function installDesktopBridge(page) {
+  if (page !== page.top || page.location.origin !== "https://haoduoyu.xyz" || page.haoduoyuDesktop) return;
+  if (page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== "function") {
+    const retry = () => {
+      if (page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== "function") return;
+      page.removeEventListener?.("haoduoyu-app-ready", retry);
+      page.removeEventListener?.("focus", retry);
+      installDesktopBridge(page);
+    };
+    page.addEventListener?.("haoduoyu-app-ready", retry);
+    page.addEventListener?.("focus", retry);
+    return;
+  }
+  const snapshot = installDraftCapture(page);
+  installHostEvents(page);
+  let changedTimer;
+  function changed4() {
+    if (changedTimer) return;
+    changedTimer = page.setTimeout(() => {
+      changedTimer = 0;
+      page.chrome.webview.postMessage("widget-changed");
+    }, 250);
+  }
+  observeTodoChanges(changed4);
+  observeFloatingNotes(changed4);
+  function workspace(expected) {
+    const runtime2 = getOfflineRuntime();
+    if (!state.me?.publicBusiness || state.me.id !== "public-business") throw new Error("公开工作区尚未就绪");
+    if (expected && (runtime2?.state.scope !== expected || runtime2?.state.verifiedScope !== expected)) throw new Error("旧工作区归属尚未核实");
+  }
+  const readTodos = (date2) => {
+    workspace();
+    return api("/todos?date=" + day10(date2));
+  };
+  async function updateTodo(promise) {
+    const row = await promise;
+    mergeTodo(todoDay(row.date), row);
+    if (state.page === "todos" && !page.document.activeElement?.matches("input,textarea,[contenteditable=true]")) paintTodos();
+    return row;
+  }
+  Object.defineProperty(page, "haoduoyuDesktop", { value: Object.freeze({
+    version: 1,
+    snapshot,
+    recordingIndex,
+    openRecording,
+    openRecordingTools,
+    recordingLabels,
+    recordingTransfers,
+    async flushDrafts() {
+      const resume = await beforeRefresh(page);
+      await resume();
+    },
+    readTodos,
+    ...bridgeExtras(workspace, updateTodo),
+    setCompleted({ id: id2, completed, version: version2, expectedScope }) {
+      workspace(expectedScope);
+      return updateTodo(api("/todos/" + checkedId(id2), { method: "PATCH", body: { completed, version: version2 } }));
+    },
+    async openTodo({ id: id2 }) {
+      checkedId(id2);
+      workspace();
+      await navigate("todos");
+      for (let n = 0; n < 30 && state.page === "todos"; n++) {
+        const row = page.document.querySelector('[data-todo-id="' + id2 + '"]');
+        if (row) {
+          row.focus();
+          break;
+        }
+        await new Promise((resolve) => page.setTimeout(resolve, 50));
+      }
+    },
+    async increment({ id: id2, date: date2, version: version2 }) {
+      const row = (await readTodos(date2)).items.find((item) => item.id === checkedId(id2));
+      const note = row && todoCountChange(row.note, "add");
+      if (!row || row.version !== version2 || note == null) throw new Error("待办已变化，请刷新");
+      return updateTodo(api("/todos/" + id2 + "/note", { method: "PATCH", body: { note, version: version2 } }));
+    },
+    readNotes: ({ date: date2, category }) => notes(category).noteRead("/note-entries?category=" + category + "&date=" + day10(date2)),
+    labels: () => apiNetwork("/note-entries/labels", { headers: { "X-Note-Labels-Version": "3", "X-Note-Labels-Archive": "1" } }),
+    createNote({ id: id2, date: date2, category, text, labels: labels5 }) {
+      if (day10(date2) !== dailyNotesToday()) throw new Error("往日碎碎念保留在本机");
+      return notes(category).noteWrite(
+        "/note-entries/" + checkedId(id2),
+        { method: "PUT", body: { date: date2, category, text, labels: labels5, version: 0, save_id: id2 } }
+      );
+    }
+  }) });
+}
+
+// web/ui/icon-tip.mjs
+var HOLD_MS = 500;
+function installIconTips(doc = globalThis.document) {
+  if (!doc?.addEventListener || doc.iconTipsInstalled) return () => {
+  };
+  doc.iconTipsInstalled = true;
+  let press = null, bubble = null, blockUntil = 0;
+  const hide = () => {
+    bubble?.remove();
+    bubble = null;
+  };
+  const cancel = () => {
+    if (press) clearTimeout(press.timer);
+    press = null;
+    hide();
+  };
+  const release = () => {
+    const shown2 = Boolean(bubble);
+    cancel();
+    blockUntil = shown2 ? Date.now() + 800 : 0;
+  };
+  const show = () => {
+    const target = press?.target;
+    if (!target?.isConnected || !target.dataset.tip) return;
+    bubble = doc.createElement("div");
+    bubble.className = "icon-tip";
+    bubble.setAttribute("role", "tooltip");
+    bubble.textContent = target.dataset.tip;
+    doc.body.append(bubble);
+    const box = target.getBoundingClientRect(), tip = bubble.getBoundingClientRect(), width = doc.documentElement?.clientWidth || 360;
+    const left = Math.min(Math.max(8, box.left + box.width / 2 - tip.width / 2), width - tip.width - 8);
+    const top = box.top - tip.height - 10;
+    bubble.style.left = left + "px";
+    bubble.style.top = (top < 8 ? box.bottom + 10 : top) + "px";
+    blockUntil = Number.POSITIVE_INFINITY;
+  };
+  const handlers = [
+    ["pointerdown", (event) => {
+      cancel();
+      blockUntil = 0;
+      if (event.pointerType === "mouse" || event.isPrimary === false) return;
+      const target = event.target.closest?.("[data-tip]");
+      if (!target || target.disabled) return;
+      press = { target, id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(show, HOLD_MS) };
+    }],
+    ["pointermove", (event) => {
+      if (press && press.id === event.pointerId && !bubble && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel();
+    }],
+    ["pointerup", release],
+    ["pointercancel", release],
+    ["scroll", release],
+    ["click", (event) => {
+      if (Date.now() < blockUntil && event.target.closest?.("[data-tip]")) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      blockUntil = 0;
+    }],
+    // 安卓长按会弹系统菜单，图标按钮上不要。
+    ["contextmenu", (event) => {
+      if (event.target.closest?.("[data-tip]")) event.preventDefault();
+    }]
+  ];
+  for (const [name, handler] of handlers) doc.addEventListener(name, handler, { capture: true, passive: !["click", "contextmenu"].includes(name) });
+  return () => {
+    cancel();
+    doc.iconTipsInstalled = false;
+    for (const [name, handler] of handlers) doc.removeEventListener(name, handler, { capture: true });
+  };
+}
+
 // web/main.mjs
 init_skin();
 init_controller();
@@ -50611,6 +50612,5 @@ startSkin();
 startOfflineUI();
 installIconTips();
 registerEvents2();
-installNoteWorkspace();
 startServiceWorker();
 init();
