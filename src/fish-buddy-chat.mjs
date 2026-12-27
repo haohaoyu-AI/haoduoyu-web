@@ -16,7 +16,7 @@ import {bodyFor,fail,requireOrigin} from './security.mjs';
 import {storeFor} from './storage.mjs';
 
 const BASE='/buddy/chat',DESK=BASE+'/desk',SIGNAL_ROW='fish-buddy:signal';
-const ROUTE=/^\/buddy\/chat(?:\/(desk|(reader|aya|erha|agent-(?:aya|erha)|cli-(?:astra|sol|opus|sonnet|neon|carbon))(?:\/(cancel|reset|home))?))?$/;
+const ROUTE=/^\/buddy\/chat(?:\/(desk|(aya|erha|agent-(?:aya|erha)|cli-(?:astra|sol|opus|sonnet|neon|carbon))(?:\/(cancel|reset|home))?))?$/;
 const WHO=['aya','erha'],UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const CHAT_LIMITS=Object.freeze({
   text:2000,        // 主人一句话最长
@@ -532,8 +532,7 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   const session=admitted?.session;
   if(!session||String(session.userId).toLowerCase()!==owner)throw fail(403,'FORBIDDEN','请由主人在网站上登录后使用');
   if(admitted.state?.initialized!==1)throw fail(503,'SETUP_REQUIRED','请先完成管理员初始化');
-  if(who==='reader'&&(action||env.READING_ENABLED==='0'))throw fail(404,'NOT_FOUND','书房对话未开启');
-  const url=new URL(request.url),read=request.method==='GET',direct=who==='reader'||who?.startsWith('cli-')||who?.startsWith('agent-');
+  const url=new URL(request.url),read=request.method==='GET',direct=who?.startsWith('cli-')||who?.startsWith('agent-');
   if(!read) {
     if(request.method!=='POST'||!who)throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
     if(url.search)throw fail(400,'VALIDATION_ERROR','不支持的参数');
@@ -546,7 +545,7 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   // 设备查询卡住时从聊天这边复核，不读聊天表，也不给投递权。
   if(read&&!url.search&&request.headers.get('X-Buddy-Check')==='1')return reply({device:'allowed',grant:device.tag});
   await ensureSchema(db);
-  if(read&&!url.search&&who!=='reader')await markChatViewing(db,request,origin,env,session.userId,device);
+  if(read&&!url.search)await markChatViewing(db,request,origin,env,session.userId,device);
   if(direct&&action==='home')throw fail(404,'NOT_FOUND','所选对话没有主聊天记录');
   if(direct)return cliChat(db,request,session.userId,who,action,device,sayInput);
   if(read)return url.search?older(db,session.userId,url):
