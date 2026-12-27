@@ -63,6 +63,9 @@ async function addLabels(store,owner,row,add,stamp){
   return extra;
 }
 
+// A later move, carry or completion must not turn the same original choice into
+// a fresh one. Distinct days and distinct passages can legitimately share a title.
+const selection=c=>digest(JSON.stringify([taskText(c.text),c.start,c.end,c.proof,c.date,c.period,c.recurrence,c.due_date]));
 // Allocate task ids on the server. The task, reverse index, original range, labels and
 // receipt are committed in one revision. A dropped acknowledgement is safe to retry.
 function createTasks(store,owner,row,choices,stamp) {
@@ -72,8 +75,11 @@ function createTasks(store,owner,row,choices,stamp) {
     dated.map(()=>"(?,?,?,?,0,1,?,?,'')").join(','),...dated.flatMap(c=>[owner,c.id,c.date,c.text,stamp,stamp]));
   if(later.length)store.queue('INSERT INTO matrix_unscheduled_todos(user_id,id,text,completed,version,created_at,updated_at,period,recurrence,due_date) VALUES '+
     later.map(()=>'(?,?,?,0,1,?,?,?,?,?)').join(','),...later.flatMap(c=>[owner,c.id,c.text,stamp,stamp,c.period,c.recurrence,c.due_date]));
-  for(const {id,date,start,end,proof} of inputs)
-    append(store,owner,eventKey(owner,'todo')+id,'idea.todo',row.id,{todo_id:id,kind:date?'dated':'future',start,end,proof},stamp);
+  for(const input of inputs){
+    const {id,date,start,end,proof}=input;
+    append(store,owner,eventKey(owner,'todo')+id,'idea.todo',row.id,
+      {todo_id:id,kind:date?'dated':'future',start,end,proof,selection:selection(input)},stamp);
+  }
   return inputs.map(c=>c.id);
 }
 
@@ -88,12 +94,17 @@ async function accept(store,owner,row,body,stamp){
   const targets=new Set(pieces.map(c=>c.idea).filter(id=>id&&id!==row.id));
   if(targets.size>3)invalid('一次最多关联 3 个已有想法');
   for(const id of targets)if(!await oneNote(store,owner,id)||!await isIdea(store,owner,id))stale();
-  const linked=tasks.length?(await taskGroups(store,owner,[row.id])).get(row.id)||[]:[];
-  const names=new Set(linked.map(t=>taskText(t.text)));
+  const signatures=new Map();
+  const linked=tasks.length?(await taskGroups(store,owner,[row.id],row,signatures)).get(row.id)||[]:[];
+  const existing=new Set(signatures.values());
   const toAdd=tasks.filter(c=>{
-    const key=taskText(c.text);
-    if(names.has(key))return false;
-    names.add(key);return true;
+    const key=selection(c);
+    if(existing.has(key))return false;
+    // Legacy links had no selection digest. Compare the current day and
+    // passage where available, never the title alone.
+    if(linked.some(t=>!signatures.has(t.id)&&!t.changed&&taskText(t.text)===taskText(c.text)&&
+      (t.date||null)===c.date&&(t.start===undefined||t.start===c.start&&t.end===c.end)))return false;
+    existing.add(key);return true;
   });
   if(toAdd.length>8||toAdd.length+linked.length>20)invalid('一次最多新增 8 件，每条碎碎念最多关联 20 件待办');
   const previous=pieces.length?(await bySource(store,owner,[row.id])).get(row.id)||[]:[];

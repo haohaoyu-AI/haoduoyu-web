@@ -13,7 +13,7 @@ export function registerNoteWorkflow(handler){workflow=handler;}
 export function adviceForNote(note){
   const r=readings.get(note.id);
   if(!r?.key||r.owner!==workflow?.scope()||r.original!==note.text.trim())return null;
-  return {todos:r.todo?[r.todo]:r.todos,labels:r.labels,idea:r.idea,uses:r.uses||[]};
+  return {todos:r.todo?[r.todo]:r.todos,labels:r.labels,idea:r.idea,uses:r.uses||[],next:r.next};
 }
 export function clearNoteWorkflow(){
   for(const [id,r] of readings)if(r.key){clearTimeout(r.leaving);readings.delete(id);}
@@ -110,6 +110,7 @@ async function readNote(item, key, body, tries) {
     // idea (2026-12-06): a passing 点子 can go into 想法池; offered only when the note is not already there.
     const idea = typeof data.idea === "string" && !(item.labels || []).includes(IDEA_LABEL) ? data.idea.trim() : "";
     if(reading.owner!==workflow?.scope()){readings.delete(item.id);repaint();return;}
+    reading.next=data.next;
     reading.uses=Array.isArray(data.uses)?data.uses:[];
     if (!data.needs_model || !todos.length && !data.labels?.length && !idea && !reading.uses.length) { readings.delete(item.id); repaint(); return; }
     Object.assign(reading, { status: "ready", todo: todos.length === 1 ? todos[0] : null, todos: todos.length > 1 ? todos : [],

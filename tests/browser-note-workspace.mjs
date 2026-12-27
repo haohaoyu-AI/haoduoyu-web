@@ -44,8 +44,8 @@ async function run({origin,today},width,height,skin){
     assert.deepEqual(over,[],'面板横向溢出 '+title);
     if(dir)await page.screenshot({path:dir+'/'+title+'-'+width+'.png',animations:'disabled'});
   };
-  async function api(path,method='GET',data){
-    const res=await owner.request.fetch(origin+'/api/v1/'+path,{method,headers:{Origin:origin,'X-Public-Business':'1','X-Note-Labels-Version':'3'},data});
+  async function api(path,method='GET',data,extra={}){
+    const res=await owner.request.fetch(origin+'/api/v1/'+path,{method,headers:{Origin:origin,'X-Public-Business':'1','X-Note-Labels-Version':'3',...extra},data});
     assert.ok(res.ok(),path+' '+res.status());
     return (await res.json()).data;
   }
@@ -97,7 +97,33 @@ async function run({origin,today},width,height,skin){
     await el('.nw-original mark').waitFor();
     assert.match(await el('.nw-original mark').textContent(),/买花/);
     await shot('todo-origin');
+    const changed=actual.tasks[0].id,habit=actual.tasks[1];
+    const linkedTask='.nw-sheet [data-nw-toggle="'+changed+'"]';
+    await el(linkedTask).click();
+    await el(linkedTask+'[aria-checked=true]').waitFor();
     await close();
+    await page.waitForFunction(id=>document.getElementById('todo-check-'+id)?.checked||
+      !document.querySelector('#todo-main .daily-todo-row[data-id="'+id+'"]'),changed);
+    await go('notes');
+    await el(sel+' '+taskSelector).click();
+    await el(sel+' [data-nw-toggle="'+changed+'"][aria-checked=true]').click();
+    await el(sel+' [data-nw-toggle="'+changed+'"][aria-checked=false]').waitFor();
+    await go('todos');
+    await page.waitForFunction(id=>document.getElementById('todo-check-'+id)?.checked===false,changed);
+    assert.equal((await api('todos?date='+today)).items.find(t=>t.id===changed).completed,false);
+    const headers={'X-Todo-Owner':(await api('auth/me')).recordingScope};
+    const goal={id:habit.id,date:today,period:'week',text:habit.text,unit:'days',target:3,item_version:habit.version};
+    await api('todos/plan/goal','POST',{...goal,token:randomUUID(),active:true,version:0},headers);
+    await go('notes');
+    await page.waitForFunction(s=>document.querySelector(s+' [data-nw-progress]')?.textContent.includes('习惯 1'),sel);
+    await el(sel+' '+taskSelector).click();
+    await el('[data-nw-habit="'+habit.id+'"]').click();
+    await el('#tp-list-future-habits [data-habit="'+habit.id+'"] [data-tp=log]').waitFor();
+    assert.equal((await api('ideas/organize?tasks='+id)).tasks.find(t=>t.id===habit.id).completed,false);
+    await page.waitForFunction(()=>document.activeElement?.dataset.tp==='log');
+    assert.doesNotMatch(await el('body').innerText(),/习惯已有变化/);
+    await shot('habit-return');
+    await api('todos/plan/goal','POST',{...goal,token:randomUUID(),active:false,version:1},headers);
     await go('notes');
     await el('[data-note-actions-for="'+other+'"] button').click();
     await el('[data-nw-kind="0"]').selectOption('idea');

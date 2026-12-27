@@ -721,6 +721,11 @@ progress::-moz-progress-bar { background:var(--ink-2); }
   border:1px solid var(--line-2); line-height:1; }
 .nw-task-list .nw-task[aria-checked=true]>span:first-child { color:var(--surface); background:var(--accent); border-color:var(--accent); }
 .nw-task-list .nw-task[aria-checked=true]>span:nth-child(2) { text-decoration:line-through; color:var(--ink-3); }
+.nw-task-list .nw-habit>span:first-child { color:var(--accent); border:none; }
+.nw-task-list .nw-habit small { color:var(--accent); }
+#daily-todos [data-note-origin-for]:not([hidden]) { flex-basis:100%; display:block; padding-left:24px; }
+#daily-todos .daily-todo-row:has(> [data-note-origin-for]:not([hidden])) { flex-wrap:wrap; row-gap:0; }
+#daily-todos .nw-origin { white-space:nowrap; }
 .nw-task-list .nw-task small { font-size:var(--fs-xs); color:var(--ink-3); }
 .nw-sheet .nw-reference { display:flex; gap:10px; align-items:baseline; width:100%; font-size:var(--fs-sm); text-align:left; }
 .nw-reference strong { white-space:nowrap; }
@@ -757,6 +762,7 @@ progress::-moz-progress-bar { background:var(--ink-2); }
 #main .nw-idea-head { flex-wrap:nowrap; }
 #main .nw-idea-head [data-nw-shelf] { flex:none; padding-inline:6px; min-height:40px; }
 #main .nw-idea-head .ideas-filters > button { justify-content:center; flex:1 0 auto; padding-inline:6px; }
+.ideas-page .idea-card .idea-card-foot:has([data-nw-source]) { flex-wrap:wrap; }
 #main .ideas-page .idea-card[data-status=step] .idea-card-actions { min-width:0; max-width:100%; }
 @media (max-width:450px) {
   #main .nw-idea-head .ideas-filters > button { padding-inline:3px; gap:3px; }
@@ -764,6 +770,11 @@ progress::-moz-progress-bar { background:var(--ink-2); }
 }
 @media (max-width:360px) {
   #main .nw-idea-head .ideas-filters > button span { display:none; }
+  #main .nw-idea-head .ideas-filters { gap:0; }
+  #main .nw-idea-head .ideas-filters > button { padding-inline:2px; font-size:13px; }
+  #main .ideas-page .idea-card[data-status=step] .idea-card-actions { gap:3px; justify-content:space-between; width:100%; }
+  #main .ideas-page .idea-card[data-status=step] .idea-card-actions button { font-size:13px; padding:0 2px; min-width:26px; }
+  #main .ideas-page .idea-card[data-status=step] .idea-card-actions button::before { inset:0; }
 }
 /* Keep 整理 in the time row until there is actual progress to show. */
 #main #daily-notes #notes-entry-list > .note-entry-saved:has(> [data-note-actions-for] .nw-compact button:only-child) {

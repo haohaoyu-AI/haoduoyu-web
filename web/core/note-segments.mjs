@@ -159,3 +159,26 @@ export function selectedWords(note,pieces) {
   if(!lines.length)throw Error('请先勾选要交给助手的原话。');
   return lines.join('\n\n');
 }
+
+// A proposed action is separate from the quote. It may change, the source bounds never do.
+export function nextIdeaAction(part,advice,tasks=[]) {
+  const source=String(part.quote||part.text).trim();
+  const subject=Array.from(source.replace(/^(?:(?:还有|我有|有)?(?:一个|个)?)?(?:想法|点子|灵感|构想)\s*[：:，, ]*/u,'')
+    .replace(/[。！!？?]+$/u,'').replace(/\s+/gu,' ')).slice(0,36).join('')||'这个想法';
+  const used=new Set(tasks.map(t=>String(t.text).trim()));
+  const pair=advice?.next;
+  if(Array.isArray(pair)&&pair.length===2&&source.includes(pair[0])&&typeof pair[1]==='string'&&pair[1].trim()&&!used.has(pair[1]))
+    return {text:pair[1],ai:true,inferred:true};
+  const list=[];
+  if(/写|投稿|文章|选题|稿件|小说|公众号|脚本/u.test(subject)){
+    list.push('给「'+subject+'」列三个小标题','为「'+subject+'」写一段开头');
+  }else if(/制作|做个|做一|做盏|搭建|改造|设计|开发|搭个|画一/u.test(subject)){
+    list.push('画一张「'+subject+'」的草图','列出「'+subject+'」要用的材料');
+  }else if(/读|书单|看书/u.test(subject)){
+    list.push('选一段和「'+subject+'」有关的原文','写下读「'+subject+'」时想到的一个问题');
+  }else if(/旅行|路线|出游|游玩|周末去/u.test(subject)){
+    list.push('查一下「'+subject+'」的路线和往返时间');
+  }
+  list.push('写下「'+subject+'」最想解决的问题','为「'+subject+'」找一个参考例子');
+  return {text:list.find(text=>!used.has(text))||'回顾「'+subject+'」已做的事，选出下一步',ai:false,inferred:false};
+}

@@ -100,3 +100,13 @@ test('one existing AI call can offer literal, unambiguous material hints only',a
   assert.deepEqual(data.uses,[['book','树上的海风'],['diary','很开心哦']]);
   assert.equal(calls.length,1);
 });
+
+test('step advice belongs to the same reading and only points at a unique line of the idea',async t=>{
+  const next=['做一盏阅读灯','量一下桌角能放多宽的灯'];
+  const {suggest,calls}=setup(t,{reply:()=>JSON.stringify({idea:'做阅读灯',next})});
+  const input=text=>({text,labels:['生活'],current:[]});
+  assert.deepEqual((await suggest(input('想法：做一盏阅读灯。'))).next,next);
+  assert.equal(calls.length,1);
+  assert.equal((await suggest(input('想法：做一盏阅读灯。想法：做一盏阅读灯。'))).next,undefined);
+  assert.equal((await suggest(input('想法：把桌子搬进书房。'))).next,undefined);
+});

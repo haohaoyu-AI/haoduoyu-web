@@ -13,13 +13,19 @@ export function quoteWithMark(note,part){
   if(!part||part.changed||!Number.isSafeInteger(part.start)||!Number.isSafeInteger(part.end))return e(text);
   return e(text.slice(0,part.start))+'<mark>'+e(text.slice(part.start,part.end))+'</mark>'+e(text.slice(part.end));
 }
+export const progressLabel=({total,done,habits=0})=>[
+  total>habits?'待办 '+done+'/'+(total-habits):'',habits?'习惯 '+habits:''
+].filter(Boolean).join(' · ');
+export const taskLabel=tasks=>progressLabel({total:tasks.length,done:tasks.filter(t=>t.completed).length,habits:tasks.filter(t=>t.habit).length});
 export const summaryButtons=(id,info)=>`<div class="nw-compact">
-  ${info?.total?`<button type="button" data-nw-progress="${id}" aria-expanded="false">待办 ${info.done}/${info.total}</button>`:''}
+  ${info?.total?`<button type="button" data-nw-progress="${id}" aria-expanded="false">${progressLabel(info)}</button>`:''}
   ${info?.refs?`<button type="button" data-nw-source="${id}" data-nw-mode="refs">引用 ${info.refs}</button>`:''}
   <button type="button" data-nw-source="${id}" aria-haspopup="dialog">整理</button>
   </div>`;
 export function tasksHtml(tasks){
-  return tasks.map(t=>`<button type="button" class="nw-task" data-nw-toggle="${e(t.id)}" role="checkbox" aria-checked="${t.completed}">
+  return tasks.map(t=>t.habit?`<button type="button" class="nw-task nw-habit" data-nw-habit="${e(t.id)}">
+    <span aria-hidden="true">↻</span><span>${e(t.text)}</span><small>去打卡 ›</small></button>`:
+    `<button type="button" class="nw-task" data-nw-toggle="${e(t.id)}" role="checkbox" aria-checked="${t.completed}">
     <span aria-hidden="true">${t.completed?'✓':''}</span><span>${e(t.text)}</span><small>${e(humanDate(t.date))}</small></button>`).join('');
 }
 function topicChoices(data,advice){
@@ -84,7 +90,7 @@ export function workspaceHtml(model){
       <div class="nw-copies"></div>
     </details>
     ${linked?`<details class="nw-links"${mode==='tasks'||mode==='refs'||tasks.length?' open':''}>
-      <summary>${[tasks.length?'待办 '+tasks.filter(t=>t.completed).length+'/'+tasks.length:'',
+      <summary>${[taskLabel(tasks),
          references.length?'引用 '+references.length:''].filter(Boolean).join(' · ')}</summary>
       <div class="nw-task-list">${tasksHtml(tasks)}</div>${referenceButtons(references)}</details>`:''}
     ${topicChoices(data,advice)}

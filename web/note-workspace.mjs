@@ -12,8 +12,8 @@ import {registerNoteWorkflow,adviceForNote,quietNoteAdvice} from './pages/note-s
 import {draftBuddyExcerpt} from './pages/fish-buddy-chat.mjs';
 import {BUDDY_CHAT_TEXT_MAX} from './fish-buddy-chat.mjs';
 import {noteRecordingCopies} from './recording-copy.mjs';
-import {installNoteOpener,noteScope,organizeSource,workspaceCall} from './note-workspace-api.mjs';
-import {advisedTask,splitNote,notePart,sketchPlan,selectedWords} from './core/note-segments.mjs';
+import {installNoteOpener,noteScope,organizeSource,workspaceCall,validNoteId} from './note-workspace-api.mjs';
+import {advisedTask,splitNote,notePart,sketchPlan,selectedWords,nextIdeaAction} from './core/note-segments.mjs';
 import {quoteWithMark,workspaceHtml,rowsHtml,pieceOptions,pieceHtml,shelfRows,shelfFrame} from './note-workspace-view.mjs';
 import {invalidate,observeNotes,mountTasks,toggleTask,expandTasks} from './note-workspace-index.mjs';
 
@@ -21,6 +21,8 @@ const alertOf=(err,fallback='暂时无法读取，请重试。')=>err?.name==='A
 const ctxLive=m=>m.root.isConnected&&m.scope===noteScope()&&m.serial===runtime.modalRequestVersion;
 const by=(parent,sel)=>parent.querySelector(sel);
 const norm=text=>String(text||'').normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' ');
+const matchesTask=(p,t)=>!t.changed&&norm(p.text)===norm(t.text)&&(p.date||null)===(t.date||null)&&
+  (t.start===undefined||p.start===t.start&&p.end===t.end);
 const checked=m=>m.parts.filter(p=>p.checked);
 const pickedLabels=m=>[...m.root.querySelectorAll('[data-nw-label]:checked')].map(el=>el.value);
 const selectionMsg='原文刚有变化，请重新打开再选。';
@@ -132,14 +134,14 @@ function modelFor(data,options,session) {
   if(mode==='todo'||mode==='next'||mode==='idea'){
     const kind=mode==='idea'?'idea':'todo';
     const hit=point&&!point.changed&&notePart(note.text,point.start,point.end,note.date,kind);
-    const proposed=parts.filter(p=>p.kind===kind&&!tasks.some(t=>norm(p.text)===norm(t.text)));
+    const proposed=parts.filter(p=>p.kind===kind&&!tasks.some(t=>matchesTask(p,t)));
     if(hit||!proposed.length||mode==='next'){
-      const match=hit||parts[0]||notePart(note.text,0,note.text.length,note.date,kind);
+      const match=hit||parts.find(p=>p.kind==='idea')||parts[0]||notePart(note.text,0,note.text.length,note.date,kind);
       if(match){
-        const next=mode==='next',subject=match.text.slice(0,46).trim();
-        const text=next?'先列出「'+subject+'」需要解决的第一个问题':match.text;
+        const next=mode==='next'||(mode==='todo'&&Boolean(hit)&&!proposed.length);
         if(!next&&parts.includes(match))Object.assign(match,{kind,checked:true});
-        else parts.unshift({...match,kind,text,checked:true,...(next?{date:null,period:null,recurrence:null,due_date:null}:{})});
+        else parts.unshift({...match,kind,checked:true,...(next?
+          {...nextIdeaAction(match,advice,tasks),date:null,period:null,recurrence:null,due_date:null}:{})});
       }
     }else if(proposed.length===1)proposed[0].checked=true;
     parts.sort((a,b)=>Number(b.kind===kind)-Number(a.kind===kind));
@@ -150,7 +152,7 @@ function modelFor(data,options,session) {
       const {period,recurrence,due_date}=p;
       p.defaultSchedule={key:recurrence||due_date,spec:{date:null,period,recurrence,due_date}};
     }
-    p.existing=p.kind==='todo'&&tasks.some(t=>norm(t.text)===norm(p.text));
+    p.existing=p.kind==='todo'&&tasks.some(t=>matchesTask(p,t));
     p.referenced=references.some(r=>!r.changed&&r.start===p.start&&r.end===p.end&&r.kind===p.kind);
     if(p.existing||p.referenced)p.checked=false;
   }
@@ -332,13 +334,50 @@ function openShelf(kind) {
   by(root,'[data-nw-next]').onclick=()=>void shelfPage(m);
   void shelfPage(m);
 }
+// 习惯进度与普通待办分开请求。按实际呈现的目标行定位，不抢在进度返回之前报错。
+function awaitHabit(id,active){
+  const item=()=>by(document,'#tp-list-future-habits [data-habit="'+id+'"]');
+  if(item()||!active())return Promise.resolve(item());
+  return new Promise(resolve=>{
+    const finish=()=>{observer.disconnect();clearTimeout(timeout);resolve(active()?item():null);};
+    const observer=new MutationObserver(()=>{if(!active()||item())finish();});
+    const timeout=setTimeout(finish,10000);
+    observer.observe(document.body,{subtree:true,childList:true});
+  });
+}
+async function visitHabit(button){
+  const id=button.dataset.nwHabit,scope=noteScope();
+  const active=()=>scope===noteScope()&&state.page==='todos';
+  if(!scope||!validNoteId(id)||button.disabled)return;
+  button.disabled=true;
+  try{
+    const {setTodoPanel}=await import('./pages/todos.mjs');
+    if(!button.isConnected||scope!==noteScope())return;
+    if(state.page!=='todos')await navigate('todos',undefined,true);
+    else closeModal();
+    if(!active())return;
+    await setTodoPanel('future');
+    if(!active()||state.todoPanel!=='future')return;
+    const box=()=>by(document,'#tp-list-future-habits');
+    await awaitHabit(id,()=>active()&&state.todoPanel==='future');
+    if(!active()||state.todoPanel!=='future')return;
+    if(box()?.hidden)by(document,'[data-tp="fold"][data-id="future-habits"]')?.click();
+    const row=box()?.querySelector('[data-habit="'+id+'"]');
+    if(!row){toast('习惯已有变化，请查看「未来待办」。',true);invalidate();return;}
+    row.querySelector('[data-tp="log"]')?.focus({preventScroll:true});
+    row.scrollIntoView({block:'center'});
+  }catch(error){
+    if(scope===noteScope())toast(alertOf(error,'暂时无法查看习惯。'),true);
+  }finally{button.disabled=false;}
+}
 function onClick(event){
-  const trigger=event.target.closest?.('button[data-nw-source],button[data-nw-progress],button[data-nw-toggle],button[data-nw-shelf]');
+  const trigger=event.target.closest?.('button[data-nw-source],button[data-nw-progress],button[data-nw-toggle],button[data-nw-shelf],button[data-nw-habit]');
   if(!trigger||trigger.disabled||trigger.closest('.nw-book-sheet')||!noteScope())return;
   event.preventDefault();event.stopPropagation();
   const ds=trigger.dataset;
   if(ds.nwSource)organizeSource(ds.nwSource,{point:ds.nwPoint,todo:ds.nwTodo,mode:ds.nwMode||((ds.nwPoint||ds.nwTodo)?'original':'')});
   else if(ds.nwProgress)void expandTasks(trigger);
+  else if(ds.nwHabit)void visitHabit(trigger);
   else if(ds.nwToggle)void toggleTask(trigger);
   else if(ds.nwShelf)openShelf(ds.nwShelf);
 }

@@ -12,7 +12,7 @@ export function mountBookExcerpts(dialog,root,signal){
   const panel=document.createElement('dialog');
   panel.className='nw-book-sheet nw-sheet';
   panel.setAttribute('aria-label','读书心得');
-  dialog.append(panel);
+  dialog.prepend(panel);
   let generation=0,reading=false,detail=0;
   const active=t=>t===generation&&panel.open&&!signal.aborted&&scope===noteScope()&&panel.isConnected;
   const find=q=>panel.querySelector(q);

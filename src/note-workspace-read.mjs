@@ -6,6 +6,7 @@ import {labelsFor,labelsForView} from './note-entries.mjs';
 import {ideaRows,ideaStatus,ideaPriority} from './idea-pool.mjs';
 import {linkedNoteCopies} from './recording-editions.mjs';
 import {siteRecordingRows} from './recording-schema.mjs';
+import {activeHabitIds} from './todo-habits.mjs';
 import {resolveTodoLineage} from './todo-lineage.mjs';
 import {recommendTopics} from '../shared/note-topics.mjs';
 
@@ -35,7 +36,7 @@ const pieceInfo=(ref,note,limit=256)=>{
     changed:text===null,truncated:text!==null&&text.length>limit};
 };
 
-export async function taskGroups(store,owner,ids,detail=null) {
+export async function taskGroups(store,owner,ids,detail=null,signatures=null) {
   const groups=new Map();
   if(!ids.length)return groups;
   const rows=await store.all(`SELECT ${fields} FROM audit WHERE entity_id IN (SELECT value FROM json_each(?))
@@ -44,12 +45,16 @@ export async function taskGroups(store,owner,ids,detail=null) {
   const links=rows.map(row=>({source:row.entity_id,...unbox(row)})).filter(link=>uid(link.todo_id));
   if(!links.length)return groups;
   const todos=await resolveTodoLineage(store,owner,unique(links.map(l=>l.todo_id)));
+  const future=unique([...todos.values()].filter(t=>t.kind==='future'&&!t.deleted).map(t=>t.id));
+  const habits=future.length?await activeHabitIds(store,owner,future):new Set();
   for(const link of links){
     const t=todos.get(link.todo_id);
     if(!t||t.deleted)continue;
     const list=groups.get(link.source)||[];
     if(list.some(other=>other.id===t.id))continue;
     const task={...t,original:link.todo_id};
+    if(signatures&&link.selection)signatures.set(t.id,link.selection);
+    if(habits.has(t.id))Object.assign(task,{habit:true,completed:false});
     if(detail?.id===link.source&&link.proof) {
       if(locatePiece(detail,link)===null)task.changed=true;
       else Object.assign(task,{start:link.start,end:link.end});
@@ -68,7 +73,7 @@ export async function stages(store,owner,ids) {
   return new Map(rows.map(r=>[r.entity_id,{...unbox(r),at:r.created_at}]));
 }
 const stageLabels={parked:'先放一放',landed:'已落地',dropped:'不做了',active:'推进中'};
-export const taskState=todos=>digest(JSON.stringify(todos.map(t=>[t.id,t.version,t.completed])));
+export const taskState=todos=>digest(JSON.stringify(todos.map(t=>[t.id,t.version,t.completed,!!t.habit])));
 export function progressFor(note,todos,stage) {
   const manual=ideaStatus(note.text,[],note.updated_at);
   const signature=taskState(todos);
@@ -103,7 +108,8 @@ async function noteSummary(store,owner,ids){
   const todos=await taskGroups(store,owner,valid), refs=await bySource(store,owner,valid);
   return {items:found.map(row=>{
     const list=todos.get(row.id)||[];
-    return {...row,total:list.length,done:list.filter(t=>t.completed).length,refs:refs.get(row.id)?.length??0};
+    const habits=list.filter(t=>t.habit).length;
+    return {...row,total:list.length,done:list.filter(t=>t.completed).length,refs:refs.get(row.id)?.length??0,...(habits?{habits}:{})};
   })};
 }
 async function taskSources(store,owner,ids) {
@@ -214,7 +220,7 @@ export async function readWorkspace(store,owner,query,env) {
     const id=value('tasks');
     if(!await store.get('SELECT id'+liveNotes+' AND id=?',owner,id))notFound();
     const tasks=(await taskGroups(store,owner,[id])).get(id)||[];
-    return {tasks:tasks.map(({id,kind,text,date,completed,version})=>({id,kind,text,date,completed,version}))};
+    return {tasks:tasks.map(({id,kind,text,date,completed,version,habit})=>({id,kind,text,date,completed,version,...(habit?{habit}:{})}))};
   }
   if(query.has('shelf')&&(single||query.size===2&&query.has('before')))return shelf(store,owner,value('shelf'),value('before'));
   if(single&&(value('todos')||value('notes'))){

@@ -139,9 +139,33 @@ test('linked tasks follow a carry without changing the original day, malformed s
   assert.equal(submitted.tasks.length,1);
   const copy=(await call('/todo-carry',{})).carried[0];
   assert.equal((await source(id)).tasks[0].id,copy.id);
+  assert.equal((await call(route,save(id,[choice]))).skipped,1);
   await call('/todos/'+copy.id,{completed:true,version:1},{method:'PATCH'});
   assert.equal((await source(id)).tasks[0].completed,true);
   assert.equal((await call('/todos?date='+choice.date)).items[0].completed,false);
+});
+
+test('same title on different days, different ranges and different months stays separate on retries',async t=>{
+  const {note,call,save,source}=await setup(t);
+  const id=await note('今天寄书。明天寄书。');
+  const first={kind:'todo',text:'寄书',date:today,start:0,end:5};
+  const later={...first,date:shift(today,1),start:5,end:10};
+  const repeat={...first,date:null,recurrence:'month',period:today.slice(0,7)};
+  const month=shift(today.slice(0,7)+'-01',32).slice(0,7);
+  const choices=[first,later,{...first,date:later.date},repeat,{...repeat,period:month},{...later,text:' 寄书 '}];
+  const body=save(id,choices);
+  const result=await call(route,body);
+  assert.equal(result.tasks.length,5);
+  assert.equal(result.skipped,1);
+  assert.deepEqual(await call(route,body),result);
+  const rows=(await source(id)).tasks;
+  assert.deepEqual(rows.map(t=>[t.date,t.start]),[[today,0],[later.date,5],[later.date,0],[null,0],[null,0]]);
+  const done=await call('/unscheduled-todos/'+rows[3].id+'/complete-today',{date:today,version:1});
+  assert.equal(done.todo.date,today);
+  assert.equal(done.next.period,month);
+  assert.equal((await source(id)).tasks.find(t=>t.id===rows[3].id).completed,true);
+  assert.equal((await call(route,save(id,choices))).skipped,6);
+  assert.equal((await source(id)).tasks.length,5);
 });
 
 test('recommendations prefer existing tags and count distinct previous notes for a new subject',()=>{

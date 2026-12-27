@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {noteWhen,splitNote,sketchPlan,selectedWords,notePart} from '../web/core/note-segments.mjs';
+import {noteWhen,splitNote,sketchPlan,selectedWords,notePart,nextIdeaAction} from '../web/core/note-segments.mjs';
 
 const day='2026-12-27';
 test('Chinese speech: grouped actions share one date, even without commas before the next topic',()=>{
@@ -47,4 +47,18 @@ test('suggestions preserve the literal passage and the same model answer is reus
   assert.equal(plan.at(-1).due_date,'2027-01-10');
   const repeated=splitNote('相同句子。相同句子。',day,[['book','相同句子']]);
   assert.ok(!repeated.some(p=>p.ai));
+});
+
+test('the next step always uses the selected idea, keeps the original and skips a used suggestion',()=>{
+  const part={quote:'还有一个想法：给书桌做盏阅读灯。'};
+  const suggestion={next:['给书桌做盏','量一下桌面能留多宽的位置']};
+  const first=nextIdeaAction(part,suggestion);
+  assert.equal(first.text,suggestion.next[1]);
+  assert.equal(first.ai,true);
+  const second=nextIdeaAction(part,suggestion,[first]);
+  assert.match(second.text,/给书桌做盏阅读灯.*草图/);
+  assert.equal(second.ai,false);
+  assert.equal(nextIdeaAction(part,{next:['另一个想法','无关']}).text,second.text);
+  assert.match(nextIdeaAction(part,suggestion,[first,second]).text,/材料/);
+  assert.equal(part.quote,'还有一个想法：给书桌做盏阅读灯。');
 });

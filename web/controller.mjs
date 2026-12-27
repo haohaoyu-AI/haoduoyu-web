@@ -314,7 +314,12 @@ let foregroundRead;
 // behind：页面上有拿手机里存的顶上的，连没变化的也要重读一遍。
 export async function syncVisiblePage(wanted) {
   runtime.checkingPage = true;
-  try { return await readVisiblePage(wanted); } finally { runtime.checkingPage = false; }
+  try {
+    const done=await readVisiblePage(wanted);
+    if(done&&['notes','todos'].includes(state.page)&&typeof globalThis.window?.dispatchEvent==='function'&&typeof CustomEvent==='function')
+      window.dispatchEvent(new CustomEvent('notes-links-refresh'));
+    return done;
+  } finally { runtime.checkingPage = false; }
 }
 async function readVisiblePage({behind = false} = {}) {
   if (!state.me || foregroundRead) return !foregroundRead;

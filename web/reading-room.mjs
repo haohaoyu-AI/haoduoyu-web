@@ -40,6 +40,7 @@ async function loadRoom(current) {
   const {dialog, status} = current;
   const host = document.createElement("div");
   const root = host.attachShadow({mode:"open"});
+  host.className = "reading-host";
   dialog.append(host);
   status.textContent = "正在打开书房…";
   const controller = new AbortController();

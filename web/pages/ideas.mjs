@@ -1,6 +1,7 @@
 // 想法池: every 碎碎念 labelled 想法池 on one page. An idea becomes one or more 待办 here (转成待办);
 // The signed-in owner confirms milestones. The legacy public view keeps its archived behavior.
 import { state as site } from "../core/state.mjs";
+import {taskLabel} from '../note-workspace-view.mjs';
 import {noteScope,organizeSource,workspaceCall} from "../note-workspace-api.mjs";
 import { notesTabs } from "./daily-notes.mjs";
 import { api } from "../core/api.mjs";
@@ -43,7 +44,7 @@ export function todoTextFor(text) {
   return ideaTitle(text).replace(/^想法\s*[^：:]{0,4}[：:]\s*/, "").slice(0, 500) || ideaTitle(text).slice(0, 500);
 }
 function todoLine(todo) {
-  const when = todo.kind === "future" ? "未来待办" : smartDayLabel(todo.date, bjtDate());
+  const when = todo.habit ? "习惯" : todo.kind === "future" ? "未来待办" : smartDayLabel(todo.date, bjtDate());
   return `<li class="idea-todo${todo.completed ? " done" : ""}${todo.deleted ? " gone" : ""}"><span class="idea-todo-mark" aria-hidden="true">${
     todo.deleted ? "×" : todo.completed ? "✓" : "○"}</span><span class="idea-todo-text">${e(todo.text)}</span><em>${
     todo.deleted ? "已删除" : e(when)}</em></li>`;
@@ -97,8 +98,7 @@ function card(item, readOnly) {
     `<button type="button" data-nw-source="${e(ref.source)}" data-nw-point="${e(ref.id)}">
       <time>${e(day(ref.date))}</time> ${e(ref.changed?'原文有改动，点开核对':ref.text)}</button>`).join('')}</details>`:'';
   const progress=item.token?`<div class="nw-idea-state"><span>${e(item.label)}</span>${item.todos.length?
-    `<button type="button" data-nw-source="${e(item.id)}" data-nw-mode="tasks">待办 ${
-      item.todos.filter(t=>t.completed).length}/${item.todos.length}</button>`:''}</div>`:"";
+    `<button type="button" data-nw-source="${e(item.id)}" data-nw-mode="tasks">${taskLabel(item.todos)}</button>`:''}</div>`:"";
   // One date per card: when it was written, or for 已落地 the day it landed.
   const when = item.status === "landed"
     ? `<time datetime="${e(item.landed_at || "")}">${e(day(bjtDate(item.landed_at || Date.now())))}</time>`
@@ -113,6 +113,7 @@ ${item.todos.length ? `<ul class="idea-todos" aria-label="关联的待办">${ite
 </article>`;
 }
 export function renderIdeas(state = view) {
+  if(state===view&&view.private&&view.scope!==noteScope())clearPrivateIdeas();
   return (site.diaryPage ? notesTabs('ideas') : '') + ideasContent(state);
 }
 function ideasContent(state) {
@@ -203,7 +204,7 @@ export async function markIdea(id, to) {
       if(noteScope()!==scope||site.page!=='ideas')return;
       if(to==='active')view.filter='open';
       toast(({active:'已回到进行中',parked:'已暂放，可随时继续',landed:'已确认落地',dropped:'已收起，可撤回'})[to]);
-      if(to==='active'&&item.status==='step')organizeSource(id,{mode:'next'});
+      if(to==='active'&&item.status==='step')organizeSource(id,{mode:'next',point:item.pieces?.find(p=>p.source===id)?.id});
     }catch(error){
       if(scope===noteScope())toast(error.message||'进度还没更新，请重试。',true);
     }finally{marking.delete(id);if(scope===noteScope())paint();}
