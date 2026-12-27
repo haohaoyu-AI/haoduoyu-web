@@ -109,3 +109,107 @@
 #memos#memos .memo-save-notice { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; padding:8px 18px; color:var(--color-memo-base-warning); background:var(--color-memo-base-warning-muted); font-size:var(--font-size-12); line-height:1.5; }
 #memos#memos .memo-save-notice .memo-drafts { display:contents; padding:0; margin:0; background:none; }
 #memos#memos .memo-save-notice .btn { min-height:28px; padding:2px 6px; font-size:inherit; }
+
+/* 碎碎念，今日与时间轴共用三行预览。保留原文字号、各主题配色与底部输入栏。 */
+#main #daily-notes :is(#notes-entry-list,#notes-history-list) [data-note-preview="closed"] {
+  display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap;
+}
+#main #daily-notes :is(#notes-entry-list,#notes-history-list) [data-note-preview="open"] {
+  display:block; -webkit-line-clamp:unset; overflow:visible; white-space:pre-wrap;
+}
+#daily-notes .notes-preview-toggle {
+  display:block; width:fit-content; padding:4px 0; min-height:32px; border:0; background:none;
+  color:var(--site-accent-deep,var(--accent)); font:inherit; font-size:13px; cursor:pointer;
+}
+#daily-notes .notes-preview-toggle[hidden], #daily-notes [data-note-actions-for]:empty { display:none; }
+#daily-notes .note-entry-reader mark { background:var(--skin-selected,#ffe6aa); color:inherit; box-shadow:inset 0 -2px var(--site-accent); }
+#main #daily-notes #notes-entry-list > .note-entry-saved:not([hidden]) {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto; align-items:center;
+  column-gap:5px; row-gap:0; padding-block:9px 4px;
+}
+#main #daily-notes #notes-entry-list > .note-entry-saved > .note-entry-head { display:contents; }
+#main #daily-notes #notes-entry-list > .note-entry-saved > * { grid-column:1 / -1; min-width:0; }
+#main #daily-notes #notes-entry-list > .note-entry-saved > .note-entry-reader { grid-row:1; }
+#main #daily-notes #notes-entry-list > .note-entry-saved > .notes-preview-toggle { grid-row:2; }
+#main #daily-notes #notes-entry-list > .note-entry-saved .note-entry-time { grid-row:3; grid-column:1; }
+#main #daily-notes #notes-entry-list > .note-entry-saved .note-entry-label {
+  grid-row:3; grid-column:2; min-width:0; overflow-wrap:anywhere; font-size:13px; color:var(--ink-3);
+}
+#main #daily-notes #notes-entry-list > .note-entry-saved .note-entry-status { grid-column:1 / -1; }
+#main #daily-notes #notes-entry-list > .note-entry-saved > :is(.note-entry-more,.note-entry-edit,.note-entry-bin) {
+  position:relative; inset:auto; grid-row:3; grid-column:3; padding:0 5px; margin:0; min-width:44px; min-height:36px;
+}
+#main #daily-notes #notes-entry-list > .note-entry-saved > .note-entry-edit { grid-column:4; }
+#main #daily-notes #notes-entry-list > .note-entry-saved > .note-entry-bin { grid-column:5; width:44px; height:36px; }
+#main #daily-notes #notes-entry-list > .notes-legacy-saved > .note-entry-edit { grid-column:3 / -1; }
+#main #daily-notes #notes-entry-list > .note-entry-saved > [data-note-actions-for] { order:10; }
+#main #daily-notes #notes-history .notes-calendar-filters {
+  display:flex; flex-flow:row nowrap; align-items:center; gap:6px; padding:3px 8px;
+}
+#main #daily-notes #notes-history .notes-calendar-filters [hidden] { display:none; }
+#main #daily-notes #notes-history .notes-month-row { gap:0; }
+#main #daily-notes #notes-history .notes-month-field {
+  position:relative; display:grid; place-items:center; font-size:15px; font-weight:600; font-variant-numeric:tabular-nums;
+}
+#main #daily-notes #notes-history #notes-history-month {
+  position:absolute; inset:0; height:100%; width:100%; min-width:0; min-height:0; padding:0; margin:0; opacity:0; cursor:pointer;
+}
+#main #daily-notes #notes-history .notes-month-text #notes-month-caption { display:none; }
+#main #daily-notes #notes-history .notes-month-text #notes-history-month.input {
+  position:static; width:66px; opacity:1; font-size:13px;
+}
+#main #daily-notes #notes-history .notes-month-field:focus-within { outline:2px solid var(--site-accent); }
+#main #daily-notes #notes-history .notes-label-field { flex:1; min-width:0; max-width:240px; }
+#main #daily-notes #notes-history #notes-history-label { width:100%; max-width:100%; text-overflow:ellipsis; }
+#main #daily-notes #notes-history .notes-mode-switch { margin-left:auto; }
+#main #daily-notes #notes-history .notes-calendar-layout { gap:8px; margin-top:10px; }
+#main #daily-notes #notes-history .notes-calendar-summary { font-size:13px; font-weight:500; overflow-wrap:anywhere; color:var(--ink-2); }
+#main #daily-notes #notes-history-list { margin-top:8px; max-width:none; }
+#main #daily-notes #notes-history-status:empty { display:none; }
+#main #daily-notes #notes-history .notes-tl-day { grid-template-columns:40px 18px minmax(0,1fr); padding-bottom:10px; }
+#main #daily-notes #notes-history :is(.notes-tl-date,.notes-card-open,.notes-tl-foot) {
+  background:none; border:0; margin:0; padding:0; width:100%; text-align:left; color:inherit; font:inherit; cursor:pointer;
+}
+#main #daily-notes #notes-history .notes-tl-date { padding-top:9px; align-self:start; min-width:0; }
+#main #daily-notes #notes-history .notes-tl-card { padding:1px 12px; }
+#main #daily-notes #notes-history .notes-tl-foot { font-size:12px; min-height:30px; padding-bottom:7px; color:var(--ink-3); }
+#main #daily-notes #notes-history .notes-tl-card .notes-read-entry { padding:8px 0; }
+#main #daily-notes #notes-history .notes-card-open { display:flex; flex-direction:column; gap:4px; }
+#main #daily-notes #notes-history .notes-card { gap:4px; padding:10px 12px; }
+#main #daily-notes #notes-history :is(.notes-card-text,.notes-tl-preview,.notes-read-head,.notes-card-foot,.notes-card-group-title) {
+  min-width:0; width:100%; overflow-wrap:anywhere;
+}
+@media (max-width:767px) {
+  #main #daily-notes #notes-history .notes-calendar-filters { gap:1px; padding:0 3px; }
+  #main #daily-notes #notes-history .notes-month-row .notes-month-step,
+  #main #daily-notes #notes-history .notes-calendar-filters .icon-btn,
+  #main #daily-notes #notes-history .notes-mode-switch button {
+    box-sizing:border-box; width:34px; min-width:34px; height:42px; min-height:42px; border:0; padding:0;
+  }
+  #main #daily-notes #notes-history .notes-calendar-filters .icon-btn::before { inset:0; }
+  #main #daily-notes #notes-history .notes-mode-switch { gap:0; padding:0; min-height:0; }
+  #main #daily-notes #notes-history .notes-month-field { height:42px; font-size:13px; }
+  #main #daily-notes #notes-history .notes-label-field { position:relative; padding-right:12px; }
+  #main #daily-notes #notes-history .notes-label-field::before {
+    content:attr(data-picked); display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    line-height:42px; text-align:center; font-size:13px;
+  }
+  #main #daily-notes #notes-history .notes-label-field::after {
+    content:""; position:absolute; top:17px; right:4px; width:6px; height:6px; transform:rotate(45deg);
+    border:solid currentColor; border-width:0 1px 1px 0; pointer-events:none;
+  }
+  #main #daily-notes #notes-history #notes-history-label { position:absolute; inset:0; height:42px; padding:0; opacity:0; }
+  #main #daily-notes #notes-history .notes-label-field:focus-within { outline:2px solid var(--site-accent); }
+  #main #daily-notes #notes-history .notes-calendar-main { padding:10px 6px; }
+  #main #daily-notes #notes-history .notes-tl-day { grid-template-columns:32px 16px minmax(0,1fr); }
+  #main #daily-notes #notes-history .notes-tl-dot::after { width:7px; height:7px; }
+  #main #daily-notes #notes-history .notes-tl-num { font-size:22px; }
+}
+@media (max-width:359px) {
+  #main #daily-notes #notes-history .notes-month-row .notes-month-step { width:24px; min-width:24px; }
+  #main #daily-notes #notes-history .notes-calendar-filters .icon-btn,
+  #main #daily-notes #notes-history .notes-mode-switch button { width:30px; min-width:30px; }
+}
+#gs-results .gs-note-filters { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; font-size:13px; color:var(--ink-2); }
+#gs-results .gs-note-filters span { flex:1 1 160px; overflow-wrap:anywhere; }
+#gs-results .gs-note-filters .btn { padding-inline:2px; color:var(--site-accent-deep,var(--accent)); font-size:13px; }

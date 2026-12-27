@@ -6,6 +6,7 @@ import {noteSendWaiting} from '../core/note-entries-state.mjs';
 import {paintNoteSuggestion} from './note-suggest.mjs';
 import {renderNotesMonthMarkup} from '../notes-month-controller.mjs';
 import {dockVoiceButton} from '../voice-dock.mjs';
+import {noteActions, notePreview} from '../notes-preview.mjs';
 import {noteRecordingCopies} from '../recording-copy.mjs';
 
 function legacyEditorMarkup() {
@@ -52,7 +53,9 @@ export function renderDailyNotes() {
     '<section id="notes-history" hidden aria-label="碎碎念时间轴">' +
     '<div class="notes-calendar-layout"><aside class="notes-calendar-filters">' +
     '<div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button>' +
-    '<label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label>' +
+    '<label class="notes-month-field"><span class="sr-only">跳转年月</span>' +
+    '<span id="notes-month-caption" aria-hidden="true">选年月</span>' +
+    '<input type="month" id="notes-history-month" class="input" min="0001-01" max="9999-12"></label>' +
     '<button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div>' +
     '<label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label>' +
     '<label class="notes-label-field"><span class="sr-only">标签</span>' +
@@ -214,7 +217,9 @@ function paintSavedEntry(node, item, confirmId = '') {
   sent.textContent = item.manualSubmitted && !item.dirty && item.phase === 'saved' ? '发送成功' : '';
   sent.classList?.remove?.('hdy-wait');
   const draft = noteDraftNeedsAttention(item), body = node.querySelector('.note-entry-reader');
-  body.textContent = item.deleted ? '这条记录已删除。' : displayedText(item);
+  const text = item.deleted ? '这条记录已删除。' : displayedText(item);
+  if (body.textContent !== text) body.textContent = text;
+  notePreview(body, {enabled:!draft});
   body.classList.toggle('note-entry-draft-label', draft); node.dataset.draft = String(draft);
   const edit = node.querySelector('[data-note-entry-action="edit"]'); edit.hidden = !item.canEdit && !draft;
   edit.textContent = draft ? '继续编辑草稿' : item.deleted ? '查看' : '编辑';
@@ -236,6 +241,8 @@ function paintSavedEntry(node, item, confirmId = '') {
   for (const button of ask.querySelectorAll('button')) button.disabled = busy;
   paintNoteSuggestion(node, item);
   noteRecordingCopies(node, item, draft);
+  const saved = !draft && item.version > 0 && !item.localQueued && !item.deleted;
+  noteActions(node, saved && !node.closest?.('#notes-today')?.hidden ? item.id : '');
 }
 function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
   paintEntrySummary(node, item);
@@ -313,7 +320,9 @@ function paintLegacySummary(root, legacy, active) {
   label.textContent = root.dataset.category === 'work' ? '工作' : '生活';
   node.hidden = active === 'legacy' || !(legacy.version > 0 || draft);
   paintTime(node.querySelector('time'), legacy.updatedAt);
-  node.querySelector('.note-entry-reader').textContent = draft ? legacy.draft : legacy.deleted ? '原有记录已删除。' : legacy.serverText;
+  const body = node.querySelector('.note-entry-reader'), text = draft ? legacy.draft : legacy.deleted ? '原有记录已删除。' : legacy.serverText;
+  if (body.textContent !== text) body.textContent = text;
+  notePreview(body, {enabled:!draft && Boolean(text)});
   node.querySelector('.note-entry-status').textContent = draft ? statuses[legacy.phase] || '保留的原有草稿' : '原有记录 · 只读';
   node.querySelector('.note-entry-status').dataset.phase = legacy.phase;
   node.querySelector('.note-entry-message').textContent = legacy.error;
@@ -351,7 +360,9 @@ function paintOtherLegacy(root, list, legacy, category) {
   if (!legacy) return;
   node.querySelector('.note-entry-label').textContent = category === 'work' ? '工作' : '生活';
   paintTime(node.querySelector('time'), legacy.updatedAt);
-  node.querySelector('.note-entry-reader').textContent = draft ? legacy.draft : legacy.deleted ? '原有记录已删除。' : legacy.serverText;
+  const body = node.querySelector('.note-entry-reader'), text = draft ? legacy.draft : legacy.deleted ? '原有记录已删除。' : legacy.serverText;
+  if (body.textContent !== text) body.textContent = text;
+  notePreview(body, {enabled:!draft && Boolean(text)});
   node.querySelector('.note-entry-status').textContent = draft ? statuses[legacy.phase] || '保留的原有草稿' : '原有记录 · 只读';
   const message = node.querySelector('.note-entry-message'); message.textContent = legacy.error; message.hidden = !legacy.error;
   const edit = node.querySelector('[data-notes-action="edit-other-legacy"]');

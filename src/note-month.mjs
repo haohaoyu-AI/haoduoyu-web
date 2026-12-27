@@ -31,7 +31,21 @@ export function noteMonthQueries(source) {
 export const noteMonthSources=Object.freeze(sources.map(source=>Object.freeze({...source})));
 const params=(source,owner,start,end,limit)=>[owner,...(source.legacy?[]:[source.category]),start,end,limit];
 
-export async function handleNoteMonth(db,request,owner,initialRevision) {
+// 四个来源各从月份边界按索引找一条。没有更早的记录才返回 null。
+export function adjacentNoteMonths(owner,start,end) {
+  const args=[],fields=[];
+  for(const [op,bound,order,name] of [['<',start,'DESC','previous'],['>',end,'ASC','next']]) {
+    const candidates=sources.map(({table,legacy,category})=>{
+      args.push(owner,...(legacy?[]:[category]),bound);
+      return 'SELECT date FROM (SELECT date FROM '+table+' WHERE user_id=?'+(legacy?'':' AND category=?')+
+        ' AND date'+op+'? AND deleted_at IS NULL'+(legacy?" AND text<>''":'')+' ORDER BY date '+order+' LIMIT 1)';
+    });
+    fields.push('(SELECT substr(date,1,7) FROM ('+candidates.join(' UNION ALL ')+') ORDER BY date '+order+' LIMIT 1) AS '+name);
+  }
+  return ['SELECT '+fields.join(','),...args];
+}
+
+export async function handleNoteMonth(db,request,owner,initialRevision,signedIn=false) {
   if(request.method!=='GET')throw fail(405,'METHOD_NOT_ALLOWED','月记录只提供读取');
   const header=request.headers.get('X-Note-Labels-Version'),aware=header==='3'?3:header==='2'?2:header==='1'?1:0;
   const query=new URL(request.url).searchParams;
@@ -70,6 +84,8 @@ export async function handleNoteMonth(db,request,owner,initialRevision) {
     const value={format:'haoduoyu-note-month-v1',month,complete:true,labels_version:aware,days:[...days].sort(([a],[b])=>a.localeCompare(b)).map(([date,items])=>({
       date,items:items.sort((a,b)=>String(a.created_at??'').localeCompare(String(b.created_at??''))||a.entity_id.localeCompare(b.entity_id))
     }))};
+    if(signedIn&&request.headers.get('X-Note-Neighbors')==='1')
+      value.neighbors=await store.get(...adjacentNoteMonths(owner,start,end));
     const serialized=JSON.stringify({data:value});
     if(Buffer.byteLength(serialized)>MAX_BYTES)tooLarge();
     return new Response(serialized,{headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
