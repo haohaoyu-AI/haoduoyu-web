@@ -1,7 +1,7 @@
 // 网站填的额度、校准值、估算、测试结果都不是凭据。这里只读服务端核对结果，不向核对方提供任务内容。
 import {aiResourceBridge} from './ai-resource-bridge.mjs';
 import {AI_FEATURES,AUTO_FEATURES} from './ai-provider-settings.mjs';
-import {lostId} from './ai-keys.mjs';
+import {autoModelId,lostId} from './ai-keys.mjs';
 
 const FRESH_MS=5*60000;
 const providers=['openai','claude','gemini'];
@@ -11,23 +11,37 @@ const fresh=(row,now)=>stamp(row.checkedAt)&&row.checkedAt<=now&&now-row.checked
 export const resourceOwner=(owner,env,actor)=>Boolean(owner&&owner===env.DAILY_NOTES_OWNER_ID?.toLowerCase()&&
   (!actor||actor.id===owner)&&(env.verifiedLoginUserId!==undefined?env.verifiedLoginUserId===owner:actor?.kind==='session'));
 
-function modelFits({provider,model,kind}) {
+function modelFits({provider,model,kind,supportedGenerationMethods}) {
   if(!name(model)||/transcribe|realtime|audio|tts|embedding|image|moderation|live|robotics|computer-use|search/i.test(model))return false;
   if(provider==='claude')return /^claude-[a-z0-9][a-z0-9.-]{0,80}$/.test(model);
-  if(provider==='gemini')return /^gemini-[A-Za-z0-9._-]{1,80}$/.test(model);
-  return /^(gpt-[a-z0-9]|chatgpt-[a-z0-9]|o\d)/i.test(model)||kind==='cli'&&/^codex-[a-z0-9]/i.test(model);
+  if(provider==='gemini')return /^gemini-[A-Za-z0-9._-]{1,80}$/.test(model)&&
+    (supportedGenerationMethods===undefined||Array.isArray(supportedGenerationMethods)&&supportedGenerationMethods.includes('generateContent'));
+  if(kind==='cli'&&/^codex-[a-z0-9]/.test(model))return true;
+  return /^(gpt-[a-z0-9]|chatgpt-[a-z0-9]|o\d)/.test(model)&&!/instruct|codex/i.test(model);
 }
-export function resourceStopReason(row,now=Date.now()) {
+function supportsEffort(row,effort) {
+  return !effort||row.efforts===undefined||Array.isArray(row.efforts)&&row.efforts.includes(effort);
+}
+export function resourceStopReason(row,now=Date.now(),{received=false,input}={}) {
   if(row.verified!==true||!fresh(row,now)||!stamp(row.expiresAt)||!Number.isFinite(row.remaining))return '额度或有效期待核实';
   if(row.expiresAt<=now)return '额度已过期';
-  if(row.remaining<=0)return '额度已用完';
+  // 不因刚发出的这一次恰好用完最后额度而丢弃合法结果。
+  if(!received&&row.remaining<=0)return '额度已用完';
   if(row.authorized!==true)return '未确认授权';
   if(row.hardLimit!==true)return '未核实服务商的扣费硬限制';
   if(row.noExtraCharge!==true)return '无法确认不会额外扣费';
   if(!row.features.length)return '没有匹配的文字功能';
   if(row.kind==='cli'&&!row.connected)return 'CLI 未接通';
-  if(row.capped)return '已到网站上限';
+  if(!received&&row.capped)return '已到网站上限';
+  if(row.modelUntil>now)return '这个来源的模型暂时不可用';
   if(row.resting)return '钥匙暂时不可用';
+  // 有更窄的能力限制时按实际请求再核对，不截短内容，也不靠试发来探测。
+  if(input) {
+    if(!supportsEffort(row,input.effort))return '不支持已选强度';
+    const exceeds=(limit,n)=>limit!==undefined&&(!Number.isSafeInteger(limit)||limit<n);
+    const tokens=row.kind==='api'&&row.provider==='claude'?Math.max(4096,input.maxTokens*2):input.maxTokens;
+    if(exceeds(row.maxInputChars,input.system.length+input.user.length)||exceeds(row.maxOutputTokens,tokens))return '超出模型可处理的长度';
+  }
   return '';
 }
 
@@ -67,7 +81,9 @@ export async function readResources(db,owner,env,held,capped,actor) {
       const features=AUTO_FEATURES.filter(id=>Array.isArray(item.features)&&item.features.includes(id)&&!(kind==='cli'&&id==='diary'));
       const trouble=entry&&held.troubles.get(entry.id);
       const row={kind,provider,model,sourceId,entry,checkedAt,expiresAt,remaining,features,verified,authorized,hardLimit,noExtraCharge,
+        generation:item.generation,efforts:item.efforts,maxInputChars:item.maxInputChars,maxOutputTokens:item.maxOutputTokens,
         connected:typeof bridge.run==='function',capped:entry&&capped.has(provider),resting:trouble&&(trouble.until>now||trouble.reason==='invalid')};
+      row.modelUntil=held.troubles.get(autoModelId(row))?.until;
       rows.push({...row,reason:resourceStopReason(row,now)});
     }
     return rows;
@@ -84,6 +100,7 @@ export function resourceView(rows,provider) {
 // 只在调用前选一次。先耗用快到期的赠额，日期相同尊重原顺序；订阅没有 API 余额和网站估价。
 export function chooseResource(rows,feature,choice,held,{apiOnly=false,now=Date.now()}={}) {
   if(!AUTO_FEATURES.includes(feature)||choice.model==='off')return {reason:'这个功能没有开启自动选用'};
+  if(choice.providerSettings.routes[feature]===null)return {reason:'原先选择的服务或模型无法识别，请重新选择'};
   const allowed=choice.route?.providers,prior=choice.settings.features[feature]?.model;
   const reasons=new Set(),ready=[];
   for(const row of rows) {
@@ -98,6 +115,8 @@ export function chooseResource(rows,feature,choice,held,{apiOnly=false,now=Date.
     const reason=resourceStopReason(row,now);
     if(reason){reasons.add(reason);continue;}
     if(!row.features.includes(feature)){reasons.add('未核实支持此功能');continue;}
+    const effort=choice.effort||(provider==='claude'?AI_FEATURES[feature].claudeEffort||'low':'');
+    if(!supportsEffort(row,effort)){reasons.add('不支持已选强度');continue;}
     if(entry&&held.troubles.get(lostId(feature,entry))?.until>now){reasons.add('这个功能刚才连接失败');continue;}
     const order=entry?choice.order.findIndex(key=>key.id===entry.id&&key.type===provider):allowed?.indexOf(selected)??0;
     if(order<0){reasons.add('钥匙已停用');continue;}

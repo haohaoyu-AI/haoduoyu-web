@@ -205,8 +205,13 @@ async function rest(db,id,failure) {
     DO UPDATE SET detail_json=excluded.detail_json,created_at=excluded.created_at WHERE excluded.created_at>=matrix_audit.created_at`)
     .bind(TROUBLE+id,'ai-settings','ai-keys.cooldown',TROUBLE+id,JSON.stringify({reason:failure.reason}),at).run();
 }
-// 自动选用不会在本次请求里换投。把服务商的拒绝或连接失败留给下一件事参考。
-export async function restAfterAutoFailure(db,feature,entry,error) {
+// 失效的模型只在这个来源上暂缓，不能连累同一把钥匙的其他模型或原来的手动选择。
+export const autoModelId=({kind,provider,sourceId,entry,model})=>'model:'+createHash('sha256')
+  .update(JSON.stringify([kind,provider,sourceId,entry?.id,model])).digest('hex');
+export async function restAfterAutoFailure(db,feature,row,error) {
+  if(error?.reason==='model'||error?.status===404)return rest(db,autoModelId(row),{reason:'model',cool:SHORT_REST_MAX_MS});
+  const {entry}=row;
+  if(!entry||ONE_OFF.includes(error?.reason))return;
   if(error?.aiRetry)await rest(db,entry.id,{reason:error.reason||'busy',cool:error.cool});
   else if(error?.aiNext)await rest(db,lostId(feature,entry),{reason:'lost'});
 }

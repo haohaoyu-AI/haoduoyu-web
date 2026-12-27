@@ -910,3 +910,147 @@ test('只收到模型响应头并不算完成，超时后不接纳迟到的正�
     {actor:{kind:'session',id:owner}}),{code:'AI_AUTO_UNCERTAIN'});
   assert.ok(signal.aborted);
 });
+
+test('同一动作的未决状态跨过五分钟也不换投，成功后仍能主动再用',async t=>{
+  const {add,save,answer,send,cli,source,calls,state,env,sql}=syntheticResources(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  await add('openai');state.items=[source('openai')];await save({automatic:{todo:true,body:true}});
+  answer.openai=()=>{throw new Error('模拟连接中断');};
+  await assert.rejects(send(),{code:'AI_AUTO_UNCERTAIN'});
+  t.mock.timers.tick(301000);state.items=[cli('claude')];
+  await assert.rejects(send(),{code:'AI_AUTO_DUPLICATE'});
+  const run=env.aiResourceBridge.run;
+  env.aiResourceBridge.run=async input=>{state.sent.push(input);throw new Error('未收到回答');};
+  await assert.rejects(send('body','同一周的小结'),{code:'AI_AUTO_UNCERTAIN'});
+  env.aiResourceBridge.run=run;
+  const actionKey='合成的同一次待办动作';
+  await send('todo','清单指令',{actionKey});
+  await assert.rejects(send('todo','识别句子',{actionKey}),{code:'AI_AUTO_DUPLICATE'});
+  t.mock.timers.tick(301000);state.items[0].checkedAt=Date.now();
+  await assert.rejects(send('body','同一周的小结'),{code:'AI_AUTO_DUPLICATE'});
+  await send('todo','识别句子',{actionKey});
+  assert.equal(calls.length,1);assert.equal(state.sent.length,3);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM matrix_audit WHERE detail_json LIKE ?").get('%'+actionKey+'%').n,0);
+});
+
+test('旧防重记录只有在能核实成功时才允许主动再用',async t=>{
+  const {save,send,cli,state,env,sql}=syntheticResources(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  state.items=[cli('claude')];await save({automatic:{todo:true}});
+  await send('todo','有凭据的完成');
+  const run=env.aiResourceBridge.run;
+  env.aiResourceBridge.run=async()=>{throw new Error('合成中断');};
+  await assert.rejects(send('todo','没有完成'),{code:'AI_AUTO_UNCERTAIN'});
+  sql.exec("UPDATE matrix_audit SET detail_json=json_remove(detail_json,'$.state') WHERE action='ai-auto.claim'");
+  env.aiResourceBridge.run=run;t.mock.timers.tick(301000);state.items[0].checkedAt=Date.now();
+  await assert.rejects(send('todo','没有完成'),{code:'AI_AUTO_DUPLICATE'});
+  await send('todo','有凭据的完成');
+  assert.equal(state.sent.length,2);
+});
+
+test('等待每日名额期间权限、设置或有效期变化不投递，未发送信号与认领释放可供调用方撤销预占',async t=>{
+  const {db,save,send,cli,state}=syntheticResources(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const item=cli('openai');
+  state.items=[item];await save({automatic:{todo:true}});
+  const prepare=db.prepare.bind(db);
+  for(const cause of ['expired','settings','revoked']) {
+    const starting=Promise.withResolvers(),resume=Promise.withResolvers();
+    db.prepare=text=>{
+      const stmt=prepare(text),run=stmt.run.bind(stmt);
+      if(text.includes('INSERT INTO matrix_audit')&&!text.includes('ON CONFLICT'))stmt.run=async()=>{
+        const value=await run();starting.resolve();await resume.promise;return value;
+      };
+      return stmt;
+    };
+    const pending=assert.rejects(send('todo',cause),error=>error.aiNotSent===true&&['AI_AUTO_CHANGED','AI_AUTO_PAUSED'].includes(error.code));
+    await starting.promise;db.prepare=prepare;
+    if(cause==='expired')item.expiresAt=Date.now();
+    if(cause==='settings')await save({todo_off:true});
+    if(cause==='revoked')item.authorized=false;
+    resume.resolve();await pending;
+    assert.equal(state.sent.filter(req=>req.user===cause).length,0);
+    item.expiresAt=Date.now()+3600000;item.authorized=true;
+    if(cause==='settings')await save({todo_off:false});
+    await send('todo',cause);
+    assert.equal(state.sent.filter(req=>req.user===cause).length,1);
+  }
+});
+
+test('回包前核验同一来源的本人、代次、能力和费用保护，正常用完最后额度仍可采用',async t=>{
+  const {state,cli,env,save,send,owner,add,source,answer,calls}=syntheticResources(t);
+  await save({automatic:{todo:true}});
+  const run=env.aiResourceBridge.run;
+  for(const patch of [{authorized:false},{noExtraCharge:false},{hardLimit:false},{generation:2},{sourceId:randomUUID()},
+    {features:['body']},{owner:randomUUID()},{verified:false},{expiresAt:Date.now()-1}]) {
+    const item=cli('claude',{generation:1});
+    state.items=[item];
+    env.aiResourceBridge.run=async input=>{Object.assign(item,patch);return run(input);};
+    await assert.rejects(send('todo',Object.keys(patch)[0]),{code:'AI_AUTO_CHANGED'});
+  }
+  state.items=[cli('claude',{remainingUnits:1})];
+  env.aiResourceBridge.run=async input=>{state.items[0].remainingUnits=0;return run(input);};
+  assert.equal((await send('todo','最后一份')).model,'claude-test');
+  await add('openai');state.items=[source('openai')];
+  answer.openai=()=>{env.verifiedLoginUserId=randomUUID();};
+  await assert.rejects(send('todo','换登录'),{code:'AI_AUTO_CHANGED'});
+  env.verifiedLoginUserId=owner;
+  answer.openai=()=>{state.items[0].features=[];};
+  await assert.rejects(send('todo','已撤销 API 能力'),{code:'AI_AUTO_CHANGED'});
+  assert.equal(calls.length,2);
+});
+
+test('自动只暂缓找不到的模型，同一把钥匙还能用于别的型号，单条被拒不封整家',async t=>{
+  const {save,add,answer,state,source,send,api,calls}=syntheticResources(t);
+  await add('openai','gemini');
+  const first=source('openai',{model:'gpt-first',expiresAt:Date.now()+1200000}),second={...first,model:'gpt-second'};
+  state.items=[first,second,source('gemini')];await save({automatic:{todo:true}});
+  answer.openai=()=>new Response('',{status:404});
+  await assert.rejects(send('todo','找不到'),{code:'AI_AUTO_UNCERTAIN'});
+  assert.equal(feature(await api('GET',''),'todo').now.model,'gpt-second');
+  answer.openai=()=>new Response('',{status:400});
+  await assert.rejects(send('todo','单条拒绝'),{code:'AI_AUTO_UNCERTAIN'});
+  delete answer.openai;
+  assert.equal((await send('todo','另一条')).model,'gpt-second');
+  state.items.splice(1,1);
+  assert.equal((await send('todo','只剩别家')).model,'gemini-test');
+  assert.deepEqual(calls.map(c=>c.type),['openai','openai','openai','gemini']);
+});
+
+test('自动文字能力与模型菜单相符，更窄的强度、接口和长度限制不试发',async t=>{
+  const {add,api,save,answer,state,source,send,calls}=syntheticResources(t);
+  await add('openai','gemini');await save({automatic:{todo:true}});
+  const ids=['gpt-example-instruct','gpt-example-codex','gpt-test','gpt-image-1','gpt-live-transcribe','gpt-audio'];
+  answer.openai=()=>Response.json({data:ids.map(id=>({id}))});
+  const menu=await api('GET','/models?provider=openai');
+  delete answer.openai;
+  for(const model of ids) {
+    state.items=[source('openai',{model})];
+    if(menu.text.some(item=>item.id===model))assert.equal((await send('todo',model)).model,model);
+    else await assert.rejects(send('todo',model),{code:'AI_AUTO_PAUSED'});
+  }
+  assert.deepEqual(menu.text.map(item=>item.id),['gpt-test']);
+  state.items=[source('gemini',{supportedGenerationMethods:['embedContent']})];
+  await assert.rejects(send(),{code:'AI_AUTO_PAUSED'});
+  await save({routes:{todo:{...list('openai'),effort:'high'}}});
+  for(const restriction of [{efforts:['low']},{maxInputChars:1},{maxOutputTokens:1}]) {
+    state.items=[source('openai',restriction)];await assert.rejects(send(),{code:'AI_AUTO_PAUSED'});
+  }
+  assert.equal(calls.length,2);
+});
+
+test('只选 Claude 的旧设置读不懂时保持暂停，单独改上限不清掉选择，重新指定后才放行',async t=>{
+  const {sql,add,save,send,calls,state,source,api}=syntheticResources(t);
+  await add('claude','gemini');state.items=[source('gemini')];
+  await save({automatic:{todo:true},routes:{todo:list('claude')}});
+  sql.prepare("UPDATE matrix_audit SET detail_json=json_set(detail_json,'$.routes.todo.effort','unknown') WHERE id='ai-providers:settings'").run();
+  assert.match(feature(await api('GET',''),'todo').automatic.reason,/无法识别/);
+  await assert.rejects(send(),{code:'AI_AUTO_PAUSED'});
+  await save({accounts:{gemini:{cap_usd:5}}});
+  await assert.rejects(send(),{code:'AI_AUTO_PAUSED'});
+  assert.equal(calls.length,0);
+  const raw=JSON.parse(sql.prepare("SELECT detail_json FROM matrix_audit WHERE id='ai-providers:settings'").get().detail_json);
+  assert.equal(raw.routes.todo.providers[0].provider,'claude');assert.equal(raw.routes.todo.effort,'unknown');
+  await save({routes:{todo:list('gemini')}});
+  assert.equal((await send()).model,'gemini-test');
+});

@@ -86,6 +86,7 @@ const calibrationOf=value=>plain(value)&&Number.isFinite(value.balance_usd)&&/^\
 export const CAPTION_HOURS=30;
 export const captionHours=value=>typeof value==='number'&&Number.isFinite(value)&&value>=1&&value<=300?Math.round(value*2)/2:null;
 const quietly=work=>{try{return work();}catch{return null;}};
+const unreadable=Symbol('unreadable routes');
 
 /** 读保存过的设置。一项看不懂只丢这一项（当作没设过），不影响别的。 */
 export async function readProviderSettings(db,store=storeFor(db)) {
@@ -97,8 +98,15 @@ export async function readProviderSettings(db,store=storeFor(db)) {
     cloud_captions:{on:saved?.cloud_captions?.on===true,hours:captionHours(saved?.cloud_captions?.hours)??CAPTION_HOURS}};
   // 只保存谁为哪个功能打开了自动选用。跨账号恢复时保持暂停，不能转回可能收费的普通模式。
   for(const id of AUTO_FEATURES)if(saved?.automatic?.[id])result.automatic[id]=String(saved.automatic[id]);
-  for(const [name,value] of Object.entries(plain(saved?.routes)?saved.routes:{})) {
-    const route=quietly(()=>cleanRoute(name,value));if(route)result.routes[name]=route;
+  // 手动流程仍按原来的兼容规则读。自动选用必须区分从未指定和已经指定但读不懂。
+  const routes=plain(saved?.routes)?saved.routes:saved&&Object.hasOwn(saved,'routes')?Object.fromEntries(AUTO_FEATURES.map(id=>[id,null])):{};
+  for(const [name,value] of Object.entries(routes)) {
+    const route=quietly(()=>cleanRoute(name,value));
+    if(route)result.routes[name]=route;
+    else if(AUTO_FEATURES.includes(name)){
+      result.routes[name]=null;
+      (result[unreadable]??={})[name]=value;
+    }
   }
   for(const [id,value] of Object.entries(plain(saved?.accounts)?saved.accounts:{})) {
     if(!accountPattern.test(id)||!plain(value))continue;
@@ -112,14 +120,16 @@ export async function readProviderSettings(db,store=storeFor(db)) {
 }
 export function queueProviderSettings(store,settings) {
   // 旧版会丢弃带陌生字段的整条账号设置。参考数单独放，回退后原来的上限和校准仍然可读。
-  const accounts={},gifts={};
+  const accounts={},gifts={},routes={...settings.routes};
+  // 改上限等无关项时原样留下旧选择。重新选服务或明确恢复默认后才解除暂停。
+  for(const [id,value] of Object.entries(settings[unreadable]||{}))if(routes[id]===null)routes[id]=value;
   for(const [id,{gift_usd,...account}] of Object.entries(settings.accounts)) {
     accounts[id]=account;
     if(gift_usd!=null)gifts[id]=gift_usd;
   }
   store.queue(`INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET detail_json=excluded.detail_json,created_at=excluded.created_at`,
-    rowId,'ai-settings','ai-providers.settings',rowId,JSON.stringify({...settings,accounts,gifts}),new Date().toISOString());
+    rowId,'ai-settings','ai-providers.settings',rowId,JSON.stringify({...settings,routes,accounts,gifts}),new Date().toISOString());
 }
 
 /** 重置日所在的这一期（北京时间）：{start, end, resets_on}。没填重置日按每月 1 号；31 号遇到短月取月底。 */
