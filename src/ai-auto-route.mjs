@@ -48,7 +48,7 @@ const matches=(row,current)=>current.kind===row.kind&&current.sourceId===row.sou
   current.model===row.model&&current.entry?.id===row.entry?.id&&current.generation===row.generation;
 
 // 发出前按现在的额度和顺序再选一次，只许原来源。收到后只核对该来源，不能因为这次合法用完了余额而作废。
-async function recheck({db,owner,env,feature,choice,options,checkSettings},row,input,received=false) {
+async function recheck({db,owner,env,feature,choice,options,checkSettings,guard},row,input,received=false) {
   const {actor}=options;
   let current;
   if(received) {
@@ -66,12 +66,11 @@ async function recheck({db,owner,env,feature,choice,options,checkSettings},row,i
     const keys=held.builtinActive?[...held.builtin,...held.entries]:held.entries;
     if(!keys.some(k=>k.id===row.entry.id&&k.type===row.provider))changed();
   }
-  if(actor?.kind==='session'&&actor.tokenHash&&!await statement(db,
-    'SELECT 1 AS active FROM sessions WHERE token_hash=? AND user_id=? AND expires_at>?',actor.tokenHash,owner,new Date().toISOString()).first())changed();
   if(!await checkSettings())changed();
   const settings=await readProviderSettings(db);
   if(settings.version!==choice.providerSettings.version||settings.automatic[feature]!==owner||
     JSON.stringify(settings.routes[feature])!==JSON.stringify(choice.providerSettings.routes[feature])||!resourceOwner(owner,env,actor))changed();
+  await guard.check();
   const reason=resourceStopReason(current,Date.now(),{received,input});
   if(reason)received?changed():pause(reason);
   return current;

@@ -23,7 +23,7 @@ export async function askClaude({env,key,model,effort,system,user,maxTokens,time
       await response.body?.cancel?.().catch(()=>{});response=await send(false);effortIgnored=response.ok;
     }
   }catch(error) {
-    if(error?.aiRetry)throw error;
+    if(error?.status||error?.aiRetry)throw error;
     throw lostContact('等待 Claude 超时或连接中断，没有保存结果');
   }
   if(!response.ok) {
