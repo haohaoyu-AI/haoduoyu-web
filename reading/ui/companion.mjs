@@ -148,6 +148,7 @@ export function createCompanion({ui,scope,locate,check}){
     item.append(jump);
     if(note.source.quote)item.append(el('blockquote',note.source.quote));
     if(note.thought)item.append(el('p','我的感悟 · '+note.thought));
+    if(note.question)item.append(el('p','我的问题 · '+note.question));
     if(note.ai)item.append(el('p','AI 整理 · '+note.ai));
     const edit=button('编辑',()=>guard(()=>write(note)),'line');
     const remove=button('删除',()=>confirmAction('删除这条本机笔记？删除后无法恢复。','确认删除',()=>run(async signal=>{
@@ -156,11 +157,12 @@ export function createCompanion({ui,scope,locate,check}){
       all=all.filter(n=>n.id!==note.id);
       if(editor.dataset.id===note.id){reset();tab('全部笔记');}
       item.remove();
-      editor.querySelectorAll("details").forEach(node=>node.remove());
+      editor.querySelectorAll('aside details').forEach(node=>node.remove());
       tell('已删除本机笔记');
     })),'line');
     if(note.delivery==='pending')edit.disabled=remove.disabled=true;
-    item.append(row(edit,remove),delivery(note,item));
+    item.append(row(edit,remove));
+    if(note.source.quote||note.thought||note.ai)item.append(delivery(note,item));
     return item;
   }
   function reset(){
@@ -201,6 +203,25 @@ export function createCompanion({ui,scope,locate,check}){
       if(suggest)refreshTimer=setTimeout(refresh,350);
     };
   }
+  function ask(note,quote){
+    const box=el('details',null,'companion-ask');
+    const question=field('我的问题',note.question||'','例如，这句话是什么意思？',500);
+    const preview=el('p');
+    function update(){
+      preview.textContent=Array.from(quote.value).length>1000?'摘录最多 1000 字':
+        [quote.value&&'摘录 · '+quote.value,'问题 · '+(question.input.value||'还没填写')].filter(Boolean).join('\n');
+    }
+    // 直聊会拼接最多六轮历史，且报到不证明零额外费用。没有隔离且有费用保障的渠道就不投递。
+    const send=button('发送问题',null,'line');
+    send.disabled=true;
+    box.open=!!note.question;
+    box.append(el('summary','问小书童'),el('small','暂时无法确认模型直连不会额外扣费，发送已停用。问题可随笔记保存在本机。','muted'),
+      question.group,el('small','内容预览 · 未发送','muted'),preview,send);
+    question.input.oninput=quote.oninput=update;
+    update();
+    editor.append(box);
+    return question.input;
+  }
   function write(note){
     clearTimeout(refreshTimer);
     dirty=false;
@@ -210,18 +231,19 @@ export function createCompanion({ui,scope,locate,check}){
     const quote=field('书中原文',note.source.quote,'可手动摘录，最多 1000 字',2000);
     quote.input.readOnly=!note.manual;
     const thought=field('我的感悟',note.thought,'记下自己的想法…',12000);
+    editor.replaceChildren(el('small',citation(note.source),'muted'),quote.group,thought.group);
+    if(note.ai)editor.append(el('p','AI 整理 · '+note.ai));
+    const question=ask(note,quote.input);
     const save=button('保存到本机',()=>run(async signal=>{
-      if(!quote.input.value.trim()&&!thought.input.value.trim()&&!note.ai)return tell('请先摘录或写点感悟');
+      if(!quote.input.value.trim()&&!thought.input.value.trim()&&!note.ai&&!question.value.trim())return tell('请先摘录或写点感悟');
       if(Array.from(quote.input.value).length>1000)return tell('摘录最多 1000 字');
-      const saved=await notes(scope,signal,{note:{...note,source:{...note.source,quote:quote.input.value},thought:thought.input.value}});
+      const saved=await notes(scope,signal,{note:{...note,source:{...note.source,quote:quote.input.value},thought:thought.input.value,question:question.value}});
       if(signal.aborted)return;
       all=[saved,...all.filter(n=>n.id!==saved.id)];
       reset();
       tab(source?.bookId===saved.source.bookId?'本书笔记':'全部笔记');
       tell('已保存到本机');
     }),'primary');
-    editor.replaceChildren(el('small',citation(note.source),'muted'),quote.group,thought.group);
-    if(note.ai)editor.append(el('p','AI 整理 · '+note.ai));
     editor.append(save);
     const update=suggestions(note,quote.input,thought.input);
     editor.oninput=()=>{dirty=true;update();};

@@ -92,16 +92,16 @@ test('关联只读本机，排除自身，关闭后记住选择',async t=>{
   const {page,box,open,click,save}=await setup(t);
   await save(sample,'旧感悟');
   await click('编辑');
-  assert.equal(await box.locator('summary').count(),0);
+  assert.equal(await box.locator('aside summary').count(),0);
   await open({...sample,bookId:'local-b',quote:'又見春風'});
-  await box.locator('summary').click();
-  assert.match(await box.locator('details').innerText(),/旧感悟/);
+  await box.locator('aside summary').click();
+  assert.match(await box.locator('aside details').innerText(),/旧感悟/);
   await click('关闭关联提示');
   await page.evaluate(()=>mount());
   await open(sample);
-  assert.equal(await box.locator('summary').count(),0);
+  assert.equal(await box.locator('aside summary').count(),0);
   await click('开启关联提示');
-  assert.equal(await box.locator('summary').count(),1);
+  assert.equal(await box.locator('aside summary').count(),1);
 });
 test('入库须勾选、两次确认登录，未决重开只查原回执',async t=>{
   const requests=[];
@@ -139,4 +139,20 @@ test('入库须勾选、两次确认登录，未决重开只查原回执',async 
   assert.deepEqual(requests.map(r=>r.method),['PUT','GET']);
   assert.equal(requests[1].url,'https://reader.test/api/v1/note-entries/operations/'+body.save_id);
   assert.equal(await box.getByRole('checkbox').count(),0);
+});
+test('问小书童只预览摘录和问题，费用未核实不发请求',async t=>{
+  const {page,box,open,click}=await setup(t,undefined,1280);
+  await open(sample);
+  await box.getByLabel('我的感悟').fill('不外发的感想');
+  await box.getByText('问小书童',{exact:true}).click();
+  await box.getByLabel('我的问题').fill('这里用了什么写法？');
+  assert.equal(await box.locator('.companion-ask p').textContent(),'摘录 · 春風又綠\n问题 · 这里用了什么写法？');
+  assert.ok(await box.getByRole('button',{name:'发送问题'}).isDisabled());
+  await click('保存到本机');
+  await box.getByText(/我的问题 · 这里/).waitFor();
+  await page.evaluate(()=>panelApi.close());
+  await open(null);
+  await click('编辑');
+  assert.equal(await box.getByLabel('我的问题').inputValue(),'这里用了什么写法？');
+  assert.equal(await box.getByLabel('书中原文').inputValue(),sample.quote);
 });
