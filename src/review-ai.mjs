@@ -64,9 +64,14 @@ export async function queueReviewSettings(store,owner,settings) {
   store.queue('INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)',
     randomUUID(),actorId(owner),'review-ai.settings',entity.settings(),JSON.stringify(cleanSettings(settings)),at);
 }
-export async function reviewAiSettings(db,owner) {
+async function settingsSnapshot(db,owner) {
   const saved=(await events(db,owner,entity.settings(),1))[0];
-  try{return cleanSettings(saved??{});}catch{return cleanSettings({});}
+  let settings;
+  try{settings=cleanSettings(saved??{});}catch{settings=cleanSettings({});}
+  return {settings,at:saved?.created_at??null};
+}
+export async function reviewAiSettings(db,owner) {
+  return (await settingsSnapshot(db,owner)).settings;
 }
 /** The model and effort one feature should use: a one-off choice, then the saved default, then the server default.
  * held 是已经读好的 {settings,providerSettings,keys}，设置页一次看全部功能时用，免得每个功能各读一遍库。 */
@@ -236,7 +241,8 @@ function checkManualMode(db,owner,feature,choice) {
 /** once：同一件事只发一次。当场被拒绝、没花钱的照样换下一把，结果不明或已经花了钱的不再发第二份。 */
 async function run(db,owner,env,feature,override,call,options={}) {
   const {once=false}=options;
-  const choice=await reviewAiChoice(db,owner,env,feature,override);
+  const snapshot=await settingsSnapshot(db,owner);
+  const choice=await reviewAiChoice(db,owner,env,feature,override,snapshot);
   if(choice.model==='off')throw fail(409,'AI_DISABLED','AI 识别已关闭，未发送');
   const selected=choice.automatic?await automaticRoute(db,owner,env,feature,choice,options):null;
   if(!selected&&choice.provider==='gemini'&&!choice.key)throw fail(503,'GEMINI_NOT_CONFIGURED','服务器还没有配置 Gemini 密钥，未调用 API；可先换回 OpenAI 模型');
@@ -250,7 +256,9 @@ async function run(db,owner,env,feature,override,call,options={}) {
     ...(selected?{notice:selected.kind==='cli'?'自动选用 CLI 订阅':'自动选用 API 赠额'}:{})};
   let reservation;
   const start=async()=>{reservation=await reserveRun(db,owner,log,common,spent.limit);};
-  const guard=aiRunGuard(db,env,options.actor);
+  const guard=aiRunGuard(db,env,options.actor,AUTO_FEATURES.includes(feature)&&{
+    version:choice.providerSettings.version,entity:entity.settings(),actor:actorId(owner),at:snapshot.at
+  });
   const checkMode=selected?null:checkManualMode(db,owner,feature,choice);
   const beforeSend=async()=>{
     if(checkMode)await checkMode();

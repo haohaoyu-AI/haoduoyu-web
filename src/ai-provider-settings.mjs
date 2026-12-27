@@ -31,7 +31,7 @@ export function unavailableReason(feature,provider) {
 }
 export const canServe=(capability,type)=>capability==='text'||(capability==='audio'?['openai','gemini'].includes(type):type==='openai');
 
-const rowId='ai-providers:settings';
+export const providerSettingsId='ai-providers:settings';
 const invalid=message=>{throw fail(400,'VALIDATION_ERROR',message);};
 const plain=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const MODELS={
@@ -90,7 +90,7 @@ const unreadable=Symbol('unreadable routes');
 
 /** 读保存过的设置。一项看不懂只丢这一项（当作没设过），不影响别的。 */
 export async function readProviderSettings(db,store=storeFor(db)) {
-  const row=await store.get('SELECT detail_json FROM audit WHERE id=?',rowId),saved=row?quietly(()=>JSON.parse(row.detail_json)):null;
+  const row=await store.get('SELECT detail_json FROM audit WHERE id=?',providerSettingsId),saved=row?quietly(()=>JSON.parse(row.detail_json)):null;
   const result={version:Number.isInteger(saved?.version)?saved.version:0,routes:{},accounts:{},before:{},automatic:{},
     // 长录音录完自动整理：没打开是 null；打开时记下时刻，在那以前录完的不管。
     auto_organize:Number.isFinite(saved?.auto_organize?.since)?{since:saved.auto_organize.since}:null,
@@ -129,7 +129,7 @@ export function queueProviderSettings(store,settings) {
   }
   store.queue(`INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET detail_json=excluded.detail_json,created_at=excluded.created_at`,
-    rowId,'ai-settings','ai-providers.settings',rowId,JSON.stringify({...settings,routes,accounts,gifts}),new Date().toISOString());
+    providerSettingsId,'ai-settings','ai-providers.settings',providerSettingsId,JSON.stringify({...settings,routes,accounts,gifts}),new Date().toISOString());
 }
 
 /** 重置日所在的这一期（北京时间）：{start, end, resets_on}。没填重置日按每月 1 号；31 号遇到短月取月底。 */
