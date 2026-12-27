@@ -130,7 +130,7 @@ export function diaryList(view, data) {
   const empty = items.length || current && data.today || data.warnings?.length ? '' :
     data.pending ? '<p class="muted hdy-wait">正在读日记…</p>' :
     `<p class="dj-empty">${month === 'none' ? '没有没日期的日记' : '这个月没有日记'}</p>`;
-  return (current ? todayRow(data.today, view) : '') + `<div class="dj-tl">${rows}</div>` + empty + more(data) + retryLine(data);
+  return (current ? todayRow(data.today, view) + (data.revisit || '') : '') + `<div class="dj-tl">${rows}</div>` + empty + more(data) + retryLine(data);
 }
 
 // ---- 某一天 ----

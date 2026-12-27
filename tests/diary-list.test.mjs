@@ -36,6 +36,9 @@ test('列表周月使用同款书签，去掉开头重复日期，跨年周两�
   const weekly={week:'2025-12-29'},monthly={month:'2025-12'};
   const preview=summaryExcerpt('# 2025年12月29日 – 2026年1月4日\n\n周小结 · 12.29 – 01.04\n\n- **[绿：散步]** 看见了雾。');
   assert.equal(preview,'散步 看见了雾。');
+  assert.equal(summaryExcerpt('本周周总结（3月2日—3月8日） 这一周去湖边散步。'),'这一周去湖边散步。');
+  assert.equal(summaryExcerpt('月小结（2025年9月）：留下了一本手账。'),'留下了一本手账。');
+  assert.equal(summaryExcerpt('本周总结（读书小组）讲的是词牌。'),'本周总结（读书小组）讲的是词牌。');
   const list=diaryList({},{items:[{weekly,preview},{monthly,preview:'月末。'}],month:'all'});
   assert.equal((list.match(/2025年12月29日 – 2026年1月4日/g)||[]).length,1);
   assert.equal((list.match(/class="dj-bookmark"/g)||[]).length,2);

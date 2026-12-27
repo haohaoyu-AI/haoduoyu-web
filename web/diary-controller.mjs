@@ -19,6 +19,7 @@ import {diaryDraft,diaryDraftOwner} from './diary-drafts.mjs';
 import {diaryEditorBody,wireDiaryEditor,wireDraftReader} from './diary-editor.mjs';
 import {diaryHeading,readingBody} from './diary-text.mjs';
 import {diaryExcerpt} from './diary-preview.mjs';
+import {revisitDates,revisitStrip,revisitKey,revisitFocus,restoreRevisit} from './diary-revisit.mjs';
 import {monthlyBook,calendarMonths,listMonths,openMonthly} from './diary-monthly.mjs';
 import {diaryPreview} from './diary-segments.mjs';
 import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
@@ -87,7 +88,8 @@ async function readListLines(view, data) {
   const current = () => !signal.aborted && view.askedLines === asked && active(view) && canReadHeart(view);
   const dates = data.items.filter(item => !item.weekly && !item.monthly).map(item => item.date);
   if (data.month === 'all' || view.today.startsWith(data.month)) dates.unshift(view.today);
-  const fresh = dates.filter(date => !asked.has(date) && validDailyNotesDate(date) && date <= view.today);
+  if (data.revisit && view.revisit?.open) dates.push(view.revisit.date);
+  const fresh = [...new Set(dates)].filter(date => !asked.has(date) && validDailyNotesDate(date) && date <= view.today);
   fresh.forEach(date => asked.add(date));
   for (let i=0; i<fresh.length; i+=60) {
     if (!current()) return;
@@ -193,7 +195,54 @@ function shownRows(view) {
 // 今天不在普通行里，但已经归档时也要能摘取今天的原文。
 function textRows(view) {
   const rows = shownRows(view);
-  return view.mode === 'list' && (view.month === 'all' || view.today.startsWith(view.month)) ? rows.concat(rowsOfDay(view.today)) : rows;
+  if (view.mode !== 'list' || view.month !== 'all' && !view.today.startsWith(view.month)) return rows;
+  const result = rows.concat(rowsOfDay(view.today)), memory = recallState(view);
+  if (memory?.open && !result.includes(memory.selected.row)) result.push(memory.selected.row);
+  return result;
+}
+// 回顾仅保留这次查看时的日期选择。收起时用现成目录算日期，不预取往年正文。
+function recallState(view) {
+  if (!(view.month === 'all' || view.today.startsWith(view.month)) || !sameOwner(view)) return;
+  const rows = currentBook()?.rows;
+  if (!rows) return;
+  const previous = view.revisit;
+  if (previous?.rows !== rows || previous.today !== view.today) {
+    const days = revisitDates(view.today,rows);
+    const keep = previous?.today === view.today && days.find(d=>d.date === previous.date);
+    const selected = keep || days[0];
+    view.revisit = {today:view.today,rows,days,selected,date:selected?.date,open:Boolean(keep && previous.open)};
+  }
+  return view.revisit.selected ? view.revisit : null;
+}
+function recallPreview(view) {
+  const memory = recallState(view);
+  if (!memory) return '';
+  if (!memory.open) return revisitStrip(memory.days);
+  const {date,selected,days} = memory, item = withText(selected.row);
+  const title = knownTitle(date) ?? diaryHeading(item.title);
+  const fallback = memory.failed || view.textFailed ? '暂时读不到预览，点开查看原文' : '正在读日记…';
+  const preview = canReadHeart(view) && view.lines.get(date)?.text || (item.waiting ? fallback : previewOf(item));
+  return revisitStrip(days,date,{title,preview});
+}
+async function recallAction(view, target) {
+  const memory = recallState(view);
+  if (!memory || view.mode !== 'list') return;
+  if (target.dataset.dj === 'revisit') memory.open = !memory.open;
+  else {
+    const selected = memory.days.find(day=>day.date === target.dataset.date);
+    if (!memory.open || !selected) return;
+    Object.assign(memory,{selected,date:selected.date});
+  }
+  const {selected,open} = memory, {signal} = view.request;
+  memory.failed = false;
+  drawView(view);
+  if (!open || !withText(selected.row).waiting) return;
+  let failed = false;
+  try { await loadTexts([selected.row]); } catch { failed = true; }
+  if (signal.aborted || !active(view) || !sameOwner(view) || view.mode !== 'list' ||
+      view.revisit !== memory || !memory.open || memory.selected !== selected) return;
+  memory.failed = failed || withText(selected.row).waiting;
+  drawView(view);
 }
 // 列表那一两行：正文开头。长的只看前 3000 字，算过的记着。
 const previews = new Map();
@@ -347,7 +396,7 @@ function composeView(view) {
     readMonthPart(view,view,months);
     if (view.monthRead?.failed) warnings.push('月小结暂未读到');
     const pending = archiveAllowed() && !currentBook() || view.monthRead?.pending;
-    return {month:view.month, items, today, warnings, pending, next:total > shown ? shown : null};
+    return {month:view.month, items, today, revisit:recallPreview(view), warnings, pending, next:total > shown ? shown : null};
   }
   if (view.mode === 'search') {
     // 手机里找到的一次显示 50 篇，多的点「查看更多」，篇数写全部找到的。
@@ -376,10 +425,10 @@ function composeView(view) {
 function keepListFocus(view) {
   if (view.mode !== 'list') return;
   const modal = $('.dj-summary-reader'), node = modal ? runtime.lastFocus : document.activeElement;
-  if (!node?.dataset?.dj || !view.results.contains(node)) return;
+  if (!node?.dataset?.dj || !view.results.contains(node) || node.closest('.dj-memories')) return;
   const {dj,date,week,month,id} = node.dataset;
   return () => {
-    const target = [...view.results.querySelectorAll('button[data-dj]')].find(({dataset:b}) =>
+    const target = [...view.results.querySelectorAll('button[data-dj]:not(.dj-memory-story)')].find(({dataset:b}) =>
       b.dj === dj && b.date === date && b.week === week && b.month === month && b.id === id);
     if (!target) return;
     if (modal) runtime.lastFocus = target; else target.focus({preventScroll:true});
@@ -401,7 +450,9 @@ function drawView(view) {
   if (html !== view.html) {
     const restoreFocus = keepListFocus(view);
     view.player?.dispose();
+    const focus = revisitFocus(document.activeElement);
     view.results.innerHTML = view.html = html;
+    if (view.mode === 'list' && data.revisit) restoreRevisit(view.results,focus);
     restoreFocus?.();
     // 点开过的「原文」重画以后还开着。
     for (const node of view.results.querySelectorAll('details[data-orig]')) if (view.opened.has(node.dataset.orig)) node.open = true;
@@ -413,7 +464,7 @@ function drawView(view) {
   if (view.titling) $('.dj-title-in', view.results)?.focus();
   if (view.calendar && view.calendar.book !== currentBook()) renderCalendar(view);
   if (view.jump && view.mode === 'list') {
-    const node = view.results.querySelector(`[data-dj="day"][data-date="${view.jump}"]`);
+    const node = view.results.querySelector(`[data-dj="day"][data-date="${view.jump}"]:not(.dj-memory-story)`);
     if (node) {
       node.classList.add('dj-picked');
       if (!view.jumped) node.scrollIntoView({block:'center',behavior:'instant'});
@@ -910,6 +961,7 @@ function watchDiaryKeys(view) {
     if (view.calendar && event.target.closest('.dj-calendar')) view.calendar.focus = event.target.dataset.value;
   });
   root.addEventListener('keydown',event => {
+    if (!view.calendar) revisitKey(event);
     if (event.key === 'Tab' && view.calendar) {
       const buttons = root.querySelectorAll('.dj-calendar button:enabled:not([inert] *)');
       if (event.target === (event.shiftKey ? buttons[0] : buttons[buttons.length-1])) {
@@ -1286,7 +1338,7 @@ async function editVoice(view, voice) {
 
 // 说日记是新录一条，不改旧的，马上开录。
 // 要动手改的，先等这次读到网站最新的再打开，免得在旧版本上改。没连上就用手机里存的，保存时网站会按版本核对。
-const readOnlyActions = ['today','calendar','day','back','play','more','retry','order','pick','unpick','pickok','allmonths',
+const readOnlyActions = ['revisit','recall','today','calendar','day','back','play','more','retry','order','pick','unpick','pickok','allmonths',
   'find','cancel','seg','daymenu','weekly','monthly'];
 async function latestDay(view) {
   const {date} = view;
@@ -1301,6 +1353,7 @@ async function diaryAction(view,target,event) {
   const {dj, date, id, value} = target.dataset;
   if (runtime.booting && !readOnlyActions.includes(dj)) await runtime.booting;
   if (!active(view)) return;
+  if (dj === 'revisit' || dj === 'recall') return recallAction(view,target);
   // 过了零点再点「今天」那行：打开的是新的今天。
   if (dj === 'day') return openDiaryDay(view,date === view.today && rolled(view) ? dailyNotesToday() : date,id);
   if (dj === 'back') return diaryBack();

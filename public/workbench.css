@@ -3114,3 +3114,61 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 .note-recording-copies { order:8; grid-column:1/-1; flex:1 0 100%; min-width:0; width:100%; }
 .note-recording-copies > details > summary { width:fit-content; cursor:pointer; padding:9px 0; font-size:14px; color:var(--accent); }
 .note-recording-copies .recording-copy { margin:3px 0 12px; }
+
+/* 时光回顾默认只占一行。日期多时仅横向滚动时间轴。 */
+#diary .dj-memories {
+  --memory-ink:var(--site-accent-deep,#99502a); --memory-edge:var(--color-divider);
+  margin:-10px 0 -3px 54px; min-width:0; border-radius:16px;
+}
+#diary .dj-memories.is-open { box-shadow:inset 0 0 0 1px var(--memory-edge); background:var(--color-white-a-88); }
+#diary .dj-memories :where(button) {
+  background:transparent; cursor:pointer; color:inherit; border:0; border-radius:10px;
+  padding:0; min-width:0; min-height:42px; font-size:14px; line-height:1.4;
+}
+#diary .dj-memories button:focus-visible { outline:2px solid var(--memory-ink); outline-offset:-3px; }
+#diary .dj-memory-head {
+  display:flex; width:100%; align-items:center; gap:8px; padding:0 14px; text-align:left;
+  font-weight:600; color:var(--memory-ink);
+}
+#diary .dj-memory-head span { height:1px; background:var(--memory-edge); flex:1; }
+#diary .dj-memory-head small { color:var(--color-text-muted); font-weight:400; font-size:13px; }
+#diary .dj-memory-head svg:last-child { transform:rotate(90deg); }
+#diary .dj-memory-head[aria-expanded="true"] svg:last-child { transform:rotate(-90deg); }
+#diary .dj-memory-rail { display:flex; align-items:center; padding:0 4px; }
+#diary .dj-memory-rail > button { flex:none; width:34px; display:grid; place-items:center; color:var(--color-text-secondary); }
+#diary .dj-memory-rail > button:first-child svg { transform:rotate(180deg); }
+#diary .dj-memory-rail > button:disabled { opacity:.27; cursor:default; }
+#diary .dj-memory-points {
+  display:flex; min-width:0; flex:1; overflow:auto hidden; overscroll-behavior-inline:contain;
+  scroll-snap-type:x proximity; scrollbar-width:none;
+}
+#diary .dj-memory-points::-webkit-scrollbar { display:none; }
+#diary .dj-memory-points button {
+  position:relative; display:flex; align-items:center; flex-direction:column; gap:7px; justify-content:center;
+  flex:1 0 max(16.666%,46px); min-height:52px; color:var(--color-text-secondary); scroll-snap-align:start;
+}
+#diary .dj-memory-points button:before { content:""; height:1px; position:absolute; left:0; right:0; top:calc(50% + 13px); background:var(--memory-edge); }
+#diary .dj-memory-points button:first-child:before { left:50%; }
+#diary .dj-memory-points button:last-child:before { right:50%; }
+#diary .dj-memory-points i { width:8px; height:8px; border-radius:50%; background:var(--memory-edge); z-index:1; }
+#diary .dj-memory-points button[aria-pressed="true"] { color:var(--memory-ink); font-weight:650; }
+#diary .dj-memory-points button[aria-pressed="true"] i { background:currentColor; outline:1px solid currentColor; outline-offset:3px; }
+#diary .dj-memory-story { display:grid; width:100%; gap:5px; text-align:left; padding:8px 14px 13px; }
+#diary .dj-memory-story > span:first-child { display:flex; min-width:0; align-items:baseline; gap:6px; }
+#diary .dj-memory-story strong { font-size:16px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#diary .dj-memory-story time { flex:none; margin-left:auto; color:var(--color-text-muted); font-size:12px; }
+#diary .dj-memory-preview { color:var(--color-text-secondary); display:-webkit-box; line-height:1.6; overflow-wrap:anywhere;
+  -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+#diary .dj-memory-story small { display:flex; align-items:center; gap:3px; color:var(--memory-ink); font-size:13px; }
+@media (max-width:500px) {
+  #diary .dj-memory-rail > button { width:30px; }
+  #diary .dj-memory-head { gap:6px; }
+  #diary .dj-memory-head, #diary .dj-memory-story { padding-inline:12px; }
+}
+@media (hover:hover) {
+  #diary .dj-memory-points button:hover, #diary .dj-memory-story:hover small { color:var(--memory-ink); text-decoration:underline; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #diary .dj-memory-rail, #diary .dj-memory-story { animation:dj-revisit-in .17s ease-out; }
+  @keyframes dj-revisit-in { from { opacity:0; transform:translateY(-3px); } }
+}
