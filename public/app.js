@@ -37154,6 +37154,15 @@ var init_diary_calendar = __esm({
 });
 
 // web/diary-order.mjs
+function diaryTimeline(items, order, page) {
+  const sorted = ordered2(items, order);
+  if (!page?.more) return sorted;
+  const day11 = page.days.at(-1)?.date;
+  let end = sorted.length;
+  while (end && !sorted[end - 1].monthly && sorted[end - 1].date !== day11) end--;
+  if (end && sorted[end]?.date === sorted[end - 1].date) end++;
+  return sorted.slice(0, end);
+}
 function localSearchPage({ items = [], complete = false, partial = "", hit: hit2 = null, order = "desc", limit }) {
   const shown2 = complete ? order : "desc", all = ordered2(withHit(items, hit2), shown2), asking3 = !complete && partial === "loading";
   return {
@@ -40155,6 +40164,12 @@ var init_diary_line = __esm({
 });
 
 // web/diary-place.mjs
+function djPlaceRow(row) {
+  if (!row || !Number.isFinite(row.top)) return;
+  const { attr, value, top } = row;
+  if (attr === "month" ? !djPlaceMonth(value) || value.length !== 7 : attr !== "date" && attr !== "week" || !djPlaceDate(value)) return;
+  return { attr, value, top };
+}
 function djPlaceKeep(scope, place2, now = Date.now()) {
   const store = djPlaceStore();
   if (!store || !Number.isSafeInteger(place2?.step) || !djPlaceMonth(place2.month)) return false;
@@ -40171,6 +40186,7 @@ function djPlaceKeep(scope, place2, now = Date.now()) {
     jump: djPlaceDate(place2.jump) ? place2.jump : ""
   };
   if (place2.fromCalendar && saved.jump && saved.jump.startsWith(saved.month + "-")) saved.fromCalendar = true;
+  if (saved.mode === "list" && !saved.fromCalendar) saved.row = djPlaceRow(place2.row);
   try {
     store.setItem(DJ_PLACE_KEY, JSON.stringify(saved));
     return true;
@@ -40199,8 +40215,10 @@ function djPlaceTake(scope, step, now = Date.now(), { opened = 0, reopened = tru
   if (saved.at < opened && !reopened) return null;
   const searched2 = saved.mode === "search", date2 = djPlaceDate(saved.date) ? saved.date : "";
   if (searched2 && !date2) return null;
+  const row = !searched2 && !saved.fromCalendar && djPlaceRow(saved.row);
   return {
     ...saved.fromCalendar === true ? { fromCalendar: true } : {},
+    ...row ? { row } : {},
     step,
     mode: "list",
     query: "",
@@ -40496,7 +40514,7 @@ function listItems(view4, row, page) {
     voice: heard.has(item.date) || hasVoiceDay(item.date)
   }));
   const months = page ? page.months : listMonths(view4.month, view4.today);
-  return { months, items: ordered2([...djSummaryItems(view4, rows2, months, page), ...items].sort(byDate), view4.order) };
+  return { months, items: diaryTimeline([...djSummaryItems(view4, rows2, months, page), ...items].sort(byDate), view4.order, page) };
 }
 function djWeekSpan(view4, rows2, page) {
   const { month, today: today2 } = view4;
@@ -40509,13 +40527,13 @@ function djWeekSpan(view4, rows2, page) {
   page ||= djAllPage(view4);
   const more2 = page.moreDays;
   const oldest = more2 ? page.days.reduce((min, row) => row.date < min ? row.date : min, today2) : (rows2 || shownRows(view4, page)).reduce((min, row) => row.date && row.date < min ? row.date : min, shiftDate(today2, -360));
-  return { from: shiftDate(oldest, -6), to: today2, oldest: more2 ? oldest : "" };
+  return { from: shiftDate(oldest, -6), to: today2 };
 }
 function djSummaryItems(view4, rows2, months, page) {
   const span = djWeekSpan(view4, rows2, page);
   if (!span) return [];
-  const items = weeklyBetween(span.from, span.to).map((weekly) => ({ weekly, date: djWeekEnd(weekly.week, view4.today), id: "", preview: weekly.preview }));
-  const weeks = items.filter((item) => span.month ? item.date.startsWith(span.month) : !span.oldest || item.date >= span.oldest);
+  const items = weeklyBetween(page ? "" : span.from, span.to).map((weekly) => ({ weekly, date: djWeekEnd(weekly.week, view4.today), id: "", preview: weekly.preview }));
+  const weeks = span.month ? items.filter((item) => item.date.startsWith(span.month)) : items;
   const summaries = view4.monthly.rows;
   const monthlyItems = [];
   for (const month of months) {
@@ -40646,21 +40664,29 @@ function visibleListRow(view4) {
   }
   return cards[start];
 }
-function keepListPosition(view4, data2) {
-  if (!view4.html || view4.mode !== "list" || !window.scrollY || view4.restore != null || view4.data?.month !== data2.month || view4.data?.order !== data2.order) return;
-  const node4 = visibleListRow(view4);
+function listPosition(view4, date2) {
+  if (view4.mode !== "list" || !window.scrollY) return;
+  const node4 = date2 ? $(`.dj-tl .dj-day[data-date="${CSS.escape(date2)}"]`, view4.results) : visibleListRow(view4);
   if (!node4) return;
   const { top, bottom } = node4.getBoundingClientRect();
   if (top >= innerHeight || bottom <= 0) return;
   const attr = node4.dataset.date ? "date" : node4.dataset.week ? "week" : "month";
-  const selector = ".dj-tl .dj-day[data-" + attr + '="' + CSS.escape(node4.dataset[attr]) + '"]';
-  return () => {
-    const next = $(selector, view4.results);
-    if (!next) return;
-    const delta2 = next.getBoundingClientRect().top - top;
-    if (Math.abs(delta2) >= 0.5) window.scrollBy({ top: delta2, behavior: "instant" });
-    if (node4.classList.contains("dj-picked")) view4.pickScroll = window.scrollY;
-  };
+  return { attr, value: node4.dataset[attr], top };
+}
+function alignListRow(view4, { attr, value, top }) {
+  const node4 = $(".dj-tl .dj-day[data-" + attr + '="' + CSS.escape(value) + '"]', view4.results);
+  if (!node4) return false;
+  const delta2 = node4.getBoundingClientRect().top - top;
+  if (Math.abs(delta2) >= 0.5) window.scrollBy({ top: delta2, behavior: "instant" });
+  if (attr === "date" && value === view4.jump) view4.pickScroll = window.scrollY;
+  return true;
+}
+function restoreListPosition(view4, data2) {
+  const saved = view4.restore;
+  if (!saved || view4.mode === "day" || !data2.items?.length) return;
+  if (!saved.row || !alignListRow(view4, saved.row)) window.scrollTo({ top: saved.scroll, behavior: "instant" });
+  saved.y = window.scrollY;
+  if (!saved.row && (Math.abs(saved.y - saved.scroll) < 1 || !data2.items.some((item) => item.waiting))) view4.restore = null;
 }
 function markPickedDay(view4) {
   if (!view4.jump || view4.mode !== "list") return;
@@ -40687,7 +40713,8 @@ function drawView(view4) {
   });
   const html = { day: diaryDay, list: diaryList2, search: diarySearch }[view4.mode](view4, data2);
   const partly = html !== view4.html && view4.html && $("audio", view4.root)?.currentTime > 0 && onlyParts(view4, data2);
-  const restorePosition = html !== view4.html && keepListPosition(view4, data2);
+  if (view4.restore?.y != null && view4.restore.y !== window.scrollY) view4.restore = null;
+  const row = html !== view4.html && view4.html && !view4.restore && view4.data?.month === data2.month && view4.data?.order === data2.order && listPosition(view4);
   view4.data = data2;
   if (partly) {
     paintMeta(view4);
@@ -40703,7 +40730,7 @@ function drawView(view4) {
     restoreFocus?.();
     for (const node4 of view4.results.querySelectorAll("details[data-orig]")) if (view4.opened.has(node4.dataset.orig)) node4.open = true;
     foldBlocks(view4);
-    restorePosition?.();
+    if (row) alignListRow(view4, row);
   }
   const order = view4.mode === "list" && view4.month !== "none" ? orderButton(view4.order, data2.items.length) : "";
   const slot = $(".dj-order", view4.root);
@@ -40717,10 +40744,7 @@ function drawView(view4) {
     if (target && target !== view4.results.querySelector("[data-entry]")) target.scrollIntoView({ block: "center" });
     view4.id = "";
   }
-  if (view4.restore != null && view4.mode !== "day" && data2.items?.length) {
-    window.scrollTo({ top: view4.restore, behavior: "instant" });
-    if (Math.abs(window.scrollY - view4.restore) < 1 || !data2.items.some((item) => item.waiting)) view4.restore = null;
-  }
+  restoreListPosition(view4, data2);
   return true;
 }
 function foldBlocks(view4) {
@@ -40932,9 +40956,11 @@ async function readView(view4, signal, { append, force }) {
       if (changed4 && !signal.aborted) drawView(view4);
     }).catch(() => {
     });
-    readWeekPart(view4, signal);
+    const waitForBook = view4.mode === "list" && view4.month === "all" && archiveAllowed() && !currentBook();
+    if (!waitForBook) readWeekPart(view4, signal);
     await Promise.all([readBookPart(view4, signal, force), view4.extraJob, meta]);
     if (signal.aborted) return;
+    if (waitForBook) readWeekPart(view4, signal);
     if (view4.mode === "list" && view4.extraJob && view4.fresh) view4.listExtra = { date: date2, at: Date.now(), value: view4.extra };
     if (!currentBook() && (view4.mode === "list" || !view4.date)) {
       if (!view4.extra) throw new Error("没读到日记");
@@ -40994,13 +41020,22 @@ function paint3(view4, { quiet = false, append = false, wait = false } = {}) {
 }
 function leaveList(view4) {
   if (view4.mode === "list") view4.listScroll = window.scrollY;
+  view4.restore = null;
 }
 function openDiaryDay(view4, date2, id2 = "", fromCalendar = false) {
   if (view4.mode !== "day" && typeof history !== "undefined" && history.pushState && history.replaceState) {
     const route2 = history.state || {};
     const again = Boolean(route2.detail && route2.diaryStep), step = again ? route2.diaryStep : ++diaryStep;
     view4.restore = null;
-    view4.trail = { step, mode: view4.mode, scroll: window.scrollY, limit: view4.limit, query: view4.query, fromCalendar };
+    view4.trail = {
+      step,
+      mode: view4.mode,
+      scroll: window.scrollY,
+      limit: view4.limit,
+      query: view4.query,
+      fromCalendar,
+      row: fromCalendar ? void 0 : listPosition(view4, date2)
+    };
     if (!again) {
       history.replaceState({ ...route2, diaryStep: step, detail: false }, "");
       history.pushState({ ...route2, diaryStep: step, detail: true }, "");
@@ -41013,7 +41048,13 @@ function openDiaryDay(view4, date2, id2 = "", fromCalendar = false) {
 function keepPlace(view4, live4 = false) {
   const trail = view4.trail;
   if (!trail || globalThis.history?.state?.diaryStep !== trail.step) return;
-  if (live4 && view4.mode !== "day") Object.assign(trail, { mode: view4.mode, scroll: window.scrollY, limit: view4.limit, query: view4.query });
+  if (live4 && view4.mode !== "day") Object.assign(trail, {
+    mode: view4.mode,
+    scroll: window.scrollY,
+    limit: view4.limit,
+    query: view4.query,
+    row: view4.restore?.y === window.scrollY ? view4.restore.row : listPosition(view4)
+  });
   djPlaceKeep(placeScope(), { ...trail, month: view4.month, jump: view4.jump });
 }
 function markList(view4) {
@@ -41043,7 +41084,7 @@ function backToList(view4, trail) {
     id: "",
     limit: trail.limit || PAGE,
     keepLimit: true,
-    restore: trail.fromCalendar ? null : trail.scroll
+    restore: trail.fromCalendar || trail.scroll == null ? null : { scroll: trail.scroll, row: trail.row }
   });
   if (trail.mode === "search") view4.field.value = trail.query;
   const done3 = paint3(view4);
@@ -41089,7 +41130,7 @@ function showList(view4, month, { restore = false, mark = Boolean(month) } = {})
     view4.month = month;
     view4.jump = "";
   }
-  view4.restore = restore ? view4.listScroll ?? null : null;
+  view4.restore = restore && view4.listScroll != null ? { scroll: view4.listScroll } : null;
   view4.keepLimit = restore;
   Object.assign(view4, { mode: "list", date: "", id: "" });
   if (mark) markList(view4);
@@ -41729,6 +41770,7 @@ async function diaryAction(view4, target, event) {
   if (dj === "line-write") return writeLine(view4);
   if (dj === "heart-retry") return readHeartPart(view4, view4.request?.signal);
   if (["title", "score"].includes(dj)) return metaAction(view4, dj, date2);
+  if (dj === "more" || dj === "order") view4.restore = null;
   if (dj === "more" && (view4.mode === "list" || !view4.found)) {
     view4.limit += PAGE;
     drawView(view4);
