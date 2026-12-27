@@ -1,3 +1,4 @@
+import {returnedToPool} from './todo-schedule.mjs';
 import {bodyFor,fail,now} from './security.mjs';
 import {authenticateBusiness as authenticate,requireBusinessUser as requireAdmin,requireBusinessCsrf as requireCsrf} from './business-access.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
@@ -135,7 +136,7 @@ async function updateNote(store,actor,id,input,datedOnly) {
     !Number.isSafeInteger(input.version)||input.version<1||input.version>=Number.MAX_SAFE_INTEGER)
     throw fail(400,'VALIDATION_ERROR','备注或版本无效');
   const current=await store.get('SELECT '+fields+' FROM matrix_todos WHERE user_id=? AND id=?',actor.id,id);
-  if(!current) {
+  if(!current||!datedOnly&&current.deleted_at&&await returnedToPool(store,actor.id,id,current.version)) {
     if(datedOnly)fail(404,'NOT_FOUND','日期待办不存在');
     return updateFutureNote(store,actor,id,input);
   }
@@ -174,7 +175,7 @@ function textInput(input) {
 
 async function updateText(store,actor,id,input,datedOnly) {
   const current=await store.get('SELECT '+fields+' FROM matrix_todos WHERE user_id=? AND id=?',actor.id,id);
-  if(!current) {
+  if(!current||!datedOnly&&current.deleted_at&&await returnedToPool(store,actor.id,id,current.version)) {
     if(datedOnly)fail(404,'NOT_FOUND','日期待办不存在');
     return updateFutureText(store,actor,id,input);
   }
@@ -216,6 +217,8 @@ function futureItem(row) {
 async function setDeleted(store,actor,id,input,deleted) {
   const current=await store.get('SELECT '+fields+' FROM matrix_todos WHERE user_id=? AND id=? AND date=?',actor.id,id,input.date);
   if(!current) throw fail(404,'NOT_FOUND','待办不存在');
+  if(!deleted&&current.deleted_at&&await returnedToPool(store,actor.id,id,current.version))
+    throw fail(409,'TODO_UNSCHEDULED','已退回待安排，请在那里重新选日期。');
   if((current.deleted_at!==null)===deleted&&(current.version===input.version||current.version===input.version+1))
     return {replayed:true,response:json(await linkedItem(store,actor.id,current))};
   if(current.version!==input.version) throw fail(409,'VERSION_CONFLICT','待办已更新，请刷新后重试');
