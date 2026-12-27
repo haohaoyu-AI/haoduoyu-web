@@ -39,6 +39,7 @@ export function createCompanion({ui,scope,locate,check}){
   function back(){
     if(!dialog.open)return false;
     if(prompt)cancelPrompt();
+    else if(busy&&dirty)return true;
     else if(busy)close();
     else if(dirty)confirmAction('还有未保存的修改，放弃这次修改吗？','放弃修改',close);
     else close();
@@ -90,7 +91,8 @@ export function createCompanion({ui,scope,locate,check}){
     if(dirty)confirmAction('当前草稿还没保存，放弃后继续吗？','放弃并继续',action);
     else action();
   }
-  function send(note,item,verify){
+  function send(note,verify){
+    if(dirty){tab('写笔记');tell('请先保存正在编辑的笔记，再核对或入库');return;}
     run(async signal=>{
       if(!await check(signal)||signal.aborted){
         if(!signal.aborted)tell('无法确认当前登录，未发送');
@@ -121,22 +123,22 @@ export function createCompanion({ui,scope,locate,check}){
       }
       function replace(current){
         all=all.map(n=>n.id===current.id?current:n);
-        const next=card(current);
-        item.replaceWith(next);
-        item=next;
+        const which=tabs.querySelector('[aria-pressed=true]').textContent;
+        if(editor.dataset.id===current.id)reset();
+        tab(which);
       }
       if(verify)await transfer(signal);
       else confirmAction('确认将以下内容存进生活碎碎念？\n\n'+text,'确认入库',()=>run(transfer));
     });
   }
-  function delivery(note,item){
+  function delivery(note){
     if(note.delivery==='saved')return el('small','已入库 · 本机修改不会同步到碎碎念','muted');
-    if(note.delivery==='pending')return button('核对入库结果',()=>send(note,item,true),'line');
+    if(note.delivery==='pending')return button('核对入库结果',()=>send(note,true),'line');
     const agree=el('input');
     agree.type='checkbox';
     const label=el('label');
     label.append(agree,'选入生活碎碎念');
-    const review=button('预览入库',()=>{if(agree.checked)send(note,item,false);},'line');
+    const review=button('预览入库',()=>{if(agree.checked)send(note,false);},'line');
     review.disabled=true;
     agree.onchange=()=>{review.disabled=!agree.checked;};
     return row(label,review);
@@ -161,8 +163,9 @@ export function createCompanion({ui,scope,locate,check}){
       tell('已删除本机笔记');
     })),'line');
     if(note.delivery==='pending')edit.disabled=remove.disabled=true;
+    if(dirty&&editor.dataset.id===note.id)remove.disabled=true;
     item.append(row(edit,remove));
-    if(note.source.quote||note.thought||note.ai)item.append(delivery(note,item));
+    if(note.source.quote||note.thought||note.ai)item.append(delivery(note));
     return item;
   }
   function reset(){
@@ -272,6 +275,7 @@ export function createCompanion({ui,scope,locate,check}){
     const head=el('header');
     head.append(el('h2','小书童'),button('关闭',back,'control'));
     tabs=row(...['写笔记','本书笔记','全部笔记'].map(name=>button(name,()=>{tell('');tab(name);})));
+    tabs.hidden=true;
     tabs.children[1].hidden=!source;
     editor=el('section');
     listing=el('section');
@@ -284,6 +288,7 @@ export function createCompanion({ui,scope,locate,check}){
       const records=await notes(scope,signal);
       if(signal.aborted)return;
       all=records;
+      tabs.hidden=false;
       tell('');
       reset();
       if(!source)tab('全部笔记');

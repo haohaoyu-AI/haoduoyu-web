@@ -169,3 +169,29 @@ test('查字按选区生成问题，保留已有问题与原文，不联网',asy
   assert.equal(await quote.inputValue(),sample.quote);
   assert.ok(await box.getByRole('button',{name:'发送问题'}).isDisabled());
 });
+test('回执未找到时不自动重试，重选确认后沿用同一编号',async t=>{
+  const writes=[];
+  const {box,click,save}=await setup(t,route=>{
+    const req=route.request();
+    if(req.method()==='GET')return route.fulfill({json:{data:{found:false}}});
+    const body=req.postDataJSON();
+    writes.push(body);
+    if(writes.length===1)return route.fulfill({status:503,body:''});
+    return route.fulfill({json:{data:{id:body.save_id,text:body.text,version:1}}});
+  });
+  await save(sample,'重试测试');
+  const confirm=async()=>{
+    await box.getByRole('checkbox').check();
+    await click('预览入库');
+    await click('确认入库');
+  };
+  await confirm();
+  await click('核对入库结果');
+  await box.getByText(/暂未查到回执/).waitFor();
+  assert.equal(writes.length,1);
+  assert.ok(!await box.getByRole('checkbox').isChecked());
+  await confirm();
+  await box.getByText(/已存进生活碎碎念/).waitFor();
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[0],writes[1]);
+});
