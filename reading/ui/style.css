@@ -264,3 +264,10 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .companion-ask select{flex:1;min-width:0;max-width:100%;min-height:42px;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:15px}
 .companion-ask .companion-row small{flex:1;min-width:95px}
 .companion-answer{border-top:1px solid var(--line);padding-top:12px}
+.companion-actions{gap:8px;margin:8px 0 12px}
+.companion-actions .line{min-height:40px;padding:0 18px;font-weight:600}
+.companion-ask label{margin-top:10px}
+.companion-ask .primary{margin-top:0}
+.companion-preview summary{font-size:13px;color:var(--muted);line-height:1.5}
+.companion-preview p{background:var(--bg);padding:12px;border-radius:9px;font-size:14px;margin-top:0}
+.companion-answer{scroll-margin-top:14px}

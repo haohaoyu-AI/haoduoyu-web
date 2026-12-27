@@ -46,21 +46,32 @@ async function receiptKey(scope,text){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
   return 'hdy-reading-receipt-'+scope+'-'+Array.from(new Uint8Array(bytes)).join('.');
 }
-export function connectChat({box,source,quote,question,lookup,signal,scope,check,answer}){
+export function connectChat({box,source,quote,excerpt,question,lookup,signal,scope,check,answer}){
   const select=el('select');
   select.setAttribute('aria-label','直连模型');
+  const preference='hdy-companion-model-'+scope;
+  let preferred='';
+  try{preferred=localStorage.getItem(preference)||'';}catch{/* 仍可手动选择 */}
+  select.onchange=()=>{
+    preferred=select.value;
+    status.textContent='';
+    try{localStorage.setItem(preference,preferred);}catch{/* 只在本次生效 */}
+    update();
+  };
   const preview=el('p');
+  const details=el('details',null,'companion-preview');
+  details.append(el('summary','将发送：所选原文和这个问题'),preview);
   const status=el('p',null,'companion-status');
   status.setAttribute('role','status');
   const send=button('发送问题',submit,'primary');
   const refresh=button('刷新模型',load,'line');
   const controls=el('div',null,'companion-row');
   controls.append(select,refresh);
-  box.append(controls,el('small','发送内容预览','muted'),preview,send,status);
+  box.append(controls,send,details,status);
   const original=quote.readOnly;
   let grant='',pending,timer,busy=false,loading=false,finished='';
   const active=()=>!signal.aborted&&box.isConnected;
-  const fields=()=>({title:source.title,chapterTitle:source.chapterTitle,quote:quote.value,question:question.value});
+  const fields=()=>({title:source.title,chapterTitle:source.chapterTitle,quote:excerpt(),question:question.value});
   function update(){
     const text=readingQuestion(fields());
     preview.textContent=text||(question.value.trim()?'内容太长，请缩短摘录或问题':'填写问题后可预览发送内容');
@@ -72,7 +83,7 @@ export function connectChat({box,source,quote,question,lookup,signal,scope,check
   }
   async function load(){
     if(loading||busy||pending||!active())return;
-    const prior=select.value;
+    const prior=preferred||select.value;
     loading=true;
     update();
     status.textContent='正在确认设备和模型…';
@@ -82,8 +93,9 @@ export function connectChat({box,source,quote,question,lookup,signal,scope,check
       const available=data.models.filter(key=>Object.hasOwn(names,key));
       select.replaceChildren(...available.map(key=>new Option(names[key],key)));
       grant=data.grant;
-      if(prior)select.value=prior;
-      status.textContent=select.value?'':available.length?'请重新选择模型':'模型直连离线，问题已保留';
+      if(available.includes(prior))select.value=prior;
+      status.textContent=!available.length?'模型直连离线，问题已保留':
+        prior&&prior!==select.value?'上次的模型已离线，当前选择 '+names[select.value]:'';
     }catch(error){
       grant='';
       if(active())status.textContent=error.rejected?error.message:'无法连接，请稍后刷新模型';
@@ -97,7 +109,7 @@ export function connectChat({box,source,quote,question,lookup,signal,scope,check
   }
   function later(){
     clearTimeout(timer);
-    if(pending&&active()&&box.open&&Date.now()-pending.start<245000)
+    if(pending&&active()&&!box.hidden&&Date.now()-pending.start<245000)
       timer=setTimeout(submit,2500);
   }
   async function submit(event){
@@ -116,7 +128,7 @@ export function connectChat({box,source,quote,question,lookup,signal,scope,check
         if(old)pending={...old,key};
         else{
           status.textContent='正在确认登录…';
-          if(!await check(signal)||!active()||!box.open||document.hidden||box.closest('[hidden]')||
+          if(!await check(signal)||!active()||box.hidden||document.hidden||box.closest('[hidden]')||
             readingQuestion(fields())!==text||select.value!==model){
             if(active())status.textContent='请重新核对登录和发送内容，本次没有发送';
             return;
@@ -149,8 +161,8 @@ export function connectChat({box,source,quote,question,lookup,signal,scope,check
         }
         finished=text;
         clearReceipt();
+        status.textContent='';
         answer(names[engine],result.at,result.answer);
-        status.textContent='回答已放到 AI 整理，保存到本机后才会写入笔记';
       }else if(['failed','cancelled'].includes(result.state)){
         clearReceipt();
         status.textContent=errors[result.why]||'这次未能回答，问题已保留';
@@ -164,11 +176,18 @@ export function connectChat({box,source,quote,question,lookup,signal,scope,check
     }finally{busy=false;update();}
   }
   signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
-  box.ontoggle=()=>{
-    if(!box.open)clearTimeout(timer);
-    else if(!grant)void load();
-    else if(pending)later();
-  };
   question.oninput=quote.oninput=update;
   update();
+  return function show(focus){
+    box.hidden=false;
+    if(!grant)void load();
+    else if(pending)later();
+    if(focus)question.focus();
+    else{
+      question.blur();
+      requestAnimationFrame(()=>{
+        if(active())send.scrollIntoView({block:'center'});
+      });
+    }
+  };
 }

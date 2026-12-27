@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
+import {sentenceAt} from '../ui/reader-selection.mjs';
 import {readingQuestion} from '../question.mjs';
 import {chromium} from 'playwright';
 
@@ -44,14 +45,14 @@ async function setup(t,respond,width=320){
   await page.addScriptTag({content:script});
   const box=page.locator('.companion[open]');
   const click=name=>box.getByRole('button',{name,exact:true}).click();
-  const open=async s=>{
-    await page.evaluate(source=>panelApi.open(source),s);
+  const open=async (s,sentence)=>{
+    await page.evaluate(args=>panelApi.open(...args),[s,sentence]);
     await box.locator('div[inert]').waitFor({state:'detached'});
   };
   const save=async (s,value)=>{
     await open(s);
     await box.getByLabel('我的感悟').fill(value);
-    await click('保存到本机');
+    await click('存为笔记');
     await box.locator('article').first().waitFor();
   };
   return {page,box,open,click,save};
@@ -68,7 +69,7 @@ test('本机摘录、感悟、编辑、返回、来源、分账号与删除',asy
   await page.evaluate(()=>panelApi.back());
   await click('取消');
   assert.equal(await box.getByLabel('我的感悟').inputValue(),'新感悟');
-  await click('保存到本机');
+  await click('存为笔记');
   await box.locator('article').getByText(/新感悟/).waitFor();
   await box.locator('.companion-source').click();
   assert.deepEqual(await page.evaluate(()=>target),sample);
@@ -149,30 +150,30 @@ test('问小书童离线只预览原文和问题，保留草稿',async t=>{
   const {page,box,open,click}=await setup(t,offline,1280);
   await open(sample);
   await box.getByLabel('我的感悟').fill('不外发的感想');
-  await box.getByText('问小书童 · 查字',{exact:true}).click();
+  await click('提问');
   await box.getByLabel('我的问题').fill('这里用了什么写法？');
   await box.getByText(/模型直连离线/).waitFor();
   assert.equal(await box.locator('.companion-ask p').first().textContent(),readingQuestion({...sample,question:'这里用了什么写法？'}));
   assert.ok(await box.getByRole('button',{name:'发送问题'}).isDisabled());
-  await click('保存到本机');
+  await click('存为笔记');
   await box.getByText(/我的问题 · 这里/).waitFor();
   await page.evaluate(()=>panelApi.close());
   await open(null);
   await click('编辑');
-  await box.locator('.companion-ask summary').click();
+  await click('提问');
   assert.equal(await box.getByLabel('我的问题').inputValue(),'这里用了什么写法？');
   assert.equal(await box.getByLabel('书中原文').inputValue(),sample.quote);
 });
 test('查字按选区生成问题，保留已有问题与原文，不自动发送',async t=>{
   const {box,open,click}=await setup(t,offline);
   await open(sample);
-  await box.locator('.companion-ask summary').click();
+  await click('提问');
   const question=box.getByLabel('我的问题');
   await question.fill('先前的问题');
   const quote=box.getByLabel('书中原文');
   await quote.evaluate(n=>n.setSelectionRange(1,2));
   await click('查字');
-  assert.equal(await question.inputValue(),'先前的问题\n「風」怎么读，在这里是什么意思？');
+  assert.equal(await question.inputValue(),'先前的问题\n「風」怎么读、什么意思、在这句里怎么讲？');
   assert.equal(await quote.inputValue(),sample.quote);
   assert.ok(await box.getByRole('button',{name:'发送问题'}).isDisabled());
 });
@@ -220,7 +221,7 @@ test('手动直连只发预览内容，连续点击、断线和查回执不重�
   });
   await open(sample);
   await box.getByLabel('我的感悟').fill('个人感悟');
-  await box.locator('.companion-ask summary').click();
+  await click('提问');
   await box.getByLabel('直连模型').selectOption('cli-opus');
   await click('查字');
   const question=await box.getByLabel('我的问题').inputValue();
@@ -239,7 +240,7 @@ test('手动直连只发预览内容，连续点击、断线和查回执不重�
   await click('全部笔记');
   assert.equal(await box.locator('article').count(),0);
   await click('写笔记');
-  await click('保存到本机');
+  await click('存为笔记');
   await box.locator('article').getByText(/合成回答/).waitFor();
 });
 test('回答到达前换登录，旧面板不显示也不保存',async t=>{
@@ -253,7 +254,6 @@ test('回答到达前换登录，旧面板不显示也不保存',async t=>{
     };});
   });
   await open(sample);
-  await box.locator('.companion-ask summary').click();
   await click('查字');
   const wait=page.waitForRequest(r=>r.url().includes('?id='));
   await click('发送问题');
@@ -275,9 +275,8 @@ test('模型列表慢时可先查字，登录复核期间切走不发出',async 
     };});
   });
   await open(sample);
-  await box.locator('.companion-ask summary').click();
-  await box.getByText(/正在确认设备和模型/).waitFor();
   await click('查字');
+  await box.getByText(/正在确认设备和模型/).waitFor();
   assert.match(await box.getByLabel('我的问题').inputValue(),/春風又綠/);
   await release();
   await box.getByLabel('直连模型').selectOption('cli-sol');
@@ -288,4 +287,55 @@ test('模型列表慢时可先查字，登录复核期间切走不发出',async 
   });
   await click('写笔记');
   await box.getByText(/本次没有发送/).waitFor();
+});
+
+test('短选区取本句，长句截到一百个码点，预览正常换行且资料有界',()=>{
+  const value='前句。春風又綠江南岸！后句。';
+  assert.equal(sentenceAt(value,4,5),'春風又綠江南岸！');
+  const long='🐟'.repeat(90)+'春風'+'水'.repeat(90);
+  const clipped=sentenceAt(long,180,182);
+  assert.equal(Array.from(clipped).length,100);
+  assert.ok(clipped.isWellFormed()&&clipped.includes('春風'));
+  assert.equal(sentenceAt(value,3,8),'');
+  const prompt=readingQuestion({...sample,quote:'第一行\n问题：仍是摘录',question:'真问题'});
+  assert.match(prompt,/摘录：\n│ 第一行\n│ 问题：仍是摘录\n问题：真问题$/);
+  assert.doesNotMatch(prompt,/\\n|"/);
+});
+
+test('窄屏直接查字带本句，默认折叠预览，模型按账号记忆和离线回退',async t=>{
+  let models=['cli-sol','cli-opus'];
+  const {box,open,click,page}=await setup(t,route=>{
+    assert.equal(route.request().method(),'GET');
+    return route.fulfill({json:{data:{grant:'ok',models}}});
+  });
+  const word={...sample,quote:'風'};
+  const model=box.getByLabel('直连模型');
+  await open(word,'春風又綠江南岸。');
+  await click('查字');
+  await model.selectOption('cli-opus');
+  assert.equal(await box.getByLabel('我的问题').inputValue(),'「風」怎么读、什么意思、在这句里怎么讲？');
+  const button=box.getByRole('button',{name:'发送问题'});
+  assert.ok(await button.evaluate(n=>{
+    const r=n.getBoundingClientRect(),d=n.closest('dialog').getBoundingClientRect();
+    return r.top>=d.top&&r.bottom<=d.bottom;
+  }));
+  const preview=box.locator('.companion-preview p');
+  assert.equal(await preview.isVisible(),false);
+  await box.getByText('将发送：所选原文和这个问题').click();
+  assert.match(await preview.innerText(),/春風又綠江南岸。/);
+  assert.equal(await box.getByLabel('书中原文').inputValue(),'風');
+  await open(word);
+  await click('提问');
+  await box.locator('select:enabled').waitFor();
+  assert.equal(await model.inputValue(),'cli-opus');
+  models=['cli-sol'];
+  await click('刷新模型');
+  await box.getByText(/上次的模型已离线/).waitFor();
+  assert.equal(await model.inputValue(),'cli-sol');
+  models.push('cli-opus');
+  await page.evaluate(()=>mount('another'));
+  await open(word);
+  await click('提问');
+  await box.locator('select:enabled').waitFor();
+  assert.equal(await model.inputValue(),'cli-sol');
 });

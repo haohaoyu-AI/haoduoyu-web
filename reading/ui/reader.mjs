@@ -260,7 +260,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const {book,doc,index}=current;
     companion.open({bookId:book.id,title:book.title,author:book.author||'',chapter:index,
       chapterTitle:text.querySelector('h1')?.textContent||doc.chapters[index].title,
-      offset:position().offset,paragraph:pick?.paragraph??null,quote:pick?.quote??''});
+      offset:position().offset,paragraph:pick?.paragraph??null,quote:pick?.quote??''},pick?.sentence);
   }
   // 手机轻触和桌面按下按钮都可能在 click 前收起选区。只为这次按下暂存选文。
   ask.onpointerdown=()=>{pressed=selection();};

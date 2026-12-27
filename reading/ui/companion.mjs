@@ -1,4 +1,5 @@
 import {el,button} from './common.mjs';
+import {sentenceAt} from './reader-selection.mjs';
 import {connectChat} from './companion-chat.mjs';
 import {related} from './companion-links.mjs';
 import {entryText,publish} from './companion-publish.mjs';
@@ -25,7 +26,7 @@ export function createCompanion({ui,scope,locate,check}){
   const dialog=el('dialog',null,'companion');
   dialog.setAttribute('aria-label','小书童');
   ui.app.append(dialog);
-  let chat,session,source,all,editor,listing,status,tabs,prompt,dirty,busy;
+  let sentence,chat,session,source,all,editor,listing,status,tabs,prompt,dirty,busy;
   const preference='hdy-companion-links-'+scope;
   let suggest=true,refreshTimer;
   try{suggest=localStorage.getItem(preference)!=='off';}catch{/* 本次打开仍可切换 */}
@@ -34,7 +35,7 @@ export function createCompanion({ui,scope,locate,check}){
     chat?.abort();
     chat=null;
     session?.abort();
-    session=source=all=editor=listing=status=tabs=prompt=null;
+    sentence=session=source=all=editor=listing=status=tabs=prompt=null;
     dirty=busy=false;
     dialog.close();
     dialog.replaceChildren();
@@ -211,26 +212,42 @@ export function createCompanion({ui,scope,locate,check}){
     };
   }
   function ask(note,quote){
-    const box=el('details',null,'companion-ask');
+    const box=el('div',null,'companion-ask');
+    box.hidden=true;
+    let context='',lookupQuestion='';
     const question=field('我的问题',note.question||'','例如，这句话是什么意思？',500);
 
+    question.input.rows=2;
     const lookup=button('查字',()=>{
-      const selected=quote.value.slice(quote.selectionStart,quote.selectionEnd).trim()||quote.value.trim();
-      if(!selected||Array.from(selected).length>12){
-        tell('请在原文框里选中要查的字词，或直接在问题里输入');
+      const {value,selectionStart,selectionEnd}=quote;
+      const selected=value.slice(selectionStart,selectionEnd).trim()||value.trim();
+      const size=Array.from(selected).length;
+      if(!size||size>12){
+        tell('请在原文框里选中要查的字词，或直接提问');
+        quote.focus();
         return;
       }
-      const add='「'+selected+'」怎么读，在这里是什么意思？';
-      const next=[question.input.value,add].filter(Boolean).join('\n');
+      const add='「'+selected+'」'+(size<=4?'怎么读、什么意思、在这句里怎么讲？':'怎么读，在这里是什么意思？');
+      const previous=question.input.value;
+      const next=previous.endsWith(add)?previous:[previous,add].filter(Boolean).join('\n');
       if(next.length>question.input.maxLength)return tell('请先缩短问题，已有文字保留');
+      lookupQuestion=add;
+      context='';
+      if(size<=4){
+        if(note.source===source&&sentence&&sentence.includes(selected))context=sentence;
+        else if(selectionStart!==selectionEnd)context=sentenceAt(value,selectionStart,selectionEnd);
+      }
       question.input.value=next;
       question.input.dispatchEvent(new Event('input',{bubbles:true}));
-      question.input.focus();
-      tell('查字问题已填好，尚未发送');
+      tell('');
+      show(false);
     },'line');
-    box.append(el('summary','问小书童 · 查字'),el('small','使用鱼搭子模型直连的订阅额度，不使用 API','muted'),
-      row(lookup,el('small','选字后生成问题，由你点击发送','muted')),question.group);
-    editor.append(box);
+    const askButton=button('提问',()=>{tell('');show(true);},'line');
+    const actions=row(lookup,askButton);
+    actions.classList.add('companion-actions');
+    box.append(el('small','使用鱼搭子模型直连的订阅额度，不使用 API','muted'),question.group);
+    editor.append(actions,box);
+    quote.addEventListener('input',()=>{context='';});
     const output=el('p',null,'companion-answer');
     editor.append(output);
     function showAnswer(){
@@ -238,13 +255,15 @@ export function createCompanion({ui,scope,locate,check}){
       output.textContent=note.ai?'AI 整理 · '+note.ai:'';
     }
     showAnswer();
-    connectChat({box,source:note.source,quote,question:question.input,lookup,signal:chat.signal,scope,check,
+    const show=connectChat({box,source:note.source,quote,
+      excerpt:()=>context&&question.input.value.includes(lookupQuestion)?context:quote.value,
+      question:question.input,lookup,signal:chat.signal,scope,check,
       answer:(model,at,text)=>{
         const time=new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
         note.ai=[note.ai,model+' · '+time+'（北京时间）\n'+text].filter(Boolean).join('\n\n');
         dirty=true;
         showAnswer();
-        if(box.open)output.scrollIntoView({block:'nearest'});
+        requestAnimationFrame(()=>{if(output.isConnected&&!editor.hidden)output.scrollIntoView({block:'start'});});
       }});
     return question.input;
   }
@@ -260,9 +279,10 @@ export function createCompanion({ui,scope,locate,check}){
     const quote=field('书中原文',note.source.quote,'可手动摘录，最多 1000 字',2000);
     quote.input.readOnly=!note.manual;
     const thought=field('我的感悟',note.thought,'记下自己的想法…',12000);
-    editor.replaceChildren(el('small',citation(note.source),'muted'),quote.group,thought.group);
+    if(quote.input.readOnly&&quote.input.value.length<30)quote.input.rows=2;
+    editor.replaceChildren(el('small',citation(note.source),'muted'),quote.group);
     const question=ask(note,quote.input);
-    const save=button('保存到本机',()=>run(async signal=>{
+    const save=button('存为笔记',()=>run(async signal=>{
       if(!quote.input.value.trim()&&!thought.input.value.trim()&&!note.ai&&!question.value.trim())return tell('请先摘录或写点感悟');
       if(Array.from(quote.input.value).length>1000)return tell('摘录最多 1000 字');
       const saved=await notes(scope,signal,{note:{...note,source:{...note.source,quote:quote.input.value},thought:thought.input.value,question:question.value}});
@@ -272,13 +292,14 @@ export function createCompanion({ui,scope,locate,check}){
       tab(source?.bookId===saved.source.bookId?'本书笔记':'全部笔记');
       tell('已保存到本机');
     }),'primary');
-    editor.append(save);
+    editor.append(thought.group,save);
     const update=suggestions(note,quote.input,thought.input);
     editor.oninput=()=>{dirty=true;update();};
     tab('写笔记');
   }
-  function open(pick){
+  function open(pick,selectedSentence=''){
     close();
+    sentence=selectedSentence;
     session=new AbortController();
     source=pick;
     all=[];
