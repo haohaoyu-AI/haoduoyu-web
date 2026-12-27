@@ -224,8 +224,10 @@ try {
     await el('.dj-read').getByText(/我给今天打八分/).waitFor();
     const response=await rated;
     assert.equal(response.status(),200);
-    await response.finished();
-    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
+    // 详情刷新可能取消第一条读请求。单日评分已经生效时才能编辑，归档和月历只能先显示只读分数。
+    const detailScore=el('button[data-dj="score"][data-date="2025-09-30"]');
+    await detailScore.waitFor();
+    assert.equal(await detailScore.textContent(),'8分');
     await page.goBack();
     await el('.dj-top [data-dj=calendar]').click();
     await el('.dj-days [data-value="2025-09-30"]').waitFor();
