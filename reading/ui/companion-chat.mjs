@@ -186,7 +186,7 @@ export function connectChat({box,source,quote,excerpt,question,lookup,signal,sco
     else{
       question.blur();
       requestAnimationFrame(()=>{
-        if(active())send.scrollIntoView({block:'center'});
+        if(active())send.scrollIntoView({block:'nearest'});
       });
     }
   };

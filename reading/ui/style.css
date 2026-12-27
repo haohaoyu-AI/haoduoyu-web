@@ -267,7 +267,7 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .companion-actions{gap:8px;margin:8px 0 12px}
 .companion-actions .line{min-height:40px;padding:0 18px;font-weight:600}
 .companion-ask label{margin-top:10px}
-.companion-ask .primary{margin-top:0}
+.companion-ask .primary{margin-top:0;scroll-margin-block:48px}
 .companion-preview summary{font-size:13px;color:var(--muted);line-height:1.5}
 .companion-preview p{background:var(--bg);padding:12px;border-radius:9px;font-size:14px;margin-top:0}
 .companion-answer{scroll-margin-top:14px}
