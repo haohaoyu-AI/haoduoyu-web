@@ -32,7 +32,15 @@ async function openBox({keyPair,id,version},who,box) {
   return {version,revision:d.revision,messages,more:d.more===true,busy:typeof d.busy==='boolean'?d.busy:null};
 }
 
-// 每轮至多一次请求。收到新版再打开新的信封，单纯的未选中、重绘和慢网都不重复投递。
+function delay(ms,signal) {
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted)return reject(stopped());
+    const abort=()=>{clearTimeout(timer);reject(stopped());};
+    const timer=setTimeout(()=>{signal.removeEventListener('abort',abort);resolve();},ms);
+    signal.addEventListener('abort',abort,{once:true});
+  });
+}
+// 空闲聊天原本每 20 秒轮询一次。首次进入先限次查这一份结果，无需整页重读。
 export async function readBuddyHome({who,grant,version,revision,signal}) {
   if(signal?.aborted)throw stopped();
   if(!['aya','erha'].includes(who)||!grant||!hex.test(version)||!globalThis.crypto?.subtle)throw bad();
@@ -48,7 +56,7 @@ export async function readBuddyHome({who,grant,version,revision,signal}) {
   if(item.id&&now-item.at>40000) {item.id=null;item.keyPair=null;}
   item.running=true;
   const controller=new AbortController(),stop=()=>controller.abort();
-  const timer=setTimeout(stop,12000);
+  const timer=setTimeout(stop,19000);
   item.cancel=controller;
   signal?.addEventListener('abort',stop,{once:true});
   try {
@@ -62,9 +70,18 @@ export async function readBuddyHome({who,grant,version,revision,signal}) {
       item.id=crypto.randomUUID();
       body={op:'start',id:item.id,key,version};
     } else body={op:'read',id:item.id,version};
-    const data=await apiNetwork('/buddy/chat/'+who+'/home',{method:'POST',body,silent:true,cache:'no-store',
-      headers:{'X-Buddy-Chat':'1','X-Buddy-Grant':grant},signal:controller.signal,rejectAuthHeaders:true});
+    const call=payload=>apiNetwork('/buddy/chat/'+who+'/home',{method:'POST',body:payload,silent:true,cache:'no-store',
+      headers:{'X-Public-Business':'1','X-Buddy-Chat':'1','X-Buddy-Grant':grant},signal:controller.signal,rejectAuthHeaders:true});
+    let data=await call(body);
     guard(who,item,signal);
+    for(const ms of [950,1650,2450,4100,4200]) {
+      if(data?.id!==item.id)throw bad();
+      if(data.pending!==true)break;
+      await delay(ms,controller.signal);
+      guard(who,item,signal);
+      data=await call({op:'read',id:item.id,version});
+      guard(who,item,signal);
+    }
     if(data?.id!==item.id)throw bad();
     if(data.pending===true)return null;
     let opened;
