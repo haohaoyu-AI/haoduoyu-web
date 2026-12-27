@@ -31,6 +31,7 @@ try {
         const from=url.searchParams.get('from'),to=url.searchParams.get('to');
         requests.push([from,to]);
         if(!/^[a-f0-9]{64}$/.test(request.headers()['x-diary-owner']))errors.push('missing owner');
+        if(!url.search)return route.fulfill({json:{data:{items:rows.map(({month,version})=>({month,version}))}}});
         if(from==='2023-01')return route.fulfill({status:503,json:{error:{message:'合成失败'}}});
         return route.fulfill({json:{data:{items:rows.filter(row=>row.month>=from&&row.month<=to)}}});
       }
@@ -206,10 +207,14 @@ try {
     await el('.dj-read').getByText(/我给今天打八分/).waitFor();
     await page.goBack();
     await el('.dj-when').click();
+    const indexRead=page.waitForResponse(response=>response.url().endsWith('/assistant/monthly'));
     await el('[data-dj=allmonths]').click();
+    await indexRead;
     await el('.dj-month-summary[data-month="2024-12"]').waitFor();
     await el('.dj-month-summary[data-month="2025-01"]').waitFor();
+    await el('.dj-week[data-week="2025-09-15"]').waitFor();
     assert.equal(await el('.dj-month-summary[data-month="2025-09"]').count(),1);
+    assert.equal(requests.filter(([from])=>from===null).length,1);
     assert.equal(requests.filter(([from,to])=>from<='2025-09'&&to>='2025-09').length,1);
     assert(lines.some(params=>params.get('dates')?.includes('2025-09-30')));
     assert.deepEqual(errors,[]);

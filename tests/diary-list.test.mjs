@@ -24,9 +24,12 @@ test('只略过开头连续的报日期、时间和评分，不删正文里相�
     '今天是2026年12月27号，星期天。现在是晚上八点半，我给今天打八分。湖边有风。',
     '2026-12-27 10:20，今日评分：7分。湖边有风。',
     '今天是二〇二六年十二月二十七日周日，现在是北京时间上午十点二十分。我今天给自己打个八分。湖边有风。',
+    '12月27日周日下午三点，湖边有风。',
+    '星期天15:00。湖边有风。',
     '12月27日，今天打分 8/10，湖边有风。'
   ]) assert.equal(diaryExcerpt(text),'湖边有风。');
-  for (const text of ['10:30的会开了两小时。','九点半的火车到了。','今天是第一次去湖边。','散了步。今天打八分。','周日早上去看雪。'])
+  for (const text of ['10:30的会开了两小时。','九点半的火车到了。','今天是第一次去湖边。','散了步。今天打八分。','周日早上去看雪。',
+    '周日下午三点的火车晚点了。','12月27日周日的雪。','今天是12月27日周日下午三点的火车。','2026-12-27星期天10:30开会。'])
     assert.equal(diaryExcerpt(text),text);
   assert.equal(diaryExcerpt('今天是2026年12月27号，星期天。'),'');
   assert.equal(diaryExcerpt('好'.repeat(159)+'🌊').length,159);
@@ -46,15 +49,95 @@ test('列表周月使用同款书签，去掉开头重复日期，跨年周两�
   assert.doesNotMatch(list,/dj-week-f|12\.29/);
 });
 
-test('日历、全部和分页按年月取数，全年不读未来月，十年和未标日期不读',()=>{
-  const today='2026-02-18', dates=['2024-12-31','2025-01-01','2025-01-02','2026-02-10'].map(date=>({date}));
-  assert.deepEqual(listMonths('all',today,dates),['2024-12','2025-01','2026-02']);
-  assert.deepEqual(listMonths('none',today,[]),[]);
-  assert.deepEqual(listMonths('2024-02',today,[]),['2024-02']);
+test('单月可查没有日记的月份，全年不读未来月，十年和未标日期不读',()=>{
+  const today='2026-02-18';
+  assert.deepEqual(listMonths('none',today),[]);
+  assert.deepEqual(listMonths('2024-02',today),['2024-02']);
   assert.deepEqual(calendarMonths('2026-02',true,today),['2026-01','2026-02']);
   assert.deepEqual(calendarMonths('2025-02',false,today),['2025-02']);
   assert.deepEqual(calendarMonths('2025-03','decade',today),[]);
   assert.deepEqual(calendarMonths('2027-01',true,today),[]);
+});
+
+test('全部只按目录里实有的月稿翻页，跨年和日行归并，末日同月正反序都不漏',async()=>{
+  const today='2026-02-18', days=['2026-02-10','2025-01-31','2025-01-02','2024-12-31'].map(date=>({date}));
+  const drafts=['2024-09','2024-12','2025-01','2025-07','2026-03'].map(month=>({month,version:1}));
+  const paths=[];
+  const book=monthlyBook(new AbortController().signal,()=>1,async path=>{
+    paths.push(path);
+    if(!path.includes('?'))return {items:drafts};
+    const query=new URLSearchParams(path.split('?')[1]);
+    return {items:drafts.filter(({month})=>month>=query.get('from')&&month<=query.get('to')).map(r=>({...r,markdown:'合成月稿'}))};
+  });
+  assert.deepEqual(await Promise.all([book.readDirectory(),book.readDirectory()]),[true,true]);
+  const first=book.page(days,today,'desc',2,2);
+  assert.deepEqual(first,{months:['2025-01','2025-07'],days:days.slice(0,2),more:true,moreDays:true});
+  assert.ok(await book.read(first.months));
+  assert.deepEqual(book.page(days,today,'desc',1,1).months,[]);
+  const asc=book.page([...days].reverse(),today,'asc',2,2);
+  assert.deepEqual(asc.months,['2024-09','2024-12']);
+  const last=book.page(days,today,'desc',6,2);
+  assert.deepEqual(last.months,['2024-09','2024-12','2025-01','2025-07']);
+  assert.equal(last.more,false);
+  assert.deepEqual(paths,['/assistant/monthly','/assistant/monthly?from=2025-01&to=2025-01','/assistant/monthly?from=2025-07&to=2025-07']);
+});
+
+test('只有月稿的年份分次翻完，日行不能越过留到下一页的月稿，空目录不反复读取',async()=>{
+  const today='2026-01-03', keys=calendarMonths('2025-01',true,today);
+  let calls=0, owner='甲';
+  const book=monthlyBook(new AbortController().signal,()=>owner,async()=>{
+    calls++;
+    return {items:owner==='甲'?keys.map(month=>({month,version:1})):[]};
+  });
+  assert.ok(await book.readDirectory());
+  const first=book.page([],today,'desc',50,50);
+  assert.deepEqual(first,{days:[],months:keys.slice(6),more:true,moreDays:false});
+  const later=[{date:'2024-12-31'}];
+  assert.deepEqual(book.page(later,today,'desc',50,50).days,[]);
+  assert.deepEqual(book.page(later,today,'desc',100,50),{days:later,months:keys,more:false,moreDays:false});
+  assert.deepEqual(book.page([],today,'asc',50,50).months,keys.slice(0,6));
+  owner='乙';
+  assert.equal(book.indexed,false);
+  assert.deepEqual(book.page([],today,'desc',50,50).months,[]);
+  for(let i=0;i<3;i++) {
+    assert.ok(await book.readDirectory());
+    assert.ok(await book.read(book.page(later,today,'asc',50,50).months));
+  }
+  assert.equal(calls,2);
+});
+
+test('目录新版能覆盖已查空和较旧的月稿，错误不报空，登录往返及离开日记丢弃晚到目录',async()=>{
+  const abort=new AbortController(), month='2025-07', earlier='2025-06', old={month,version:1,markdown:'旧版'};
+  const delayed=Promise.withResolvers(),closing=Promise.withResolvers();
+  const index={items:[{month,version:2},{month:earlier,version:1}]};
+  const replies=[{items:[old]},{items:[{month:'2025-13',version:1}]},index,{items:[old]},
+    {items:[{...old,version:2,markdown:'新版'},{...old,month:earlier}]},delayed.promise,{items:[]},closing.promise];
+  let owner='甲';
+  const book=monthlyBook(abort.signal,()=>owner,async()=>replies.shift());
+  assert.ok(await book.read([earlier,month]));
+  assert.equal(await book.readDirectory(),false);
+  assert.equal(book.indexed,false);
+  assert.ok(await book.readDirectory());
+  assert.equal(book.ready([earlier]),false);
+  assert.equal(book.ready([month]),false);
+  assert.equal(await book.read([earlier,month]),false);
+  assert.ok(await book.read([earlier,month]));
+  assert.equal(book.rows.get(month).markdown,'新版');
+  owner='乙';
+  const first=book.readDirectory();
+  owner='甲';
+  assert.ok(await book.readDirectory());
+  delayed.resolve(index);
+  assert.equal(await first,false);
+  assert.deepEqual(book.page([],'2026-01-01','desc',50,50).months,[]);
+  owner='丙';
+  const last=book.readDirectory();
+  abort.abort();
+  closing.resolve(index);
+  assert.equal(await last,false);
+  assert.equal(book.indexed,false);
+  assert.equal(book.rows.size,0);
+  assert.equal(replies.length,0);
 });
 
 test('相邻月份可跨年，每批至多12个月，重叠请求共享，空月不显示，日历只展示当月最新一版',async()=>{
