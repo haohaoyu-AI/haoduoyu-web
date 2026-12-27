@@ -260,16 +260,27 @@ async function run(db,owner,env,feature,override,call,options={}) {
     version:choice.providerSettings.version,entity:entity.settings(),actor:actorId(owner),at:snapshot.at
   });
   const checkMode=selected?null:checkManualMode(db,owner,feature,choice);
-  const recheck=async entry=>{
-    if(checkMode)await checkMode();
-    if(entry&&checkMode)await checkSendingKey(db,env,entry,guard);
-    else await guard.check();
+  const resultGuard=checkMode?aiRunGuard(db,env,options.actor,{
+    entity:entity.settings(),actor:actorId(owner),
+    manual:{feature,route:choice.providerSettings.routes[feature],...choice.settings.features[feature]}
+  }):guard;
+  let usedKey;
+  const checkResult=async()=>{
+    // 录音整理已投递的这一步仍要保存，避免再次付费。后续每一步及重试仍在发送前核对会话。
+    if(feature==='recording')return;
+    if(checkMode&&usedKey)await checkSendingKey(db,env,usedKey,resultGuard);
+    else await resultGuard.check();
   };
   // 进入调用方后，只有在首次投递前被复核明确拦下，才确定没发出。
   // 一旦放行，即使下一次尝试被拦或网络结果不明，也保留这一次。
   let manualState='idle';
   const beforeManualSend=async entry=>{
-    try {await recheck(entry);}
+    try {
+      if(checkMode) {
+        await checkMode();
+        await checkSendingKey(db,env,entry,guard);
+      }else await guard.check();
+    }
     catch(error) {
       if(manualState!=='sent')manualState='unsent';
       if(error?.status===409)throw error;
@@ -286,16 +297,16 @@ async function run(db,owner,env,feature,override,call,options={}) {
       await withKeys(db,env,'text',async entry=>{
       const model=common.model=choice.modelOf(entry),effort=common.effort=effortFor(feature,entry,choice.effort);
       common.provider=entry.type;
+      usedKey=entry;
       manualState=['idle','unsent'].includes(manualState)?'unknown':'sent';
       return {...await call({...choice,...entry,model,effort,beforeSend:()=>beforeManualSend(entry)}),model};
     },choice.preferred,once&&choice.route?1:2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route,backup:choice.backup,
       failover:!once||Boolean(choice.route)});
-    // 录音整理已投递的这一步仍要保存，避免再次付费。后续每一步及重试仍在发送前核对会话。
-    if(feature!=='recording')await recheck();
+    await checkResult();
     await record(db,owner,'run',log,{...common,phase:'finished',status:'succeeded',elapsed_ms:Date.now()-started,
       input_tokens:result.input_tokens,output_tokens:result.output_tokens,effort_ignored:result.effortIgnored,notice:result.notice});
-    if(feature!=='recording')await guard.check();
-    options.onGuard?.(guard);
+    await checkResult();
+    options.onGuard?.(resultGuard);
     return {...result,model:result.model,effort:result.effortIgnored?'':common.effort};
   } catch(error) {
     if(reservation&&(selected?error?.aiNotSent===true:manualState==='unsent')) {
