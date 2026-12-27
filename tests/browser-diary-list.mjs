@@ -97,7 +97,7 @@ try {
     assert(await focused('button[data-dj=unpick]'));
     await page.keyboard.press('Shift+Tab');
     assert(await focused(currentWeek));
-    assert(await frame.evaluate(n=>n.contains(document.activeElement)));
+    assert(await page.evaluate(()=>document.querySelector('.dj-calendar')?.contains(document.activeElement)));
     await page.keyboard.press('Tab');
     assert(await focused('button[data-dj=unpick]'));
     await title.click();
@@ -145,7 +145,7 @@ try {
     assert.equal(await el('#monthly button').count(),0);
     await shot('month-detail');
     await page.keyboard.press('Escape');
-    assert(await monthTag.evaluate(n=>n===document.activeElement));
+    assert(await focused('.dj-period .dj-month-tag'));
     const animate=async (button,folding)=>button.evaluate((node,fold)=>{
       node.click();
       const root=document.querySelector('.dj-calendar');
