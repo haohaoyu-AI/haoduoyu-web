@@ -339,3 +339,23 @@ test('窄屏直接查字带本句，默认折叠预览，模型按账号记忆�
   await box.locator('select:enabled').waitFor();
   assert.equal(await model.inputValue(),'cli-sol');
 });
+
+test('未保存草稿跨面板、连按 Esc、换账号、关闭页面恢复，主动放弃后删除',async t=>{
+  const {page,open,box,click}=await setup(t);
+  await open(sample);
+  await box.getByLabel('我的感悟').fill('留存文字');
+  for(let i=0;i<3;i++)await page.keyboard.press('Escape');
+  await page.evaluate(()=>mount('other'));
+  await open(null);
+  assert.doesNotMatch(await box.innerText(),/留存文字|春日/);
+  await page.reload();
+  await page.evaluate(value=>{window.css=value;},css);
+  await page.addScriptTag({content:script});
+  await open(null);
+  assert.equal(await box.getByLabel('我的感悟').inputValue(),'留存文字');
+  assert.equal(await box.getByLabel('书中原文').inputValue(),sample.quote);
+  await click('关闭');
+  await click('放弃修改');
+  await open(null);
+  assert.equal(await box.getByLabel('我的感悟').isVisible(),false);
+});

@@ -3,6 +3,7 @@ import {sentenceAt} from './reader-selection.mjs';
 import {connectChat} from './companion-chat.mjs';
 import {related} from './companion-links.mjs';
 import {entryText,publish} from './companion-publish.mjs';
+import {draftStore} from './companion-draft.mjs';
 import {notes} from './companion-store.mjs';
 
 const citation=s=>'《'+s.title+'》'+(s.author?' · '+s.author:'')+' · '+s.chapterTitle;
@@ -26,7 +27,11 @@ export function createCompanion({ui,scope,locate,check}){
   const dialog=el('dialog',null,'companion');
   dialog.setAttribute('aria-label','小书童');
   ui.app.append(dialog);
-  let sentence,chat,session,source,all,editor,listing,status,tabs,prompt,dirty,busy;
+  let draft,warning,sentence,chat,session,source,all,editor,listing,status,tabs,prompt,dirty,busy;
+  const drafts=draftStore(scope,()=>{
+    warning.textContent='本机草稿存储不可用，可能无法恢复。请先复制文字。';
+    warning.scrollIntoView({block:'nearest'});
+  });
   const preference='hdy-companion-links-'+scope;
   let suggest=true,refreshTimer;
   try{suggest=localStorage.getItem(preference)!=='off';}catch{/* 本次打开仍可切换 */}
@@ -35,7 +40,7 @@ export function createCompanion({ui,scope,locate,check}){
     chat?.abort();
     chat=null;
     session?.abort();
-    sentence=session=source=all=editor=listing=status=tabs=prompt=null;
+    draft=warning=sentence=session=source=all=editor=listing=status=tabs=prompt=null;
     dirty=busy=false;
     dialog.close();
     dialog.replaceChildren();
@@ -45,10 +50,16 @@ export function createCompanion({ui,scope,locate,check}){
     if(prompt)cancelPrompt();
     else if(busy&&dirty)return true;
     else if(busy)close();
-    else if(dirty)confirmAction('还有未保存的修改，放弃这次修改吗？','放弃修改',close);
+    else if(dirty){
+      confirmAction('还没有存为笔记，是否放弃这次修改？','放弃修改',()=>{draft.remove();close();});
+      if(!warning.textContent)prompt.append(button('保留草稿并关闭',close,'line'));
+    }
     else close();
     return true;
   }
+  dialog.onkeydown=e=>{
+    if(e.key==='Escape'&&!e.isComposing){e.preventDefault();e.stopPropagation();if(!e.repeat)back();}
+  };
   dialog.oncancel=event=>{event.preventDefault();event.stopPropagation();back();};
   function cancelPrompt(){
     prompt.remove();
@@ -87,12 +98,16 @@ export function createCompanion({ui,scope,locate,check}){
     if(!writing){
       const visible=which==='全部笔记'?all:all.filter(n=>n.source.bookId===source.bookId);
       listing.replaceChildren(...visible.map(card));
-      if(!visible.length)listing.append(el('p','这里还没有笔记。在书里选字后点「小书童」，就能留下第一条。','muted'));
+      for(const saved of drafts.list()){
+        if(which!=='全部笔记'&&saved.note.source.bookId!==source.bookId)continue;
+        listing.prepend(button('继续草稿 · '+citation(saved.note.source),()=>write(saved.note,saved),'control'));
+      }
+      if(!listing.childElementCount)listing.append(el('p','这里还没有笔记。在书里选字后点「小书童」，就能留下第一条。','muted'));
     }
     dialog.scrollTop=0;
   }
   function guard(action){
-    if(dirty)confirmAction('当前草稿还没保存，放弃后继续吗？','放弃并继续',action);
+    if(dirty)confirmAction('当前草稿还没保存，放弃后继续吗？','放弃并继续',()=>{draft.remove();action();});
     else action();
   }
   function send(note,verify){
@@ -211,7 +226,7 @@ export function createCompanion({ui,scope,locate,check}){
       if(suggest)refreshTimer=setTimeout(refresh,350);
     };
   }
-  function ask(note,quote){
+  function ask(note,quote,persist,restored){
     const box=el('div',null,'companion-ask');
     box.hidden=true;
     let context='',lookupQuestion='';
@@ -263,16 +278,20 @@ export function createCompanion({ui,scope,locate,check}){
         note.ai=[note.ai,model+' · '+time+'（北京时间）\n'+text].filter(Boolean).join('\n\n');
         dirty=true;
         showAnswer();
+        const stored=persist();
         requestAnimationFrame(()=>{if(output.isConnected&&!editor.hidden)output.scrollIntoView({block:'start'});});
+        return stored;
       }});
+    if(restored&&note.question)queueMicrotask(()=>{if(box.isConnected)show(false);});
     return question.input;
   }
-  function write(savedNote){
+  function write(savedNote,restored){
+    draft=drafts.edit(restored);
     chat?.abort();
     chat=new AbortController();
     const note={...savedNote};
     clearTimeout(refreshTimer);
-    dirty=false;
+    dirty=!!restored;
     editor.dataset.id=note.id;
     tabs.firstChild.hidden=false;
     tabs.firstChild.textContent='写笔记';
@@ -281,12 +300,24 @@ export function createCompanion({ui,scope,locate,check}){
     const thought=field('我的感悟',note.thought,'记下自己的想法…',12000);
     if(quote.input.readOnly&&quote.input.value.length<30)quote.input.rows=2;
     editor.replaceChildren(el('small',citation(note.source),'muted'),quote.group);
-    const question=ask(note,quote.input);
+    const context=restored?.sentence??(note.source===source?sentence:'');
+    const snapshot=()=>({...note,source:{...note.source,quote:quote.input.value},thought:thought.input.value,question:question.value});
+    const persist=()=>draft.put(snapshot(),context);
+    const question=ask(note,quote.input,persist,restored);
+    if(restored)tell('已恢复本机草稿');
     const save=button('存为笔记',()=>run(async signal=>{
       if(!quote.input.value.trim()&&!thought.input.value.trim()&&!note.ai&&!question.value.trim())return tell('请先摘录或写点感悟');
       if(Array.from(quote.input.value).length>1000)return tell('摘录最多 1000 字');
-      const saved=await notes(scope,signal,{note:{...note,source:{...note.source,quote:quote.input.value},thought:thought.input.value,question:question.value}});
+      const copy=snapshot();
+      const saved=await notes(scope,signal,{note:copy});
       if(signal.aborted)return;
+      if(copy.ai!==note.ai){
+        Object.assign(note,{revision:saved.revision});
+        persist();
+        tell('笔记已保存，新回答已留在草稿，请再存一次');
+        return;
+      }
+      draft.remove();
       all=[saved,...all.filter(n=>n.id!==saved.id)];
       reset();
       tab(source?.bookId===saved.source.bookId?'本书笔记':'全部笔记');
@@ -294,7 +325,7 @@ export function createCompanion({ui,scope,locate,check}){
     }),'primary');
     editor.append(thought.group,save);
     const update=suggestions(note,quote.input,thought.input);
-    editor.oninput=()=>{dirty=true;update();};
+    editor.oninput=()=>{dirty=true;persist();update();};
     tab('写笔记');
   }
   function open(pick,selectedSentence=''){
@@ -313,17 +344,25 @@ export function createCompanion({ui,scope,locate,check}){
     listing=el('section');
     status=el('p','读取本机笔记…','companion-status');
     status.setAttribute('role','status');
-    body.append(head,tabs,status,editor,listing,el('small','本机笔记随网站数据清除。只有勾选并确认的内容会存进碎碎念。','muted'));
+    warning=el('p',null,'companion-status');
+    warning.setAttribute('role','alert');
+    body.append(head,tabs,warning,status,editor,listing,el('small','本机笔记随网站数据清除。只有勾选并确认的内容会存进碎碎念。','muted'));
     dialog.append(body);
     dialog.showModal();
     run(async signal=>{
-      const records=await notes(scope,signal);
+      const recent=drafts.list().find(({note})=>!source||(note.source.bookId===source.bookId&&
+        (!source.quote||(note.source.chapter===source.chapter&&note.source.paragraph===source.paragraph&&note.source.quote===source.quote))));
+      try{all=await notes(scope,signal);}
+      catch{if(!signal.aborted)warning.textContent='本机笔记暂时无法读取，请先复制草稿';}
       if(signal.aborted)return;
-      all=records;
       tabs.hidden=false;
       tell('');
-      reset();
-      if(!source)tab('全部笔记');
+      if(recent)write(recent.note,recent);
+      else{
+        reset();
+        if(!source)tab('全部笔记');
+        else if(source.quote)draft.put({id:editor.dataset.id,revision:0,source,manual:false,thought:'',ai:''},sentence);
+      }
     });
   }
   return {open,back,close};

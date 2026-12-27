@@ -159,10 +159,10 @@ export function connectChat({box,source,quote,excerpt,question,lookup,signal,sco
           if(active())status.textContent='登录待确认，请稍后查询回答';
           return;
         }
+        const stored=answer(names[engine],result.at,result.answer);
         finished=text;
-        clearReceipt();
-        status.textContent='';
-        answer(names[engine],result.at,result.answer);
+        status.textContent=stored?'':'回答未能存入草稿，请先复制';
+        if(stored)clearReceipt();
       }else if(['failed','cancelled'].includes(result.state)){
         clearReceipt();
         status.textContent=errors[result.why]||'这次未能回答，问题已保留';
