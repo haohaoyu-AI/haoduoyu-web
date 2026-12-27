@@ -212,11 +212,11 @@ function choosePosition(row){
       choice('云端 · 第 '+(row.chapter+1)+' 节',false),choice('本机 · 第 '+(row.recovery.chapter+1)+' 节',true));
   });
 }
-async function locate(source){
+async function locate(source,returning=false){
   if(locked)return false;
   // 打开原件可能需要等待，固定本次请求的书和位置。
   const {bookId,chapter,offset,paragraph}=source||{};
-  const target={bookId,chapter,offset,paragraph};
+  const target={bookId,chapter,offset,paragraph,returning};
   const book=[...library,...drive,...catalog].find(item=>item.id===bookId);
   if(!book){
     notify('本机找不到这本书，请先导入同一版本或刷新书库');
@@ -334,7 +334,7 @@ async function bootstrap(){
     }catch{return false;}
   }
   companion=createCompanion({ui,scope:session.scope,locate,check});
-  reader=createReader({ui,sync,settings,companion,leave:fromReader,back:onBack||(()=>history.back()),
+  reader=createReader({ui,sync,settings,companion,returnTo:s=>locate(s,true),leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
   library=await store.get('books');
   if(locked)return;

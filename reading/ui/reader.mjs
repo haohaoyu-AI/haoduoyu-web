@@ -9,7 +9,7 @@ export function canLocate(doc,{chapter,paragraph,offset}){
     (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
 }
 
-export function createReader({ui,sync,settings,leave,back,saveSettings,companion}){
+export function createReader({ui,sync,settings,leave,back,saveSettings,companion,returnTo}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const ask=$('reader-companion');
@@ -54,13 +54,14 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   }
   function remember(){
     clearTimeout(timer);
-    if(!current?.ready||!current.changed)return;
+    if(!current?.ready||current.review||!current.changed)return;
     current.changed=false;
     const next=position();
     const old=sync.read(current.book.id);
     if(old.chapter!==next.chapter||Math.abs(old.offset-next.offset)>.00001)sync.change(current.book.id,next);
   }
   function schedule(){
+    if(current.review)return;
     current.changed=true;
     clearTimeout(timer);
     timer=setTimeout(remember,850);
@@ -74,6 +75,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     current?.controller.abort();
     current?.doc.close?.();
     current=null;
+    $('review-location').hidden=true;
     touch=pressed=null;
     ask.disabled=true;
     text.replaceChildren();
@@ -87,7 +89,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     view.scrollTop=view.scrollHeight;
     meter();
     schedule();
-    notify('全书读完了');
+    if(!current.review)notify('全书读完了');
   }
   function renderChapter(chapter,index,total){
     const title=el('h1',show(chapter.title));
@@ -151,14 +153,20 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(explicit)schedule();
     return true;
   }
-  function locate(source){
+  function bookmark(){
+    return current.review||{bookId:current.book.id,...position(),paragraph:null};
+  }
+  function locate(source,previous){
     if(!current||source.bookId!==current.book.id||!canLocate(current.doc,source))return false;
     // 先保存跳转前的阅读进度。只回看笔记，不把定位产生的滚动记成新进度。
     remember();
+    current.review=source.returning?null:previous||bookmark();
+    $('review-location').hidden=!current.review;
     view.focus({preventScroll:true});
     return go(source.chapter,source.offset,false,source.paragraph);
   }
   function open(book,doc,controller,source){
+    const previous=current&&source?bookmark():null;
     if(current){remember();exit(false);}
     sync.reading(book.id);
     const state=sync.read(book.id);
@@ -166,7 +174,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     $('current').textContent=book.title;
     theme();
     mark();
-    if(source)return locate(source);
+    if(source)return locate(source,previous||{bookId:book.id,paragraph:null,
+      chapter:clamp(state.chapter,doc.chapters.length-1),offset:state.offset});
     view.focus({preventScroll:true});
     return go(clamp(state.chapter,doc.chapters.length-1),state.offset,false);
   }
@@ -267,6 +276,19 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   ask.onpointercancel=()=>{pressed=null;};
   ask.onmousedown=e=>{if(pressed)e.preventDefault();};
   ask.onclick=e=>consult((e.detail&&pressed)||selection());
+  $('return-position').onclick=()=>{
+    if(current?.review)void returnTo(current.review);
+  };
+  $('continue-here').onclick=()=>{
+    if(!current?.ready||!current.review)return;
+    current.review=null;
+    $('review-location').hidden=true;
+    text.querySelector('[data-located]')?.removeAttribute('data-located');
+    view.focus({preventScroll:true});
+    meter();
+    schedule();
+    remember();
+  };
   $('back').onclick=back;
   $('save').onclick=()=>{
     const id=current.book.id,saved=!sync.read(id).saved;
