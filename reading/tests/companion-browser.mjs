@@ -14,6 +14,7 @@ const script=(await build({stdin:{resolveDir:fileURLToPath(base),contents:`
   const root=document.body.attachShadow({mode:'open'});
   root.innerHTML='<style>'+window.css+'</style><main id="reading-app"><dialog id="panel"><button id="close"></button></dialog></main>';
   const ui=createUI(root,new AbortController().signal);
+  ui.readingCsrf=()=>"synthetic";
   window.mount=(scope='test')=>{
     window.panelApi?.close();
     window.panelApi=createCompanion({ui,scope,locate:s=>{window.target=s;return true;},
@@ -101,4 +102,41 @@ test('关联只读本机，排除自身，关闭后记住选择',async t=>{
   assert.equal(await box.locator('summary').count(),0);
   await click('开启关联提示');
   assert.equal(await box.locator('summary').count(),1);
+});
+test('入库须勾选、两次确认登录，未决重开只查原回执',async t=>{
+  const requests=[];
+  const {page,box,open,click,save}=await setup(t,route=>{
+    const req=route.request();
+    requests.push({method:req.method(),url:req.url(),headers:req.headers(),body:req.postDataJSON()});
+    if(req.method()==='PUT')return route.abort();
+    return route.fulfill({json:{data:{found:true,id:requests[0].body.save_id,version:1}}});
+  });
+  await save(sample,'笔记文字');
+  assert.ok(await box.getByText('预览入库').isDisabled());
+  await box.getByRole('checkbox').check();
+  await click('预览入库');
+  await box.getByText('确认入库').waitFor();
+  assert.equal(requests.length,0);
+  await page.evaluate(()=>{window.allowed=false;});
+  await click('确认入库');
+  await box.getByText(/无法确认当前登录/).waitFor();
+  assert.equal(requests.length,0);
+  await page.evaluate(()=>{window.allowed=true;});
+  await click('预览入库');
+  await click('确认入库');
+  await box.getByText(/结果还不确定/).waitFor();
+  assert.equal(requests.length,1);
+  const {url,headers,body}=requests[0];
+  assert.equal(headers['x-csrf-token'],'synthetic');
+  assert.equal(headers['x-note-labels-version'],'3');
+  assert.equal(url,'https://reader.test/api/v1/note-entries/'+body.save_id);
+  assert.equal(body.version,0);
+  assert.equal(body.category,'life');
+  assert.equal(body.text,'《春日》 · 甲 · 第二章\n\n书中原文\n春風又綠\n\n我的感悟\n笔记文字');
+  await open(null);
+  await click('核对入库结果');
+  await box.getByText(/已存进生活碎碎念/).waitFor();
+  assert.deepEqual(requests.map(r=>r.method),['PUT','GET']);
+  assert.equal(requests[1].url,'https://reader.test/api/v1/note-entries/operations/'+body.save_id);
+  assert.equal(await box.getByRole('checkbox').count(),0);
 });

@@ -320,12 +320,13 @@ async function bootstrap(){
   if(locked)return;
   sync=createSync({store,remote,notify,redraw:draw,cloud:session.sync!==false});
   let generation=0;
-  async function check(){
+  ui.readingCsrf=()=>locked||document.hidden||app.dataset.checking?null:session.csrf;
+  async function check(signal){
     if(locked||document.hidden||app.dataset.checking)return false;
     const ticket=generation;
     try{
-      const current=await remote('session');
-      if(locked)return false;
+      const current=await remote('session',{signal});
+      if(locked||signal?.aborted)return false;
       if(current.scope!==session.scope){lock();return false;}
       if(ticket!==generation||document.hidden)return false;
       session=current;

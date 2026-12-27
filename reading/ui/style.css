@@ -256,3 +256,7 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .companion aside{margin-top:14px}
 .companion aside .control{font-size:13px;color:var(--muted)}
 .companion summary{padding:12px 0;color:var(--green);cursor:pointer}
+.companion-row label{display:flex;gap:6px;align-items:center;font-size:14px;font-weight:400;min-height:44px;margin:0}
+.companion input[type=checkbox]{width:18px;height:18px;accent-color:var(--green);padding:0}
+.companion article>.companion-row+.companion-row{margin-top:10px}
+.companion .companion-confirm{max-height:72dvh;overflow:auto}

@@ -1,5 +1,6 @@
 import {el,button} from './common.mjs';
 import {related} from './companion-links.mjs';
+import {entryText,publish} from './companion-publish.mjs';
 import {notes} from './companion-store.mjs';
 
 const citation=s=>'《'+s.title+'》'+(s.author?' · '+s.author:'')+' · '+s.chapterTitle;
@@ -38,6 +39,7 @@ export function createCompanion({ui,scope,locate,check}){
   function back(){
     if(!dialog.open)return false;
     if(prompt)cancelPrompt();
+    else if(busy)close();
     else if(dirty)confirmAction('还有未保存的修改，放弃这次修改吗？','放弃修改',close);
     else close();
     return true;
@@ -68,7 +70,7 @@ export function createCompanion({ui,scope,locate,check}){
     }finally{
       if(!signal.aborted){
         busy=false;
-        dialog.firstElementChild.inert=false;
+        dialog.firstElementChild.inert=!!prompt;
       }
     }
   }
@@ -88,6 +90,57 @@ export function createCompanion({ui,scope,locate,check}){
     if(dirty)confirmAction('当前草稿还没保存，放弃后继续吗？','放弃并继续',action);
     else action();
   }
+  function send(note,item,verify){
+    run(async signal=>{
+      if(!await check(signal)||signal.aborted){
+        if(!signal.aborted)tell('无法确认当前登录，未发送');
+        return;
+      }
+      const text=entryText(note,citation(note.source));
+      async function transfer(signal){
+        if(!verify){
+          if(!await check(signal)||signal.aborted){
+            if(!signal.aborted)tell('无法确认当前登录，未发送');
+            return;
+          }
+          // 发出前先记下未决状态。即使窗口关闭，重开也只能先核对。
+          note=await notes(scope,signal,{note:{...note,delivery:'pending'}});
+          if(signal.aborted)return;
+          replace(note);
+        }
+        let result='pending';
+        try{result=await publish(note,text,ui.readingCsrf(),signal,verify);}
+        catch{/* 超时、断线都保留原编号，等待本人核对 */}
+        if(signal.aborted)return;
+        if(result!=='pending'){
+          note=await notes(scope,signal,{note:{...note,delivery:result}});
+          if(signal.aborted)return;
+          replace(note);
+        }
+        tell(result==='saved'?'已存进生活碎碎念':result==='absent'?'暂未查到回执，可勾选后用原编号重试':'结果还不确定，请稍后核对入库结果');
+      }
+      function replace(current){
+        all=all.map(n=>n.id===current.id?current:n);
+        const next=card(current);
+        item.replaceWith(next);
+        item=next;
+      }
+      if(verify)await transfer(signal);
+      else confirmAction('确认将以下内容存进生活碎碎念？\n\n'+text,'确认入库',()=>run(transfer));
+    });
+  }
+  function delivery(note,item){
+    if(note.delivery==='saved')return el('small','已入库 · 本机修改不会同步到碎碎念','muted');
+    if(note.delivery==='pending')return button('核对入库结果',()=>send(note,item,true),'line');
+    const agree=el('input');
+    agree.type='checkbox';
+    const label=el('label');
+    label.append(agree,'选入生活碎碎念');
+    const review=button('预览入库',()=>{if(agree.checked)send(note,item,false);},'line');
+    review.disabled=true;
+    agree.onchange=()=>{review.disabled=!agree.checked;};
+    return row(label,review);
+  }
   function card(note){
     const item=el('article');
     const jump=button(citation(note.source),()=>guard(()=>{close();void locate(note.source); }),'companion-source');
@@ -106,7 +159,8 @@ export function createCompanion({ui,scope,locate,check}){
       editor.querySelectorAll("details").forEach(node=>node.remove());
       tell('已删除本机笔记');
     })),'line');
-    item.append(row(edit,remove));
+    if(note.delivery==='pending')edit.disabled=remove.disabled=true;
+    item.append(row(edit,remove),delivery(note,item));
     return item;
   }
   function reset(){
@@ -187,7 +241,7 @@ export function createCompanion({ui,scope,locate,check}){
     listing=el('section');
     status=el('p','读取本机笔记…','companion-status');
     status.setAttribute('role','status');
-    body.append(head,tabs,status,editor,listing,el('small','仅保存在这台设备，清除网站数据会移除笔记。','muted'));
+    body.append(head,tabs,status,editor,listing,el('small','本机笔记随网站数据清除。只有勾选并确认的内容会存进碎碎念。','muted'));
     dialog.append(body);
     dialog.showModal();
     run(async signal=>{
