@@ -11,8 +11,6 @@ import {audioStoreFor} from '../src/recording-audio.mjs';
 import {ensureRecordingSchema} from '../src/recording-schema.mjs';
 import {digest} from '../src/security.mjs';
 import {inspectArchivedDiary} from '../src/drive-archive-audio.mjs';
-import {hasRoom} from '../src/recording-held.mjs';
-import {syncItem} from '../src/recordings.mjs';
 import {pairMessage,pairTarget,pairScope,commitment,onePairHandler} from '../src/diary-pair-once.mjs';
 
 const sha=value=>createHash('sha256').update(value);
@@ -200,8 +198,7 @@ test('新录完的日记：归档服务一回执就自动接回回听；Drive �
   const later=[];
   const done=await app.confirm(first,{ctx:{waitUntil:work=>later.push(work)}});
   assert.deepEqual([done.status,done.data.drive_state,done.data.audio_store],[200,'done','drive'],done.text);
-  const size=item=>item.parts.reduce((sum,part)=>sum+part.bytes.length,0);
-  assert.equal(await app.audio.bytesUsed(),size(first),'回听没接好，临时原声先留着');
+  assert.equal(await app.audio.bytesUsed(),0,'归档照常清掉临时库');
   assert.equal(later.length>0,true);
   assert.equal((await app.detail(first.id)).archive_id,undefined,'回话时还没接，接回不占回执的时间');
   await Promise.all(later);
@@ -230,10 +227,8 @@ test('新录完的日记：归档服务一回执就自动接回回听；Drive �
   drive.state.calls=0;
   assert.equal((await app.confirm(first)).status,200);
   assert.equal((await app.sync('/recording-sync/pending')).status,200);
-  assert.equal(await app.audio.bytesUsed(),0,'接好以后，归档服务下一趟来就清掉');
   assert.deepEqual(await app.rows(),settled);
   assert.equal(drive.state.calls,0);
-  await plays(app,first,folder);
 
   // 二、带标题、目录里还有 AI 整理的；这次不给 waitUntil（接回就在回执里做完）。
   const second=await app.record({segments:1,title:'海边',day:'2026-12-21'});
@@ -243,13 +238,13 @@ test('新录完的日记：归档服务一回执就自动接回回听；Drive �
   assert.equal((await raw.prepare('SELECT title FROM matrix_drive_archive WHERE id=?').bind(home).first()).title,'海边');
   await plays(app,second,home);
 
-  // 三、回执的时候 Drive 不通：归档照样记下，只是这次没接上，网站这份原声留着。
+  // 三、回执的时候 Drive 不通：归档照样记下、临时库照样清，只是这次没接上。
   const third=await app.record({segments:2,day:'2026-12-22'});
   const place=app.upload(third).folder;
   drive.state.down=true;
   const offline=await app.confirm(third);
   assert.deepEqual([offline.status,offline.data.drive_state],[200,'done'],offline.text);
-  assert.equal(await app.audio.bytesUsed(),size(second)+size(third));
+  assert.equal(await app.audio.bytesUsed(),0);
   assert.equal((await app.detail(third.id)).archive_id,undefined);
   assert.deepEqual(await app.rows(),{archive:2,receipts:4});
   // 这时助理来读：给清单（段数、大小、摘要、归档路径），标明还没接上；不给下载。旧版在这里是 409。
@@ -1354,160 +1349,4 @@ test('每日回听：单项省略编号仍核现场名单，复查缺主人、�
   state.hook=null;
   root.owners=[{permissionId:'owner'}];
   assert.deepEqual((await l.post(a,body)).data,{linked:true,replayed:false});
-});
-
-// ---- 归档以后改过标题或日期（事项 223）----
-test('每日回听：归档后才补标题、改标题、改归属日期，仍按归档当时的目录和说明核对，能接能播',async t=>{
-  const l=await replayLab(t),{raw}=l;
-  const day=new Date(Date.now()-900000+8*3600000).toISOString().slice(0,10),before=new Date(Date.parse(day)-86400000).toISOString().slice(0,10);
-  const cases=[
-    [null,"title='后来补的标题',version=version+1",'',day,'recording'],
-    ['旧标题',"title='新标题',version=version+1",'旧标题',day,'recording'],
-    ['带_下划线',"title=NULL,version=version+1",'带_下划线',day,'recording'],
-    // 归档时记在前一天，后来改回录的那天。隔离站只认今天起的，改之前不在清单里。
-    ['合成样本',"business_day='"+day+"',day_basis='recording',version=version+1",'合成样本',before,'manual'],
-  ];
-  for(const [title,sql,was,date,basis] of cases){
-    const item=await l.app.record({archived:true,segments:2,title,day:date});
-    if(basis==='manual')await l.edit(item.id,"day_basis='manual'");
-    const original=(await l.list()).items.find(x=>x.id===item.id);
-    assert.equal(Boolean(original),date===day,'归档后没动过的照旧在清单里');
-    await l.edit(item.id,sql);
-    const now=(await l.list()).items.find(x=>x.id===item.id);
-    assert(now,'改过以后还在清单里');
-    assert.equal(now.version,2);
-    if(original)assert.deepEqual({...now,version:1},original,'核对云盘用的目录、文件名和摘要与归档时一字不差');
-    const row=await raw.prepare('SELECT * FROM matrix_recordings WHERE id=?').bind(item.id).first();
-    const {bundle}=syncItem({...row,title:was||null,business_day:date,day_basis:basis},[]);
-    assert.deepEqual([bundle.dir,bundle.description.title],[item.dir,was]);
-    // 本条说明按归档那一刻的标题和日期重算，摘要要对得上。
-    const home=item.dir.slice('好多鱼录音/'.length)+'/',words=now.texts.find(one=>one.name==='语音转文字.md');
-    const note='# 本条说明\n\n```json\n'+JSON.stringify({...bundle.description,files:[
-      ...now.parts.map(part=>({path:home+part.name,sha256:part.sha256,size:part.bytes,role:'audio'})),
-      {path:home+words.name,sha256:words.sha256,size:words.bytes,role:'transcript'}]},null,2)+'\n```\n';
-    assert.equal(now.texts.find(one=>one.name==='本条说明.md').sha256,digest(note));
-    const body=await l.prepare(item);
-    assert.deepEqual((await l.post(item,body)).data,{linked:true,replayed:false});
-    await plays(l.app,item,body.folder);
-    const archive=await raw.prepare('SELECT title,date,drive_path FROM matrix_drive_archive WHERE id=?').bind(body.folder).first();
-    assert.deepEqual(archive,{title:row.title||'日记',date:row.business_day,drive_path:item.dir},'归档页显示现在的标题和日期');
-  }
-  // 路径不是这条录音归档时会有的样子：日期差两天、月份目录不对，照旧拦下。
-  const far=new Date(Date.parse(day)-2*86400000).toISOString().slice(0,10);
-  for(const path of [far.slice(0,7)+'/'+far,(day.startsWith('2020-01')?'2020-02':'2020-01')+'/'+day]){
-    const item=await l.add();
-    await raw.prepare('UPDATE matrix_recordings SET drive_path=? WHERE id=?').bind('好多鱼录音/01-语音速记/'+path+'_合成样本_'+item.id.slice(-6),item.id).run();
-    const all=await l.list();
-    assert.equal(all.items.some(x=>x.id===item.id),false);assert.equal(all.blocked.length,1);
-    await l.edit(item.id,'deleted_at=1');
-  }
-});
-
-// ---- 回听接好之前，网站的临时原声不清（事项 223）----
-const heldSize=item=>item.parts.reduce((sum,part)=>sum+part.bytes.length,0);
-/** 从网站自己的临时库放：详情说没归档过那样，逐段取到的就是原声；不带登录不给。 */
-async function playsSite(app,item) {
-  const detail=await app.detail(item.id);
-  assert.deepEqual([detail.audio_store,detail.archive_id,detail.drive_state],['buffer',undefined,'done']);
-  assert.equal(detail.segments.length,item.parts.length);
-  for(const part of item.parts){
-    const path='/api/v1/recordings/'+item.id+'/segments/'+part.seq+'/audio';
-    assert.equal((await app.page(path,null)).status,401);
-    const response=await app.page(path,app.cookie,{Range:'bytes=0-1023'});
-    assert.equal(response.status,206);
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()),part.bytes.subarray(0,1024));
-  }
-}
-/** 像东京那样用归档同步的旧入口登记长录音，再逐段放行。 */
-async function registerLong(app,item,{folder,files},hashes=item.parts.map(part=>part.sha256)) {
-  const audio=files.slice(0,item.parts.length).map(file=>({id:file.id,name:file.name,md5:file.md5Checksum}));
-  const post=body=>worker.fetch(new Request(app.origin+'/api/v1/drive-archive/sync/v2',{method:'POST',
-    headers:{Authorization:'Bearer '+app.env.DRIVE_ARCHIVE_SYNC_TOKEN,'content-type':'application/json','X-Archive-Audio-Version':'2'},
-    body:JSON.stringify(body)}),app.env).then(app.reply);
-  const day=item.dir.split('/')[2]+'-20',fingerprint=digest(item.id);
-  const added=await post({items:[{id:folder,kind:'recording',source:'haoduoyu',date:day,weekday:null,title:'合成长录音',score:null,body:null,
-    category:'02-长录音',duration_ms:600000,transcript:null,organized:null,drive_path:item.dir,audio,fingerprint,previous:null,
-    site_recording:{id:item.id,mode:'long',source:'app'}}]});
-  assert.equal(added.status,200,added.text);
-  const {audio_json}=await app.raw.prepare('SELECT audio_json FROM matrix_drive_archive WHERE id=?').bind(folder).first();
-  return ()=>post({action:'audio-approve',items:[{id:folder,version:JSON.parse(audio_json)[0].reviewVersion,
-    audio:audio.map((file,i)=>({id:file.id,md5:file.md5,sha256:hashes[i]}))}]});
-}
-test('长录音归档后：临时原声留到登记并放行才清，中间一直能听；归档服务照旧看到已搬走',{timeout:120000},async t=>{
-  const app=await bench(t),item=await app.record({mode:'long',segments:3}),place=app.upload(item);
-  const pending=()=>app.sync('/recording-sync/pending');
-  for(let i=0;i<2;i++){
-    const done=await app.confirm(item); // 回执重发也一样
-    assert.deepEqual([done.status,done.data.drive_state,done.data.audio_store],[200,'done','drive'],done.text);
-    assert.equal((await pending()).status,200);
-    assert.equal(await app.audio.bytesUsed(),heldSize(item));
-  }
-  await playsSite(app,item);
-  assert.equal((await app.sync('/recording-sync/'+item.id+'/segments/1/audio')).code,'AUDIO_ARCHIVED');
-  // 列表和安卓原生端不变。
-  const listed=(await app.reply(await app.page('/api/v1/recordings'))).data.days.flatMap(day=>day.items).find(row=>row.id===item.id);
-  assert.ok(!listed||listed.audio_store==='drive');
-  const native=(await app.reply(await app.page('/api/v1/recordings/'+item.id,app.cookie,{'X-Recording-Client':'android-v1'}))).data;
-  assert.equal(native.audio_store,'drive');
-  const approve=await registerLong(app,item,place);
-  await pending();
-  assert.equal(await app.audio.bytesUsed(),heldSize(item),'只登记没放行，还不算接好');
-  await playsSite(app,item);
-  assert.equal((await approve()).status,200);
-  const detail=await app.detail(item.id);
-  assert.deepEqual([detail.audio_store,detail.archive_id],['drive',place.folder],'放行了就从云盘放，不等清');
-  await plays(app,item,place.folder);
-  await pending();
-  assert.equal(await app.audio.bytesUsed(),0);
-  await plays(app,item,place.folder);
-  assert.equal((await app.reply(await app.page('/api/v1/recordings/'+item.id+'/segments/1/audio'))).code,'AUDIO_ARCHIVED');
-});
-test('放行的摘要和网站收声时的不一样：不算接好，临时原声不清，仍从网站放',{timeout:120000},async t=>{
-  const app=await bench(t),item=await app.record({mode:'long',segments:2}),place=app.upload(item);
-  assert.equal((await app.confirm(item)).status,200);
-  assert.equal((await (await registerLong(app,item,place,[item.parts[0].sha256,'a'.repeat(64)]))()).status,200);
-  assert.equal((await app.sync('/recording-sync/pending')).status,200);
-  assert.equal(await app.audio.bytesUsed(),heldSize(item));
-  await playsSite(app,item);
-});
-test('留着的原声不挡新录音：临时库满了先清接好的，再从最早的清；清光也放不下时一条不动',{timeout:120000},async t=>{
-  const app=await bench(t),{raw}=app,items=[];
-  for(let i=0;i<3;i++){
-    const item=await app.record({mode:'long',segments:1});
-    items.push({...item,place:app.upload(item)});
-    await raw.prepare('UPDATE matrix_recordings SET started_at=started_at-? WHERE id=?').bind((3-i)*60000,item.id).run();
-    assert.equal((await app.confirm(item)).status,200);
-  }
-  const has=async()=>{const owners=new Set((await app.audio.owners()).map(row=>row.id));return items.map(item=>owners.has(item.id));};
-  // 最晚录的那条已经接好：它先走。
-  assert.equal((await (await registerLong(app,items[2],items[2].place))()).status,200);
-  const each=heldSize(items[0]),room=async(cap,need)=>hasRoom(raw,{...app.env,PUBLIC_BUSINESS_MODE:'1',RECORDING_AUDIO_CACHE_BYTES:String(cap)},app.owner,app.audio,need);
-  assert.equal(await room(each*3,1000*each),false);
-  assert.deepEqual(await has(),[true,true,true],'清光也不够，不白清');
-  assert.equal(await room(each*3,0),true);assert.deepEqual(await has(),[true,true,true]);
-  assert.equal(await room(each*3,1),true);assert.deepEqual(await has(),[true,true,false]);
-  assert.equal(await room(each*2,1),true);assert.deepEqual(await has(),[false,true,false]);
-  await playsSite(app,items[1]);
-  assert.equal((await app.detail(items[0].id)).audio_store,'drive','清掉的照旧说在 Drive');
-  // 还在等归档的不许清。
-  const waiting=await app.record({mode:'long',segments:1});
-  assert.equal(await room(each,1),false);
-  const left=new Set((await app.audio.owners()).map(row=>row.id));
-  assert.ok(left.has(waiting.id)&&left.has(items[1].id));
-});
-test('只留日记和长录音，回听开关关着、桌面端来的照旧归档完就清；删掉的在满之前不动',{timeout:120000},async t=>{
-  const app=await bench(t),{raw}=app;
-  const off=await app.record({mode:'long',segments:1});
-  assert.equal((await app.confirm(off,{settings:{...app.env,DRIVE_ARCHIVE_PRIVATE_READ:'0'}})).status,200);
-  assert.equal(await app.audio.bytesUsed(),0);
-  const desk=await app.record({mode:'long',segments:1});
-  await raw.prepare("UPDATE matrix_recordings SET source='desktop' WHERE id=?").bind(desk.id).run();
-  assert.equal((await app.confirm(desk)).status,200);
-  assert.equal(await app.audio.bytesUsed(),0);
-  const gone=await app.record({mode:'long',segments:1});
-  assert.equal((await app.confirm(gone)).status,200);
-  await raw.prepare('UPDATE matrix_recordings SET deleted_at=? WHERE id=?').bind(Date.now(),gone.id).run();
-  assert.equal((await app.sync('/recording-sync/pending')).status,200);
-  assert.equal(await app.audio.bytesUsed(),heldSize(gone));
-  assert.notEqual((await app.page('/api/v1/recordings/'+gone.id+'/segments/1/audio')).status,200,'删掉的听不到');
 });

@@ -48,33 +48,19 @@ function texts(row,parts) {
   return out;
 }
 
-// 归档以后主人还会改标题、改归属日期，云盘上的目录和说明却停在归档那一刻。
-// 核对云盘要用当时的样子：日期和标题从归档路径倒推，推出来的目录必须和路径一字不差，否则返回 null。
-function asArchived(r,dir){
-  const [,day,name]=/^(\d{4}-\d{2}-\d{2})_(.+)_[a-f0-9]{6}$/.exec(dir.split('/').at(-1))||[];
-  const recorded=beijingDay(r.started_at);
-  if(!name||![recorded,shift(recorded,-1)].includes(day))return null;
-  // 现在的标题对得上就用现在的；当时还没有标题的，目录名是「日记」；再不然就是目录名里写的那个。
-  for(const title of [r.title,null,name]){
-    const was={...r,title,business_day:day,day_basis:day===recorded?'recording':'manual'};
-    if(syncItem(was,[]).bundle.dir===dir)return was;
-  }
-  return null;
-}
-
 async function active(store,actor){
   if(!await store.get("SELECT 1 FROM api_keys WHERE id=? AND token_hash=? AND account_ids_json='[]' AND permissions_json=? AND revoked_at IS NULL",
     actor.id,actor.tokenHash,actor.permissionsJson))throw fail(401,'UNAUTHORIZED','授权失效');
 }
 async function candidate(store,env,{owner,after},id,version){
-  const now=await pairSnapshot(store,env,owner,id,version),r=now.row,was=now.folder?null:asArchived(r,now.dir);
-  check(was&&uuid.test(id)&&r.user_id===owner&&['app','web'].includes(r.source)&&
+  const now=await pairSnapshot(store,env,owner,id,version),r=now.row;
+  check(!now.folder&&uuid.test(id)&&r.user_id===owner&&['app','web'].includes(r.source)&&
     [r.started_at,r.created_at,r.updated_at].every(t=>Number.isSafeInteger(t)&&t>after&&t<=Date.now())&&
     r.business_day>=beijingDay(after)&&['manual','recording'].includes(r.day_basis)&&
     r.business_day===shift(beijingDay(r.started_at),r.day_basis==='manual'?-1:0)&&
     r.updated_at>=r.created_at&&Object.hasOwn(audioFiles,r.audio_type)&&
     r.error===null&&r.note_entry_id===null&&Number.isSafeInteger(r.duration_ms)&&r.duration_ms>0&&
-    Number.isSafeInteger(r.version)&&r.version>=1&&
+    Number.isSafeInteger(r.version)&&r.version>=1&&syncItem(r,[]).bundle.dir===now.dir&&
     new Set(now.parts.map(p=>p.sha256)).size===now.parts.length);
   // 连找回后的空回执也不接。已有目录、同路径多条、重复文件另由归档事务拦住。
   check(!await store.get(`SELECT 1 FROM idempotency WHERE actor='recording-archive-site' AND key=?
@@ -85,7 +71,7 @@ async function candidate(store,env,{owner,after},id,version){
     LIMIT 1`,digest('recording:'+id),digest('recording:'+id),now.dir,id,id,id));
   const archived=await archivedTranscript(store,owner,id);
   if(archived!==null)ordinaryDiary(archived);
-  return {now,item:{id,version:r.version,dir:now.dir,parts:now.parts,texts:texts(archived!==null?{...was,transcript:archived}:was,now.parts)}};
+  return {now,item:{id,version:r.version,dir:now.dir,parts:now.parts,texts:texts(archived!==null?{...r,transcript:archived}:r,now.parts)}};
 }
 
 // 按固定的四行窗口分页，不以录音编号定位，不返回行号或原始编号的编码。

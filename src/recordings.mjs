@@ -20,9 +20,8 @@ import {bodyFor,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {ensureRecordingSchema} from './recording-schema.mjs';
-import {confirmRecording,markRecording,mayBeArchived,pairingOn,preventRecordingReplay,visibleRecordingFolders} from './recording-links.mjs';
-import {audioStoreFor,requireAudioStore} from './recording-audio.mjs';
-import {hasRoom,holdable,playsHeld,sweepHeld} from './recording-held.mjs';
+import {confirmRecording,markRecording,mayBeArchived,preventRecordingReplay,visibleRecordingFolders} from './recording-links.mjs';
+import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mjs';
 import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from './recording-organize.mjs';
 import {autoOrganizeOn,handleOrganize,organizeJobId,organizeView,serverOrganizeQueue,serverOrganizeState,serverOrganizeStep} from './recording-organizer.mjs';
 import {recordingVoiceSummary} from './diary-voice.mjs';
@@ -210,11 +209,6 @@ function uploadReceipt(request,item) {
 }
 async function linkedDetail(db,request,owner,env,{row,segments}) {
   const item=view(row,segments,true,await recordingFolders(db,request,owner,[row],env));
-  // 归档了、回听还没接好，网站这份原声还在：照没归档时那样回，页面就从网站放。查不成按已归档回。
-  if(request.headers.get('x-recording-client')!=='android-v1'&&await playsHeld(db,env,owner,row,segments).catch(()=>false)){
-    item.audio_store='buffer';
-    delete item.archive_id;
-  }
   // 日记录音整理好的小标题和要点（按现在的原文对上的才带）。这一查失败也只是少了整理版，原文照给。
   if(loginRequired(env)&&row.lecture&&appLecture(row)&&!row.deleted_at&&!row.transcript&&row.status!=='done'&&
     request.headers.get('x-recording-client')!=='android-v1') {
@@ -334,7 +328,7 @@ async function stagePart(db,request,env,owner,id,seq,index) {
   if(!seg) {
     if(index!==0||row.audio_store==='drive'||row.status==='organizing'||row.status==='done'&&!(row.mode==='note'&&row.note_entry_id&&seq===1))throw fail(409,'RECORDING_CLOSED','请从第一块开始补传');
     const {startMs,durationMs}=segmentTiming(request,row,seq);
-    if(row.mode==='long'&&!await hasRoom(db,env,owner,audio,size))throw fail(409,'AUDIO_CACHE_FULL','临时音频已经快满了');
+    if(row.mode==='long'&&await audio.bytesUsed()+size>cacheCeiling(env))throw fail(409,'AUDIO_CACHE_FULL','临时音频已经快满了');
     seg=await db.prepare(`INSERT INTO matrix_recording_segments(recording_id,seq,start_ms,duration_ms,audio_key,bytes,status,attempts,updated_at)
       VALUES(?,?,?,?,?,?,'recording',0,?) ON CONFLICT(recording_id,seq) DO NOTHING RETURNING *`)
       .bind(id,seq,startMs,durationMs,key,size,Date.now()).first()||await find.first();
@@ -372,7 +366,7 @@ async function putSegment(db,request,env,origin,owner,row,seq,existing) {
   let seg=existing;
   if(!seg) {
     if(row.audio_store==='drive'||row.status==='organizing'||row.status==='done'&&!(row.mode==='note'&&row.note_entry_id&&seq===1))throw fail(409,'RECORDING_CLOSED','这条录音已经归档');
-    if(row.mode==='long'&&!await hasRoom(db,env,owner,audio,bytes.length))
+    if(row.mode==='long'&&await audio.bytesUsed()+bytes.length>cacheCeiling(env))
       throw fail(409,'AUDIO_CACHE_FULL','临时音频已经快满了，先等旧录音搬走再录长的');
     seg=await db.prepare(`INSERT INTO matrix_recording_segments(recording_id,seq,start_ms,duration_ms,audio_key,bytes,status,attempts,updated_at)
       VALUES(?,?,?,?,?,?,'recording',0,?) ON CONFLICT(recording_id,seq) DO NOTHING RETURNING *`).bind(row.id,seq,startMs,durationMs,key,bytes.length,Date.now()).first()||await select.first();
@@ -935,7 +929,7 @@ async function createRecording(db,request,env,origin,owner) {
   // 桌面端报来的长录音音频在 Drive 里，不占临时音频库，缓存满了也照收。
   if(input.mode==='long'&&!report) {
     const audio=audioStoreFor(env);
-    if(audio&&!await hasRoom(db,env,owner,audio,1))throw fail(409,'AUDIO_CACHE_FULL','临时音频已经快满了，先等旧录音搬走再录长的');
+    if(audio&&await audio.bytesUsed()>=cacheCeiling(env))throw fail(409,'AUDIO_CACHE_FULL','临时音频已经快满了，先等旧录音搬走再录长的');
   }
   const organized=report?desktopOrganized(report.markdown,named):null;
   const oldAutomaticTitle=input.mode==='note'&&!noteId&&typeof input.transcript==='string'&&named===clipText(input.transcript.trim(),40);
@@ -983,13 +977,11 @@ async function storedSegments(env,segments) {
   }
   return found;
 }
-// 主人回听时，已归档但原声还留着的照样给（held）。归档服务来取的照旧说已经搬走。
-async function segmentAudioResponse(db,env,row,seq,header,held=false) {
-  if(row.audio_store==='drive'&&!(held&&holdable(row)))throw fail(404,'AUDIO_ARCHIVED','音频已经搬到 Drive');
+async function segmentAudioResponse(db,env,row,seq,header) {
+  if(row.audio_store==='drive')throw fail(404,'AUDIO_ARCHIVED','音频已经搬到 Drive');
   if(!row.audio_store||row.audio_store==='none')throw fail(404,'AUDIO_MISSING','音频还没传上来');
   const seg=(await segmentsOf(db,row.id)).find(item=>item.seq===seq);
   const found=seg?await storedSegments(env,[seg]):[];
-  if(!found.length&&row.audio_store==='drive')throw fail(404,'AUDIO_ARCHIVED','音频已经搬到 Drive');
   if(!found.length)throw fail(404,'AUDIO_MISSING','音频还没传上来');
   return rangeResponse(found[0].bytes,row.audio_type||'application/octet-stream',header);
 }
@@ -1148,10 +1140,8 @@ const ARCHIVE_READ_MAX=32*1024*1024;
 const hashedKey=seg=>/^[a-f0-9]{64}$/.test(seg.audio_key?.split(':')[2]||'');
 async function confirmArchived(db,env,owner,row,body) {
   const path=drivePathOf(body.drive_path);
-  // 回听要等归档目录和这条录音对上号才有。对上以前先不清，见 recording-held.mjs；归档服务每小时来时再清接好的。
-  const keep=pairingOn(env)&&holdable(row);
   if(row.drive_state==='done'&&row.drive_path===path) {
-    if(!keep&&!await dropAudio(env,row.id))throw fail(500,'AUDIO_CLEANUP_FAILED','归档已记下，缓存还没删干净，请再确认一次');
+    if(!await dropAudio(env,row.id))throw fail(500,'AUDIO_CLEANUP_FAILED','归档已记下，缓存还没删干净，请再确认一次');
     return json({id:row.id,drive_state:'done',drive_path:path,audio_store:'drive'});
   }
   if(row.drive_state==='done')throw fail(409,'DRIVE_PATH_CONFLICT','这条录音已经记过另一条 Drive 路径');
@@ -1188,7 +1178,7 @@ async function confirmArchived(db,env,owner,row,body) {
     throw hashes.length>1?fail(409,'AUDIO_SEGMENTED','多段录音要按段提交校验和'):fail(409,'AUDIO_HASH_MISMATCH','音频校验和与缓存不一致');
   }
   await markArchived(db,owner,row,path);
-  if(!keep&&!await dropAudio(env,row.id))throw fail(500,'AUDIO_CLEANUP_FAILED','归档已记下，缓存还没删干净，请再确认一次');
+  if(!await dropAudio(env,row.id))throw fail(500,'AUDIO_CLEANUP_FAILED','归档已记下，缓存还没删干净，请再确认一次');
   return json({id:row.id,drive_state:'done',drive_path:path,audio_store:'drive'});
 }
 async function handleSync(db,request,route,env,origin) {
@@ -1233,7 +1223,6 @@ async function handleSync(db,request,route,env,origin) {
   if(pending||diary) {
     // 先把该收尾的日记收掉，这一趟就能搬走，不用等主人去打开录音库。
     await closeSettledDiaries(db,env,origin,owner).catch(()=>{});
-    if(pending)await sweepHeld(db,env,owner);
     const columns='id,mode,source,business_day,day_basis,title,duration_ms,audio_bytes,audio_type,drive_state,drive_path,started_at,transcript,organized';
     const sql=pending
       ?`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode IN ('diary','long') AND status='done' AND drive_state IN ('pending','failed') ORDER BY started_at,id`
@@ -1303,7 +1292,7 @@ export async function handleRecordings(db,request,route,env,origin) {
   }
   if(segmentAudio) {
     if(request.method!=='GET')throw fail(404,'NOT_FOUND','录音接口不存在');
-    return segmentAudioResponse(db,env,loaded.row,Number(segmentAudio[2]),request.headers.get('range'),true);
+    return segmentAudioResponse(db,env,loaded.row,Number(segmentAudio[2]),request.headers.get('range'));
   }
   if(segment) {
     if(request.method!=='PUT')throw fail(404,'NOT_FOUND','录音接口不存在');
