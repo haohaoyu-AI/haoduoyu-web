@@ -135,7 +135,10 @@ function draw(section) {
   const parts = [head];
   if (data?.configured) parts.push(el('p', 'body-summary-how', 'AI 每周自动整理一次，打开就有，不用点；点「更新到今天」会重新生成本周的。'));
   if (view.loading && !data) parts.push(el('p', 'body-summary-note hdy-wait', '正在读取…'));
-  else if (data && !data.configured) parts.push(el('p', 'body-summary-note', '服务器还没有配置 AI，暂时不能生成小结。'));
+  else if (data && !data.configured) {
+    parts.push(el('p', 'body-summary-note', data.paused || '当前没有可用的 AI，暂时不能生成小结。'));
+    if (summary && !summary.empty) parts.push(...body(summary));
+  }
   else if (view.busy === 'last' || view.busy === 'current') parts.push(el('p', 'body-summary-note hdy-wait', '正在整理记录，大约需要半分钟…'));
   else if (summary?.empty) parts.push(el('p', 'body-summary-note', '这一周没有相关记录。'));
   else if (summary) parts.push(...body(summary));

@@ -21,15 +21,15 @@ export async function askGemini({env, key, model, effort, system, user, maxToken
   let headers;
   try { headers = new Headers({'x-goog-api-key': key, 'Content-Type': 'application/json'}); }
   catch { throw fail(503, 'GEMINI_INVALID_KEY_FORMAT', '服务器的 Gemini 密钥格式无效，未调用 API'); }
+  const signal = AbortSignal.timeout(timeoutMs);
   const send = withEffort => {
     const body = JSON.stringify({
       systemInstruction: {parts: [{text: system}]},
       contents: [{role: 'user', parts: [{text: user}]}],
       generationConfig: {maxOutputTokens: maxTokens, ...(withEffort ? {thinkingConfig: {thinkingLevel: effort}} : {})},
     });
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);
     return checkedFetch(fetcher(env),GEMINI_BASE + encodeURIComponent(model) + ':generateContent',
-      {method: 'POST', headers, body, redirect: 'manual', signal: controller.signal}).finally(() => clearTimeout(timer));
+      {method: 'POST', headers, body, redirect: 'manual', signal});
   };
   let response, effortIgnored = false;
   try {
@@ -51,6 +51,7 @@ export async function askGemini({env, key, model, effort, system, user, maxToken
     output_tokens = (Number(usage.candidatesTokenCount) || 0) + (Number(usage.thoughtsTokenCount) || 0) || null;
   // 没用上的回答也花了 token，一起记账。
   const unusable = (code, message) => answerError(code, message, {aiUsage: {model, input_tokens, output_tokens}});
+  if (signal.aborted) throw unusable('REVIEW_AI_FAILED', '等待 Gemini 正文超时，未采用迟到结果');
   const candidate = data?.candidates?.[0];
   if (candidate?.finishReason === 'MAX_TOKENS') throw unusable('REVIEW_AI_INCOMPLETE', '输出被截断：请把强度调低一档后重试');
   const text = (candidate?.content?.parts || []).filter(part => !part?.thought && typeof part?.text === 'string').map(part => part.text).join('').trim();

@@ -5,6 +5,7 @@ import {beijingDay,shift} from './lib/time.mjs';
 import {noteEditor,limitNoteWrites} from './public-note-access.mjs';
 import {labelsFor,labelsForView} from './note-entries.mjs';
 import {askOpenAi,reviewAiChoice,runReviewAi} from './review-ai.mjs';
+import {automaticRoute} from './ai-auto-route.mjs';
 
 // A weekly summary of the bowel and bladder notes. Results and the owner's background text live in the audit
 // log under fixed ids, like the other AI output: no schema change, included in backups, never edits a note.
@@ -111,11 +112,18 @@ export async function handleBodySummary(db,request,route,owner,env,origin) {
   const method = request.method, url = new URL(request.url), store = storeFor(db);
   if (url.search) invalid('小结接口不接受查询参数');
   if (method === 'GET' && route === BODY_SUMMARY_ROUTES[0]) {
-    if (!await noteEditor(store,request,owner,env,'notes',origin)) throw fail(403,'FORBIDDEN','当前身份无权查看小结');
+    const actor=await noteEditor(store,request,owner,env,'notes',origin);
+    if (!actor) throw fail(403,'FORBIDDEN','当前身份无权查看小结');
     const weeks = bodySummaryWeeks(), [last,current,context] = await Promise.all([latest(db,owner,entity.week(weeks.last.start)),
       latest(db,owner,entity.week(weeks.current.start)),latest(db,owner,entity.context())]);
     const choice = await reviewAiChoice(db,owner,env,'body');
-    return json({weeks,last:fresh(last),current:fresh(current),context:context?.text || '',configured:Boolean(choice.automatic||choice.key && choice.model)});
+    let paused='';
+    if(choice.automatic) {
+      try {await automaticRoute(db,owner,env,'body',choice,{actor});}
+      catch(error) {paused=error.code==='AI_AUTO_PAUSED'?error.message:'暂时无法核实 AI 使用条件，已暂停生成';}
+    }
+    const configured=!paused&&choice.model!=='off'&&Boolean(choice.automatic||choice.key&&choice.model);
+    return json({weeks,last:fresh(last),current:fresh(current),context:context?.text || '',configured,...(paused?{paused}:{})});
   }
   if (!['POST','PUT'].includes(method)) throw fail(404,'NOT_FOUND','小结接口不存在');
   const actor=await noteEditor(store,request,owner,env,'notes',origin,{write:true});

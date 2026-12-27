@@ -136,7 +136,8 @@ export async function handleTodoCommand(db,request,env,origin) {
   const today=beijingDay(Date.now());
   const list=items.map((item,index)=>
     `${index+1}|${item.where==='today'?'今日':'未来'}|${item.date||item.period||'不定'}|${item.text.replace(/[|\n]/g,' ')}`).join('\n');
-  const result=await ask(db,owner,env,COMMAND_SYSTEM,`${todayLine(today)}\n清单：\n${list}\n句子：${sentence}`,500,{actor});
+  const result=await ask(db,owner,env,COMMAND_SYSTEM,`${todayLine(today)}\n清单：\n${list}\n句子：${sentence}`,500,
+    {actor,actionKey:JSON.stringify(['todo',today,sentence])});
   const data=json(result.text),index=Number(data?.item)-1,item=Number.isInteger(index)?items[index]:null;
   const none={data:{needs_model:true,action:'none',model:result.model}};
   if(!ACTIONS.includes(data?.action)||!item)return Response.json(none);

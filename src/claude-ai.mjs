@@ -39,6 +39,7 @@ export async function askClaude({env,key,model,effort,system,user,maxTokens,time
   const input_tokens=Number(data?.usage?.input_tokens)||null,output_tokens=Number(data?.usage?.output_tokens)||null;
   // 没用上的回答也花了 token，一起记账。
   const unusable=(code,message,extra)=>failure(code,message,{aiUsage:{model,input_tokens,output_tokens},...extra});
+  if(signal.aborted)throw unusable('REVIEW_AI_FAILED','等待 Claude 正文超时，未采用迟到结果');
   if(data?.stop_reason==='refusal')throw unusable('REVIEW_AI_REFUSED','Claude 没有回答这次内容',{aiNext:true,reason:'refused'});
   if(data?.stop_reason==='max_tokens')throw unusable('REVIEW_AI_INCOMPLETE',['medium','high'].includes(effort)?'输出被截断：请把强度调低一档后重试':'内容太长，输出被截断，请分段或换一个模型');
   const blocks=Array.isArray(data?.content)?data.content:[];

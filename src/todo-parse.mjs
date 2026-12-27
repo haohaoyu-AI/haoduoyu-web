@@ -79,7 +79,7 @@ export async function handleTodoParse(db,request,env,origin) {
   void context; // the page decides where a sentence without any time goes
   try {
     const result=await runReviewAi(db,owner,env,'todo',{},choice=>askOpenAi({env,...choice,system:SYSTEM,user,
-      maxTokens:choice.effort?3000:400,timeoutMs:30000}),{actor});
+      maxTokens:choice.effort?3000:400,timeoutMs:30000}),{actor,actionKey:JSON.stringify(['todo',today,sentence])});
     return Response.json({data:{needs_model:true,...parse(result.text,today),model:result.model}});
   }catch(error) {
     // 只认没有歧义的日期前缀，仍让本人确认。其余句子走原来的「按原文添加」。

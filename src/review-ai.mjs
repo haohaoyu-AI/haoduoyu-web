@@ -95,9 +95,12 @@ export async function reviewAiChoice(db,owner,env,feature,override={},held={}) {
   return {key:first?.key,provider:first?.type||preferred,model,preferred,prefer,backup,modelOf:entry=>modelFor(entry,compatible?'':model,env),
     first,order:prefer?[...keys.filter(prefer),...keys.filter(k=>!prefer(k))]:keys,route,providerSettings,automatic,effort:override.effort??saved.effort,settings};
 }
+const submittedRuns=`SELECT COUNT(*) AS used FROM audit WHERE entity_id=? AND actor=?
+  AND CASE WHEN json_valid(detail_json) THEN json_extract(detail_json,'$.phase') END='started'`;
 async function usage(db,owner,settings,now=Date.now()) {
-  const date=beijingDay(now),rows=await events(db,owner,entity.runs(date),400);
-  return {date,used:rows.filter(row=>row.phase==='started').length,limit:settings.daily_limit};
+  const date=beijingDay(now);
+  const row=await statement(db,submittedRuns,entity.runs(date),actorId(owner)).first();
+  return {date,used:Number(row.used),limit:settings.daily_limit};
 }
 /** 今天（北京时间）一共用了几次、上限几次。长录音自动整理用它给主人留余量。 */
 export async function reviewAiUsage(db,owner,now=Date.now()) {
@@ -213,12 +216,12 @@ export const effortFor=(feature,entry,effort)=>entry?.type==='claude'?effort||AI
 export {run as runReviewAi};
 async function reserveRun(db,owner,log,detail,limit) {
   // 同时打开两页时，只允许抢到今天最后一次名额的请求发出。
-  const actor=actorId(owner);
+  const actor=actorId(owner),reservation=randomUUID();
   const result=await statement(db,`INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at)
-    SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM audit WHERE entity_id=? AND actor=?
-      AND CASE WHEN json_valid(detail_json) THEN json_extract(detail_json,'$.phase') END='started')<?`,
-    randomUUID(),actor,'review-ai.run',log,JSON.stringify({...detail,phase:'started'}),new Date().toISOString(),log,actor,limit).run();
+    SELECT ?,?,?,?,?,? WHERE (${submittedRuns})<?`,
+    reservation,actor,'review-ai.run',log,JSON.stringify({...detail,phase:'started'}),new Date().toISOString(),log,actor,limit).run();
   if(result.meta?.changes!==1)throw fail(429,'REVIEW_AI_LIMIT','今天的 AI 调用次数已到上限（'+limit+' 次），可在设置里调整');
+  return reservation;
 }
 function checkManualMode(db,owner,feature,choice) {
   if(!AUTO_FEATURES.includes(feature))return;
@@ -244,8 +247,8 @@ async function run(db,owner,env,feature,override,call,options={}) {
   const provider=selected?.provider||choice.first.type,model=selected?.model||choice.modelOf(choice.first);
   const common={id,feature,model,provider,effort:effortFor(feature,{type:provider},choice.effort),
     ...(selected?{notice:selected.kind==='cli'?'自动选用 CLI 订阅':'自动选用 API 赠额'}:{})};
-  let logged=false;
-  const start=async()=>{await reserveRun(db,owner,log,common,spent.limit);logged=true;};
+  let reservation;
+  const start=async()=>{reservation=await reserveRun(db,owner,log,common,spent.limit);};
   const beforeSend=selected?null:checkManualMode(db,owner,feature,choice);
   if(!selected)await start();
   // 记录里写实际用到的模型：换了钥匙，模型也可能跟着换。
@@ -264,7 +267,12 @@ async function run(db,owner,env,feature,override,call,options={}) {
       input_tokens:result.input_tokens,output_tokens:result.output_tokens,effort_ignored:result.effortIgnored,notice:result.notice});
     return {...result,model:result.model,effort:result.effortIgnored?'':common.effort};
   } catch(error) {
-    if(logged)await record(db,owner,'run',log,{...common,phase:'finished',status:'failed',elapsed_ms:Date.now()-started,
+    if(reservation&&selected&&error?.aiNotSent===true) {
+      const detail={...common,phase:'finished',status:'failed',elapsed_ms:Date.now()-started,message:'核对时条件已变化，本次未发送，不计入当日次数'};
+      await statement(db,`UPDATE audit SET detail_json=? WHERE id=? AND actor=? AND entity_id=? AND action='review-ai.run'
+        AND json_extract(detail_json,'$.id')=? AND json_extract(detail_json,'$.phase')='started'`,
+        JSON.stringify(detail),reservation,actorId(owner),log,id).run();
+    } else if(reservation)await record(db,owner,'run',log,{...common,phase:'finished',status:'failed',elapsed_ms:Date.now()-started,
       message:error?.status?String(error.message).slice(0,200):'内部错误'}).catch(()=>{});
     throw error;
   }
