@@ -20,9 +20,13 @@ try {
   for(const [width,height] of [[390,844],[1440,900],[320,568]]) {
     const mobile=width<768,errors=[],requests=[],lines=[];
     const ctx=await browser.newContext({serviceWorkers:'block',isMobile:mobile,hasTouch:mobile,viewport:{width,height},locale:'zh-CN',timezoneId:'Asia/Shanghai'});
-    await ctx.route('**/*',route=>{
+    // 先让焦点落到今天，等周签出现，再验证更新后的正反向 Tab 顺序。
+    const weeklyGate=Promise.withResolvers();
+    const monday=shift(today,-((new Date(today).getUTCDay()+6)%7));
+    await ctx.route('**/*',async route=>{
       const request=route.request(),url=new URL(request.url());
       if(url.origin!==origin)return route.abort();
+      if(url.pathname.endsWith('/assistant/weekly')&&request.method()==='GET')await weeklyGate.promise;
       if(/\/assistant\/(monthly|weekly|day-line)$/.test(url.pathname)&&request.method()!=='GET') {
         errors.push('unexpected write '+url.pathname); return route.abort();
       }
@@ -61,7 +65,6 @@ try {
         assert(response.ok(),await response.text());
       };
       for(const date of [today,'2025-09-25','2025-09-21'])await seed('assistant/day-line',{date,text:line,version:0});
-      const monday=shift(today,-((new Date(today).getUTCDay()+6)%7));
       for(const week of new Set([monday,'2025-09-01','2025-09-15','2025-09-22','2025-09-29']))await seed('assistant/weekly',
         {week,markdown:'## 一周小结\n\n这一周，我沿湖走了三次。周末和朋友喝了茶，还抽出空来整理旧相片，慢慢找回读书的节奏。\n\n## 一起走过的日子\n\n- 看了一场日落\n- 学会了折一艘小纸船\n\n周稿最后一句。',version:0},'POST');
       await seed('diary-titles/'+today,{title:'湖畔听风',version:0,save_id:randomUUID()});
@@ -81,6 +84,19 @@ try {
     const waitMotion=()=>page.waitForFunction(()=>!document.querySelector('.dj-calendar-body[inert]'));
     await el('.dj-calendar [data-dj=unpick]').focus();
     await page.keyboard.press('Shift+Tab');
+    const currentDay=frame.locator('.dj-days [aria-current="date"]');
+    const currentWeek=frame.locator(`.dj-week-tag[data-week="${monday}"]`);
+    const focused=n=>n===document.activeElement;
+    assert(await currentDay.evaluate(focused));
+    weeklyGate.resolve();
+    await currentWeek.waitFor();
+    assert(await currentDay.evaluate(focused));
+    await page.keyboard.press('Tab');
+    assert(await currentWeek.evaluate(focused));
+    await page.keyboard.press('Tab');
+    assert(await frame.locator('button[data-dj=unpick]').evaluate(focused));
+    await page.keyboard.press('Shift+Tab');
+    assert(await currentWeek.evaluate(focused));
     assert(await frame.evaluate(n=>n.contains(document.activeElement)));
     await page.keyboard.press('Tab');
     assert(await el('.dj-calendar [data-dj=unpick]').evaluate(n=>n===document.activeElement));
