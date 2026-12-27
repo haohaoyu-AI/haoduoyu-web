@@ -93,7 +93,12 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   }
   function renderChapter(chapter,index,total){
     const title=el('h1',show(chapter.title));
-    const count=el('small','第 '+(index+1)+' / '+total+' 节 · 选字后点「小书童」','kicker');
+    const hints=prefs.selectionHints||0;
+    const count=el('small','第 '+(index+1)+' / '+total+' 节'+(hints<3?' · 选字后点「小书童」':''),'kicker');
+    if(hints<3){
+      prefs.selectionHints=hints+1;
+      saveSettings({...prefs});
+    }
     const body=document.createDocumentFragment();
     body.append(count,title);
     for(const p of chapter.paragraphs)body.append(el('p',show(p)));
