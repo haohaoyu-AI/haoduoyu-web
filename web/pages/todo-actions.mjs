@@ -1,4 +1,6 @@
 import { api } from "../core/api.mjs";
+import { canPlan } from "../core/todo-plan-store.mjs";
+import { refreshPlan } from "./todo-planner.mjs";
 import { $, e } from "../core/dom.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { state } from "../core/state.mjs";
@@ -277,12 +279,14 @@ async function commitFutureNote(input) {
   if(futureRepainting())return;
   const view=futureTodoView(),item=view.items.find(row=>row.id===input.dataset.id);
   if(!item||view.noteEdit?.id!==item.id||view.noteEdit.committing)return;
+  const owner=view.owner,active=()=>futureTodoView().owner===owner;
   const text=readNote(input);
   if(text===(item.note || "")){dropTodoWords("note",item.id);view.noteEdit=null;view.noteError="";paintUnscheduledTodos();return;}
   view.noteEdit.committing=true; view.noteEdit.text=text;
   try {
     const saved=await saveNoteFresh({id:item.id,text,base:view.noteEdit.base ?? (item.note || ""),version:item.version,
-      type:'unscheduled_todo',latest:async()=>(await api('/unscheduled-todos', {patient: true}))?.items?.find(row=>row.id===item.id)});
+      type:'unscheduled_todo',active,latest:async()=>(await api('/unscheduled-todos', {patient: true}))?.items?.find(row=>row.id===item.id)});
+    if(!active())return;
     if(saved.changedElsewhere){
       Object.assign(item,saved.fresh); if(!saved.fresh.note)delete item.note;
       if(view.noteEdit?.id===item.id){view.noteEdit.committing=false;view.noteEdit.base=saved.fresh.note || "";}
@@ -296,7 +300,7 @@ async function commitFutureNote(input) {
       view.noteError="";
     }
   } catch(error) {
-    if(isRequestAbort(error))return;
+    if(isRequestAbort(error)||!active())return;
     if(view.noteEdit?.id===item.id){
       view.noteEdit.committing=false;
       view.noteError=noteFailure(error);
@@ -454,7 +458,7 @@ async function submitTodoText({ form, data }) {
   if (button.disabled) return;
   const { item } = target, future = options.future === "1", base = form.dataset.base;
   if (text === item.text) { dropTodoWords("text", item.id); closeModal(); return; }
-  const owner = target.owner, active = () => future || todoSessionActive(owner);
+  const owner = future ? target.view.owner : target.owner, active = () => future ? futureTodoView().owner === owner : todoSessionActive(owner);
   button.disabled = true; message.textContent = "";
   const kept = keepTodoWords("text", item.id, { text, base });
   try {
@@ -463,7 +467,7 @@ async function submitTodoText({ form, data }) {
         : async () => (await api(`/todos?date=${encodeURIComponent(target.day.date)}`, { requireNetwork: true }))?.items?.find(row => row.id === item.id) });
     if (!active()) return;
     const row = saved.changedElsewhere ? saved.fresh : saved;
-    if (future) { Object.assign(item, row); if (!row.note) delete item.note; paintUnscheduledTodos(); }
+    if (future) { Object.assign(item, row); if (!row.note) delete item.note; paintUnscheduledTodos(); if (canPlan()) void refreshPlan(); }
     else { mergeTodo(target.day, row); target.day.revision++; paintTodos(); }
     if (saved.changedElsewhere) {
       form.dataset.base = row.text;
@@ -473,9 +477,9 @@ async function submitTodoText({ form, data }) {
     }
     dropTodoWords("text", item.id);
     await rememberSavedNote(future ? "unscheduled_todo" : "todo", row);
-    closeModal();
+    if (active() && form.isConnected !== false) closeModal();
   } catch (error) {
-    if (isRequestAbort(error)) return;
+    if (isRequestAbort(error) || !active()) return;
     if (future) paintUnscheduledTodos(); else paintTodos();
     message.textContent = todoNetworkLost(error) ? (kept ? "没有网络，还没存上。写好的字已留在这台设备上，联网后再点保存。" :
       "没有网络，还没存上。先别关这个窗口，联网后再点保存。") :

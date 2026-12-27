@@ -1,9 +1,14 @@
+import { canPlan, planView, readPlan, withPlan } from "../core/todo-plan-store.mjs";
+import { habitProgress, planStats, planWeek, typedHabit } from "../core/todo-planning.mjs";
+import { dateBadges, noteOrigin, plannerBar, priorityTools, todayGroups } from "./todo-plan-ui.mjs";
+import { bindTodoPlan, finishLinkedTask, openHabitGoal, refreshPlan, reschedule, saveHabitGoal } from "./todo-planner.mjs";
+import { futureTodoView } from "./unscheduled-todos.mjs";
 import { addFutureTodo, futureTodosBusy, loadDueTodos, loadUnscheduledTodos, paintUnscheduledTodos, refreshFutureTodos, renderUnscheduledTodos,
   setFutureBridge, syncFutureTodos } from "./unscheduled-todos.mjs";
 import { todoNoteField as renderTodoNote } from "./todo-note-field.mjs";
 import { todoCount } from "../core/todo-count.mjs";
 import { createTodoDayRefresh } from "../core/todo-live-refresh.mjs";
-import { loadTodoMeta, todoFocusMeta } from "../focus-controller.mjs";
+import { loadTodoMeta, setTodoFocusHandler, todoFocusMeta } from "../focus-controller.mjs";
 import { api, apiNetwork } from "../core/api.mjs";
 import { createTodoMonthLoader, todoMonthScopeTransition, todoMonthSeed } from "../core/todo-month.mjs";
 import { getOfflineRuntime, onOfflineRuntime } from "../offline/runtime.mjs";
@@ -31,7 +36,7 @@ const todoObservers = new Set();
 const monthDayOwners = new WeakMap();
 function monthOwner() {
   const offline = getOfflineRuntime();
-  return JSON.stringify([todoOwner(), offline?.state.scope || null]);
+  return JSON.stringify([todoOwner(), state.me?.recordingScope, offline?.state.scope || null]);
 }
 const monthLoader = createTodoMonthLoader({
   read: (date, context) => api(`/todos?date=${encodeURIComponent(date)}`, {context}),
@@ -45,6 +50,13 @@ const monthLoader = createTodoMonthLoader({
       }
     }
     const offline = getOfflineRuntime(), scope = offline?.state.scope;
+    // One bounded owner read covers a month and both crossing weeks. Keep the local
+    // queue authoritative while a write is waiting, and the old offline reader as fallback.
+    if (canPlan() && await readPlan(month) && owner === monthOwner() && !offline?.state.pending && !offline?.state.conflicts) {
+      const days = {};
+      for (const item of planView().history.items) (days[item.date] ||= []).push(item);
+      return todoMonthSeed(month, { days, verified_at: Date.now() }, loaded);
+    }
     if (!scope || offline.state.verifiedScope !== scope) return todoMonthSeed(month, null, loaded);
     let snapshot = null;
     try { snapshot = await offline.readTodoMonthSnapshot?.(month); }
@@ -55,7 +67,7 @@ const monthLoader = createTodoMonthLoader({
   changed(snapshot) {
     if (monthSnapshot !== snapshot || !todosVisible()) return;
     const node = $("#todo-calendar");
-    if (node) { node.dataset.month = ""; paintTodoCalendar(todoDay().date); }
+    if (node) { node.dataset.month = ""; paintTodos(); }
   }
 });
 function observeTodoChanges(callback) {
@@ -77,23 +89,30 @@ function todoCalendarMonth(date) {
   }
   return todosState.calendarMonth;
 }
+function calendarRows(date) {
+  if (monthSnapshot.owner !== monthOwner()) return [];
+  const history = planView().history;
+  if (date.startsWith(monthSnapshot.month)) return (monthSnapshot.days.get(date) || []).filter(x => !x.deleted_at)
+    .map(x => ({ ...history?.byId.get(x.id), ...x }));
+  return history?.month === monthSnapshot.month ? history.items.filter(x => x.date === date) : [];
+}
 function todoCalendarDay(date, selected) {
   const today = date === bjtDate(), active = date === selected;
-  const items = (monthSnapshot.month === date.slice(0, 7) && monthSnapshot.owner === monthOwner() ? monthSnapshot.days.get(date) || [] : []).filter(item => 
-    !item.deleted_at);
+  const items = calendarRows(date), carried = items.some(x => x.original_date || x.carried_forward);
   const shown = items.filter(item => calendarStatus === "all" || Boolean(item.completed) === (calendarStatus === "done"));
-  const loaded = monthSnapshot.owner === monthOwner() && monthSnapshot.month === date.slice(0, 7) && monthSnapshot.days.has(date);
+  const loaded = monthSnapshot.owner === monthOwner() && (monthSnapshot.days.has(date) || items.length);
   const done = items.filter(item => item.completed).length;
   // Same language as the notes timeline: days without to-dos are muted, others show done/total.
-  const tone = !items.length ? " is-blank" : done === items.length ? " is-all-done" : "";
+  const tone = !items.length ? " is-blank" : date > bjtDate() ? " tp-planned" : done === items.length ? " is-all-done" : done ? " tp-partial" : " tp-open";
   const content = shown.slice(0, 4).map(item => `<span class="todo-calendar-task${item.completed ? " is-complete" : ""}">${item.completed ? "✓" : "○"} ` +
     `${e(item.text)}</span>`).join("");
   const more = shown.length > 4 ? `<span class="todo-calendar-more">还有 ${shown.length - 4} 项</span>` : "";
-  const count = loaded && items.length ? `${done}/${items.length}` : "";
+  const count = loaded && items.length ? date > bjtDate() ? `待办 ${items.length}` : `${done}/${items.length}` : "";
+  const description = count ? `，${date > bjtDate() ? "" : "完成 "}${count}` : "";
   return `<button class="todo-calendar-day${active ? " is-selected" : ""}${today ? " is-today" : ""}${loaded ? tone : ""}" type="button"
-data-action="todo-calendar-date" data-date="${e(date)}" aria-label="${e(date)}${count ? `，完成 ${count}` : ""}" aria-pressed="${active}"
+data-action="todo-calendar-date" data-date="${e(date)}" aria-label="${e(date)}${description}${carried ? "，有顺延" : ""}" aria-pressed="${active}"
 ${today ? 'aria-current="date"' : ""}><span class="todo-calendar-day-head"><strong>${Number(date.slice(-2))}</strong><small>${count}</small></span>` +
-    `${content}${more}</button>`;
+    `${carried ? '<span class="tp-carry-mark">↳ 顺延</span>' : ""}${content}${more}</button>`;
 }
 function todoCalendar(date) {
   const month = todoCalendarMonth(date), first = new Date(`${month}-01T00:00:00Z`), last = new Date(first);
@@ -105,19 +124,23 @@ function todoCalendar(date) {
   while (cells.length % 7) cells.push(null);
   const index = Math.max(0, cells.indexOf(date));
   const weekIndex = Math.floor(index / 7);
-  const visible = todosState.calendarView === "week" ? cells.slice(weekIndex * 7, weekIndex * 7 + 7) : cells;
-  const weeks = Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7).filter(Boolean));
-  const all = [...monthSnapshot.days.values()].flat().filter(item => !item.deleted_at), done = all.filter(item => item.completed).length;
+  const weekly = todosState.calendarView === "week";
+  const visible = weekly ? planWeek(date.startsWith(month) ? date : days[0]) : cells;
+  const weeks = Array.from({ length: cells.length / 7 }, (_, i) => planWeek(cells.slice(i * 7, i * 7 + 7).find(Boolean)));
   const currentSnapshot = monthSnapshot.month === month && monthSnapshot.owner === monthOwner();
-  const activeDays = [...monthSnapshot.days.values()].filter(items => items.some(item => !item.deleted_at)).length;
+  const history = planView().history, windowDays = weekly ? visible : days;
+  const totals = planStats(currentSnapshot ? windowDays.flatMap(calendarRows) : [], history?.month === month ? history.habits : [], windowDays, bjtDate());
+  const { total, done, activeDays, goals, met } = totals;
+  const unit = weekly ? "周" : "月";
+  const summary = `<p class="tp-summary">${total ? `本${unit}完成 ${done}/${total} 件` : "暂无记录"}` +
+    `${goals ? `<span>习惯达标 ${met}/${goals} · ${Math.round(100 * met / goals)}%</span>` : ""}</p>`;
   const loadingLine = `<p class="todo-calendar-loading" role="status"><span class="hdy-wait" aria-hidden="true"></span>` +
     `<span class="sr-only">正在读取本月待办</span></p>`;
   const stats = !currentSnapshot || monthSnapshot.loading ? loadingLine : monthSnapshot.error ? `<p ` +
-    `role="alert">部分日期未加载：${e(monthSnapshot.error)} <button class="btn text small" type="button" data-todo-calendar-retry>重试缺失日期</button></p>` : `<div ` +
-      `class="todo-calendar-stats">${[["总任务", all.length], ["已完成", done], ["未完成", all.length - done], ["活跃天数", activeDays], ["完成率", `${all.length ? 
-        Math.round(done / all.length * 100) : 0}%`]].map(([label, value]) => `<span><small>${label}</small><strong>${value}</strong></span>`).join("")}</div>`;
-  // One header like the day card: ‹ month-as-title › (tap it to pick a month), then 周/月 and the status filter.
-  const unit = todosState.calendarView === "week" ? "周" : "月";
+    `role="alert">部分日期未加载：${e(monthSnapshot.error)} <button class="btn text small" type="button" data-todo-calendar-retry>重试缺失日期</button></p>` : summary +
+      (total ? `<div class="todo-calendar-stats">${[["总任务", total], ["已完成", done], ["未完成", total - done], ["活跃天数", activeDays],
+        ["完成率", `${Math.round(done / total * 100)}%`]].map(([label, value]) =>
+          `<span><small>${label}</small><strong>${value}</strong></span>`).join("")}</div>` : "");
   return `<div class="todo-cal-head"><div class="ui-day-head todo-cal-nav"><div role="group" aria-label="切换${unit}">` +
     `<button class="btn" type="button" data-action="todo-calendar-prev" aria-label="上一${unit}" ${month === "0001-01" ? "disabled" : ""}>‹</button>` +
     `<label class="ui-day-label" for="todo-calendar-month-input"><span id="todo-calendar-month" class="ui-day-title" aria-live="polite">` +
@@ -133,7 +156,8 @@ function todoCalendar(date) {
     `<option value="open" ${calendarStatus === "open" ? "selected" : ""}>未完成</option>` +
     `<option value="done" ${calendarStatus === "done" ? "selected" : ""}>已完成</option></select>
 <label for="todo-calendar-week" class="sr-only">周日期</label><select id="todo-calendar-week" class="input todo-cal-week" data-todo-calendar-week ` +
-    `${todosState.calendarView === "week" ? "" : "hidden"}>${weeks.map((week, i) => `<option value="${week[0]}" ${i === weekIndex ? "selected" : ""}>` +
+    `${todosState.calendarView === "week" ? "" : "hidden"}>${weeks.map((week, i) =>
+      `<option value="${week.find(x => x.startsWith(month))}" ${i === weekIndex ? "selected" : ""}>` +
     `${week[0].slice(5)} — ${week.at(-1).slice(5)}</option>`).join("")}</select></div></div>${stats}
 <div class="todo-calendar-scroll"><div class="todo-calendar-grid" role="group" aria-labelledby="todo-calendar-month">
 ${["一", "二", "三", "四", "五", "六", "日"].map(day => `<span class="todo-calendar-weekday" aria-hidden="true">周${day}</span>`).join("")}
@@ -183,7 +207,8 @@ function paintTodoCalendar(date) {
     });
     calendar.dataset.viewBound = "true";
   }
-  if (calendar.dataset.month === month && calendar.dataset.today === today) return;
+  if (calendar.dataset.month === month && calendar.dataset.today === today && calendar.dataset.selected === date) return;
+  calendar.dataset.selected = date;
   const focusedDate = document.activeElement?.dataset?.date;
   calendar.innerHTML = todoCalendar(date);
   calendar.dataset.month = month;
@@ -191,7 +216,7 @@ function paintTodoCalendar(date) {
   if (focusedDate) $(`[data-date="${CSS.escape(focusedDate)}"]`, calendar)?.focus();
 }
 async function loadTodoMonth(month) {
-  const snapshot = monthLoader.open(month, monthOwner());
+  const snapshot = monthLoader.open(month, monthOwner(), {invalidate: canPlan() && planView().history?.month !== month});
   monthSnapshot = snapshot;
   if (todosVisible()) {
     const node = $("#todo-calendar");
@@ -252,9 +277,10 @@ function todoRow(item, day) {
 <label class="daily-todo-check" for="${check}"><input id="${check}" type="checkbox" data-todo-id="${e(item.id)}" data-date="${e(day.date)}"
 ${completed ? "checked" : ""} aria-disabled="${pending}"></label>
 <div class="daily-todo-main"><label class="daily-todo-text" for="${check}">${e(item.text)}</label>
-${todoFocusMeta(item.id)}${words}${note}</div>${undo || todoCountButton(item, day, pending)}
+${dateBadges(item)}${todoFocusMeta(item.id)}${words}${note}</div>${undo || todoCountButton(item, day, pending)}
+${day.date === bjtDate() ? priorityTools({ ...item, completed }, pending) : ""}
 <button class="todo-row-menu icon-button" type="button" data-action="todo-menu" data-id="${e(item.id)}" data-date="${e(day.date)}"
-aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending ? "disabled" : ""}>⋯</button></li>`;
+aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending ? "disabled" : ""}>⋯</button>${noteOrigin(item)}</li>`;
 }
 function todoForm(day) {
   const label = day.date === bjtDate() ? "今天想完成什么？" : "这一天的计划";
@@ -297,6 +323,7 @@ async function setTodoPanel(panel) {
   if (!todosVisible()) return;
   state.todoPanel = ["history", "templates", "future"].includes(panel) ? panel : "";
   if (state.todoPanel !== "history") monthLoader.cancel();
+  else if (canPlan()) planView().history = null;
   if (!state.todoPanel) state.todoDate = "";
   updateRoute(true); paintTodos();
   if (state.todoPanel === "future") await loadUnscheduledTodos();
@@ -335,8 +362,28 @@ function todoFeedback(day) {
   return error ? `${e(error)} ${day.failedCreate ? `<span>「${e(day.failedCreate.text)}」</span>
 <button class="btn text small" data-action="todo-retry-add">重试添加</button>` : ""} <button class="btn text small" data-action="todo-reload">重新读取</button>` : "";
 }
+function historyHabits(day) {
+  const model = planView();
+  if (state.todoPanel !== "history" || !model.history || day.date > model.today || !day.date.startsWith(model.history.month)) return "";
+  return model.history.habits.map(row => {
+    const goal = row.history.filter(x => x.date <= day.date).at(-1);
+    const logs = row.records.filter(x => x.date === day.date && !x.undone);
+    if (!logs.length || !goal) return "";
+    const progress = habitProgress(row, day.date, goal), times = logs.map(x =>
+      new Date(Date.parse(x.at) + 28800000).toISOString().slice(11,16)).join("、");
+    return `<li>${e(row.text)} · ${e(progress.label)}<small>当天记录 ${logs.length} 次 · ${e(times)}</small>${noteOrigin(withPlan(row))}</li>`;
+  }).join("");
+}
 function todoHistoryEmpty(day) {
   return state.todoPanel === "history" && day.loaded && !day.items.some(item => !item.deleted_at) ? "这一天还没有待办。" : "";
+}
+function todayPanel(day) {
+  return !state.todoPanel && day.date === bjtDate() && canPlan();
+}
+function dayRows(day) {
+  const list = todayPanel(day) ? todayGroups(day, futureTodoView().items, todoRow) :
+    day.items.map(item => todoRow(withPlan(item), day)).join("");
+  return list + pendingTodo(day);
 }
 function renderTodos() {
   const day = todoDay();
@@ -345,12 +392,14 @@ function renderTodos() {
 ${renderTodoHistory(day)}<div id="todo-main" ${["templates", "future"].includes(state.todoPanel) ? "hidden" : ""}>` +
   `<div class="ui-card todo-daycard">${todoDateControls(day.date)}<div ` +
   `id="todo-form-top"></div>${state.todoPanel === "history" ? "" : todoForm(day)}${renderInlineTodoTemplates()}</div>
+<div id="tp-bar">${todayPanel(day) ? plannerBar() : ""}</div>
 <div id="todo-feedback" class="form-message" role="alert">${todoFeedback(day)}</div>
 <p id="todo-status" class="daily-todo-status" role="status">${todoStatus(day)}</p>
 <div id="todo-undo" class="todo-undo" role="status">${renderTodoUndo(day)}</div>
 <p id="todo-history-empty" class="daily-todo-status">${todoHistoryEmpty(day)}</p>
+<ul id="tp-calendar-habits" class="daily-todo-items">${historyHabits(day)}</ul>
 <ul id="todo-due" class="daily-todo-items todo-due-items" aria-label="快到期的未来待办" hidden></ul>
-<ul id="todo-items" class="daily-todo-items">${day.items.map((item) => todoRow(item, day)).join("")}${pendingTodo(day)}</ul><div ` +
+<ul id="todo-items" class="daily-todo-items">${dayRows(day)}</ul><div ` +
   `id="todo-form-bottom"></div>${state.todoPanel === "history" ? todoForm(day) : ""}</div>
 ${renderTodoTemplates()}${renderUnscheduledTodos()}</section>`;
 }
@@ -374,6 +423,7 @@ function paintTodoDom() {
   notifyTodoChanges();
   const root = $("#daily-todos");
   if (!root || !todosVisible()) return;
+  bindTodoPlan(root);
   const day = todoDay(), checkbox = document.activeElement?.dataset?.todoId;
   const stamp = monthDayOwners.get(day);
   if (day.loaded && stamp?.owner === monthOwner()) {
@@ -390,6 +440,8 @@ function paintTodoDom() {
       (active.id === "todo-date" ? "#todo-date" :
         ["todo-prev", "todo-next", "todo-today"].includes(action) ? `#todo-date-bar [data-action="${action}"]` : "") : "";
     root.outerHTML = renderTodos();
+    bindTodoPlan($("#daily-todos"));
+    paintUnscheduledTodos();
     if (refocus) $(refocus)?.focus({preventScroll: true});
     paintTodoTemplates();
     return;
@@ -399,8 +451,8 @@ function paintTodoDom() {
   const liveNote = document.activeElement?.matches?.("[data-todo-note-input]:not([data-future])") ? document.activeElement : null;
   const keepNote = liveNote?.isConnected && day.noteEdit?.id === liveNote.dataset.id;
   const parts = { "todo-caption": todoCaption(day), "todo-status": todoStatus(day), "todo-undo": renderTodoUndo(day),
-    "todo-items": day.items.map((item) => todoRow(item, day)).join("") + pendingTodo(day), "todo-feedback": todoFeedback(day),
-    "todo-history-empty": todoHistoryEmpty(day) };
+    "tp-bar": todayPanel(day) ? plannerBar() : "", "todo-items": dayRows(day), "todo-feedback": todoFeedback(day),
+    "tp-calendar-habits": historyHabits(day), "todo-history-empty": todoHistoryEmpty(day) };
   const order = checkbox || menu ? todoRowOrder(root) : [];
   for (const [id, html] of Object.entries(parts)) {
     if (id === "todo-items" && keepNote) continue;
@@ -459,6 +511,7 @@ async function loadTodos(context) {
     context.controller.signal.addEventListener("abort", () => monthLoader.cancel(), {once:true});
   }
   if (state.todoPanel === "future") { await loadUnscheduledTodos(); return; }
+  if (!state.todoPanel && todoDate() === bjtDate()) void refreshPlan();
   void loadTodoTemplates({ ensure: true });
   void loadDueTodos();
   const day = todoDay(), date = day.date, owner = todoOwner(), priorScope = getOfflineRuntime()?.state.scope || null, version = runtime.renderVersion;
@@ -587,6 +640,17 @@ async function submitTodo({ form, data }) {
     paintTodos();
     return;
   }
+  const goal = canPlan() && todayPanel(day) && typedHabit(text);
+  if (goal) {
+    const owner = todoOwner();
+    day.adding = true; paintTodos();
+    try {
+      await saveHabitGoal(goal);
+      if (todoSessionActive(owner) && day.draft.trim() === text) day.draft = "";
+    } catch (error) { if (todoSessionActive(owner)) day.error = error.message; }
+    finally { if (todoSessionActive(owner)) { day.adding = false; paintTodos(); } }
+    return;
+  }
   if (smartTodoReady(text)) return confirmSmartTodo(day);
   if (smartTodoWanted(text)) return startSmartTodo(day, text, smartHooks);
   await addTypedTodo(day, text);
@@ -597,6 +661,7 @@ async function addTypedTodo(day, text) {
 }
 /** A confirmed sentence is saved by the same paths as typed to-dos; a failure throws so the row can say so. */
 const smartHooks = {
+  reschedule,
   repaint: () => paintTodos(),
   plain: (day, text) => addTypedTodo(day, text),
   // "删掉每周看电影" handles an existing to-do: the shown day's rows plus 未来待办.
@@ -650,8 +715,10 @@ function keepOtherDayTodo(item) {
 }
 // 未来's input reads the same sentences; a reading for a day or for 常用 is saved by 今日's own paths.
 setFutureBridge({
+  bindTodoPlan, openHabitGoal, refreshPlan, reschedule, saveHabitGoal,
   todayItems: () => todoDay(bjtDate()).items,
   refreshToday: () => { if (todoDay(bjtDate()).loaded) void loadTodos(); },
+  repaintToday: () => { if (todayPanel(todoDay())) paintTodos(); },
   toDay: (request, note) => addToOtherDay(request, note),
   daily: (text, note) => smartHooks.saveDaily(todoDay(bjtDate()), text, note),
 });
@@ -822,6 +889,7 @@ const refreshVisibleDay = createTodoDayRefresh({
 /** Auto sync: true while 每日待办 is mid-change here (typing, an open menu, a save on its way), so it waits. */
 function todosSyncBusy() {
   if (!todosVisible() || state.todoPanel === "templates") return false;
+  if (canPlan() && planView().busy) return true;
   // A focused empty box is fine to paint around; one with words in it is someone typing.
   const field = document.activeElement;
   if (field?.matches?.("input:not([type=checkbox]):not([type=radio]),textarea,[contenteditable=true]") &&
@@ -833,11 +901,18 @@ function todosSyncBusy() {
 async function syncTodosPage(behind = false) {
   if (!todosVisible()) return true;
   if (state.todoPanel === "templates") return null;
-  const results = await Promise.all([syncFutureTodos(), state.todoPanel === "future" ? true : refreshVisibleDay(),
+  if (canPlan() && planView().busy) return false;
+  if (canPlan() && state.todoPanel === "history") {
+    planView().history = null;
+    await loadTodoMonth(todoCalendarMonth(todoDate()));
+  }
+  const results = await Promise.all([syncFutureTodos(), state.todoPanel === "history" ? true : refreshPlan(),
+    state.todoPanel === "future" ? true : refreshVisibleDay(),
     behind && state.todoPanel !== "future" ? loadTodoTemplates().then(() => true) : true]);
   return results.every(Boolean);
 }
 function registerTodosClock() {
+  setTodoFocusHandler(finishLinkedTask);
   onOfflineRuntime(offline => {
     let previousReady;
     offline.subscribe(() => {
