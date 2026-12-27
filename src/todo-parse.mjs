@@ -77,7 +77,16 @@ export async function handleTodoParse(db,request,env,origin) {
   const time=Date.now(),today=beijingDay(time);
   const user=`今天：${today}（星期${WEEKDAYS[new Date(today+'T00:00:00Z').getUTCDay()]}）\n句子：${sentence}`;
   void context; // the page decides where a sentence without any time goes
-  const result=await runReviewAi(db,owner,env,'todo',{},choice=>askOpenAi({env,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,
-    effort:choice.effort,system:SYSTEM,user,maxTokens:choice.effort?3000:400,timeoutMs:30000}));
-  return Response.json({data:{needs_model:true,...parse(result.text,today),model:result.model}});
+  try {
+    const result=await runReviewAi(db,owner,env,'todo',{},choice=>askOpenAi({env,...choice,system:SYSTEM,user,
+      maxTokens:choice.effort?3000:400,timeoutMs:30000}),{actor,actionKey:JSON.stringify(['todo',today,sentence])});
+    return Response.json({data:{needs_model:true,...parse(result.text,today),model:result.model}});
+  }catch(error) {
+    // 只认没有歧义的日期前缀，仍让本人确认。其余句子走原来的「按原文添加」。
+    if(error.code!=='AI_AUTO_PAUSED')throw error;
+    const match=/^(明天|后天)\s*([^，。；、！？,;!?\n]{1,200})$/u.exec(sentence);
+    if(!match||TODO_PARSE_HINT.test(match[2])||/^(?:前|以前|之前|起|开始|不|取消|删除|删掉|完成)/u.test(match[2]))throw error;
+    const date=shift(today,match[1]==='明天'?1:2);
+    return Response.json({data:{needs_model:true,...parse(JSON.stringify({date,text:match[2]}),today),local:true,notice:error.message}});
+  }
 }

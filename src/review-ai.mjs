@@ -1,10 +1,12 @@
-import {answerError,anyKeys,claudeKeys,withKeys,checkedFetch,availableKeys,keysExhausted,lostContact,routedKeys,turnedDown} from './ai-keys.mjs';
+import {aiRunGuard} from './ai-run-guard.mjs';
+import {checkSendingKey,answerError,anyKeys,claudeKeys,withKeys,checkedFetch,availableKeys,keysExhausted,lostContact,routedKeys,turnedDown} from './ai-keys.mjs';
+import {automaticRoute,automaticSender} from './ai-auto-route.mjs';
 import {randomUUID} from 'node:crypto';
 import {bodyFor,fail,digest,stable} from './security.mjs';
 import {storeFor,statement,mutate} from './storage.mjs';
 import {openaiReviewSettings} from './openai-review.mjs';
 import {askClaude,isClaudeModel} from './claude-ai.mjs';
-import {AI_FEATURES,DEFAULT_CLAUDE_MODEL,readProviderSettings} from './ai-provider-settings.mjs';
+import {AI_FEATURES,AUTO_FEATURES,DEFAULT_CLAUDE_MODEL,readProviderSettings} from './ai-provider-settings.mjs';
 import {askGemini,geminiModels,geminiSettings,isGeminiModel} from './gemini-ai.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {transcribedMinutes} from './speech-extras.mjs';
@@ -62,9 +64,14 @@ export async function queueReviewSettings(store,owner,settings) {
   store.queue('INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)',
     randomUUID(),actorId(owner),'review-ai.settings',entity.settings(),JSON.stringify(cleanSettings(settings)),at);
 }
-export async function reviewAiSettings(db,owner) {
+async function settingsSnapshot(db,owner) {
   const saved=(await events(db,owner,entity.settings(),1))[0];
-  try{return cleanSettings(saved??{});}catch{return cleanSettings({});}
+  let settings;
+  try{settings=cleanSettings(saved??{});}catch{settings=cleanSettings({});}
+  return {settings,at:saved?.created_at??null};
+}
+export async function reviewAiSettings(db,owner) {
+  return (await settingsSnapshot(db,owner)).settings;
 }
 /** The model and effort one feature should use: a one-off choice, then the saved default, then the server default.
  * held 是已经读好的 {settings,providerSettings,keys}，设置页一次看全部功能时用，免得每个功能各读一遍库。 */
@@ -73,12 +80,13 @@ export async function reviewAiChoice(db,owner,env,feature,override={},held={}) {
   if(override.model!==undefined&&override.model!==''&&(typeof override.model!=='string'||!modelPattern.test(override.model)))invalid('模型无效');
   if(override.effort!==undefined&&!EFFORTS.includes(override.effort))invalid('强度无效');
   const providerSettings=held.providerSettings??await readProviderSettings(db);
+  const automatic=Boolean(providerSettings.automatic?.[feature]&&!override.model&&saved.model!=='off');
   // 主人在「API 管理」里给这个功能排过顺序：照那个顺序和模型。关掉的（off）和临时点名的不走这里。
   const route=!override.model&&saved.model!=='off'&&providerSettings.routes[feature]||null;
   if(route) {
     const order=await routedKeys(db,env,route,held.keys),modelOf=entry=>routedModel(route,feature,entry,env),first=order[0];
     return {key:first?.key,provider:first?.type||route.providers[0].provider,model:modelOf(first||{type:route.providers[0].provider}),preferred:'openai',
-      modelOf,first,order,route,providerSettings,effort:override.effort??route.effort,settings};
+      modelOf,first,order,route,providerSettings,automatic,effort:override.effort??route.effort,settings};
   }
   const model=override.model||saved.model||FEATURE_MODELS[feature]||server.model||'gpt-4o-mini';
   const preferred=isGeminiModel(model)?'gemini':'openai';
@@ -91,11 +99,14 @@ export async function reviewAiChoice(db,owner,env,feature,override={},held={}) {
   const prefer=override.model||saved.model?serves:undefined;
   const first=preferred==='gemini'&&own.length&&own.every(k=>k.id.startsWith('env-'))?own.find(k=>k.type==='gemini'):prefer&&keys.find(prefer)||keys[0];
   return {key:first?.key,provider:first?.type||preferred,model,preferred,prefer,backup,modelOf:entry=>modelFor(entry,compatible?'':model,env),
-    first,order:prefer?[...keys.filter(prefer),...keys.filter(k=>!prefer(k))]:keys,route,providerSettings,effort:override.effort??saved.effort,settings};
+    first,order:prefer?[...keys.filter(prefer),...keys.filter(k=>!prefer(k))]:keys,route,providerSettings,automatic,effort:override.effort??saved.effort,settings};
 }
+const submittedRuns=`SELECT COUNT(*) AS used FROM audit WHERE entity_id=? AND actor=?
+  AND CASE WHEN json_valid(detail_json) THEN json_extract(detail_json,'$.phase') END='started'`;
 async function usage(db,owner,settings,now=Date.now()) {
-  const date=beijingDay(now),rows=await events(db,owner,entity.runs(date),400);
-  return {date,used:rows.filter(row=>row.phase==='started').length,limit:settings.daily_limit};
+  const date=beijingDay(now);
+  const row=await statement(db,submittedRuns,entity.runs(date),actorId(owner)).first();
+  return {date,used:Number(row.used),limit:settings.daily_limit};
 }
 /** 今天（北京时间）一共用了几次、上限几次。长录音自动整理用它给主人留余量。 */
 export async function reviewAiUsage(db,owner,now=Date.now()) {
@@ -123,15 +134,24 @@ function outputText(data) {
 const wasted=(code,message,model,input,output)=>answerError(code,message,
   {aiUsage:{model,input_tokens:Number(input)||null,output_tokens:Number(output)||null}});
 /** One Responses API call. A 400 with an effort set is retried once without it: the request was rejected, nothing was generated. */
-export async function askOpenAi({env,type,key,model,effort,system,user,maxTokens,baseUrl,timeoutMs=150000}) {
-  if(type==='claude')return askClaude({env,key,model,effort,system,user,maxTokens,timeoutMs});
+export async function askOpenAi({env,type,key,model,effort,system,user,maxTokens,baseUrl,timeoutMs=150000,dispatch,singleAttempt=false,beforeSend}) {
+  if(type==='automatic')return dispatch({system,user,maxTokens,effort,timeoutMs});
+  if(beforeSend) {
+    const transport=typeof env.REVIEW_AI_FETCH==='function'?env.REVIEW_AI_FETCH:fetch;
+    // 同一把钥匙去掉强度再试也必须重新核对。每次发出前的最后一步检查，不把设置变化当作网络失败。
+    env=Object.create(env,{REVIEW_AI_FETCH:{value:async(url,init)=>{
+      await beforeSend();
+      return transport(url,init);
+    }}});
+  }
+  if(type==='claude')return askClaude({env,key,model,effort,system,user,maxTokens,timeoutMs,singleAttempt});
   if(baseUrl){
     let response,data;
     try {
       response=await checkedFetch(env.REVIEW_AI_FETCH||fetch,baseUrl+'/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
         signal:AbortSignal.timeout(timeoutMs),body:JSON.stringify({model,messages:[{role:'system',content:system},{role:'user',content:user}],max_tokens:maxTokens})});
     } catch(error) {
-      if(error?.aiRetry)throw error;
+      if(error?.status||error?.aiRetry)throw error;
       throw lostContact(error?.name==='TimeoutError'?'兼容服务等太久没有回答，没有保存结果':'连不上兼容服务，请检查接口地址');
     }
     if(!response.ok) {
@@ -149,23 +169,22 @@ export async function askOpenAi({env,type,key,model,effort,system,user,maxTokens
     if(typeof text!=='string'||!text.trim()||text.includes(key))throw unusable('REVIEW_AI_FAILED','兼容服务没有返回可用内容');
     return {text:text.trim(),input_tokens:data.usage?.prompt_tokens,output_tokens:data.usage?.completion_tokens};
   }
-  if(isGeminiModel(model))return askGemini({env,key,model,effort,system,user,maxTokens,timeoutMs});
+  if(isGeminiModel(model))return askGemini({env,key,model,effort,system,user,maxTokens,timeoutMs,singleAttempt});
   const provider=typeof env.REVIEW_AI_FETCH==='function'?env.REVIEW_AI_FETCH:fetch;
   let headers;
   try{headers=new Headers({Authorization:'Bearer '+key,'Content-Type':'application/json'});}
   catch{throw fail(503,'OPENAI_REVIEW_INVALID_KEY_FORMAT','服务器密钥配置格式无效，未调用 API');}
-  const until=Date.now()+timeoutMs; // 不带强度重发的那次也算在同一个时限里
+  // 直到响应正文读完都算在时限内。降强度后重发仍用同一个截止时间。
+  const signal=AbortSignal.timeout(timeoutMs);
   const send=async withEffort=>{
     const body=JSON.stringify({model,store:false,max_output_tokens:maxTokens,...(withEffort?{reasoning:{effort}}:{}),
       input:[{role:'system',content:system},{role:'user',content:user}]});
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.max(1,until-Date.now()));
-    try{return await checkedFetch(provider,'https://api.openai.com/v1/responses',{method:'POST',headers,body,redirect:'manual',signal:controller.signal});}
-    finally{clearTimeout(timer);}
+    return checkedFetch(provider,'https://api.openai.com/v1/responses',{method:'POST',headers,body,redirect:'manual',signal});
   };
   let response,effortIgnored=false;
   try {
     response=await send(Boolean(effort));
-    if(response.status===400&&effort){await response.body?.cancel?.().catch(()=>{});response=await send(false);effortIgnored=true;}
+    if(!singleAttempt&&response.status===400&&effort){await response.body?.cancel?.().catch(()=>{});response=await send(false);effortIgnored=true;}
   } catch(error) {
     if(error?.status||error?.aiRetry)throw error;
     throw lostContact('等待模型超时或连接中断，没有保存结果');
@@ -177,6 +196,7 @@ export async function askOpenAi({env,type,key,model,effort,system,user,maxTokens
       status===429?'API 限流或额度不足，请稍后再试':'模型没有完成这次请求（HTTP '+status+'）',turnedDown(status));
   }
   let data;try{data=await response.json();}catch{throw wasted('REVIEW_AI_FAILED','模型返回内容无法读取',model);}
+  if(signal.aborted)throw wasted('REVIEW_AI_FAILED','等待模型正文超时，未采用迟到结果',model);
   const unusable=(code,message)=>wasted(code,message,model,data?.usage?.input_tokens,data?.usage?.output_tokens);
   if(data?.status==='incomplete')throw unusable('REVIEW_AI_INCOMPLETE','输出被截断：请把强度调低一档后重试');
   const text=outputText(data);
@@ -200,30 +220,101 @@ export function routedModel(route,feature,entry,env) {
 /** Claude 不写强度时会想得很久：认一句话的用低，整理的用中。别家照原样。 */
 export const effortFor=(feature,entry,effort)=>entry?.type==='claude'?effort||AI_FEATURES[feature]?.claudeEffort||'low':effort;
 export {run as runReviewAi};
+async function reserveRun(db,owner,log,detail,limit) {
+  // 同时打开两页时，只允许抢到今天最后一次名额的请求发出。
+  const actor=actorId(owner),reservation=randomUUID();
+  const result=await statement(db,`INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at)
+    SELECT ?,?,?,?,?,? WHERE (${submittedRuns})<?`,
+    reservation,actor,'review-ai.run',log,JSON.stringify({...detail,phase:'started'}),new Date().toISOString(),log,actor,limit).run();
+  if(result.meta?.changes!==1)throw fail(429,'REVIEW_AI_LIMIT','今天的 AI 调用次数已到上限（'+limit+' 次），可在设置里调整');
+  return reservation;
+}
+function checkManualMode(db,owner,feature,choice) {
+  if(!AUTO_FEATURES.includes(feature))return;
+  return async()=>{
+    const current=await readProviderSettings(db);
+    if(current.version!==choice.providerSettings.version||current.automatic?.[feature]||
+        JSON.stringify(stable(await reviewAiSettings(db,owner)))!==JSON.stringify(stable(choice.settings)))
+      throw fail(409,'AI_AUTO_CHANGED','AI 设置已变化，已停止后续调用，未采用旧结果');
+  };
+}
 /** once：同一件事只发一次。当场被拒绝、没花钱的照样换下一把，结果不明或已经花了钱的不再发第二份。 */
-async function run(db,owner,env,feature,override,call,{once=false}={}) {
-  const choice=await reviewAiChoice(db,owner,env,feature,override);
-  if(choice.provider==='gemini'&&!choice.key)throw fail(503,'GEMINI_NOT_CONFIGURED','服务器还没有配置 Gemini 密钥，未调用 API；可先换回 OpenAI 模型');
-  if(!choice.key&&choice.route)throw fail(503,'OPENAI_REVIEW_NOT_CONFIGURED','选中的服务还没有钥匙，请到设置的「API 管理」里添加');
-  if(!choice.key||!choice.model)throw fail(503,'OPENAI_REVIEW_NOT_CONFIGURED','服务器尚未配置有效 API 密钥和模型，未调用 API');
+async function run(db,owner,env,feature,override,call,options={}) {
+  const {once=false}=options;
+  const snapshot=await settingsSnapshot(db,owner);
+  const choice=await reviewAiChoice(db,owner,env,feature,override,snapshot);
+  if(choice.model==='off')throw fail(409,'AI_DISABLED','AI 识别已关闭，未发送');
+  const selected=choice.automatic?await automaticRoute(db,owner,env,feature,choice,options):null;
+  if(!selected&&choice.provider==='gemini'&&!choice.key)throw fail(503,'GEMINI_NOT_CONFIGURED','服务器还没有配置 Gemini 密钥，未调用 API；可先换回 OpenAI 模型');
+  if(!selected&&!choice.key&&choice.route)throw fail(503,'OPENAI_REVIEW_NOT_CONFIGURED','选中的服务还没有钥匙，请到设置的「API 管理」里添加');
+  if(!selected&&(!choice.key||!choice.model))throw fail(503,'OPENAI_REVIEW_NOT_CONFIGURED','服务器尚未配置有效 API 密钥和模型，未调用 API');
   const spent=await usage(db,owner,choice.settings);
   if(spent.used>=spent.limit)throw fail(429,'REVIEW_AI_LIMIT','今天的 AI 调用次数已到上限（'+spent.limit+' 次），可在设置里调整');
-  const id=randomUUID(),started=Date.now(),log=entity.runs(spent.date),common={id,feature,model:choice.modelOf(choice.first),provider:choice.first.type,
-    effort:effortFor(feature,choice.first,choice.effort)};
-  await record(db,owner,'run',log,{...common,phase:'started'});
+  const id=randomUUID(),started=Date.now(),log=entity.runs(spent.date);
+  const provider=selected?.provider||choice.first.type,model=selected?.model||choice.modelOf(choice.first);
+  const common={id,feature,model,provider,effort:effortFor(feature,{type:provider},choice.effort),
+    ...(selected?{notice:selected.kind==='cli'?'自动选用 CLI 订阅':'自动选用 API 赠额'}:{})};
+  let reservation;
+  const start=async()=>{reservation=await reserveRun(db,owner,log,common,spent.limit);};
+  const guard=aiRunGuard(db,env,options.actor,AUTO_FEATURES.includes(feature)&&{
+    version:choice.providerSettings.version,entity:entity.settings(),actor:actorId(owner),at:snapshot.at
+  });
+  const checkMode=selected?null:checkManualMode(db,owner,feature,choice);
+  const resultGuard=checkMode?aiRunGuard(db,env,options.actor,{
+    entity:entity.settings(),actor:actorId(owner),
+    manual:{feature,route:choice.providerSettings.routes[feature],...choice.settings.features[feature]}
+  }):guard;
+  let usedKey;
+  const checkResult=async()=>{
+    // 录音整理已投递的这一步仍要保存，避免再次付费。后续每一步及重试仍在发送前核对会话。
+    if(feature==='recording')return;
+    if(checkMode&&usedKey)await checkSendingKey(db,env,usedKey,resultGuard);
+    else await resultGuard.check();
+  };
+  // 进入调用方后，只有在首次投递前被复核明确拦下，才确定没发出。
+  // 一旦放行，即使下一次尝试被拦或网络结果不明，也保留这一次。
+  let manualState='idle';
+  const beforeManualSend=async entry=>{
+    try {
+      if(checkMode) {
+        await checkMode();
+        await checkSendingKey(db,env,entry,guard);
+      }else await guard.check();
+    }
+    catch(error) {
+      if(manualState!=='sent')manualState='unsent';
+      if(error?.status===409)throw error;
+      guard.changed();
+    }
+    manualState='sent';
+  };
+  if(!selected)await start();
   // 记录里写实际用到的模型：换了钥匙，模型也可能跟着换。
   try {
-    const result=await withKeys(db,env,'text',async entry=>{
+    const dispatch=selected&&automaticSender({db,owner,env,feature,choice,options,row:selected,requestId:id,ask:askOpenAi,start,guard,
+      checkSettings:async()=>JSON.stringify(await reviewAiSettings(db,owner))===JSON.stringify(choice.settings)});
+    const result=selected?{...await call({type:'automatic',dispatch,model,effort:common.effort}),model,notice:common.notice}:
+      await withKeys(db,env,'text',async entry=>{
       const model=common.model=choice.modelOf(entry),effort=common.effort=effortFor(feature,entry,choice.effort);
       common.provider=entry.type;
-      return {...await call({...choice,...entry,model,effort}),model};
+      usedKey=entry;
+      manualState=['idle','unsent'].includes(manualState)?'unknown':'sent';
+      return {...await call({...choice,...entry,model,effort,beforeSend:()=>beforeManualSend(entry)}),model};
     },choice.preferred,once&&choice.route?1:2,{prefer:choice.prefer,feature,settings:choice.providerSettings,route:choice.route,backup:choice.backup,
       failover:!once||Boolean(choice.route)});
+    await checkResult();
     await record(db,owner,'run',log,{...common,phase:'finished',status:'succeeded',elapsed_ms:Date.now()-started,
       input_tokens:result.input_tokens,output_tokens:result.output_tokens,effort_ignored:result.effortIgnored,notice:result.notice});
+    await checkResult();
+    options.onGuard?.(resultGuard);
     return {...result,model:result.model,effort:result.effortIgnored?'':common.effort};
   } catch(error) {
-    await record(db,owner,'run',log,{...common,phase:'finished',status:'failed',elapsed_ms:Date.now()-started,
+    if(reservation&&(selected?error?.aiNotSent===true:manualState==='unsent')) {
+      const detail={...common,phase:'finished',status:'failed',elapsed_ms:Date.now()-started,message:'核对时条件已变化，本次未发送，不计入当日次数'};
+      await statement(db,`UPDATE audit SET detail_json=? WHERE id=? AND actor=? AND entity_id=? AND action='review-ai.run'
+        AND json_extract(detail_json,'$.id')=? AND json_extract(detail_json,'$.phase')='started'`,
+        JSON.stringify(detail),reservation,actorId(owner),log,id).run();
+    } else if(reservation)await record(db,owner,'run',log,{...common,phase:'finished',status:'failed',elapsed_ms:Date.now()-started,
       message:error?.status?String(error.message).slice(0,200):'内部错误'}).catch(()=>{});
     throw error;
   }

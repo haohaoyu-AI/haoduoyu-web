@@ -8,7 +8,8 @@ import {limitNoteWrites,noteEditor} from './public-note-access.mjs';
 import {availableKeys,editProviderKeys,lostId,providerKeys,routedKeys,testKey} from './ai-keys.mjs';
 import {closeNotices,listNotices,markNoticesSeen} from './ai-notices.mjs';
 import {CLAUDE_MODELS,claudeHeaders,claudeModelsUrl} from './claude-ai.mjs';
-import {AI_FEATURES,PROVIDER_NAMES,canServe,checkAccount,cleanAccount,captionHours,cleanRoute,queueProviderSettings,readProviderSettings,
+import {chooseResource,readResources,resourceOwner,resourceView} from './ai-resources.mjs';
+import {AI_FEATURES,AUTO_FEATURES,PROVIDER_NAMES,canServe,checkAccount,cleanAccount,captionHours,cleanRoute,queueProviderSettings,readProviderSettings,
   unavailableReason} from './ai-provider-settings.mjs';
 import {accountId,accountOf,accountView,cappedAccounts,modelPrice,pricedModels,serviceOf,speechModels,spentMicros,usageKey,usageSince} from './ai-usage.mjs';
 import {effortFor,queueReviewSettings,reviewAiChoice,reviewAiSettings,routedModel} from './review-ai.mjs';
@@ -44,15 +45,22 @@ function providerView(id,type,keys,context) {
   });
   const now=overall(own,account.over_cap),configured=context.held.builtin.some(entry=>entry.type===type);
   return {id,provider:type,name:type==='compatible'?id.slice('compatible:'.length):PROVIDER_NAMES[type],keys:own,state:now.state,
+    ...(type==='compatible'?{}:{resources:resourceView(context.resources,type)}),
     state_text:stateText(now),retry_minutes:now.retry_minutes??null,exhausted:own.length>0&&own.every(key=>key.state==='quota'),
     builtin:type==='compatible'?null:{configured,active:configured&&context.held.builtinActive},account:{...view,note:NOTE},billing_url:BILLING[type]||null};
 }
 async function featureView(db,env,owner,id,context) {
   const spec=AI_FEATURES[id],textual=spec.capability==='text',saved=context.settings.routes[id]||null;
-  let order,modelOf,effort='',off=false,route=saved;
+  let order,modelOf,automatic,effort='',off=false,route=saved;
   if(textual) {
     const choice=await reviewAiChoice(db,owner,env,id,{},{settings:context.old,providerSettings:context.settings,keys:context.held});
     off=choice.model==='off';order=choice.order;effort=choice.effort;
+    if(AUTO_FEATURES.includes(id)) {
+      const bound=context.settings.automatic[id];
+      const {row,reason}=bound&&bound!==owner?{reason:'需要本人重新确认'}:chooseResource(context.resources,id,choice,context.held);
+      automatic={enabled:Boolean(bound),reason:reason||'',next:row?{kind:row.kind,provider:row.provider,model:row.model,
+        effort:effortFor(id,{type:row.provider},effort)}:null};
+    }
     // 关掉时，下面仍列出重新打开以后会用的。
     modelOf=off&&saved?entry=>routedModel(saved,id,entry,env):off?entry=>routedModel(null,id,entry,env):choice.modelOf;
     if(off&&saved){order=await routedKeys(db,env,saved,context.held);effort=saved.effort;}
@@ -80,15 +88,16 @@ async function featureView(db,env,owner,id,context) {
     }),
     choices:Object.keys(PROVIDER_NAMES).map(type=>({provider:type,name:PROVIDER_NAMES[type],allowed:!unavailableReason(id,type),
       reason:unavailableReason(id,type)})),
-    now:next?{provider:next.type,model:modelOf(next),effort:effortFor(id,next,effort)}:null};
+    ...(automatic?{automatic}:{}),now:automatic?.enabled?automatic.next:next?{provider:next.type,model:modelOf(next),effort:effortFor(id,next,effort)}:null};
 }
-async function view(db,env,owner) {
+async function view(db,env,owner,actor) {
   const store=storeFor(db),[settings,held]=await Promise.all([readProviderSettings(db),providerKeys(db,env)]);
   // 上一期最早从上个月开始；校准过的从校准那个月读起。
   const days=[beijingDay(Date.now()-31*86400000),...Object.values(settings.accounts).map(value=>value.calibration?.day).filter(Boolean)].sort();
   const [rows,old,notices,captionUsed]=await Promise.all([usageSince(store,days[0].slice(0,7)),reviewAiSettings(db,owner),listNotices(db),
     captionSeconds(store)]);
   const context={settings,held,rows,old,captionUsed,capped:await cappedAccounts(db,settings,Date.now(),rows)};
+  context.resources=await readResources(db,owner,env,held,context.capped,actor);
   const entries=held.builtinActive?[...held.builtin,...held.entries]:held.entries;
   const hosts=new Set([...entries.filter(entry=>entry.type==='compatible').map(serviceOf),
     ...Object.keys(settings.accounts).filter(id=>id.startsWith('compatible:'))]);
@@ -137,13 +146,19 @@ async function legacyChoice(store,env,feature,route) {
 }
 async function saveSettings(db,env,owner,input,actor) {
   if(Object.keys(input).some(key=>!['expected_version','routes','accounts','todo_off','auto_organize','cloud_captions',
-    'cloud_captions_hours'].includes(key)))invalid('请求字段无效');
-  for(const key of ['routes','accounts'])if(input[key]!==undefined&&(!input[key]||typeof input[key]!=='object'||Array.isArray(input[key])))invalid('请求字段无效');
+    'cloud_captions_hours','automatic'].includes(key)))invalid('请求字段无效');
+  for(const key of ['routes','accounts','automatic'])if(input[key]!==undefined&&(!input[key]||typeof input[key]!=='object'||Array.isArray(input[key])))invalid('请求字段无效');
   for(const key of ['todo_off','auto_organize','cloud_captions'])if(input[key]!==undefined&&typeof input[key]!=='boolean')invalid('请求字段无效');
   if(input.cloud_captions_hours!==undefined&&captionHours(input.cloud_captions_hours)===null)invalid('每月最多请填 1 到 300 小时');
   await mutate(db,async store=>{
     const settings=await readProviderSettings(db,store),old=await reviewAiSettings(db,owner),features={...old.features};
     if(input.expected_version!==settings.version)throw fail(409,'VERSION_CONFLICT','设置已在别处改过，请刷新后再改');
+    if(input.automatic&&!resourceOwner(owner,env,actor))throw fail(403,'FORBIDDEN','请由本人登录后修改自动选用');
+    for(const [id,on] of Object.entries(input.automatic||{})) {
+      if(!AUTO_FEATURES.includes(id)||typeof on!=='boolean')invalid('自动选用设置无效');
+      if(on)settings.automatic[id]=owner;
+      else delete settings.automatic[id];
+    }
     const wasOff=old.features.todo.model==='off',off=input.todo_off??wasOff;
     for(const [name,value] of Object.entries(input.routes||{})) {
       if(value===null) {
@@ -212,15 +227,15 @@ export async function handleAiProviders(db,request,route,env,origin) {
   if(!actor)throw fail(401,'UNAUTHORIZED','请先登录');
   if(method==='GET') {
     if([...query.keys()].some(key=>path!=='/models'||key!=='provider'))invalid('查询参数无效');
-    if(path==='')return json(await view(db,env,owner));
+    if(path==='')return json(await view(db,env,owner,actor));
     if(path==='/notices')return json({notices:await listNotices(db,true)});
     if(path==='/models')return json(await models(db,env,query.get('provider')));
     throw fail(404,'NOT_FOUND','接口不存在');
   }
   const input=await bodyFor(request);
   if(!input||typeof input!=='object'||Array.isArray(input))invalid('请求内容无效');
-  if(method==='PUT'&&path==='/settings'){await saveSettings(db,env,owner,input,actor);return json(await view(db,env,owner));}
-  if(method==='POST'&&path==='/calibrate'){await calibrate(db,input,actor);return json(await view(db,env,owner));}
+  if(method==='PUT'&&path==='/settings'){await saveSettings(db,env,owner,input,actor);return json(await view(db,env,owner,actor));}
+  if(method==='POST'&&path==='/calibrate'){await calibrate(db,input,actor);return json(await view(db,env,owner,actor));}
   if(method==='POST'&&path==='/notices/seen') {
     if(!Array.isArray(input.ids)||input.ids.length>50||input.ids.some(id=>typeof id!=='string'))invalid('提醒编号无效');
     return json({notices:(await markNoticesSeen(db,input.ids)).filter(item=>!item.seen)});
@@ -228,5 +243,5 @@ export async function handleAiProviders(db,request,route,env,origin) {
   const action=/^\/keys\/(add|replace|delete|move|test)$/.exec(path)?.[1];
   if(!action||method!=='POST')throw fail(404,'NOT_FOUND','接口不存在');
   const extra=await keyAction(db,env,action,input,actor);
-  return json({...await view(db,env,owner),...extra});
+  return json({...await view(db,env,owner,actor),...extra});
 }

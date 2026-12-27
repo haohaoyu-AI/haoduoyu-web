@@ -362,6 +362,7 @@ async function handle(request,env,trace) {
       if(route==='/auth/setup'&&method==='POST')return setUp(db,request,env,origin);
       admitted=await admit(db,request,route,env,origin);
       request=admitted.request;env=admitted.env;
+      if(admitted.session)env.aiLoginSession=admitted.session;
       if(admitted.cookie)trace.setCookie=admitted.cookie;
       if(route===AYAH_APPROVER)return approveDevice(db,request,env,origin,diaryOwner);
       if(accountRoute(route))return handleAccount(db,request,route,env,origin,admitted);

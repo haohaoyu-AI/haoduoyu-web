@@ -36,13 +36,16 @@ function featureText(feature) {
     ${backup.length?`<p class="ai-tip">备用：${backup.map(item=>saidProvider(item)).join('，再用 ')}</p>`:
       feature.fixed||feature.choices.filter(item=>item.allowed).length<2?'':'<p class="ai-tip">没有备用</p>'}`;
 }
+const eligible=(card,feature)=>card?.resources?.filter(row=>row.verified&&!row.reason&&!row.reported&&row.features.includes(feature.name))||[];
 function providerSelect(feature,draft,index,cards) {
-  const mine=draft.providers[index]?.provider||'',label=index?`备用 ${index}`:'先用';
+  const mine=draft.providers[index]?.provider||'',label=draft.automatic?`可选服务 ${index+1}`:index?`备用 ${index}`:'先用';
   const options=feature.choices.map(choice=>{
     const keyed=cards.some(card=>card.provider===choice.provider&&card.keys.length),taken=draft.providers.some((item,at)=>at!==index&&
       item.provider===choice.provider);
     // 首选可以直接换成备用里的那家（两家对调）；备用里不重复列。
-    const why=choice.reason||(keyed||choice.provider===mine?'':'还没有钥匙')||(taken&&index?'已经选了':'');
+    const cli=draft.automatic&&eligible(cards.find(card=>card.provider===choice.provider),feature).some(row=>row.kind==='cli');
+    const why=choice.reason||(draft.automatic&&choice.provider==='compatible'?'不参与自动选用':'')||
+      (keyed||cli||choice.provider===mine?'':'还没有钥匙')||(taken&&index?'已经选了':'');
     return `<option value="${choice.provider}"${pickedAttr(choice.provider===mine)}${why&&choice.provider!==mine?' disabled':''}>${
       e(choice.name)}${why?`（${e(why)}）`:''}</option>`;
   }).join('');
@@ -50,16 +53,19 @@ function providerSelect(feature,draft,index,cards) {
     data-f="feature:${feature.id}:provider:${index}">${index?`<option value=""${pickedAttr(!mine)}>不用</option>`:
       mine?'':'<option value="" selected disabled>请选择</option>'}${options}</select></label>`;
 }
-function modelSelect(feature,draft,index,models) {
+function modelSelect(feature,draft,index,{models,cards}) {
   const item=draft.providers[index];
   if(!item)return '';
-  if(item.provider==='compatible')return '<p class="ai-tip">模型跟着钥匙走</p>';
-  const list=models[item.provider],rows=(feature.capability==='audio'?list?.audio:list?.text)||[];
+  if(item.provider==='compatible')return `<p class="ai-tip">${draft.automatic?'兼容服务不参与自动选用':'模型跟着钥匙走'}</p>`;
+  const list=draft.automatic?null:models[item.provider];
+  const rows=draft.automatic?[...new Set(eligible(cards.find(card=>card.provider===item.provider),feature).map(row=>row.model))].map(id=>({id,plain:true})):
+    (feature.capability==='audio'?list?.audio:list?.text)||[];
   const usual=feature.providers.find(one=>one.provider===item.provider&&!one.model)?.effective_model||DEFAULT_MODELS[item.provider];
+  const normal=draft.automatic?'按核实的模型':`默认${usual?`（${e(usual)}）`:''}`;
   const shown=item.model&&!rows.some(row=>row.id===item.model)?[{id:item.model,plain:true},...rows]:rows;
   const note=list?.loading?'正在读取模型…':list?.error?e(list.error):list&&!list.live&&rows.length?'没读到完整列表，先列几个常用的':'';
   return `<label>模型<select class="input" data-ai-pick="model" data-feature="${feature.id}" data-index="${index}"
-    data-f="feature:${feature.id}:model:${index}"><option value="">默认${usual?`（${e(usual)}）`:''}</option>${shown.map(row=>
+    data-f="feature:${feature.id}:model:${index}"><option value="">${normal}</option>${shown.map(row=>
       `<option value="${e(row.id)}"${pickedAttr(row.id===item.model)}>${e(row.plain?row.id:modelLabel(row))}</option>`).join('')}</select>${
       note?`<small>${note}</small>`:''}</label>`;
 }
@@ -68,17 +74,38 @@ function effortSelect(feature,draft) {
   return `<label class="ai-effort">强度<select class="input" data-ai-pick="effort" data-feature="${feature.id}" data-f="feature:${feature.id}:effort">${
     EFFORTS.map(([id,label])=>`<option value="${id}"${pickedAttr(id===draft.effort)}>${label}</option>`).join('')}</select></label>`;
 }
+function modeSelect(feature,draft) {
+  if(!feature.automatic)return '';
+  const {id}=feature;
+  const note=id==='diary'?'日记可能包含录音原文，只用原有 API。':
+    '没有合适的 API 才考虑已授权的 CLI 订阅。'+(id==='todo'?'录音里找待办不转给 CLI。':'');
+  return `<label>使用方式<select class="input" data-ai-pick="mode" data-feature="${id}" data-f="feature:${id}:mode">
+    <option value="manual"${pickedAttr(!draft.automatic)}>按原顺序（可能扣费）</option>
+    <option value="auto"${pickedAttr(draft.automatic)}>自动选用（不额外付费）</option></select></label>
+    ${draft.automatic?`<p class="ai-tip">优先用快到期的赠额。${note}不能确认就暂停，发出后不重发。</p>`:''}
+    ${draft.automatic&&!feature.off&&feature.automatic.reason?`<p class="ai-tip is-warn">当前无法自动选用 · ${e(feature.automatic.reason)}</p>`:''}`;
+}
+function currentMode(feature,ui) {
+  const {automatic,off,now}=feature;
+  if(off)return nowLine(feature,ui.cards);
+  if(!automatic?.enabled)return (automatic?'<p class="ai-tip">按原顺序 · 可能扣费</p>':'')+featureText(feature)+(ui.keyed?nowLine(feature,ui.cards):'');
+  if(!now)return `<p class="ai-now is-warn">自动选用已暂停 · ${e(automatic.reason)}</p>`;
+  const name=feature.choices.find(item=>item.provider===now.provider)?.name;
+  return `<p class="ai-order"><b>自动选用 · ${e(name)} ${now.kind==='api'?'API 赠额':'CLI 订阅'}</b><span>${e(now.model)}</span></p>`;
+}
 function featureEditor(feature,draft,ui) {
-  const {cards,models,busy}=ui,{id}=feature,key='save-feature::'+id,allowed=feature.choices.filter(item=>item.allowed).length;
+  const {cards,busy}=ui,{id}=feature,key='save-feature::'+id,allowed=feature.choices.filter(item=>item.allowed).length;
+  const canPick=ui.keyed||draft.automatic&&cards.some(card=>eligible(card,feature).length);
   const rows=Array.from({length:Math.min(allowed,draft.providers.length+1)},(_,index)=>`<div class="ai-pick">${
-    providerSelect(feature,draft,index,cards)}${modelSelect(feature,draft,index,models)}</div>`).join('');
-  const tips=[feature.capability==='audio'?'':'模型后面是每百万 token 的价格：输入 / 输出。','没选的服务，这个功能不会用。',
-    id==='todo'?'句子短，便宜的小模型就够。':''].join('');
+    providerSelect(feature,draft,index,cards)}${modelSelect(feature,draft,index,ui)}</div>`).join('');
+  const tips=[feature.capability==='audio'||draft.automatic?'':'模型后面是每百万 token 的价格：输入 / 输出。',
+    draft.automatic?'保存过服务或模型时只在已选范围内找。没指定时在本人授权的来源中选。':'没选的服务，这个功能不会用。',
+    id==='todo'&&!draft.automatic?'句子短，便宜的小模型就够。':''].join('');
   const off=id==='todo'?`<label class="ai-off"><input type="checkbox" data-ai-pick="off" data-feature="todo" data-f="feature:todo:off"${
     draft.off?' checked':''}>全部关闭（待办按原文添加）</label>`:'';
   const reset=feature.custom?aiButton('恢复原来的顺序','reset-feature',{id,busy,kind:'btn text'}):'';
   return `<form class="ai-form ai-feature-form" data-ai-form="feature" data-feature="${id}">${off}${
-    draft.off?'':`${rows}${effortSelect(feature,draft)}<p class="ai-tip">${tips}</p>`}
+    draft.off?'':modeSelect(feature,draft)+(canPick?rows+effortSelect(feature,draft)+`<p class="ai-tip">${tips}</p>`:'')}
     <div class="form-actions"><button class="btn primary" type="submit" data-f="${key}"${busy?' aria-disabled="true"':''}${
       ui.dirty(id)?'':' disabled'}>${busy===key?'正在保存…':'保存'}</button>${
       aiButton('取消','cancel-feature',{id,kind:'btn'})}${reset}</div>${aiMessage(ui.messages[id])}</form>`;
@@ -109,18 +136,19 @@ function featureSwitch(feature,ui) {
 function featureRow(feature,ui) {
   const draft=ui.drafts[feature.id];
   return `<li class="ai-feature" data-ai-feature-row="${feature.id}">
-    <header><h3>${e(feature.name)}</h3>${feature.fixed||draft||!ui.keyed?'':
-    aiButton(feature.effort_supported?'选模型和强度':'选模型','edit-feature',{id:feature.id,more:` aria-label="${e(feature.name)}：选服务、模型"`})}
+    <header><h3>${e(feature.name)}</h3>${feature.fixed||draft||!ui.keyed&&!feature.automatic?'':
+    aiButton(feature.automatic?'模式和模型':feature.effort_supported?'选模型和强度':'选模型','edit-feature',
+      {id:feature.id,more:` aria-label="${e(feature.name)}：选服务、模型和使用方式"`})}
     ${ABOUT[feature.id]?`<p class="ai-tip">${ABOUT[feature.id]}</p>`:''}</header>
-    ${draft?featureEditor(feature,draft,ui):`${featureText(feature)}${ui.keyed?nowLine(feature,ui.cards):''}${featureSwitch(feature,ui)}${
+    ${draft?featureEditor(feature,draft,ui):`${currentMode(feature,ui)}${featureSwitch(feature,ui)}${
       ui.messages[feature.id]?aiMessage(ui.messages[feature.id]):''}`}</li>`;
 }
 export function renderFeatureRows(box,ui) {
   const top='<h2>每个功能用哪家</h2>',{view}=box;
   if(!view)return top+(box.error?'<p class="muted">上面读到钥匙以后才能选。</p>':'<p class="hdy-wait" role="status">正在读取…</p>');
   const shown={...ui,cards:view.providers,models:box.models,busy:box.busy,keyed:view.providers.some(card=>card.keys.length)};
-  return `${top}<p class="ai-tip">${shown.keyed?'先用第一家；额度用完、钥匙失效或到了上限，自动换下一家，好了再换回来。':
-    '还没有钥匙，下面这些都用不了。先在上面加一把。'}</p>
+  return `${top}<p class="ai-tip">${shown.keyed?'按原顺序会在钥匙用不了时换下一家，可能扣费。':'还没有钥匙，使用 API 前请先添加。'}
+    在「模式和模型」里可改为自动选用，只用已核实不会额外扣款的来源。语音和录音整理仍按原设置。</p>
     <ul class="ai-features">${view.features.filter(item=>item.live).map(item=>featureRow(item,shown)).join('')}
     ${view.info.map(item=>`<li class="ai-feature is-info">
       <header><h3>${e(item.name)}</h3></header><p class="ai-tip">${e(item.text)}。</p></li>`).join('')}</ul>`;

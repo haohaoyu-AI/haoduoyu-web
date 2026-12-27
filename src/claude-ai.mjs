@@ -10,7 +10,7 @@ export const claudeModelsUrl=limit=>BASE+'models?limit='+limit;
 const room=maxTokens=>Math.max(4096,maxTokens*2);
 
 /** 一次 Messages 请求，回答的形状和 askOpenAi 一样。 */
-export async function askClaude({env,key,model,effort,system,user,maxTokens,timeoutMs=150000}) {
+export async function askClaude({env,key,model,effort,system,user,maxTokens,timeoutMs=150000,singleAttempt=false}) {
   const fetcher=typeof env.REVIEW_AI_FETCH==='function'?env.REVIEW_AI_FETCH:fetch,signal=AbortSignal.timeout(timeoutMs);
   const send=withEffort=>checkedFetch(fetcher,BASE+'messages',{method:'POST',headers:claudeHeaders(key),signal,
     body:JSON.stringify({model,max_tokens:room(maxTokens),system,messages:[{role:'user',content:user}],
@@ -19,11 +19,11 @@ export async function askClaude({env,key,model,effort,system,user,maxTokens,time
   try {
     response=await send(true);
     // 不认识的模型可能不收强度：这次请求被拒绝、没有生成，去掉强度再发一次。
-    if(response.status===400&&!CLAUDE_MODELS.includes(model)) {
+    if(!singleAttempt&&response.status===400&&!CLAUDE_MODELS.includes(model)) {
       await response.body?.cancel?.().catch(()=>{});response=await send(false);effortIgnored=response.ok;
     }
   }catch(error) {
-    if(error?.aiRetry)throw error;
+    if(error?.status||error?.aiRetry)throw error;
     throw lostContact('等待 Claude 超时或连接中断，没有保存结果');
   }
   if(!response.ok) {
@@ -39,6 +39,7 @@ export async function askClaude({env,key,model,effort,system,user,maxTokens,time
   const input_tokens=Number(data?.usage?.input_tokens)||null,output_tokens=Number(data?.usage?.output_tokens)||null;
   // 没用上的回答也花了 token，一起记账。
   const unusable=(code,message,extra)=>failure(code,message,{aiUsage:{model,input_tokens,output_tokens},...extra});
+  if(signal.aborted)throw unusable('REVIEW_AI_FAILED','等待 Claude 正文超时，未采用迟到结果');
   if(data?.stop_reason==='refusal')throw unusable('REVIEW_AI_REFUSED','Claude 没有回答这次内容',{aiNext:true,reason:'refused'});
   if(data?.stop_reason==='max_tokens')throw unusable('REVIEW_AI_INCOMPLETE',['medium','high'].includes(effort)?'输出被截断：请把强度调低一档后重试':'内容太长，输出被截断，请分段或换一个模型');
   const blocks=Array.isArray(data?.content)?data.content:[];
