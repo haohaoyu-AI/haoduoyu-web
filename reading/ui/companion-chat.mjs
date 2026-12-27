@@ -7,6 +7,7 @@ const names={
   'cli-neon':'反重力 · Gemini Neon','cli-carbon':'反重力 · Gemini Carbon'
 };
 const errors={
+  VALIDATION_ERROR:'书名、章节、摘录或问题含有不支持的隐藏字符，请检查内容',
   CHAT_DEVICE:'请先在这台设备开通鱼搭子聊天',CHAT_GRANT:'设备授权已变化，请重新打开',
   CHAT_OFFLINE:'所选模型已离线，问题已保留',CHAT_BUSY:'上一条还在处理或额度已达上限',
   BUDDY_CHAT_CLOSED:'模型直连尚未开启',timeout:'回答超时','cli-quota':'所选模型额度不足',
