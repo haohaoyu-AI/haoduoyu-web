@@ -47,6 +47,29 @@ test('「全部」「没日期」和日历点的那一天也记得住；乱写�
   assert.deepEqual([back.date,back.jump,back.scroll,back.limit,back.id.length],['','',0,0,80]);
 });
 
+test('刷新只记可见日期、周或月及行顶位置，不能带入正文、搜索词或未校验的定位信息',t=>{
+  const store=withStore(t), read=()=>djPlaceTake('o',place().step,NOW);
+  for(const [attr,value] of [['date','2025-09-05'],['week','2025-09-15'],['month','2025-07']]) {
+    const row={attr,value,top:291.125};
+    djPlaceKeep('o',place({month:'all',row:{...row,body:'不进历史的正文'},query:'搜过的词'}),NOW);
+    assert.deepEqual(read().row,row);
+    assert.doesNotMatch(store.data.get(KEY),/不进历史的正文|搜过的词/);
+    assert.equal(djPlaceTake('other',place().step,NOW),null);
+  }
+  const row={attr:'date',value:'2025-09-05',top:200};
+  for(const input of [{attr:'id'},{value:'bad'},{attr:'month',value:'all'},{top:null},{top:Infinity}]) {
+    djPlaceKeep('o',place({row}),NOW);
+    const saved=JSON.parse(store.data.get(KEY));
+    store.data.set(KEY,JSON.stringify({...saved,row:{...row,...input}}));
+    assert.equal(read().row,undefined);
+    assert.equal(read().scroll,1492);
+  }
+  for(const extra of [{mode:'search'},{jump:'2025-09-05',fromCalendar:true}]) {
+    djPlaceKeep('o',place({...extra,row}),NOW);
+    assert.equal(read().row,undefined);
+  }
+});
+
 test('从搜索结果点开的：搜的字不往标签页里存；回去时落在那一天所在的月份、把那一天摆在眼前',t=>{
   const store=withStore(t);
   djPlaceKeep('o',place({mode:'search',query:'只有自己知道的词',month:'2026-12',date:'2025-09-15',scroll:800,limit:100}),NOW);

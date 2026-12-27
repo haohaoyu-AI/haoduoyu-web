@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {calendarGrid,calendarWeeks} from '../web/diary-calendar.mjs';
 
+test('打开详情后没有另存的分数就沿用归档分数，有单独评分时优先使用',()=>{
+  const rows=[{date:'2025-09-30',score:8},{date:'2025-09-29',score:4},{date:'2025-09-28'}];
+  const grid=calendarGrid(rows,'2025-09',false,'2026-12-26',null,{scoreFor:date=>date==='2025-09-29'?10:null});
+  assert.match(grid,/data-value="2025-09-30"[^>]*data-points="8"/);
+  assert.match(grid,/data-value="2025-09-29"[^>]*data-points="10"/);
+  assert.doesNotMatch(grid,/data-value="2025-09-28"[^>]*data-points=/);
+  assert.match(grid,/9\.00/);
+});
+
 test('十年只列十个年份，全年保留月份篇数',()=>{
   const rows=[{date:'2024-02-29'}];
   const grid=mode=>calendarGrid(rows,'2024-02',mode,'2026-12-26');
@@ -15,9 +24,9 @@ test('十年只列十个年份，全年保留月份篇数',()=>{
   assert.match(decade,/data-value="2024" aria-pressed="true"/);
 });
 
-test('周日旁的标签不占日期格，跨月共用同一个周一，只标已写周，转义提示文字',()=>{
+test('周日格里的书签不占额外一列，跨月共用同一个周一，只标已写周，转义提示文字',()=>{
   assert.deepEqual(calendarWeeks('2025-01'),{from:'2024-12-30',to:'2025-01-31',offset:2,length:31});
-  const summaries=[{week:'2024-12-30',preview:'<新年>'},{week:'2025-01-27',preview:'月底'}];
+  const summaries=[{week:'2024-12-30',markdown:'<新年>',preview:'<新年>'},{week:'2025-01-27',markdown:'月底',preview:'月底'}];
   const grid=month=>calendarGrid([],month,false,'2026-12-26',null,{summaries});
   const january=grid('2025-01');
   assert.doesNotMatch(january,/dj-week-empty|dj-week-heading|<新年>|data-value="weeks"/);
@@ -32,7 +41,7 @@ test('周日旁的标签不占日期格，跨月共用同一个周一，只标�
 });
 
 test('未读到时单独提示，空周和未来不加小结标签',()=>{
-  const grid=calendarGrid([],'2025-09',false,'2025-09-02',null,{weekStatus:'未读到',summaries:[{week:'2025-09-08'}]});
+  const grid=calendarGrid([],'2025-09',false,'2025-09-02',null,{weekStatus:'未读到',summaries:[{week:'2025-09-01',markdown:'  '},{week:'2025-09-08',markdown:'未来'}]});
   assert.match(grid,/未读到/);
   assert.doesNotMatch(grid,/data-dj="weekly"|暂无/);
 });

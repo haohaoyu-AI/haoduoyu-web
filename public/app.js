@@ -29780,6 +29780,136 @@ var init_ai_reports_controller = __esm({
   }
 });
 
+// web/reading-room.mjs
+function readingEntry() {
+  if (state.me?.login !== true) return "";
+  return `<button type="button" class="reading-entry" data-action="open-reading" aria-haspopup="dialog" aria-label="书房">
+    <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+    <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>书房</span></button>`;
+}
+async function readingModule() {
+  const path3 = "/reading/app.js" + (moduleAttempt ? "?retry=" + moduleAttempt : "");
+  try {
+    return await import(path3);
+  } catch (error2) {
+    moduleAttempt++;
+    throw error2;
+  }
+}
+async function readingMarkup(signal) {
+  const response = await fetch("/reading/", { signal, credentials: "same-origin", cache: "no-store" });
+  if (!response.ok) throw new Error("书房暂时无法打开");
+  const template = document.createElement("template");
+  template.innerHTML = await response.text();
+  const app = template.content.querySelector("#reading-app");
+  if (!app) throw new Error("书房暂时无法打开");
+  return app;
+}
+function readingStyle(root2) {
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = "/reading/style.css";
+  return new Promise((resolve, reject) => {
+    link.onload = resolve;
+    link.onerror = reject;
+    root2.append(link);
+  });
+}
+async function loadRoom(current4) {
+  const { dialog, status } = current4;
+  const host = document.createElement("div");
+  const root2 = host.attachShadow({ mode: "open" });
+  dialog.append(host);
+  status.textContent = "正在打开书房…";
+  const controller = new AbortController();
+  current4.load = controller;
+  const timer = setTimeout(() => controller.abort(), 2e4);
+  try {
+    const [app, module] = await Promise.race([
+      Promise.all([readingMarkup(controller.signal), readingModule(), readingStyle(root2)]),
+      new Promise((_2, reject) => controller.signal.addEventListener("abort", reject, { once: true }))
+    ]);
+    if (room !== current4) return;
+    root2.append(app);
+    current4.view = module.mountReading(root2, readingBack);
+    status.parentElement.hidden = true;
+    root2.getElementById("return-home").focus({ preventScroll: true });
+  } catch {
+    host.remove();
+    if (room !== current4) return;
+    status.textContent = "书房暂时无法打开，请检查网络后重试。";
+    const retry = document.createElement("button");
+    retry.className = "btn";
+    retry.textContent = "重试";
+    retry.onclick = () => {
+      retry.remove();
+      void loadRoom(current4);
+    };
+    status.after(retry);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function openReading() {
+  if (room || state.me?.login !== true) return;
+  const dialog = document.createElement("dialog");
+  dialog.className = "reading-room";
+  dialog.setAttribute("aria-label", "书房");
+  dialog.innerHTML = '<div class="reading-wait"><p role="status"></p><button class="btn" type="button">返回工作台</button></div>';
+  dialog.querySelector("button").onclick = readingBack;
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    readingBack();
+  });
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "BrowserBack" || event.altKey && event.key === "ArrowLeft") return;
+    event.stopPropagation();
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  room = { dialog, status: dialog.querySelector("p") };
+  if (!history.state?.readingRoom) pushRoom();
+  void loadRoom(room);
+}
+function pushRoom() {
+  history.pushState({ ...history.state, readingRoom: true }, "");
+}
+function dismissReading() {
+  if (!room) return;
+  const { dialog, load: load2, view: view4 } = room;
+  room = null;
+  load2.abort();
+  view4?.destroy();
+  dialog.close();
+  dialog.remove();
+}
+function readingBack() {
+  if (!room) return false;
+  if (!room.closing && !room.view?.back()) {
+    if (history.state?.readingRoom) {
+      room.closing = true;
+      history.back();
+    } else dismissReading();
+  }
+  return true;
+}
+function readingPopstate() {
+  if (!room) {
+    if (!history.state?.readingRoom) return false;
+    openReading();
+  } else if (!room.closing && room.view?.back()) pushRoom();
+  else dismissReading();
+  return true;
+}
+var room, moduleAttempt, readingOpen;
+var init_reading_room = __esm({
+  "web/reading-room.mjs"() {
+    init_state();
+    room = null, moduleAttempt = 0;
+    readingOpen = () => Boolean(room);
+  }
+});
+
 // web/fish-buddy-chat.mjs
 function buddyAgentOptions(agents, who2) {
   if (!buddyAgent(who2)) return [];
@@ -30300,43 +30430,46 @@ function currentBuddyAgent(person2) {
   if (activity === "idle") return { ...base, state: "idle", label: "休息中" };
   return { ...base, state: "nosignal", label: "未读取" };
 }
-function buddyChatAvaState(who2) {
+function buddyTabStatus(person2, who2) {
   const view4 = buddyChatView;
   if (buddyAgent(who2)) {
-    const current4 = currentBuddyAgent(buddyPerson(who2));
-    if (current4) return current4.busy ? "busy" : current4.state === "idle" ? "idle" : "off";
-    return buddyOptions(who2).length ? "idle" : "off";
+    const current4 = currentBuddyAgent(person2);
+    if (current4) return current4;
+    if (view4.unreachable || view4.error) return { state: "off", label: "无信号" };
+    if (buddyChatReady() && buddyOptions(who2).length) return { state: "available", label: "可切换" };
+    return { state: "off", label: "未读取" };
   }
-  if (view4.unreachable || view4.loaded && view4.can[who2]) return "off";
-  const sig = view4.people?.[who2]?.state;
-  if (sig === "fault") return "fault";
-  if (sig === "busy" || view4.chats[who2].messages.some((r) => r.role === "me" && r.state === "taken" && !String(r.stage || "").startsWith("hold-"))) return "busy";
-  if (sig === "idle" || view4.desk?.on?.[who2] === "all") return "idle";
-  return "off";
+  const signal = view4.people?.[person2];
+  if (signal?.state === "idle" && buddyChatReady() && !buddyDirect(view4.who) && !view4.unreachable && !view4.can[who2] && view4.chats[who2].messages.some((row) => row.role === "me" && row.state === "taken" && !String(row.stage || "").startsWith("hold-")))
+    return { state: "busy", label: "回复中" };
+  return signal || { state: "off", label: "读取中" };
 }
 function buddyChatTabs() {
   const view4 = buddyChatView;
   return BUDDY_CHAT_WHO.map((person2) => {
     const who2 = buddyMain(person2);
-    const on2 = who2 === view4.who, unread = !on2 && view4.device === "allowed" && buddyChatUnread(view4.chats[who2].messages, view4.seen[who2]);
-    const st2 = buddyChatAvaState(who2);
-    const label = buddyAgent(who2) ? currentBuddyAgent(person2)?.label || (st2 === "idle" ? "已连接" : "未连接") : view4.people?.[who2]?.label || (st2 === "busy" ? "工作中" : st2 === "idle" ? "休息中" : "");
-    const title = buddyChatName(who2) + (label ? " · " + label : "");
-    return `<button type="button" role="tab" id="buddy-chat-tab-${person2}" class="buddy-chat-tab" aria-selected="${on2}" aria-controls="buddy-chat-log" title="${e(title)}" data-action="buddy-chat-who" data-who="${who2}"><span class="buddy-chat-ava" data-state="${st2}"><img src="${BUDDY_CHAT_AVATAR[person2]}" alt="" width="26" height="26" decoding="async"><i aria-hidden="true"></i></span><span>${e(buddyChatName(who2))}</span>${unread ? '<i class="buddy-chat-dot" role="img" aria-label="有新回信"></i>' : ""}</button>`;
+    const on2 = person2 === buddyPerson(view4.who);
+    const unread = who2 !== view4.who && view4.device === "allowed" && buddyChatUnread(view4.chats[who2].messages, view4.seen[who2]);
+    const { state: state2, label } = buddyTabStatus(person2, on2 ? view4.who : who2);
+    const title = buddyChatName(who2) + " · " + label + (on2 && who2 !== view4.who ? " · 打开模型对话" : "");
+    return `<button type="button" role="tab" id="buddy-chat-tab-${person2}" class="buddy-chat-tab" aria-selected="${on2}" aria-controls="buddy-chat-log" title="${e(title)}" data-action="buddy-chat-who" data-who="${who2}" data-state="${state2}"><span class="buddy-chat-ava"><img src="${BUDDY_CHAT_AVATAR[person2]}" alt="" width="26" height="26" decoding="async"><i aria-hidden="true"></i></span><span class="buddy-chat-name">${e(buddyChatName(who2))}<small>${e(state2 === "fault" ? "故障" : label)}</small></span>${unread ? '<i class="buddy-chat-dot" role="img" aria-label="有新回信"></i>' : ""}</button>`;
   }).join("");
+}
+function buddyModelRetry(label) {
+  return `<button type="button" class="buddy-legacy-label buddy-model-retry" data-action="buddy-chat-reload" title="重新读取可用模型" aria-label="${label}，重新读取可用模型">${label}${icon("refresh", 14)}</button>`;
 }
 function buddyModelSelect() {
   const view4 = buddyChatView, who2 = view4.who;
   if (!buddyChatReady()) return "";
   if (!buddyAgent(who2)) {
     if (!BUDDY_CLI[who2] && buddyMain(who2) !== who2) {
-      return `<button type="button" class="buddy-model-pick" data-action="buddy-chat-who" data-who="${buddyMain(who2)}" title="保留 Orca 原对话和草稿，打开${buddyChatName(who2)}的模型对话">切到模型对话</button>`;
+      return `<button type="button" class="buddy-model-pick" data-action="buddy-chat-who" data-who="${buddyMain(who2)}" title="保留 Orca 原对话和草稿，打开${buddyChatName(who2)}的模型对话">Orca · 切到模型对话</button>`;
     }
-    const legacy2 = BUDDY_CLI[who2] || "Orca · 暂无可切换模型";
-    return `<span class="buddy-legacy-label" id="buddy-chat-tab-${who2}-old">${e(legacy2)}</span>`;
+    if (!BUDDY_CLI[who2]) return buddyModelRetry("Orca · 暂无可切换模型");
+    return `<span class="buddy-legacy-label" id="buddy-chat-tab-${who2}-old">${e(BUDDY_CLI[who2])}</span>`;
   }
   const options3 = buddyOptions(who2), selected = view4.choices[who2];
-  if (!options3.length || view4.unreachable) return '<span class="buddy-legacy-label">模型未连接</span>';
+  if (!options3.length || view4.unreachable) return buddyModelRetry("模型未连接");
   const key = buddyChoiceKey(selected), valid3 = options3.some((pair) => buddyChoiceKey(pair) === key);
   const label = valid3 ? BUDDY_CLI[selected.model].split(" · ").at(-1).replace(/GPT-[\d.]+ |Gemini /g, "") + " · " + BUDDY_EFFORT[selected.effort] : "重新选择";
   const choices = options3.map((pair) => {
@@ -30348,9 +30481,9 @@ function buddyModelSelect() {
 function buddyDirectSelect() {
   if (!buddyChatReady()) return "";
   const who2 = buddyChatView.who, active6 = Object.hasOwn(BUDDY_CLI, who2);
-  const label = active6 ? "直连 · " + BUDDY_CLI[who2].split(" · ").at(-1).replace(/GPT-[\d.]+ |Gemini /g, "") : "模型直连";
+  const label = active6 ? BUDDY_CLI[who2].split(" · ").at(-1).replace(/GPT-[\d.]+ |Gemini /g, "") : "模型直连";
   const options3 = Object.entries(BUDDY_CLI).map(([key, name]) => `<option value="${key}"${who2 === key ? " selected" : ""}>${e(name)}</option>`).join("");
-  return `<label class="buddy-model-pick buddy-direct-pick" data-active="${active6}" title="独立模型直聊，各自保留原记录"><span>${e(label)}</span><select id="buddy-direct-select" aria-label="模型直连，打开独立对话">${active6 ? "" : '<option selected disabled value="">选择直连模型</option>'}${options3}</select></label>`;
+  return `<label class="buddy-model-pick buddy-direct-pick" data-active="${active6}" title="独立模型直聊，各自保留原记录"><span>${active6 ? '<span class="buddy-direct-prefix">直连 · </span>' : ""}${e(label)}</span><select id="buddy-direct-select" aria-label="模型直连，打开独立对话">${active6 ? "" : '<option selected disabled value="">选择直连模型</option>'}${options3}</select></label>`;
 }
 function buddyHistorySelect() {
   const view4 = buddyChatView;
@@ -30400,7 +30533,17 @@ function buddyChatMenuHtml() {
   const canNew = usable2 && buddyChatCanReset(view4.desk, who2, view4.chats[who2].epoch);
   const newItem = canNew ? `<button type="button" class="buddy-chat-popover-item" role="menuitem" id="buddy-chat-new" data-action="buddy-chat-new"${Boolean(buddyChatVoice) || view4.acting.has("new") || !view4.loaded ? " disabled" : ""}><span>开新对话</span><span class="buddy-chat-menu-arrow" aria-hidden="true">›</span></button>` : "";
   const scope = usable2 && view4.loaded ? buddyChatScope(who2, view4.desk?.on?.[who2]) : "开通后可直接和阿雅、二哈聊天和交办。发布、删除、付款、对外发送、改权限仍先在聊天里问你。";
-  return `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-chat-tasks"><span>碎碎念交办记录</span>${pending}</button><button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-security" data-tab="security"><span>聊天设备管理</span><span class="buddy-chat-menu-sub">${e(count3)}</span></button>${compare3}${newItem}${usable2 ? buddyHistorySelect() : ""}<div class="buddy-chat-popover-sep" role="separator"></div><p class="buddy-chat-popover-meta">${e(scope)}</p>`;
+  const note = !buddyAgent(who2) && view4.people?.note ? `<p class="buddy-chat-popover-meta">${e(view4.people.note)}</p>` : "";
+  const separate = usable2 && !buddyDirect(who2) ? "Orca 原对话不能在这里换模型。模型对话和模型直连各自保留记录。" : "";
+  return `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-chat-tasks"><span>碎碎念交办记录</span>${pending}</button><button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-security" data-tab="security"><span>聊天设备管理</span><span class="buddy-chat-menu-sub">${e(count3)}</span></button>${compare3}${newItem}${usable2 ? buddyHistorySelect() : ""}<div class="buddy-chat-popover-sep" role="separator"></div><p class="buddy-chat-popover-meta">${e(scope + separate)}</p>${note}`;
+}
+function buddyChatTools() {
+  return `<div class="buddy-chat-tools">${focusChip()}${readingEntry()}
+<button type="button" data-action="site-search" aria-haspopup="dialog">${icon("search")}搜索</button>
+<a data-nav="settings" href="?page=settings&amp;tab=todo">${icon("settings")}设置</a>
+<a data-nav="review" href="?page=review">${icon("chart")}内容复盘</a>
+<a data-nav="ai-reports" href="?page=ai-reports">${icon("calendar")}AI 日报</a></div>
+<div class="buddy-chat-sync"><small class="sync-status"></small></div>`;
 }
 function buddyChatFoot() {
   const view4 = buddyChatView, who2 = view4.who;
@@ -30417,17 +30560,19 @@ function buddyChatVoiceBar() {
   if (voice.phase === "transcribing") return `<span class="buddy-chat-rec-text hdy-wait">正在转成文字…转好只放进输入框，不会自己发。</span>${button3("buddy-chat-voice-cancel", "取消")}`;
   return `<span class="buddy-chat-rec-text" role="alert">${e(voice.problem || "没转成文字。")}</span>${button3("buddy-chat-voice-cancel", "知道了")}`;
 }
-function renderBuddyChat({ enter = false, companion = "" } = {}) {
+function renderBuddyChat({ enter = false } = {}) {
   buddyChatRecall();
   if (enter) buddyChatEnter();
   const view4 = buddyChatView, who2 = view4.who, usable2 = buddyChatReady();
   const dot = view4.pendingTasks > 0 ? '<span class="buddy-chat-more-dot" aria-hidden="true"></span>' : "";
   return `<section class="buddy-chat" id="buddy-chat" data-who="${who2}" aria-label="和阿雅、二哈聊天">
-${companion}
-<div class="buddy-chat-head"><div class="buddy-chat-tabs" id="buddy-chat-tabs" role="tablist" aria-label="和谁聊">${buddyChatTabs()}</div>
+<div class="buddy-chat-head">
+<button class="icon-button site-back" type="button" aria-label="返回" title="返回">${icon("arrow", 20)}</button>
+<div class="buddy-chat-tabs" id="buddy-chat-tabs" role="tablist" aria-label="和谁聊">${buddyChatTabs()}</div>
 <div id="buddy-direct">${buddyDirectSelect()}</div>
-<button type="button" class="buddy-chat-more-btn" id="buddy-chat-more" data-action="buddy-chat-menu" aria-label="更多" aria-haspopup="menu" aria-expanded="${view4.menuOpen}">⋯${dot}</button>
-<div class="buddy-chat-popover" id="buddy-chat-menu" role="menu" aria-label="聊天选项"${view4.menuOpen ? "" : " hidden"}>${buddyChatMenuHtml()}</div></div>
+<button type="button" class="buddy-chat-more-btn" id="buddy-chat-more" data-action="buddy-chat-menu" aria-label="更多" aria-haspopup="menu" aria-expanded="${view4.menuOpen}" aria-controls="buddy-chat-menu">⋯${dot}</button>
+<div class="buddy-chat-popover" id="buddy-chat-menu" role="menu" aria-label="聊天选项"${view4.menuOpen ? "" : " hidden"}>
+${buddyChatTools()}<div id="buddy-chat-options">${buddyChatMenuHtml()}</div></div></div>
 <div class="buddy-chat-banner-wrap" id="buddy-chat-banner">${buddyChatBannerHtml()}</div>
 <div class="buddy-chat-log" id="buddy-chat-log" role="log" aria-live="polite" aria-relevant="additions" aria-labelledby="${buddyTabId(who2)}" tabindex="0">${buddyChatLog()}</div>
 <form id="buddy-chat-form" class="buddy-chat-compose" data-who="${who2}" novalidate${usable2 ? "" : " hidden"}>
@@ -30465,11 +30610,10 @@ function buddyChatPaintTop(root2) {
   const menu2 = root2.querySelector("#buddy-chat-menu");
   if (menu2) {
     menu2.hidden = !view4.menuOpen;
-    buddyChatSet(root2, "buddy-chat-menu", buddyChatMenuHtml());
+    buddyChatSet(root2, "buddy-chat-options", buddyChatMenuHtml());
   }
 }
-function syncBuddyChatOverview({ people, pendingCount, paintHero } = {}) {
-  buddyChatView.paintHero = paintHero;
+function syncBuddyChatOverview({ people, pendingCount } = {}) {
   buddyChatView.people = people || null;
   buddyChatView.pendingTasks = Number(pendingCount) || 0;
   const root2 = buddyChatRoot();
@@ -30493,7 +30637,6 @@ function buddyChatPaint({ bottom = false, draft: draft3 = false } = {}) {
     }
   }
   root2.dataset.who = who2;
-  view4.paintHero?.(root2);
   buddyChatPaintTop(root2);
   const bannerChanged = buddyChatSet(root2, "buddy-chat-banner", buddyChatBannerHtml());
   buddyChatKeepBottom(log);
@@ -30509,11 +30652,14 @@ function buddyChatPaint({ bottom = false, draft: draft3 = false } = {}) {
     turned = buddyChatSet(root2, "buddy-chat-voice", buddyChatVoiceBar()) && Boolean(voice);
   }
   if (!form || !field2) return;
+  const restored2 = form.hidden && usable2, changed4 = draft3 && field2.value !== view4.drafts[who2];
   form.hidden = !usable2;
   form.dataset.who = who2;
-  if (draft3 && field2.value !== view4.drafts[who2]) {
-    field2.value = view4.drafts[who2];
-    buddyChatGrow(field2);
+  if (changed4) field2.value = view4.drafts[who2];
+  if (changed4 || restored2) buddyChatGrow(field2);
+  if (restored2 && field2.value) {
+    field2.setSelectionRange?.(field2.value.length, field2.value.length);
+    field2.scrollTop = field2.scrollHeight;
   }
   field2.placeholder = "跟" + buddyChatName(who2) + "说…";
   field2.setAttribute("aria-label", "跟" + buddyChatName(who2) + "说的话");
@@ -30699,6 +30845,8 @@ function buddyChatActivity() {
 async function loadBuddyChat() {
   buddyChatRecall();
   if (!buddyChatRoot() || buddyChatRest()) return;
+  buddyChatListen();
+  buddyChatWideViewport();
   const reading = buddyChatView.reading = buddyChatRead();
   buddyChatWatchAccess();
   try {
@@ -30714,6 +30862,8 @@ async function loadBuddyChat() {
   buddyChatPaint({ draft: !buddyChatRoot()?.querySelector(".buddy-chat-text")?.matches(":focus") });
   buddyChatWatch();
   buddyChatWatchAccess();
+}
+function buddyChatListen() {
   if (!buddyChatListening && globalThis.document?.addEventListener) {
     buddyChatListening = true;
     document.addEventListener("visibilitychange", buddyChatVisible);
@@ -30755,6 +30905,7 @@ async function loadBuddyChat() {
     });
     globalThis.addEventListener?.("pagehide", () => buddyChatVoiceEnd(""));
     globalThis.visualViewport?.addEventListener?.("resize", buddyChatViewportResize);
+    globalThis.visualViewport?.addEventListener?.("scroll", buddyChatWideViewport);
     let width = globalThis.innerWidth;
     globalThis.addEventListener?.("resize", () => {
       if (width === globalThis.innerWidth) return;
@@ -30848,18 +30999,35 @@ function buddyChatToggled(event) {
 function buddyChatOutsideClick(event) {
   buddyChatActivity();
   if (!buddyChatView.menuOpen) return;
+  if (event.target?.closest?.(".buddy-chat-tools button,.buddy-chat-tools a")) {
+    buddyChatCloseMenu();
+    return;
+  }
   if (event.target?.closest?.("#buddy-chat-menu,#buddy-chat-more")) return;
-  buddyChatView.menuOpen = false;
-  const root2 = buddyChatRoot();
-  if (root2) buddyChatPaintTop(root2);
+  buddyChatCloseMenu();
 }
 function buddyChatPress(event) {
   const root2 = buddyChatRoot(), hit2 = event.target?.closest?.("button,summary,a,.is-tappable");
   if (!hit2 || !root2?.contains(hit2)) return;
   if (hit2.classList?.contains("buddy-chat-mic") || document.activeElement?.classList?.contains("buddy-chat-text") && globalThis.matchMedia?.("(pointer: coarse)").matches) event.preventDefault();
 }
+function buddyChatWideViewport() {
+  const viewport = globalThis.visualViewport;
+  if (!viewport || state.page !== "buddy" || !globalThis.matchMedia?.("(min-width:768px) and (pointer:coarse)").matches) return;
+  const chat = buddyChatRoot(), shell = chat?.closest(".shell");
+  if (!shell) return;
+  const top = viewport.offsetTop || 0;
+  shell.style.setProperty("--buddy-viewport-height", Math.round(viewport.height) + "px");
+  shell.style.setProperty("--buddy-viewport-top", Math.round(top) + "px");
+  chat.toggleAttribute("data-keyboard", globalThis.innerHeight - viewport.height - top > 80);
+}
 function buddyChatViewportResize() {
-  if (buddyChatHere() && buddyChatVoice) buddyChatVoiceShow();
+  if (!buddyChatHere()) return;
+  buddyChatWideViewport();
+  if (buddyChatVoice) return buddyChatVoiceShow();
+  const field2 = document.activeElement;
+  if (field2?.classList?.contains("buddy-chat-text") && field2.selectionStart === field2.value.length)
+    field2.scrollTop = field2.scrollHeight;
 }
 function buddyChatKeepBottom(log) {
   if (!log || typeof ResizeObserver !== "function" || log === buddyChatSized?.log) return;
@@ -30900,8 +31068,9 @@ function buddyChatTyped(event) {
 }
 function buddyChatKeydown(event) {
   buddyChatActivity();
-  if (event.key === "Escape" && buddyChatView.menuOpen) {
+  if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229 && buddyChatView.menuOpen) {
     buddyChatCloseMenu();
+    buddyChatRoot()?.querySelector("#buddy-chat-more")?.focus?.();
     return;
   }
   const field2 = event.target;
@@ -31148,6 +31317,17 @@ function buddyChatStop(id2) {
   view4.outbox[who2].push(row);
   void buddyChatDeliver(who2, row);
 }
+async function reloadBuddyChat(target) {
+  if (!target?.classList?.contains("buddy-model-retry")) return loadBuddyChat();
+  target.disabled = true;
+  try {
+    await loadBuddyChat();
+    if (target.isConnected && buddyChatReady() && !buddyChatView.error)
+      toast("暂时没有可切换的模型。上方「模型直连」可打开独立对话。", false, true);
+  } finally {
+    target.disabled = false;
+  }
+}
 function buddyChatVoiceRelease(voice) {
   clearInterval(voice.guard);
   clearTimeout(voice.wait);
@@ -31205,17 +31385,24 @@ function buddyChatVoiceDenied(voice) {
   return false;
 }
 async function buddyChatAsk(url, signal, checkOnly = false, viewing = {}) {
+  if (signal.aborted) return null;
+  const request2 = new AbortController(), abort = () => request2.abort();
+  const timer = setTimeout(abort, checkOnly ? 5e3 : BUDDY_CHAT_ASK_MS);
+  signal.addEventListener("abort", abort, { once: true });
   try {
     const reply = await fetch(url, {
       credentials: "same-origin",
       cache: "no-store",
       ...checkOnly ? { headers: { "X-Buddy-Check": "1", ...viewing } } : {},
-      signal: AbortSignal.any([signal, AbortSignal.timeout(checkOnly ? 5e3 : BUDDY_CHAT_ASK_MS)])
+      signal: request2.signal
     });
     if (reply.status >= 500 || reply.status === 408 || reply.status === 429) return null;
     return reply.ok ? (await reply.json())?.data || {} : {};
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", abort);
   }
 }
 async function buddyChatMic() {
@@ -31435,11 +31622,13 @@ async function buddyChatTranscribe(voice) {
   }
   toast("已转成文字，核对后再点发送。");
 }
-var BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, BUDDY_CHAT_AVATAR, buddyTargets, buddyPerson, buddyChoiceKey, buddyOptions, buddyFields, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatAccessTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatClock, buddyChatViewDue, buddyChatAccessAt, buddyChatLastUse, buddyChatSpeaking, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyTabId, buddyChatMicIcon, buddyChatSized, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, reloadBuddyChat, buddyChatRevokedHere, buddyChatMicProblem, buddyChatVoiceCancel;
+var BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, BUDDY_CHAT_AVATAR, buddyTargets, buddyPerson, buddyChoiceKey, buddyOptions, buddyFields, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatAccessTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatClock, buddyChatViewDue, buddyChatAccessAt, buddyChatLastUse, buddyChatSpeaking, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, buddyTabId, buddyChatMicIcon, buddyChatSized, buddyChatDraftRow, buddyChatFind, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, buddyChatRevokedHere, buddyChatMicProblem, buddyChatVoiceCancel;
 var init_fish_buddy_chat2 = __esm({
   "web/pages/fish-buddy-chat.mjs"() {
     init_api();
     init_dom();
+    init_focus_controller();
+    init_reading_room();
     init_requests();
     init_state();
     init_voice_input();
@@ -31629,7 +31818,6 @@ var init_fish_buddy_chat2 = __esm({
         await buddyChatDevice();
       }
     }, null);
-    reloadBuddyChat = () => loadBuddyChat();
     buddyChatRevokedHere = () => buddyChatClose("none");
     buddyChatMicProblem = (error2) => ({
       NotAllowedError: "没有话筒权限。请在浏览器里允许这个网站用话筒，再点一次。",
@@ -31844,21 +32032,19 @@ function buddyClock(stamp4) {
 function buddyRich(text) {
   return String(text || "").split(/(https:\/\/[^\s<>"'，。；）)】]+)/).map((part, index) => index % 2 ? `<a href="${e(part)}" target="_blank" rel="noopener noreferrer">${e(part)}</a>` : e(part)).join("");
 }
-function buddyPeopleNow(withAgent = true) {
+function buddyPeopleNow() {
   const now = buddyNow(), lost = buddyView.unreachable;
-  const active6 = (key) => withAgent && buddyView.chat && currentBuddyAgent(key);
-  const first = active6("aya"), second = active6("erha");
-  const aya = first || buddyPerson2(buddyView.signal, "aya", now, lost), erha = second || buddyPerson2(buddyView.signal, "erha", now, lost);
+  const aya = buddyPerson2(buddyView.signal, "aya", now, lost), erha = buddyPerson2(buddyView.signal, "erha", now, lost);
   const known3 = [aya, erha].every((person2) => ["busy", "idle"].includes(person2.state));
-  const note = first || second ? "" : buddySignalNote(buddyView.signal, now, lost);
+  const note = buddySignalNote(buddyView.signal, now, lost);
   return { aya, erha, pose: buddyPose(aya, erha), known: known3, note };
 }
-function buddyHero({ compact: compact2 = false } = {}) {
-  const { aya, erha, pose, known: known3, note: signalNote } = buddyPeopleNow(false);
+function buddyHero() {
+  const { aya, erha, pose, known: known3, note: signalNote } = buddyPeopleNow();
   const note = buddyView.loaded ? signalNote : "";
   const one = (person2) => `<span class="buddy-person" data-who="${person2.key}" data-state="${person2.state}"><i aria-hidden="true"></i>${e(person2.name)} <small>${e(buddyView.loaded ? person2.label : "读取中")}</small></span>`;
   const images = BUDDY_IMAGES.map((src, index) => `<img class="buddy-img" data-pose-img="${index}" alt="" width="384" height="384" decoding="async" ${index === pose ? `src="${src}"` : `data-src="${src}"`}>`).join("");
-  return `<div class="buddy-hero${compact2 ? " buddy-hero-compact" : ""}" aria-label="阿雅和二哈的状态" data-pose="${pose}" data-known="${known3}" data-aya="${aya.state}" data-erha="${erha.state}">
+  return `<div class="buddy-hero" aria-label="阿雅和二哈的状态" data-pose="${pose}" data-known="${known3}" data-aya="${aya.state}" data-erha="${erha.state}">
 <div class="buddy-portrait" role="img" aria-label="${e(BUDDY_ALT[pose])}"><div class="buddy-face"><div class="buddy-frame">${images}${buddyMarks}</div></div>
 <span class="buddy-ring" aria-hidden="true"></span></div>
 <p class="buddy-pair">${one(aya)}${one(erha)}</p>
@@ -31907,12 +32093,14 @@ function openBuddyTasksModal() {
 }
 function renderBuddy() {
   if (!buddyAvailable()) return '<section class="buddy-page" id="fish-buddy"><p class="buddy-empty">鱼搭子要登录后才能看。</p></section>';
+  if (!buddyView.chat && !buddyView.loaded && !buddyView.error && buddyView.device === "checking")
+    return '<section class="buddy-page" id="fish-buddy" data-chat="loading"><p class="buddy-empty hdy-wait">正在读取…</p></section>';
   const old = `<section class="buddy-block" aria-label="交办"><h2>交办</h2>${buddyAskForm()}</section>
 <div class="buddy-records">${buddyRecords()}</div>`;
   if (!buddyView.chat) return `<section class="buddy-page" id="fish-buddy" data-chat="false">${buddyHero()}
 ${old}</section>`;
-  syncBuddyChatOverview({ people: buddyPeopleNow(false), pendingCount: buddyPendingCount(), paintHero: buddyPaintHero });
-  const chat = renderBuddyChat({ enter: true, companion: buddyHero({ compact: true }) });
+  syncBuddyChatOverview({ people: buddyView.loaded ? buddyPeopleNow() : null, pendingCount: buddyPendingCount() });
+  const chat = renderBuddyChat({ enter: true });
   return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${chat}</section>`;
 }
 function buddyPaintHero(root2) {
@@ -31943,8 +32131,8 @@ function buddyPaint({ form = false } = {}) {
     });
     return;
   }
-  if (buddyView.chat) syncBuddyChatOverview({ people: buddyPeopleNow(false), pendingCount: buddyPendingCount(), paintHero: buddyPaintHero });
-  buddyPaintHero(root2);
+  if (buddyView.chat) syncBuddyChatOverview({ people: buddyPeopleNow(), pendingCount: buddyPendingCount() });
+  else buddyPaintHero(root2);
   const scope = buddyScopeRoot();
   if (!scope) return;
   const records = scope.querySelector(".buddy-records"), html = buddyRecords();
@@ -32005,8 +32193,7 @@ async function buddyRead(context) {
 }
 async function loadBuddy(context) {
   if (!buddyAvailable()) return;
-  const chat = buddyRoot()?.querySelector("#buddy-chat");
-  if (chat) void loadBuddyChat().catch(() => {
+  if (buddyRoot()?.querySelector("#buddy-chat")) void loadBuddyChat().catch(() => {
   });
   const reading = buddyReading = buddyRead(context).catch((error2) => {
     if (isRequestAbort(error2) || error2.staleSession) throw error2;
@@ -32020,8 +32207,6 @@ async function loadBuddy(context) {
   }
   buddyPaint();
   buddyWatch();
-  if (buddyView.chat && !chat) void loadBuddyChat().catch(() => {
-  });
   if (!buddyListening && globalThis.document?.addEventListener) {
     buddyListening = true;
     document.addEventListener("visibilitychange", buddyVisible);
@@ -36020,136 +36205,6 @@ var init_review_controller = __esm({
   }
 });
 
-// web/reading-room.mjs
-function readingEntry() {
-  if (state.me?.login !== true) return "";
-  return `<button type="button" class="reading-entry" data-action="open-reading" aria-haspopup="dialog" aria-label="书房">
-    <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
-    <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>书房</span></button>`;
-}
-async function readingModule() {
-  const path3 = "/reading/app.js" + (moduleAttempt ? "?retry=" + moduleAttempt : "");
-  try {
-    return await import(path3);
-  } catch (error2) {
-    moduleAttempt++;
-    throw error2;
-  }
-}
-async function readingMarkup(signal) {
-  const response = await fetch("/reading/", { signal, credentials: "same-origin", cache: "no-store" });
-  if (!response.ok) throw new Error("书房暂时无法打开");
-  const template = document.createElement("template");
-  template.innerHTML = await response.text();
-  const app = template.content.querySelector("#reading-app");
-  if (!app) throw new Error("书房暂时无法打开");
-  return app;
-}
-function readingStyle(root2) {
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = "/reading/style.css";
-  return new Promise((resolve, reject) => {
-    link.onload = resolve;
-    link.onerror = reject;
-    root2.append(link);
-  });
-}
-async function loadRoom(current4) {
-  const { dialog, status } = current4;
-  const host = document.createElement("div");
-  const root2 = host.attachShadow({ mode: "open" });
-  dialog.append(host);
-  status.textContent = "正在打开书房…";
-  const controller = new AbortController();
-  current4.load = controller;
-  const timer = setTimeout(() => controller.abort(), 2e4);
-  try {
-    const [app, module] = await Promise.race([
-      Promise.all([readingMarkup(controller.signal), readingModule(), readingStyle(root2)]),
-      new Promise((_2, reject) => controller.signal.addEventListener("abort", reject, { once: true }))
-    ]);
-    if (room !== current4) return;
-    root2.append(app);
-    current4.view = module.mountReading(root2, readingBack);
-    status.parentElement.hidden = true;
-    root2.getElementById("return-home").focus({ preventScroll: true });
-  } catch {
-    host.remove();
-    if (room !== current4) return;
-    status.textContent = "书房暂时无法打开，请检查网络后重试。";
-    const retry = document.createElement("button");
-    retry.className = "btn";
-    retry.textContent = "重试";
-    retry.onclick = () => {
-      retry.remove();
-      void loadRoom(current4);
-    };
-    status.after(retry);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-function openReading() {
-  if (room || state.me?.login !== true) return;
-  const dialog = document.createElement("dialog");
-  dialog.className = "reading-room";
-  dialog.setAttribute("aria-label", "书房");
-  dialog.innerHTML = '<div class="reading-wait"><p role="status"></p><button class="btn" type="button">返回工作台</button></div>';
-  dialog.querySelector("button").onclick = readingBack;
-  dialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    readingBack();
-  });
-  dialog.addEventListener("keydown", (event) => {
-    if (event.key === "BrowserBack" || event.altKey && event.key === "ArrowLeft") return;
-    event.stopPropagation();
-  });
-  document.body.append(dialog);
-  dialog.showModal();
-  room = { dialog, status: dialog.querySelector("p") };
-  if (!history.state?.readingRoom) pushRoom();
-  void loadRoom(room);
-}
-function pushRoom() {
-  history.pushState({ ...history.state, readingRoom: true }, "");
-}
-function dismissReading() {
-  if (!room) return;
-  const { dialog, load: load2, view: view4 } = room;
-  room = null;
-  load2.abort();
-  view4?.destroy();
-  dialog.close();
-  dialog.remove();
-}
-function readingBack() {
-  if (!room) return false;
-  if (!room.closing && !room.view?.back()) {
-    if (history.state?.readingRoom) {
-      room.closing = true;
-      history.back();
-    } else dismissReading();
-  }
-  return true;
-}
-function readingPopstate() {
-  if (!room) {
-    if (!history.state?.readingRoom) return false;
-    openReading();
-  } else if (!room.closing && room.view?.back()) pushRoom();
-  else dismissReading();
-  return true;
-}
-var room, moduleAttempt, readingOpen;
-var init_reading_room = __esm({
-  "web/reading-room.mjs"() {
-    init_state();
-    room = null, moduleAttempt = 0;
-    readingOpen = () => Boolean(room);
-  }
-});
-
 // web/controller.mjs
 var controller_exports = {};
 __export(controller_exports, {
@@ -36844,6 +36899,14 @@ var init_controller = __esm({
   }
 });
 
+// web/diary-bookmarks.mjs
+var diaryBookmark;
+var init_diary_bookmarks = __esm({
+  "web/diary-bookmarks.mjs"() {
+    diaryBookmark = (monthly) => `<svg class="dj-bookmark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${monthly ? '<path d="M9 2h11a1 1 0 0 1 1 1v15l-3-2V6a2 2 0 0 0-2-2H9z"/><path d="M4 6h11a1 1 0 0 1 1 1v16l-6.5-4-6.5 4V7a1 1 0 0 1 1-1z"/>' : '<path d="M6 2h12a1 1 0 0 1 1 1v19l-7-4.5L5 22V3a1 1 0 0 1 1-1z"/>'}</svg>`;
+  }
+});
+
 // web/diary-data.mjs
 async function reviewDiaryVoice(item, confirm2, request2 = api) {
   const path3 = "/recordings/" + encodeURIComponent(item.id);
@@ -36958,12 +37021,19 @@ function calendarWeeks(month) {
 }
 function sundayCell(day11, week2, today2, summaries) {
   const row = summaries.find((item) => item.week === week2);
-  if (!row || week2 > today2) return day11;
+  if (!row?.markdown?.trim() || week2 > today2) return day11;
   const range2 = week2 + " 至 " + shiftDate(week2, 6);
   return `<div class="dj-sunday">${day11}<button type="button" class="dj-week-tag" data-dj="weekly" data-week="${week2}"
-    aria-label="${range2} 周小结" aria-haspopup="dialog" title="${e(row.preview || range2 + " 周小结")}"><span>小结</span></button></div>`;
+    aria-label="${range2} 周小结" aria-haspopup="dialog" title="${e(row.preview || range2 + " 周小结")}">${diaryBookmark(false)}</button></div>`;
 }
-function calendarGrid(rows2, month, yearView, today2, selected, { summaries = [], weekStatus = "暂无", heartDates: heartDates2 = [], canOpenEmpty = false, scoreFor = () => void 0, titleFor = () => void 0 } = {}) {
+function monthTag(month, monthlies) {
+  const row = monthlies?.get(month);
+  if (!row?.markdown?.trim()) return "";
+  const label = month.slice(0, 4) + "年" + Number(month.slice(5)) + "月 月小结";
+  return `<button type="button" class="dj-month-tag" data-dj="monthly" data-month="${month}"
+    aria-label="${label}" aria-haspopup="dialog" title="${e(row.preview || label)}">${diaryBookmark(true)}</button>`;
+}
+function calendarGrid(rows2, month, yearView, today2, selected, { summaries = [], monthlies, monthFailed = false, weekStatus = "暂无", heartDates: heartDates2 = [], canOpenEmpty = false, scoreFor = () => void 0, titleFor = () => void 0 } = {}) {
   const year = Number(month.slice(0, 4)), m = Number(month.slice(5));
   const totals = Array(12).fill(0), days2 = /* @__PURE__ */ new Set(), titles = /* @__PURE__ */ new Map(), rated = [];
   const scores = /* @__PURE__ */ new Map();
@@ -36982,7 +37052,11 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries = []
   if (decade) {
     cells = Array.from({ length: 10 }, (_2, i) => button2(first + i, `${first + i} 年`, chosen(year === first + i))).join("");
   } else if (yearView) {
-    cells = totals.map((n, i) => button2(i + 1, `${i + 1} 月<small>${count3(n)}</small>`, chosen(m === i + 1))).join("");
+    cells = totals.map((n, i) => {
+      const tile = button2(i + 1, `${i + 1} 月<small>${count3(n)}</small>`, chosen(m === i + 1));
+      const tag3 = monthTag(year + "-" + String(i + 1).padStart(2, "0"), monthlies);
+      return tag3 ? `<div class="dj-month-cell">${tile}${tag3}</div>` : tile;
+    }).join("");
   } else {
     cells = [..."一二三四五六日"].map((s) => "<span>周" + s + "</span>").join("");
     const { from, offset, length } = calendarWeeks(month);
@@ -36991,7 +37065,7 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries = []
       const date2 = month + "-" + String(i).padStart(2, "0");
       const has = days2.has(date2), hasHeart = heart.has(date2);
       const availability = date2 === today2 ? 'aria-current="date"' : date2 > today2 || !has && !hasHeart && !canOpenEmpty ? "disabled" : "";
-      const local = scoreFor(date2), score = local === void 0 ? scores.get(date2) : local;
+      const score = scoreFor(date2) ?? scores.get(date2);
       const valid3 = date2 <= today2 && Number.isInteger(score) && score >= 1 && score <= 10;
       if (valid3) rated.push([date2, score]);
       const badge = valid3 ? `<b class="dj-rating">${score}</b>` : `<i>${has || hasHeart ? "●" : "·"}</i>`;
@@ -37014,19 +37088,62 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries = []
   const summary3 = scoreSummary(rated, titles, titleFor, title);
   const body4 = decade ? "dj-months dj-decade" : yearView ? "dj-months" : "dj-days";
   const tabs = button2("month", "月历", chosen(!yearView)) + button2("year", "全年", chosen(Boolean(yearView)));
-  const warning = !yearView && weekStatus === "未读到" ? '<p class="dj-week-error" role="status">周小结暂未读到，请重新打开月历。</p>' : "";
+  const failed = [!yearView && weekStatus === "未读到" && "周小结", monthFailed && "月小结"].filter(Boolean);
+  const warning = failed.length ? `<p class="dj-week-error" role="status">${failed.join("、")}暂未读到，请重新打开日历。</p>` : "";
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
     <header><button data-dj="unpick" aria-label="关闭日历">×</button>
       <div>${tabs}</div>${button2(today2, "今天")}</header>
-    ${summary3}
-    <header>${button2("prev", "‹", 'aria-label="上一页"')}
-      <strong aria-live="polite">${heading2}</strong>
+    <header class="dj-period">${button2("prev", "‹", 'aria-label="上一页"')}
+      <strong aria-live="polite">${heading2}${yearView ? "" : monthTag(month, monthlies)}</strong>
       ${button2("next", "›", 'aria-label="下一页"')}</header>
-    <div class="${body4}">${cells}</div>${warning}</section>`;
+    <div class="dj-calendar-area"><div class="dj-calendar-body">
+      ${summary3}<div class="${body4}">${cells}</div>${warning}</div></div></section>`;
+}
+function calendarTransition(sheet, month, folding) {
+  const before = sheet.querySelector(".dj-calendar-body");
+  if (!before?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const tile = '.dj-months [data-value="' + Number(month.slice(5)) + '"]';
+  const area = before.getBoundingClientRect();
+  const start = folding ? area : before.querySelector(tile)?.getBoundingClientRect();
+  if (!start?.width) return;
+  return (done3) => {
+    const after = sheet.querySelector(".dj-calendar-body");
+    const end = (folding ? after.querySelector(tile) : after)?.getBoundingClientRect();
+    if (!end?.width) return;
+    const small = folding ? end : start, big = folding ? start : end;
+    const transform = `translate(${small.left - big.left}px,${small.top - big.top}px) scale(${small.width / big.width},${small.height / big.height})`;
+    const origin = after.getBoundingClientRect();
+    Object.assign(before.style, { top: area.top - origin.top + "px", height: area.height + "px", width: area.width + "px" });
+    before.inert = true;
+    before.setAttribute("aria-hidden", "true");
+    after.after(before);
+    const monthly = folding ? before : after, yearly = folding ? after : before;
+    const options3 = {
+      duration: 280,
+      easing: folding ? "cubic-bezier(.22,.72,.2,1)" : "cubic-bezier(.8,0,.78,.28)",
+      direction: folding ? "normal" : "reverse",
+      fill: "both"
+    };
+    const zoom = monthly.animate([{ transform: "none", opacity: 1 }, { offset: 0.7, opacity: 0.9 }, { transform, opacity: 0 }], options3);
+    const fade = yearly.animate([{ opacity: 0 }, { opacity: 1 }], options3);
+    zoom.onfinish = () => {
+      zoom.cancel();
+      fade.cancel();
+      before.remove();
+      done3();
+    };
+    return () => {
+      zoom.onfinish = null;
+      zoom.cancel();
+      fade.cancel();
+      before.remove();
+    };
+  };
 }
 var chosen, button2, weekday3;
 var init_diary_calendar = __esm({
   "web/diary-calendar.mjs"() {
+    init_diary_bookmarks();
     init_diary_data();
     init_dom();
     init_diary_text2();
@@ -37037,6 +37154,15 @@ var init_diary_calendar = __esm({
 });
 
 // web/diary-order.mjs
+function diaryTimeline(items, order, page) {
+  const sorted = ordered2(items, order);
+  if (!page?.more) return sorted;
+  const day11 = page.days.at(-1)?.date;
+  let end = sorted.length;
+  while (end && !sorted[end - 1].monthly && sorted[end - 1].date !== day11) end--;
+  if (end && sorted[end]?.date === sorted[end - 1].date) end++;
+  return sorted.slice(0, end);
+}
 function localSearchPage({ items = [], complete = false, partial = "", hit: hit2 = null, order = "desc", limit }) {
   const shown2 = complete ? order : "desc", all = ordered2(withHit(items, hit2), shown2), asking3 = !complete && partial === "loading";
   return {
@@ -37272,109 +37398,116 @@ var init_diary_editor = __esm({
   }
 });
 
-// shared/diary-segments.mjs
-function timeHead(line) {
-  const raw = line.trim();
-  const created = raw.startsWith("🎙") && / · 创建 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.exec(raw);
-  const match = headLine.exec(created ? raw.slice(0, created.index) : raw);
-  if (!match) return null;
-  const [, voice, start, end, tags] = match;
-  const meta = [voice?.trim(), ...(tags || "").trim().split(/\s+/)].filter(Boolean);
-  if (created) meta.push(created[0].slice(3));
-  return { time: tidy(start) + (end ? "–" + tidy(end) : ""), meta };
-}
-function headingNames(raw) {
-  const names = /* @__PURE__ */ new Set();
-  for (const match of (raw || "").matchAll(/^#{2,6}[ \t]+(.+)$/gm)) names.add(match[1].trim().replace(/\*\*([^*\n]+)\*\*/g, "$1"));
-  return names;
-}
-function diarySegments(body4, title = "") {
-  const text = diaryText(body4, title), headings = headingNames(body4);
-  const segments = [];
-  let segment = null, para = [], carry = [];
-  const start = (time3 = "", meta = []) => {
-    segment = { time: time3, meta: [...carry, ...meta], blocks: [] };
-    carry = [];
-    segments.push(segment);
-  };
-  const open = (time3, meta) => {
-    flush();
-    start(time3, meta);
-  };
-  function flush() {
-    if (!para.length) return;
-    if (!segment) start();
-    segment.blocks.push({ text: para.join("\n") });
-    para = [];
+// web/diary-preview.mjs
+function diaryExcerpt(text) {
+  let rest = (text || "").slice(0, 3e3).replace(/\s+/g, " ").trim();
+  while (rest) {
+    const match = announced.exec(rest) || announcedScore.exec(rest);
+    if (!match) break;
+    rest = rest.slice(match[0].length);
   }
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      flush();
-      continue;
-    }
-    const head = timeHead(trimmed);
-    if (head) {
-      open(head.time, head.meta);
-      continue;
-    }
-    const image = imageLine.exec(trimmed);
-    if (image) {
-      flush();
-      if (!segment || carry.length) start();
-      segment.blocks.push({ image: image[2], alt: image[1] });
-      continue;
-    }
-    if (headings.has(trimmed) && !para.length) {
-      if (SYSTEM_HEADING.test(trimmed)) {
-        carry.push(trimmed);
-        continue;
-      }
-      if (!segment || segment.blocks.length || carry.length) start();
-      segment.blocks.push({ heading: trimmed });
-      continue;
-    }
-    if (carry.length && !para.length) {
-      flush();
-      start();
-    }
-    para.push(line);
-  }
-  if (carry.length && !para.length && segment) segment.meta.push(...carry);
-  else if (carry.length) start();
-  flush();
-  return segments.filter((item) => item.blocks.length || item.time);
+  return rest.slice(0, 160).replace(/[\ud800-\udbff]$/, "");
 }
-function diaryPreview(body4, title = "", length = 90) {
-  const parts2 = [];
-  for (const segment of diarySegments(body4, title)) for (const block2 of segment.blocks) if (block2.text) parts2.push(block2.text.replace(/\s+/g, " "));
-  return parts2.join(" ").slice(0, length);
+function summaryExcerpt(text) {
+  return text.replace(/\[[红橙绿蓝紫][:：]([^\]\n]+)\]/g, "$1").replace(/<[^>\n]+>/g, "").replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1").replace(/^\s*#{1,6}\s+.*$/gm, "").replace(/^\s*(?:[-*+•>]|\d+[.、])\s+/gm, "").replace(/[*_`~|]+/g, "").replace(/^\s*(?:本[周月])?[周月]?(?:小结|总结)[ ·:：]*[（(][\d年月日.\-/ 至—–～]{3,40}[)）][ \t:：]*/, "").replace(/^[ \t]*(?:[周月](?:小结|总结)[ ·:：]*)?[（(]?[\d年月日.\-/ 至—–～]+[)）]?(?:[ ·]*[周月](?:小结|总结))?[ \t]*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 160).replace(/[\ud800-\udbff]$/, "");
 }
-function clockOf(ms) {
-  return Number.isFinite(ms) ? new Date(ms + 8 * 36e5).toISOString().slice(11, 16) : "";
-}
-function voiceTime(item) {
-  const start = typeof item.started_at === "number" ? item.started_at : Date.parse(item.started_at || "");
-  if (!Number.isFinite(start)) return "";
-  const length = Number(item.duration_ms) || 0;
-  return clockOf(start) + (length >= 3e5 ? "–" + clockOf(start + length) : "");
-}
-var clock4, headLine, imageLine, tidy, SYSTEM_HEADING;
-var init_diary_segments = __esm({
-  "shared/diary-segments.mjs"() {
-    init_diary_text();
-    clock4 = String.raw`(\d{1,2}[:：]\d{2})(?:\s*[-–—~～至]\s*(\d{1,2}[:：]\d{2}))?`;
-    headLine = new RegExp(String.raw`^(?:(🎙️?[^·\n]{0,20}?)\s*·\s*)?(?:\d{1,2}月\d{1,2}日\s*)?${clock4}((?:\s+#[^\s#]{1,24})*)\s*$`);
-    imageLine = /^!\[([^\]\n]{0,80})\]\(((?:https:\/\/|\/)[^\s)]+)\)$/;
-    tidy = (time3) => time3.replace("：", ":").replace(/^(\d):/, "0$1:");
-    SYSTEM_HEADING = /^(?:日记|今日日记|网站当天碎碎念汇总|当天碎碎念汇总|碎碎念汇总|(?:得到大脑)?(?:当天)?语音速记原文)$/;
+var djDigits, djDate, djWeekday, djTime, djDay, announced, announcedScore;
+var init_diary_preview = __esm({
+  "web/diary-preview.mjs"() {
+    djDigits = "[0-9零〇一二两三四五六七八九十]";
+    djDate = "(?:" + djDigits + "{4}年)?" + djDigits + "{1,3}月" + djDigits + "{1,3}[日号]|\\d{4}[-./]\\d{1,2}[-./]\\d{1,2}";
+    djWeekday = "(?:星期|周|礼拜)[一二三四五六日天]";
+    djTime = "(?:凌晨|早上|上午|中午|下午|傍晚|晚上)?(?:\\d{1,2}[:：]\\d{2}|" + djDigits + "{1,3}[点时](?:钟|半|一刻|三刻|" + djDigits + "{1,3}分?)?)";
+    djDay = "(?:(?:" + djDate + ")(?:" + djWeekday + ")?|" + djWeekday + ")";
+    announced = new RegExp("^(?:(?:今天|现在|时间|日期|北京时间)(?:是|为|[:：])?\\s*){0,2}(?:" + djDay + "(?:" + djTime + ")?|" + djTime + ")(?:[，。；、,;\\s]+|$)");
+    announcedScore = new RegExp("^(?:今天|今日|我今天)?(?:我?给|我)?(?:今天|这一天|自己|今天的自己)?的?(?:打分|评分|分数|得分|打(?:了|个)?)(?:是|为|[:：])?\\s*(?:10|[1-9一二两三四五六七八九十])(?:[.点][0-9一二三四五六七八九])?(?:\\s*分|/10)?(?:[，。；、,;\\s]+|$)");
   }
 });
 
-// web/diary-segments.mjs
-var init_diary_segments2 = __esm({
-  "web/diary-segments.mjs"() {
-    init_diary_segments();
+// web/diary-revisit.mjs
+function revisitDates(today2, rows2) {
+  if (!validDailyNotesDate(today2)) return [];
+  const pastWeek = new Date(Date.parse(today2) - 7 * 864e5).toISOString().slice(0, 10);
+  const month = /* @__PURE__ */ new Date(today2.slice(0, 7) + "-01");
+  month.setUTCMonth(month.getUTCMonth() - 1);
+  const pastMonth = month.toISOString().slice(0, 7) + today2.slice(7);
+  const days2 = /* @__PURE__ */ new Map();
+  for (const row of rows2) {
+    const date2 = row.date;
+    if (typeof date2 !== "string" || date2 >= today2) continue;
+    const label = date2 === pastWeek ? "上周" : date2 === pastMonth ? "上月" : date2.slice(4) === today2.slice(4) ? date2.slice(0, 4) : "";
+    if (!label || !validDailyNotesDate(date2)) continue;
+    const former = days2.get(date2);
+    if (!former || /^补记 /.test(former.row.title) && !/^补记 /.test(row.title)) {
+      days2.set(date2, { date: date2, label, row });
+    }
+  }
+  return [...days2.values()].sort((a3, b) => b.date.localeCompare(a3.date));
+}
+function revisitStrip(days2, selected, story) {
+  if (!days2.length) return "";
+  const expanded = Boolean(selected);
+  const current4 = days2.find((d) => d.date === selected) || days2[0];
+  const button3 = `<button type="button" class="dj-memory-head" data-dj="revisit" aria-expanded="${expanded}">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"
+      stroke-linecap="round" stroke-linejoin="round"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8m7-11v5l3 2"/></svg>
+    时光回顾<span></span><small>${days2.length} 天</small>${icon("chev", 14)}</button>`;
+  if (!expanded) return `<section class="dj-memories">${button3}</section>`;
+  const { date: date2 } = current4;
+  const number3 = days2.indexOf(current4);
+  const step = (delta2, name) => `<button type="button" data-dj="recall" data-step="${delta2}" data-date="${days2[number3 + delta2]?.date || ""}"
+    aria-label="${name}" ${days2[number3 + delta2] ? "" : "disabled"}>${icon("chev", 14)}</button>`;
+  const points = days2.map((d) => `<button type="button" data-dj="recall" data-date="${d.date}"
+    aria-label="${d.date} ${d.label}" aria-pressed="${d.date === date2}" tabindex="${d.date === date2 ? 0 : -1}">${d.label}<i></i></button>`).join("");
+  return `<section class="dj-memories is-open">${button3}
+    <div class="dj-memory-rail" role="group" aria-label="选择回顾日期">
+      ${step(-1, "查看较近的日期")}<div class="dj-memory-points">${points}</div>${step(1, "查看更早的日期")}
+    </div>
+    <button type="button" class="dj-memory-story" data-dj="day" data-date="${date2}">
+      <span><strong>${e(story.title || "无标题")}</strong><time datetime="${date2}">${date2.replaceAll("-", ".")}</time></span>
+      ${story.preview ? `<span class="dj-memory-preview">${e(story.preview)}</span>` : ""}
+      <small>读全文 ${icon("chev", 12)}</small>
+    </button></section>`;
+}
+function revisitKey(event) {
+  const node4 = event.target.closest?.(".dj-memory-points button");
+  if (!node4 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const points = node4.parentElement;
+  const targets = {
+    Home: points.firstElementChild,
+    End: points.lastElementChild,
+    ArrowLeft: node4.previousElementSibling || points.lastElementChild,
+    ArrowRight: node4.nextElementSibling || points.firstElementChild
+  };
+  if (!Object.hasOwn(targets, event.key)) return;
+  event.preventDefault();
+  targets[event.key].click();
+}
+function restoreRevisit(root2, focus2) {
+  const point = root2.querySelector('.dj-memory-points [aria-pressed="true"]');
+  if (point) {
+    const rail = point.parentElement;
+    const { left, width } = point.getBoundingClientRect();
+    const bounds = rail.getBoundingClientRect();
+    if (left < bounds.left || left + width > bounds.right) rail.scrollLeft += left - bounds.left - (bounds.width - width) / 2;
+  }
+  if (!focus2) return;
+  let target = point;
+  if (focus2 === "head") target = root2.querySelector(".dj-memory-head");
+  if (focus2 === "story") target = root2.querySelector(".dj-memory-story");
+  if (focus2 === "-1" || focus2 === "1") target = root2.querySelector(`[data-dj="recall"][data-step="${focus2}"]:not(:disabled)`) || point;
+  target?.focus({ preventScroll: true });
+}
+function revisitFocus(node4) {
+  if (!node4?.closest?.(".dj-memories")) return;
+  if (node4.matches(".dj-memory-head")) return "head";
+  if (node4.matches(".dj-memory-story")) return "story";
+  return node4.dataset.step || "point";
+}
+var init_diary_revisit = __esm({
+  "web/diary-revisit.mjs"() {
+    init_dom();
+    init_daily_notes_state();
   }
 });
 
@@ -39010,6 +39143,105 @@ Please report this to https://github.com/markedjs/marked.`;
   }
 });
 
+// shared/diary-segments.mjs
+function timeHead(line) {
+  const raw = line.trim();
+  const created = raw.startsWith("🎙") && / · 创建 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.exec(raw);
+  const match = headLine.exec(created ? raw.slice(0, created.index) : raw);
+  if (!match) return null;
+  const [, voice, start, end, tags] = match;
+  const meta = [voice?.trim(), ...(tags || "").trim().split(/\s+/)].filter(Boolean);
+  if (created) meta.push(created[0].slice(3));
+  return { time: tidy(start) + (end ? "–" + tidy(end) : ""), meta };
+}
+function headingNames(raw) {
+  const names = /* @__PURE__ */ new Set();
+  for (const match of (raw || "").matchAll(/^#{2,6}[ \t]+(.+)$/gm)) names.add(match[1].trim().replace(/\*\*([^*\n]+)\*\*/g, "$1"));
+  return names;
+}
+function diarySegments(body4, title = "") {
+  const text = diaryText(body4, title), headings = headingNames(body4);
+  const segments = [];
+  let segment = null, para = [], carry = [];
+  const start = (time3 = "", meta = []) => {
+    segment = { time: time3, meta: [...carry, ...meta], blocks: [] };
+    carry = [];
+    segments.push(segment);
+  };
+  const open = (time3, meta) => {
+    flush();
+    start(time3, meta);
+  };
+  function flush() {
+    if (!para.length) return;
+    if (!segment) start();
+    segment.blocks.push({ text: para.join("\n") });
+    para = [];
+  }
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flush();
+      continue;
+    }
+    const head = timeHead(trimmed);
+    if (head) {
+      open(head.time, head.meta);
+      continue;
+    }
+    const image = imageLine.exec(trimmed);
+    if (image) {
+      flush();
+      if (!segment || carry.length) start();
+      segment.blocks.push({ image: image[2], alt: image[1] });
+      continue;
+    }
+    if (headings.has(trimmed) && !para.length) {
+      if (SYSTEM_HEADING.test(trimmed)) {
+        carry.push(trimmed);
+        continue;
+      }
+      if (!segment || segment.blocks.length || carry.length) start();
+      segment.blocks.push({ heading: trimmed });
+      continue;
+    }
+    if (carry.length && !para.length) {
+      flush();
+      start();
+    }
+    para.push(line);
+  }
+  if (carry.length && !para.length && segment) segment.meta.push(...carry);
+  else if (carry.length) start();
+  flush();
+  return segments.filter((item) => item.blocks.length || item.time);
+}
+function diaryPreview(body4, title = "", length = 90) {
+  const parts2 = [];
+  for (const segment of diarySegments(body4, title)) for (const block2 of segment.blocks) if (block2.text) parts2.push(block2.text.replace(/\s+/g, " "));
+  return parts2.join(" ").slice(0, length);
+}
+function clockOf(ms) {
+  return Number.isFinite(ms) ? new Date(ms + 8 * 36e5).toISOString().slice(11, 16) : "";
+}
+function voiceTime(item) {
+  const start = typeof item.started_at === "number" ? item.started_at : Date.parse(item.started_at || "");
+  if (!Number.isFinite(start)) return "";
+  const length = Number(item.duration_ms) || 0;
+  return clockOf(start) + (length >= 3e5 ? "–" + clockOf(start + length) : "");
+}
+var clock4, headLine, imageLine, tidy, SYSTEM_HEADING;
+var init_diary_segments = __esm({
+  "shared/diary-segments.mjs"() {
+    init_diary_text();
+    clock4 = String.raw`(\d{1,2}[:：]\d{2})(?:\s*[-–—~～至]\s*(\d{1,2}[:：]\d{2}))?`;
+    headLine = new RegExp(String.raw`^(?:(🎙️?[^·\n]{0,20}?)\s*·\s*)?(?:\d{1,2}月\d{1,2}日\s*)?${clock4}((?:\s+#[^\s#]{1,24})*)\s*$`);
+    imageLine = /^!\[([^\]\n]{0,80})\]\(((?:https:\/\/|\/)[^\s)]+)\)$/;
+    tidy = (time3) => time3.replace("：", ":").replace(/^(\d):/, "0$1:");
+    SYSTEM_HEADING = /^(?:日记|今日日记|网站当天碎碎念汇总|当天碎碎念汇总|碎碎念汇总|(?:得到大脑)?(?:当天)?语音速记原文)$/;
+  }
+});
+
 // shared/diary-voice.mjs
 function cyrb53(text) {
   let h1 = 3735928559, h2 = 1103547991;
@@ -39171,6 +39403,164 @@ var init_summary_markdown = __esm({
   }
 });
 
+// web/diary-monthly.mjs
+function listMonths(month, today2) {
+  return month === "all" || month === "none" || month > today2.slice(0, 7) ? [] : [month];
+}
+function calendarMonths(month, yearView, today2) {
+  if (yearView === "decade") return [];
+  if (!yearView) return listMonths(month, today2);
+  const first = monthNumber(month.slice(0, 4) + "-01");
+  return Array.from({ length: 12 }, (_2, i) => monthKeyOf(first + i)).filter((key) => key <= today2.slice(0, 7));
+}
+function monthPage(versions, days2, today2, order, limit, pageSize) {
+  const months = [...versions.keys()].filter((key) => key <= today2.slice(0, 7)).sort();
+  if (order !== "asc") months.reverse();
+  const max = 6 * Math.ceil(limit / pageSize);
+  let i = 0, j2 = 0;
+  while (i < limit && (i < days2.length || j2 < months.length)) {
+    const day11 = days2[i]?.date.slice(0, 7), month = months[j2];
+    if (month && (!day11 || (order === "asc" ? month < day11 : month >= day11))) {
+      if (j2 === max) break;
+      j2++;
+    } else i++;
+  }
+  return { days: days2.slice(0, i), months: months.slice(0, j2).sort(), moreDays: i < days2.length, more: i < days2.length || j2 < months.length };
+}
+async function monthDirectory(request2, signal) {
+  const { items } = await request2("/assistant/monthly", monthOptions2(signal));
+  if (!Array.isArray(items)) return;
+  const versions = /* @__PURE__ */ new Map();
+  for (const { month, version: version2 } of items) {
+    if (typeof month !== "string" || !/^(?!0000)\d{4}-(0[1-9]|1[012])$/.test(month) || !Number.isSafeInteger(version2) || version2 < 1) return;
+    versions.set(month, Math.max(version2, versions.get(month) || 0));
+  }
+  return versions;
+}
+function monthlyBook(signal, owner3, request2 = apiNetwork) {
+  const rows2 = /* @__PURE__ */ new Map(), checked3 = /* @__PURE__ */ new Map(), pending = /* @__PURE__ */ new Map();
+  const fresh = (month) => monthFresh(checked3.get(month));
+  let identity6, session, directory, asking3;
+  function current4() {
+    const who2 = !signal.aborted && owner3();
+    if (who2 !== identity6) {
+      rows2.clear();
+      checked3.clear();
+      pending.clear();
+      identity6 = who2;
+      session = who2 && {};
+      directory = asking3 = null;
+    }
+    return session;
+  }
+  signal.addEventListener("abort", current4, { once: true });
+  async function readDirectory() {
+    const who2 = current4();
+    if (!who2) return false;
+    if (monthFresh(directory?.at)) return true;
+    if (asking3) return asking3;
+    const job = asking3 = monthDirectory(request2, signal).then((versions) => {
+      if (!versions || current4() !== who2) return false;
+      for (const [key, version2] of versions) {
+        if ((rows2.get(key)?.version || 0) < version2) {
+          rows2.delete(key);
+          checked3.delete(key);
+        }
+      }
+      directory = { versions, at: Date.now() };
+      return true;
+    }).catch(() => false).finally(() => {
+      if (asking3 === job) asking3 = null;
+    });
+    return job;
+  }
+  async function load2(months, who2) {
+    const from = months[0], to = months.at(-1);
+    const { items } = await request2("/assistant/monthly?from=" + from + "&to=" + to, monthOptions2(signal));
+    if (current4() !== who2 || !Array.isArray(items)) return false;
+    const received = /* @__PURE__ */ new Map();
+    for (const { month, markdown, version: version2 } of items) {
+      if (!months.includes(month) || typeof markdown !== "string" || !markdown.trim() || !Number.isSafeInteger(version2) || version2 <= 0) return false;
+      if (!(received.get(month)?.version >= version2)) received.set(month, { month, markdown, version: version2, preview: summaryExcerpt(markdown) });
+    }
+    if (months.some((key) => directory?.versions.get(key) > (received.get(key)?.version || 0))) return false;
+    for (const key of months) {
+      if (received.has(key)) {
+        rows2.set(key, received.get(key));
+        directory?.versions.set(key, received.get(key).version);
+      } else rows2.delete(key);
+      checked3.set(key, Date.now());
+    }
+    return true;
+  }
+  async function read3(months) {
+    const who2 = current4();
+    if (!who2) return false;
+    const jobs = /* @__PURE__ */ new Set(), groups = [];
+    for (const month of months) {
+      if (fresh(month)) continue;
+      if (pending.has(month)) {
+        jobs.add(pending.get(month));
+        continue;
+      }
+      const group = groups.at(-1);
+      if (group && group.length < 12 && monthNumber(month) === monthNumber(group.at(-1)) + 1) group.push(month);
+      else groups.push([month]);
+    }
+    for (const group of groups) {
+      const job = load2(group, who2).catch(() => false).finally(() => {
+        for (const month of group) if (pending.get(month) === job) pending.delete(month);
+      });
+      jobs.add(job);
+      for (const month of group) pending.set(month, job);
+    }
+    return (await Promise.all(jobs)).every(Boolean) && current4() === who2;
+  }
+  function page(days2, today2, order, limit, pageSize) {
+    current4();
+    return monthPage(directory?.versions || rows2, days2, today2, order, limit, pageSize);
+  }
+  return {
+    read: read3,
+    readDirectory,
+    page,
+    get indexed() {
+      return Boolean(current4() && monthFresh(directory?.at));
+    },
+    ready: (months) => current4() && months.every(fresh),
+    get rows() {
+      current4();
+      return rows2;
+    }
+  };
+}
+function openMonthly({ month, markdown }) {
+  const title = month.slice(0, 4) + "年" + Number(month.slice(5)) + "月";
+  const html = renderVoiceSummary([{ format: "markdown", points: [markdown] }]);
+  openModal("月小结 · " + title, '<div id="monthly" class="dj-summary-reader">' + html + "</div>");
+}
+var monthKeyOf, monthNumber, monthFresh, monthOptions2;
+var init_diary_monthly = __esm({
+  "web/diary-monthly.mjs"() {
+    init_api();
+    init_state();
+    init_modal();
+    init_summary_markdown();
+    init_diary_preview();
+    monthKeyOf = (n) => Math.floor(n / 12) + "-" + String(n % 12 + 1).padStart(2, "0");
+    monthNumber = (month) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1;
+    monthFresh = (at2) => Date.now() - at2 < 3e5;
+    monthOptions2 = (signal) => ({ signal, silent: true, headers: { "X-Diary-Owner": state.me?.recordingScope || "unverified" } });
+  }
+});
+
+// web/diary-segments.mjs
+var init_diary_segments2 = __esm({
+  "web/diary-segments.mjs"() {
+    init_diary_segments();
+  }
+});
+
 // web/pages/diary.mjs
 function monthLabel(month) {
   if (month === "all") return "全部";
@@ -39218,20 +39608,25 @@ function metaLine(date2, meta, { scoring, titling }) {
 function dateCell(date2, label) {
   return `<span class="d"><b>${Number(date2.slice(8))}</b><small>${label || week(date2)}</small></span>`;
 }
-function weekRow({ week: week2 }, item) {
-  const end = shiftDate(week2, 6), sameYear = week2.slice(0, 4) === end.slice(0, 4);
-  const title = week2.slice(0, 4) + "年" + djWeekDay(week2) + " – " + (sameYear ? "" : end.slice(0, 4) + "年") + djWeekDay(end);
-  return `<button class="dj-day dj-week" data-dj="weekly" data-week="${e(week2)}" aria-label="周总结 ${e(title)}">
-    <span class="d"><b>周</b><small>${Number(week2.slice(5, 7))}月<br>第${Math.ceil(Number(week2.slice(8)) / 7)}周</small></span>
+function summaryRowButton({ weekly, monthly, preview: preview2 }) {
+  const label = monthly ? "月小结" : "周小结";
+  const attrs = monthly ? `data-dj="monthly" data-month="${e(monthly.month)}"` : `data-dj="weekly" data-week="${e(weekly.week)}"`;
+  let title;
+  if (monthly) title = monthLabel(monthly.month);
+  else {
+    const { week: week2 } = weekly, end = shiftDate(week2, 6), sameYear = week2.slice(0, 4) === end.slice(0, 4);
+    title = week2.slice(0, 4) + "年" + djWeekDay(week2) + " – " + (sameYear ? "" : end.slice(0, 4) + "年") + djWeekDay(end);
+  }
+  return `<button type="button" class="dj-day dj-${monthly ? "month-summary" : "week"}" ${attrs} aria-haspopup="dialog">
+    <span class="d">${diaryBookmark(monthly)}<small>${label}</small></span>
     <span class="c"><span class="t"><b>${e(title)}</b></span>
-      ${item.preview ? `<span class="p">${e(item.preview)}</span>` : ""}
-      <span class="dj-week-f">周总结 · ${djWeekDot(week2)} – ${djWeekDot(end)}</span></span></button>`;
+      ${preview2 ? `<span class="p">${e(preview2)}</span>` : ""}</span></button>`;
 }
 function dayRow(item) {
-  if (item.weekly) return weekRow(item.weekly, item);
+  if (item.weekly || item.monthly) return summaryRowButton(item);
   if (!item.date) return hit(item, "");
   const title = item.title, score = item.score;
-  const text = item.waiting ? "正在读…" : item.missing ? "还没存到手机里" : item.preview;
+  const text = item.line || (item.waiting ? "正在读…" : item.missing ? "还没存到手机里" : item.preview);
   return `<button class="dj-day" ${openEntry(item)}>${dateCell(item.date)}
     <span class="c"><span class="t"><b${title ? "" : ' class="no"'}>${e(title || "无标题")}</b>${item.wait ? waitMark : ""}${item.voice ? djVoiceMark : ""}
       ${score == null ? "" : `<em>${e(score)} 分</em>`}</span>
@@ -39242,7 +39637,8 @@ function todayRow(today2, view4) {
   const { date: date2, meta, preview: preview2 } = today2;
   const line = preview2 || today2.line || "今天还没录";
   return `<div class="dj-day is-today">${dateCell(date2, "今天")}<span class="c">${metaLine(date2, meta, view4)}
-    <button class="p${preview2 ? "" : " no"}" data-dj="day" data-date="${e(date2)}" aria-label="打开今天的日记">${e(line)}${icon("chev", 15)}</button></span></div>`;
+    <button class="p${preview2 ? "" : " no"}" data-dj="day" data-date="${e(date2)}" aria-label="打开今天的日记" aria-describedby="dj-today-text">
+      <span id="dj-today-text">${today2.voice ? djVoiceMark : ""}${e(line)}</span>${icon("chev", 15)}</button></span></div>`;
 }
 function diaryList2(view4, data2) {
   const { items, month } = data2;
@@ -39251,9 +39647,9 @@ function diaryList2(view4, data2) {
     const head = month === "all" && item.date && item.date.slice(0, 7) !== last2 ? `<div class="dj-mh">${monthLabel(last2 = item.date.slice(0, 7))}</div>` : "";
     return head + dayRow(item);
   }).join("");
-  const empty3 = !items.length && !data2.pending ? `<p class="dj-empty">${month === "none" ? "没有没日期的日记" : "这个月没有日记"}</p>` : !items.length ? '<p class="muted hdy-wait">正在读日记…</p>' : "";
   const current4 = month === "all" || month === data2.today?.date.slice(0, 7);
-  return (current4 ? todayRow(data2.today, view4) : "") + `<div class="dj-tl">${rows2}</div>` + empty3 + more(data2) + retryLine(data2);
+  const empty3 = items.length || current4 && data2.today || data2.warnings?.length ? "" : data2.pending ? '<p class="muted hdy-wait">正在读日记…</p>' : `<p class="dj-empty">${month === "none" ? "没有没日期的日记" : "这个月没有日记"}</p>`;
+  return (current4 ? todayRow(data2.today, view4) + (data2.revisit || "") : "") + `<div class="dj-tl">${rows2}</div>` + empty3 + more(data2) + retryLine(data2);
 }
 function dayHead(view4, data2) {
   const { date: date2, today: today2 } = view4, now = date2 === today2;
@@ -39516,12 +39912,13 @@ function pickerSheet({ years, year, month, hasUndated }) {
       ${col("month", Array.from({ length: 12 }, (_2, i) => [String(i + 1).padStart(2, "0"), i + 1 + "月"]), month, "月")}</div>
     <div class="dj-sheet-f"><button class="dj-btn" data-dj="allmonths">全部</button><button class="dj-btn dj-ok" data-dj="pickok">确认</button></div></div>`;
 }
-var week, dayLabel, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, djVoiceMark, djWeekDay, djWeekDot, NOTES_META, withVoices, voiceSource, startMs, plainTime, voiceTexts, archiveText, writtenMemo, heading;
+var week, dayLabel, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, djVoiceMark, djWeekDay, NOTES_META, withVoices, voiceSource, startMs, plainTime, voiceTexts, archiveText, writtenMemo, heading;
 var init_diary = __esm({
   "web/pages/diary.mjs"() {
     init_recording_copy();
     init_dom();
     init_summary_markdown();
+    init_diary_bookmarks();
     init_diary_data();
     init_diary_text2();
     init_diary_segments2();
@@ -39540,7 +39937,6 @@ var init_diary = __esm({
     waitMark = '<i class="dj-wait-save">待存</i>';
     djVoiceMark = `<i class="dj-mic" role="img" aria-label="有录音">${icon("mic", 14)}</i>`;
     djWeekDay = (date2) => Number(date2.slice(5, 7)) + "月" + Number(date2.slice(8)) + "日";
-    djWeekDot = (date2) => date2.slice(5, 7) + "." + date2.slice(8);
     NOTES_META = /^(?:网站)?(?:当天)?碎碎念汇总$/;
     withVoices = (segments, voices) => voices ? segments.map((segment) => {
       if (!isVoiceSegment(segment)) return segment;
@@ -39580,7 +39976,7 @@ function weeklySession() {
 }
 function weeklyKeep(row) {
   const { week: week2, markdown, version: version2 } = row || {};
-  if (version2 && typeof markdown === "string") weeklyRows.set(week2, { week: week2, markdown, version: version2, preview: weeklyPlain(markdown) });
+  if (version2 && typeof markdown === "string" && markdown.trim()) weeklyRows.set(week2, { week: week2, markdown, version: version2, preview: summaryExcerpt(markdown) });
 }
 function weeklyBetween(from, to) {
   weeklySession();
@@ -39603,9 +39999,14 @@ function readWeeklies(from, to) {
   const end = grow ? shiftDate(had.from, -1) : to, before = JSON.stringify([...weeklyRows]);
   const job = weeklyAsking = (async () => {
     const found = [];
-    for (let last2 = end; last2 >= from; last2 = shiftDate(last2, -WEEKLY_SPAN - 1)) {
+    const weeks = from < shiftDate(end, -2 * WEEKLY_SPAN - 1) ? (await apiNetwork(weeklyPath)).items.map((row) => row.week).filter((week2) => week2 >= from && week2 <= end).sort() : null;
+    for (let last2 = weeks ? weeks.at(-1) : end; last2 >= from; ) {
+      if (epoch !== runtime.sessionEpoch) return false;
       const first = shiftDate(last2, -WEEKLY_SPAN) > from ? shiftDate(last2, -WEEKLY_SPAN) : from;
       found.push(...(await apiNetwork(weeklyPath + "?from=" + first + "&to=" + last2)).items);
+      if (first === from) break;
+      if (weeks) while (weeks.length && weeks.at(-1) >= first) weeks.pop();
+      last2 = weeks ? weeks.at(-1) : shiftDate(first, -1);
     }
     if (epoch !== runtime.sessionEpoch) return false;
     for (const week2 of [...weeklyRows.keys()]) if (week2 >= from && week2 <= end) weeklyRows.delete(week2);
@@ -39623,7 +40024,7 @@ function weeklySaved(row) {
   for (const listener of weeklyWatchers) listener();
 }
 async function openWeekly(week2, known3 = null) {
-  openModal("周小结 · " + weeklyRange(week2), '<div id="weekly">正在读取…</div>');
+  openModal("周小结 · " + weeklyRange(week2), '<div id="weekly" class="dj-summary-reader">正在读取…</div>');
   const box = document.querySelector("#weekly"), epoch = runtime.sessionEpoch;
   const active6 = () => box.isConnected && epoch === runtime.sessionEpoch;
   if (weeklyUnsavedEpoch !== epoch) {
@@ -39709,13 +40110,14 @@ function moveVoice(item, done3, written = false) {
     }
   };
 }
-var weeklyRange, weeklyPath, weeklyUnsaved, weeklyUnsavedEpoch, weeklyChinese, weeklyDateField, WEEKLY_FRESH_MS, WEEKLY_SPAN, weeklyRows, weeklyWatchers, weeklyRowsEpoch, weeklyCovered, weeklyAsking, weeklyPlain;
+var weeklyRange, weeklyPath, weeklyUnsaved, weeklyUnsavedEpoch, weeklyChinese, weeklyDateField, WEEKLY_FRESH_MS, WEEKLY_SPAN, weeklyRows, weeklyWatchers, weeklyRowsEpoch, weeklyCovered, weeklyAsking;
 var init_diary_weekly = __esm({
   "web/diary-weekly.mjs"() {
     init_api();
     init_state();
     init_dom();
     init_modal();
+    init_diary_preview();
     init_diary_data();
     init_diary_book();
     init_summary_markdown();
@@ -39729,7 +40131,6 @@ var init_diary_weekly = __esm({
     WEEKLY_FRESH_MS = 5 * 6e4, WEEKLY_SPAN = 360;
     weeklyRows = /* @__PURE__ */ new Map(), weeklyWatchers = /* @__PURE__ */ new Set();
     weeklyCovered = null, weeklyAsking = null;
-    weeklyPlain = (text) => text.replace(/\[[红橙绿蓝紫][:：]([^\]\n]+)\]/g, "$1").replace(/<[^>\n]+>/g, "").replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1").replace(/^\s*(?:#{1,6}|[-*+•>]|\d+[.、])\s+/gm, "").replace(/[*_`~|]+/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
   }
 });
 
@@ -39752,7 +40153,7 @@ function dayLineSource(parts2 = []) {
   const cut = text.slice(0, SOURCE_MAX).replace(/[\ud800-\udbff]$/, "");
   return [...cut.trim()].length < SOURCE_MIN ? "" : cut;
 }
-var path2, SOURCE_MIN, SOURCE_MAX, headers2, readDayLine, writeDayLine, sectionText;
+var path2, SOURCE_MIN, SOURCE_MAX, headers2, readDayLine, readDayLines, writeDayLine, sectionText;
 var init_diary_line = __esm({
   "web/diary-line.mjs"() {
     init_api();
@@ -39761,12 +40162,19 @@ var init_diary_line = __esm({
     path2 = "/assistant/day-line", SOURCE_MIN = 20, SOURCE_MAX = 16e3;
     headers2 = () => ({ "X-Diary-Owner": state.me?.recordingScope || "unverified" });
     readDayLine = (date2, signal) => apiNetwork(path2 + "?date=" + date2, { signal, headers: headers2() });
+    readDayLines = (dates, signal) => apiNetwork(path2 + "?dates=" + dates.join(","), { signal, headers: headers2(), silent: true });
     writeDayLine = (date2, version2, source) => apiNetwork(path2, { method: "POST", body: { date: date2, version: version2, source }, headers: headers2() });
     sectionText = (sections2) => summaryMarkdown(sections2) ?? sections2.map(({ title, points }) => [title, ...points.map((point) => "- " + point)].filter(Boolean).join("\n")).join("\n");
   }
 });
 
 // web/diary-place.mjs
+function djPlaceRow(row) {
+  if (!row || !Number.isFinite(row.top)) return;
+  const { attr, value, top } = row;
+  if (attr === "month" ? !djPlaceMonth(value) || value.length !== 7 : attr !== "date" && attr !== "week" || !djPlaceDate(value)) return;
+  return { attr, value, top };
+}
 function djPlaceKeep(scope, place2, now = Date.now()) {
   const store = djPlaceStore();
   if (!store || !Number.isSafeInteger(place2?.step) || !djPlaceMonth(place2.month)) return false;
@@ -39783,6 +40191,7 @@ function djPlaceKeep(scope, place2, now = Date.now()) {
     jump: djPlaceDate(place2.jump) ? place2.jump : ""
   };
   if (place2.fromCalendar && saved.jump && saved.jump.startsWith(saved.month + "-")) saved.fromCalendar = true;
+  if (saved.mode === "list" && !saved.fromCalendar) saved.row = djPlaceRow(place2.row);
   try {
     store.setItem(DJ_PLACE_KEY, JSON.stringify(saved));
     return true;
@@ -39811,8 +40220,10 @@ function djPlaceTake(scope, step, now = Date.now(), { opened = 0, reopened = tru
   if (saved.at < opened && !reopened) return null;
   const searched2 = saved.mode === "search", date2 = djPlaceDate(saved.date) ? saved.date : "";
   if (searched2 && !date2) return null;
+  const row = !searched2 && !saved.fromCalendar && djPlaceRow(saved.row);
   return {
     ...saved.fromCalendar === true ? { fromCalendar: true } : {},
+    ...row ? { row } : {},
     step,
     mode: "list",
     query: "",
@@ -39871,7 +40282,7 @@ function readHeartPart(view4, signal) {
   const current4 = () => active5(view4) && !signal.aborted && canReadHeart(view4);
   if (view4.mode === "list") {
     void readHeartDates(signal).then(({ dates }) => {
-      if (!current4()) return;
+      if (!current4() || !Array.isArray(dates) || !dates.every(validDailyNotesDate)) return;
       view4.heartDates = dates;
       redraw(view4);
       if (view4.calendar) renderCalendar(view4);
@@ -39901,6 +40312,30 @@ function readLinePart(view4, signal) {
   }).catch(() => {
   });
 }
+async function readListLines(view4, data2) {
+  if (!canReadHeart(view4) || data2.month === "none") return;
+  const { signal, askedLines: asked } = view4;
+  const current4 = () => !signal.aborted && view4.askedLines === asked && active5(view4) && canReadHeart(view4);
+  const dates = data2.items.filter((item) => !item.weekly && !item.monthly).map((item) => item.date);
+  if (data2.month === "all" || view4.today.startsWith(data2.month)) dates.unshift(view4.today);
+  if (data2.revisit && view4.revisit?.open) dates.push(view4.revisit.date);
+  const fresh = [...new Set(dates)].filter((date2) => !asked.has(date2) && validDailyNotesDate(date2) && date2 <= view4.today);
+  fresh.forEach((date2) => asked.add(date2));
+  for (let i = 0; i < fresh.length; i += 60) {
+    if (!current4()) return;
+    const batch = fresh.slice(i, i + 60);
+    const { items } = await readDayLines(batch, signal);
+    if (!current4()) return;
+    let changed4 = false;
+    for (const line of items) {
+      const old = view4.lines.get(line.date);
+      if (!batch.includes(line.date) || old?.busy || old?.version >= line.version) continue;
+      view4.lines.set(line.date, line);
+      changed4 = true;
+    }
+    if (changed4) drawView(view4);
+  }
+}
 function lineData(view4, { entries, parts: parts2, pending, warnings }) {
   const line = canReadHeart(view4) ? view4.lines.get(view4.date) : null;
   return line && { ...line, canWrite: Boolean(line.busy) || view4.fresh && !pending && !warnings.length && !entries.some((item) => item.waiting || item.missing) && Boolean(dayLineSource(parts2)) };
@@ -39914,7 +40349,7 @@ async function writeLine(view4) {
     const here = current3?.lines === lines && active5(current3);
     if (here) lines.set(date2, value);
     else lines.delete(date2);
-    if (here && current3.date === date2) redraw(current3);
+    if (here && (current3.date === date2 || current3.mode === "list")) redraw(current3);
   };
   put(busy3);
   try {
@@ -39966,24 +40401,77 @@ function djAllPage(view4) {
   const rows2 = withVoiceOnlyDays(allDated().filter((row) => row.date !== view4.today), view4.today);
   const have = new Set(rows2.map((row) => row.date));
   for (const date2 of heartDates(view4)) if (date2 < view4.today && !have.has(date2)) rows2.push({ date: date2, heartOnly: true });
-  return ordered2(rows2.sort(byDate), view4.order);
+  return view4.monthly.page(ordered2(rows2.sort(byDate), view4.order), view4.today, view4.order, view4.limit, PAGE);
 }
-function shownRows(view4) {
+function shownRows(view4, page) {
   if (view4.mode === "list") {
     if (view4.month === "none") return undatedRows().slice(0, view4.limit);
-    if (view4.month === "all") return djAllPage(view4).slice(0, view4.limit).filter((row) => !row.voiceOnly && !row.heartOnly);
+    if (view4.month === "all") return (page || djAllPage(view4)).days.filter((row) => !row.voiceOnly && !row.heartOnly);
     return rowsOfMonth(view4.month).filter((row) => row.date !== view4.today);
   }
   if (view4.mode !== "day") return [];
   if (!view4.date) return undatedRows().filter((row) => row.id === view4.id);
   return rowsOfDay(view4.date);
 }
+function textRows(view4) {
+  const rows2 = shownRows(view4);
+  if (view4.mode !== "list" || view4.month !== "all" && !view4.today.startsWith(view4.month)) return rows2;
+  const result = rows2.concat(rowsOfDay(view4.today)), memory2 = recallState(view4);
+  if (memory2?.open && !result.includes(memory2.selected.row)) result.push(memory2.selected.row);
+  return result;
+}
+function recallState(view4) {
+  if (!(view4.month === "all" || view4.today.startsWith(view4.month)) || !sameOwner(view4)) return;
+  const rows2 = currentBook()?.rows;
+  if (!rows2) return;
+  const previous = view4.revisit;
+  if (previous?.rows !== rows2 || previous.today !== view4.today) {
+    const days2 = revisitDates(view4.today, rows2);
+    const keep = previous?.today === view4.today && days2.find((d) => d.date === previous.date);
+    const selected = keep || days2[0];
+    view4.revisit = { today: view4.today, rows: rows2, days: days2, selected, date: selected?.date, open: Boolean(keep && previous.open) };
+  }
+  return view4.revisit.selected ? view4.revisit : null;
+}
+function recallPreview(view4) {
+  const memory2 = recallState(view4);
+  if (!memory2) return "";
+  if (!memory2.open) return revisitStrip(memory2.days);
+  const { date: date2, selected, days: days2 } = memory2, item = withText(selected.row);
+  const title = knownTitle(date2) ?? diaryHeading(item.title);
+  const fallback = memory2.failed || view4.textFailed ? "暂时读不到预览，点开查看原文" : "正在读日记…";
+  const preview2 = canReadHeart(view4) && view4.lines.get(date2)?.text || (item.waiting ? fallback : previewOf(item));
+  return revisitStrip(days2, date2, { title, preview: preview2 });
+}
+async function recallAction(view4, target) {
+  const memory2 = recallState(view4);
+  if (!memory2 || view4.mode !== "list") return;
+  if (target.dataset.dj === "revisit") memory2.open = !memory2.open;
+  else {
+    const selected2 = memory2.days.find((day11) => day11.date === target.dataset.date);
+    if (!memory2.open || !selected2) return;
+    Object.assign(memory2, { selected: selected2, date: selected2.date });
+  }
+  const { selected, open } = memory2, { signal } = view4.request;
+  memory2.failed = false;
+  drawView(view4);
+  if (!open || !withText(selected.row).waiting) return;
+  let failed = false;
+  try {
+    await loadTexts([selected.row]);
+  } catch {
+    failed = true;
+  }
+  if (signal.aborted || !active5(view4) || !sameOwner(view4) || view4.mode !== "list" || view4.revisit !== memory2 || !memory2.open || memory2.selected !== selected) return;
+  memory2.failed = failed || withText(selected.row).waiting;
+  drawView(view4);
+}
 function previewOf(row) {
-  if (!row.body) return readingBody(row.summary) || "";
+  if (!row.body) return diaryExcerpt(readingBody(row.summary));
   const key = row.id + ":" + row.mark;
   if (!previews2.has(key)) {
     if (previews2.size > 600) previews2.clear();
-    previews2.set(key, diaryPreview(readingBody(row.body).slice(0, 3e3), row.title));
+    previews2.set(key, diaryExcerpt(diaryPreview(readingBody(row.body).slice(0, 3e3), row.title, 3e3)));
   }
   return previews2.get(key);
 }
@@ -39994,40 +40482,46 @@ function dayMeta(date2, entries = []) {
 function voicePreview(extra) {
   if (!extra) return "";
   const text = [...(extra.recordings || []).map((row) => row.transcript || ""), extra.input?.text || ""].join(" ").replace(/\s+/g, " ").trim();
-  return text.slice(0, 90);
+  return diaryExcerpt(text);
 }
-function todayLine(extra) {
+function todayLine(extra, todays) {
   if (!extra) return "正在看今天写过的…";
   const list2 = extra.recordings || [];
   if (list2.some((item) => item.status === "transcribing" || item.status === "recording")) return "正在转文字…";
+  if (todays.length || extra.input?.text || list2.some((item) => item.transcript)) return "查看日记";
   return list2.length ? "只有原声" : "今天还没录";
 }
-function listItems(view4, row) {
-  const rows2 = shownRows(view4).map(row);
-  if (view4.month === "none") return rows2.map((item) => ({ ...item, title: diaryHeading(item.title), preview: previewOf(item) }));
+function listItems(view4, row, page) {
+  const rows2 = shownRows(view4, page).map(row);
+  if (view4.month === "none") return { months: [], items: rows2.map((item) => ({ ...item, title: diaryHeading(item.title), preview: previewOf(item) })) };
   const days2 = /* @__PURE__ */ new Map(), heard = /* @__PURE__ */ new Set();
   const inside2 = (date2) => (view4.month === "all" || date2.startsWith(view4.month)) && date2 < view4.today;
   for (const item of rows2) if (!days2.has(item.date) || /^补记 /.test(days2.get(item.date).title) && !/^补记 /.test(item.title))
     days2.set(item.date, { ...item, id: "", title: diaryHeading(item.title), preview: previewOf(item) });
   for (const other of view4.extra?.others || []) {
     heard.add(other.date);
-    if (inside2(other.date) && !days2.has(other.date))
-      days2.set(other.date, { date: other.date, id: "", title: "", score: null, preview: other.preview || (other.busy ? "正在转文字…" : "只有原声") });
+    if (inside2(other.date) && !days2.has(other.date)) {
+      const fallback = other.busy ? "正在转文字…" : other.preview ? "查看日记" : "只有原声";
+      days2.set(other.date, { date: other.date, id: "", title: "", score: null, preview: diaryExcerpt(other.preview) || fallback });
+    }
   }
-  const voiceOnly = view4.month === "all" ? djAllPage(view4).slice(0, view4.limit).filter((row2) => row2.voiceOnly).map((row2) => row2.date) : voiceDayList().filter(inside2);
+  const voiceOnly = page ? page.days.filter((row2) => row2.voiceOnly).map((row2) => row2.date) : voiceDayList().filter(inside2);
   for (const date2 of voiceOnly) if (!days2.has(date2)) days2.set(date2, { date: date2, id: "", title: "", score: null, preview: "" });
-  const hearts = view4.month === "all" ? djAllPage(view4).slice(0, view4.limit).filter((row2) => row2.heartOnly).map((row2) => row2.date) : heartDates(view4).filter(inside2);
+  const hearts = page ? page.days.filter((row2) => row2.heartOnly).map((row2) => row2.date) : heartDates(view4).filter(inside2);
   for (const date2 of hearts) if (!days2.has(date2)) days2.set(date2, { date: date2, id: "", title: "心灵交流", score: null, preview: "" });
+  const lines = canReadHeart(view4) ? view4.lines : null;
   const items = [...days2.values()].map((item) => ({
     ...item,
     title: knownTitle(item.date) ?? item.title,
     score: knownScore(item.date) ?? item.score ?? null,
+    line: lines?.get(item.date)?.text,
     wait: waiting(item.date),
     voice: heard.has(item.date) || hasVoiceDay(item.date)
   }));
-  return ordered2([...djWeekItems(view4, rows2), ...items].sort(byDate), view4.order);
+  const months = page ? page.months : listMonths(view4.month, view4.today);
+  return { months, items: diaryTimeline([...djSummaryItems(view4, rows2, months, page), ...items].sort(byDate), view4.order, page) };
 }
-function djWeekSpan(view4, rows2 = shownRows(view4)) {
+function djWeekSpan(view4, rows2, page) {
   const { month, today: today2 } = view4;
   if (view4.mode !== "list" || !state.me?.login) return null;
   if (/^\d{4}-\d{2}$/.test(month)) {
@@ -40035,14 +40529,52 @@ function djWeekSpan(view4, rows2 = shownRows(view4)) {
     return month + "-01" > today2 ? null : { from: shiftDate(month + "-01", -6), to: last2 > today2 ? today2 : last2, month };
   }
   if (month !== "all") return null;
-  const page = djAllPage(view4), more2 = page.length > view4.limit;
-  const oldest = more2 ? page.slice(0, view4.limit).reduce((min, row) => row.date < min ? row.date : min, today2) : rows2.reduce((min, row) => row.date && row.date < min ? row.date : min, shiftDate(today2, -360));
-  return { from: shiftDate(oldest, -6), to: today2, oldest: more2 ? oldest : "" };
+  page ||= djAllPage(view4);
+  const more2 = page.moreDays;
+  const oldest = more2 ? page.days.reduce((min, row) => row.date < min ? row.date : min, today2) : (rows2 || shownRows(view4, page)).reduce((min, row) => row.date && row.date < min ? row.date : min, shiftDate(today2, -360));
+  const start = page.months[0] && page.months[0] + "-01";
+  return { from: shiftDate(start && start < oldest ? start : oldest, -6), to: today2 };
 }
-function djWeekItems(view4, rows2) {
-  const span = djWeekSpan(view4, rows2);
+function djSummaryItems(view4, rows2, months, page) {
+  const span = djWeekSpan(view4, rows2, page);
   if (!span) return [];
-  return weeklyBetween(span.from, span.to).map((weekly) => ({ weekly, date: djWeekEnd(weekly.week, view4.today), id: "", preview: weekly.preview })).filter((item) => span.month ? item.date.startsWith(span.month) : !span.oldest || item.date >= span.oldest);
+  const items = weeklyBetween(span.from, span.to).map((weekly) => ({ weekly, date: djWeekEnd(weekly.week, view4.today), id: "", preview: weekly.preview }));
+  const weeks = span.month ? items.filter((item) => item.date.startsWith(span.month)) : items;
+  const summaries = view4.monthly.rows;
+  const monthlyItems = [];
+  for (const month of months) {
+    const monthly = summaries.get(month);
+    if (!monthly) continue;
+    const { to } = calendarWeeks(month);
+    monthlyItems.push({ monthly, date: to > view4.today ? view4.today : to, preview: monthly.preview });
+  }
+  return [...monthlyItems, ...weeks];
+}
+function readMonthPart(view4, target, months) {
+  if (!canReadHeart(view4)) return;
+  const all = target === view4 && view4.month === "all";
+  const index = all && !view4.monthly.indexed;
+  if (all && !index && archiveAllowed() && !currentBook() && !view4.warnings.length) return;
+  const key = index ? "index" : months.join();
+  if (target.monthRead?.key === key) {
+    if (!index && target.monthRead.failed && view4.monthly.ready(months)) target.monthRead.failed = false;
+    return;
+  }
+  clearTimeout(target.monthRead?.timer);
+  const lookup = target.monthRead = { key };
+  if (!key || !index && view4.monthly.ready(months)) return;
+  lookup.pending = true;
+  const visible3 = () => active5(view4) && canReadHeart(view4) && target.monthRead === lookup && (target === view4 ? view4.mode === "list" : view4.calendar === target);
+  lookup.timer = setTimeout(async () => {
+    if (!visible3()) return;
+    const ok = await (index ? view4.monthly.readDirectory() : view4.monthly.read(months));
+    if (!visible3()) return;
+    lookup.pending = false;
+    lookup.failed = !ok;
+    if (ok && index && view4.month === "all" && (currentBook() || !archiveAllowed())) readWeekPart(view4, view4.request.signal);
+    if (target !== view4) renderCalendar(view4);
+    if (target === view4 || view4.month === "all" || months.some((month) => view4.monthRead?.key.includes(month))) drawView(view4);
+  }, target === view4 ? 0 : 180);
 }
 function readWeekPart(view4, signal) {
   const span = djWeekSpan(view4);
@@ -40064,17 +40596,22 @@ function composeView(view4) {
   };
   const warnings = view4.warnings.includes(offlineText) ? [offlineText] : [.../* @__PURE__ */ new Set([...view4.warnings, ...view4.extra?.warnings || []])];
   if (view4.mode === "list") {
-    const undated = view4.month === "none", items = listItems(view4, row), all = view4.month === "all" ? djAllPage(view4).length : 0;
-    const shown2 = all ? Math.min(view4.limit, all) : shownRows(view4).length, total = undated ? undatedRows().length : all || shown2;
+    const page = view4.month === "all" ? djAllPage(view4) : null;
+    const { items, months } = listItems(view4, row, page);
+    const more2 = page ? page.more : view4.month === "none" && undatedRows().length > view4.limit;
     const todays = rowsOfDay(view4.today).map(row);
     const today2 = {
       date: view4.today,
       meta: dayMeta(view4.today, todays),
-      preview: voicePreview(view4.extra) || (todays[0] ? previewOf(todays[0]) : ""),
-      line: heartDates(view4).includes(view4.today) && !view4.extra?.recordings?.length ? "心灵交流" : todayLine(view4.extra)
+      voice: Boolean(view4.extra?.recordings?.length || hasVoiceDay(view4.today)),
+      preview: canReadHeart(view4) && view4.lines.get(view4.today)?.text || voicePreview(view4.extra) || (todays[0] ? previewOf(todays[0]) : ""),
+      line: heartDates(view4).includes(view4.today) && !view4.extra?.recordings?.length ? "心灵交流" : todayLine(view4.extra, todays)
     };
     if (view4.extra) view4.todayData = { entries: [], recordings: view4.extra.recordings || [], input: view4.extra.input, meta: today2.meta };
-    return { month: view4.month, items, today: today2, warnings, pending: archiveAllowed() && !currentBook(), next: total > shown2 ? shown2 : null };
+    readMonthPart(view4, view4, months);
+    if (view4.monthRead?.failed) warnings.push("月小结暂未读到");
+    const pending = archiveAllowed() && !currentBook() || view4.monthRead?.pending;
+    return { month: view4.month, order: view4.order, items, today: today2, revisit: recallPreview(view4), warnings, pending, next: more2 ? view4.limit : null };
   }
   if (view4.mode === "search") {
     const hit2 = todayHit(view4.todayData, view4.today, view4.query), { local, limit, partial, order } = view4;
@@ -40105,6 +40642,71 @@ function composeView(view4) {
   if (now) view4.todayData = data2;
   return data2;
 }
+function keepListFocus(view4) {
+  if (view4.mode !== "list") return;
+  const modal = $(".dj-summary-reader"), node4 = modal ? runtime.lastFocus : document.activeElement;
+  if (!node4?.dataset?.dj || !view4.results.contains(node4) || node4.closest(".dj-memories")) return;
+  const { dj, date: date2, week: week2, month, id: id2 } = node4.dataset;
+  return () => {
+    const target = [...view4.results.querySelectorAll("button[data-dj]:not(.dj-memory-story)")].find(({ dataset: b }) => b.dj === dj && b.date === date2 && b.week === week2 && b.month === month && b.id === id2);
+    if (!target) return;
+    if (modal) runtime.lastFocus = target;
+    else target.focus({ preventScroll: true });
+  };
+}
+function visibleListRow(view4) {
+  if (view4.jump && window.scrollY === view4.pickScroll) {
+    const picked = $(".dj-tl .dj-picked", view4.results);
+    if (picked) return picked;
+  }
+  const cards = view4.results.querySelectorAll(".dj-tl .dj-day");
+  if (!cards.length || cards[0].getBoundingClientRect().top >= 0) return;
+  const style = getComputedStyle(document.documentElement);
+  const middle2 = (innerHeight + (parseFloat(style.scrollPaddingTop) || 0) - (parseFloat(style.scrollPaddingBottom) || 0)) / 2;
+  let start = 0, end = cards.length - 1;
+  while (start < end) {
+    const mid2 = start + end >> 1;
+    if (cards[mid2].getBoundingClientRect().bottom < middle2) start = mid2 + 1;
+    else end = mid2;
+  }
+  return cards[start];
+}
+function listPosition(view4, date2) {
+  if (view4.mode !== "list" || !window.scrollY) return;
+  const node4 = date2 ? $(`.dj-tl .dj-day[data-date="${CSS.escape(date2)}"]`, view4.results) : visibleListRow(view4);
+  if (!node4) return;
+  const { top, bottom } = node4.getBoundingClientRect();
+  if (top >= innerHeight || bottom <= 0) return;
+  const attr = node4.dataset.date ? "date" : node4.dataset.week ? "week" : "month";
+  return { attr, value: node4.dataset[attr], top };
+}
+function alignListRow(view4, { attr, value, top }) {
+  const node4 = $(".dj-tl .dj-day[data-" + attr + '="' + CSS.escape(value) + '"]', view4.results);
+  if (!node4) return false;
+  const delta2 = node4.getBoundingClientRect().top - top;
+  if (Math.abs(delta2) >= 0.5) window.scrollBy({ top: delta2, behavior: "instant" });
+  if (attr === "date" && value === view4.jump) view4.pickScroll = window.scrollY;
+  return true;
+}
+function restoreListPosition(view4, data2) {
+  const saved = view4.restore;
+  if (!saved || view4.mode === "day" || !data2.items?.length) return;
+  if (!saved.row || !alignListRow(view4, saved.row)) window.scrollTo({ top: saved.scroll, behavior: "instant" });
+  saved.y = window.scrollY;
+  if (!saved.row && (Math.abs(saved.y - saved.scroll) < 1 || !data2.items.some((item) => item.waiting))) view4.restore = null;
+}
+function markPickedDay(view4) {
+  if (!view4.jump || view4.mode !== "list") return;
+  const node4 = view4.results.querySelector(`[data-dj="day"][data-date="${view4.jump}"]:not(.dj-memory-story)`);
+  if (!node4) return;
+  node4.classList.add("dj-picked");
+  if (view4.calendar || view4.jumped) return;
+  view4.jumped = true;
+  if (view4.restore == null) {
+    node4.scrollIntoView({ block: "center", behavior: "instant" });
+    view4.pickScroll = window.scrollY;
+  }
+}
 function drawView(view4) {
   if (!active5(view4) || view4.hold) return false;
   const typing = view4.titling && document.activeElement?.matches?.(".dj-title-in");
@@ -40114,8 +40716,12 @@ function drawView(view4) {
   }
   view4.late = false;
   const data2 = composeView(view4);
+  if (view4.mode === "list") void readListLines(view4, data2).catch(() => {
+  });
   const html = { day: diaryDay, list: diaryList2, search: diarySearch }[view4.mode](view4, data2);
   const partly = html !== view4.html && view4.html && $("audio", view4.root)?.currentTime > 0 && onlyParts(view4, data2);
+  if (view4.restore?.y != null && view4.restore.y !== window.scrollY) view4.restore = null;
+  const row = html !== view4.html && view4.html && !view4.restore && view4.data?.month === data2.month && view4.data?.order === data2.order && listPosition(view4);
   view4.data = data2;
   if (partly) {
     paintMeta(view4);
@@ -40123,34 +40729,29 @@ function drawView(view4) {
     view4.html = html;
   }
   if (html !== view4.html) {
+    const restoreFocus = keepListFocus(view4);
     view4.player?.dispose();
+    const focus2 = revisitFocus(document.activeElement);
     view4.results.innerHTML = view4.html = html;
+    if (view4.mode === "list" && data2.revisit) restoreRevisit(view4.results, focus2);
+    restoreFocus?.();
     for (const node4 of view4.results.querySelectorAll("details[data-orig]")) if (view4.opened.has(node4.dataset.orig)) node4.open = true;
     foldBlocks(view4);
+    if (row) alignListRow(view4, row);
   }
   const order = view4.mode === "list" && view4.month !== "none" ? orderButton(view4.order, data2.items.length) : "";
   const slot = $(".dj-order", view4.root);
   if (slot.innerHTML !== order) slot.innerHTML = order;
   if (view4.titling) $(".dj-title-in", view4.results)?.focus();
   if (view4.calendar && view4.calendar.book !== currentBook()) renderCalendar(view4);
-  if (view4.jump && view4.mode === "list") {
-    const node4 = view4.results.querySelector(`[data-dj="day"][data-date="${view4.jump}"]`);
-    if (node4) {
-      node4.classList.add("dj-picked");
-      if (!view4.jumped) node4.scrollIntoView({ block: "center", behavior: "instant" });
-      view4.jumped = !data2.items.some((item) => item.waiting);
-    }
-  }
+  markPickedDay(view4);
   view4.seen();
   if (view4.id && data2.entries?.length > 1 && !data2.entries.some((item) => item.waiting)) {
     const target = [...view4.results.querySelectorAll("[data-entry]")].find((node4) => node4.dataset.entry === view4.id);
     if (target && target !== view4.results.querySelector("[data-entry]")) target.scrollIntoView({ block: "center" });
     view4.id = "";
   }
-  if (view4.restore != null && view4.mode !== "day" && data2.items?.length) {
-    window.scrollTo({ top: view4.restore, behavior: "instant" });
-    if (!data2.items.some((item) => item.waiting)) view4.restore = null;
-  }
+  restoreListPosition(view4, data2);
   return true;
 }
 function foldBlocks(view4) {
@@ -40255,9 +40856,9 @@ function watchMidnight(view4) {
   view4.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
 }
 async function readBookPart(view4, signal, force) {
-  await openTexts(shownRows(view4));
+  await openTexts(textRows(view4));
   const fill = async () => {
-    const rows2 = shownRows(view4);
+    const rows2 = textRows(view4);
     if (!rows2.length) return;
     await loadTexts(rows2);
     if (!signal.aborted) drawView(view4);
@@ -40350,7 +40951,7 @@ async function readView(view4, signal, { append, force }) {
   if (signal.aborted) return;
   if (view4.mode === "search") await readSearch(view4, signal, append);
   else {
-    if (currentBook()) await openTexts(shownRows(view4));
+    if (currentBook()) await openTexts(textRows(view4));
     if (signal.aborted) return;
     const date2 = view4.mode === "day" ? view4.date : view4.today;
     const kept = view4.mode === "list" && !force && view4.listExtra?.date === date2 && Date.now() - view4.listExtra.at < RECENT_MS;
@@ -40362,9 +40963,11 @@ async function readView(view4, signal, { append, force }) {
       if (changed4 && !signal.aborted) drawView(view4);
     }).catch(() => {
     });
-    readWeekPart(view4, signal);
+    const waitForBook = view4.mode === "list" && view4.month === "all" && archiveAllowed() && !currentBook();
+    if (!waitForBook) readWeekPart(view4, signal);
     await Promise.all([readBookPart(view4, signal, force), view4.extraJob, meta]);
     if (signal.aborted) return;
+    if (waitForBook) readWeekPart(view4, signal);
     if (view4.mode === "list" && view4.extraJob && view4.fresh) view4.listExtra = { date: date2, at: Date.now(), value: view4.extra };
     if (!currentBook() && (view4.mode === "list" || !view4.date)) {
       if (!view4.extra) throw new Error("没读到日记");
@@ -40387,6 +40990,11 @@ async function prefetch(view4, signal) {
 function paint3(view4, { quiet = false, append = false, wait = false } = {}) {
   view4.request?.abort();
   view4.request = new AbortController();
+  if (!append) {
+    clearTimeout(view4.monthRead?.timer);
+    view4.monthRead = null;
+    view4.askedLines = /* @__PURE__ */ new Set();
+  }
   view4.era = bookEra();
   const { signal } = view4.request, { results } = view4;
   if (!append) Object.assign(view4, { warnings: [], textFailed: false, hold: quiet ? view4.hold : wait });
@@ -40419,13 +41027,22 @@ function paint3(view4, { quiet = false, append = false, wait = false } = {}) {
 }
 function leaveList(view4) {
   if (view4.mode === "list") view4.listScroll = window.scrollY;
+  view4.restore = null;
 }
 function openDiaryDay(view4, date2, id2 = "", fromCalendar = false) {
   if (view4.mode !== "day" && typeof history !== "undefined" && history.pushState && history.replaceState) {
     const route2 = history.state || {};
     const again = Boolean(route2.detail && route2.diaryStep), step = again ? route2.diaryStep : ++diaryStep;
     view4.restore = null;
-    view4.trail = { step, mode: view4.mode, scroll: window.scrollY, limit: view4.limit, query: view4.query, fromCalendar };
+    view4.trail = {
+      step,
+      mode: view4.mode,
+      scroll: window.scrollY,
+      limit: view4.limit,
+      query: view4.query,
+      fromCalendar,
+      row: fromCalendar ? void 0 : listPosition(view4, date2)
+    };
     if (!again) {
       history.replaceState({ ...route2, diaryStep: step, detail: false }, "");
       history.pushState({ ...route2, diaryStep: step, detail: true }, "");
@@ -40438,7 +41055,13 @@ function openDiaryDay(view4, date2, id2 = "", fromCalendar = false) {
 function keepPlace(view4, live4 = false) {
   const trail = view4.trail;
   if (!trail || globalThis.history?.state?.diaryStep !== trail.step) return;
-  if (live4 && view4.mode !== "day") Object.assign(trail, { mode: view4.mode, scroll: window.scrollY, limit: view4.limit, query: view4.query });
+  if (live4 && view4.mode !== "day") Object.assign(trail, {
+    mode: view4.mode,
+    scroll: window.scrollY,
+    limit: view4.limit,
+    query: view4.query,
+    row: view4.restore?.y === window.scrollY ? view4.restore.row : listPosition(view4)
+  });
   djPlaceKeep(placeScope(), { ...trail, month: view4.month, jump: view4.jump });
 }
 function markList(view4) {
@@ -40461,10 +41084,21 @@ function restoreDiaryStep() {
   return true;
 }
 function backToList(view4, trail) {
-  Object.assign(view4, { mode: trail.mode, query: trail.query, date: "", id: "", limit: trail.limit || PAGE, keepLimit: true, restore: trail.scroll });
+  Object.assign(view4, {
+    mode: trail.mode,
+    query: trail.query,
+    date: "",
+    id: "",
+    limit: trail.limit || PAGE,
+    keepLimit: true,
+    restore: trail.fromCalendar || trail.scroll == null ? null : { scroll: trail.scroll, row: trail.row }
+  });
   if (trail.mode === "search") view4.field.value = trail.query;
   const done3 = paint3(view4);
-  if (trail.fromCalendar && view4.jump) calendarAction(view4);
+  if (trail.fromCalendar && view4.jump) {
+    view4.jumped = false;
+    calendarAction(view4);
+  }
   return done3;
 }
 function keptPlace(previous) {
@@ -40503,7 +41137,7 @@ function showList(view4, month, { restore = false, mark = Boolean(month) } = {})
     view4.month = month;
     view4.jump = "";
   }
-  view4.restore = restore ? view4.listScroll ?? null : null;
+  view4.restore = restore && view4.listScroll != null ? { scroll: view4.listScroll } : null;
   view4.keepLimit = restore;
   Object.assign(view4, { mode: "list", date: "", id: "" });
   if (mark) markList(view4);
@@ -40548,6 +41182,7 @@ function watchPress(view4) {
     setTimeout(() => {
       view4.pressed = false;
       if (view4.late && active5(view4)) drawView(view4);
+      if (view4.calendar?.refresh && active5(view4)) renderCalendar(view4);
     }, 60);
   };
   view4.root.addEventListener("pointerdown", () => {
@@ -40645,6 +41280,27 @@ function finishTitle(view4, save) {
   redraw(view4);
   if (view4.rollLater) rollover(view4);
 }
+function watchDiaryKeys(view4) {
+  const { root: root2 } = view4;
+  root2.addEventListener("focusin", (event) => {
+    if (view4.calendar && event.target.closest(".dj-calendar")) view4.calendar.focus = event.target.dataset.value;
+  });
+  root2.addEventListener("keydown", (event) => {
+    if (!view4.calendar) revisitKey(event);
+    if (event.key === "Tab" && view4.calendar) {
+      const buttons = root2.querySelectorAll(".dj-calendar button:enabled:not([inert] *)");
+      if (event.target === (event.shiftKey ? buttons[0] : buttons[buttons.length - 1])) {
+        event.preventDefault();
+        buttons[event.shiftKey ? buttons.length - 1 : 0].focus();
+      }
+    } else if (event.target.matches(".dj-title-in")) {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        finishTitle(view4, true);
+      } else if (event.key === "Escape") finishTitle(view4, false);
+    } else if (event.key === "Escape" && !$(".dj-sheet", root2).hidden) closePicker(view4);
+  });
+}
 function mountDiary(signal) {
   const previous = current3, lines = current3 && sameOwner(current3) ? current3.lines : /* @__PURE__ */ new Map();
   current3?.player?.dispose();
@@ -40665,6 +41321,7 @@ function mountDiary(signal) {
     heartDates: [],
     lines
   };
+  view4.monthly = monthlyBook(signal, () => canReadHeart(view4) && view4.owner);
   current3 = view4;
   claimView(view4);
   watchPress(view4);
@@ -40682,6 +41339,8 @@ function mountDiary(signal) {
   signal.addEventListener("abort", () => {
     stopMeta();
     stopWeekly();
+    clearTimeout(view4.monthRead?.timer);
+    stopCalendar(view4.calendar);
     view4.heartDay = null;
     for (const [date3, line] of view4.lines) if (!line.busy) view4.lines.delete(date3);
     view4.heartDates = [];
@@ -40700,14 +41359,7 @@ function mountDiary(signal) {
     view4.pressed = false;
     if (target && active5(view4)) void diaryAction(view4, target, event).catch((error2) => toast(error2.message, true));
   });
-  root2.addEventListener("keydown", (event) => {
-    if (event.target.matches(".dj-title-in")) {
-      if (event.key === "Enter" && !event.isComposing) {
-        event.preventDefault();
-        finishTitle(view4, true);
-      } else if (event.key === "Escape") finishTitle(view4, false);
-    } else if (event.key === "Escape" && !$(".dj-sheet", root2).hidden) closePicker(view4);
-  });
+  watchDiaryKeys(view4);
   root2.addEventListener("input", (event) => {
     if (!event.target.matches(".dj-title-in") || !view4.titleDraft || !sameOwner(view4)) return;
     const draft3 = view4.titleDraft;
@@ -40809,30 +41461,46 @@ function markWheel(wheel) {
   }
   if (wheel.dataset.wheel === "year") wheel.parentElement.classList.toggle("is-undated", on2?.dataset.value === "没日期");
 }
-function renderCalendar(view4) {
+function renderCalendar(view4, transition) {
   const c = view4.calendar, sheet = $(".dj-sheet", view4.root);
+  if (c.stopMotion || view4.pressed) {
+    c.refresh = true;
+    return;
+  }
+  c.refresh = false;
   c.book = currentBook();
   const month = c.month, { from, to } = calendarWeeks(month);
+  readMonthPart(view4, c, calendarMonths(month, c.year, view4.today));
   const canRead = !c.year && state.me?.login && !state.me.offlineIdentity && from <= view4.today;
   const summaries = canRead ? weeklyBetween(from, to) : [];
   const loaded = canRead && weekliesLoaded(from, to);
   const askWeeks = canRead && !loaded && c.failed !== month && c.asking !== month;
   const weekStatus = !canRead ? "未读取" : loaded ? "暂无" : c.failed === month ? "未读到" : "读取中";
-  const top = $(".dj-calendar", sheet)?.scrollTop || 0;
+  const top = transition ? 0 : $(".dj-calendar", sheet)?.scrollTop || 0;
+  const modal = $(".dj-summary-reader"), previous = modal ? runtime.lastFocus : document.activeElement;
+  const old = sheet.contains(previous) && previous.dataset;
   sheet.innerHTML = calendarGrid(
     c.book?.rows,
     month,
     c.year,
     view4.today,
     view4.jump,
-    { summaries, weekStatus, heartDates: heartDates(view4), canOpenEmpty: canReadHeart(view4), scoreFor: knownScore, titleFor: knownTitle }
+    {
+      summaries,
+      monthlies: view4.monthly.rows,
+      monthFailed: c.monthRead?.failed,
+      weekStatus,
+      heartDates: heartDates(view4),
+      canOpenEmpty: canReadHeart(view4),
+      scoreFor: knownScore,
+      titleFor: knownTitle
+    }
   );
   clearTimeout(c.timer);
   if (!c.year && (c.scored !== month || askWeeks)) c.timer = setTimeout(() => {
     const visible3 = () => active5(view4) && view4.calendar === c && !c.year && c.month === month;
     const refresh2 = () => {
       if (!visible3()) return;
-      c.focus = document.activeElement?.dataset.value || c.focus;
       renderCalendar(view4);
     };
     if (!visible3()) return;
@@ -40855,16 +41523,26 @@ function renderCalendar(view4) {
   document.body.classList.add("dj-picking");
   const buttons = [...sheet.querySelectorAll("button")];
   $(".dj-calendar", sheet).scrollTop = top;
-  if ($("#weekly")) return;
-  const focus2 = buttons.find((b) => b.dataset.value === c.focus && b.closest(".dj-days")) || buttons.find((b) => b.dataset.value === c.focus) || buttons[0];
+  const marked = !transition && old && buttons.find((b) => old.week && b.dataset.week === old.week || old.month && b.dataset.month === old.month);
+  const focus2 = marked || c.focus && (buttons.find((b) => b.dataset.value === c.focus && b.closest(".dj-days")) || buttons.find((b) => b.dataset.value === c.focus)) || buttons[0];
+  if (modal) {
+    if (old) runtime.lastFocus = focus2;
+    return;
+  }
   focus2.focus({ preventScroll: true });
   if (focus2.closest(".dj-days")) focus2.scrollIntoView({ block: "nearest" });
+  c.stopMotion = transition?.(() => {
+    c.stopMotion = null;
+    if (c.refresh && active5(view4) && view4.calendar === c) renderCalendar(view4);
+  });
 }
 function calendarAction(view4, value) {
   if (!value) {
     view4.calendar = { month: /^\d{4}-\d{2}$/.test(view4.month) ? view4.month : view4.today.slice(0, 7), year: false, focus: view4.jump };
   } else if (!view4.calendar) return;
-  const c = view4.calendar;
+  const c = view4.calendar, prior = c.year;
+  c.stopMotion?.();
+  c.stopMotion = null;
   if (value) c.focus = value;
   c.failed = "";
   if (value === "year" || value === "months" || value === "month") c.year = value !== "month";
@@ -40886,7 +41564,11 @@ function calendarAction(view4, value) {
     c.month = c.month.slice(0, 5) + value.padStart(2, "0");
     c.year = false;
   }
-  renderCalendar(view4);
+  if (value === "months" || /^\d{4}$/.test(value)) c.focus = String(Number(c.month.slice(5)));
+  else if (value === "decade") c.focus = c.month.slice(0, 4);
+  else if (Number(value) >= 1 && Number(value) <= 12) c.focus = "months";
+  const zoom = prior !== c.year && prior !== "decade" && c.year !== "decade";
+  renderCalendar(view4, zoom ? calendarTransition($(".dj-sheet", view4.root), c.month, c.year) : null);
 }
 function openPicker(view4) {
   const sheet = $(".dj-sheet", view4.root), last2 = Number(view4.today.slice(0, 4));
@@ -40924,6 +41606,11 @@ function openPicker(view4) {
   }
   $(".dj-ok", sheet).focus({ preventScroll: true });
 }
+function stopCalendar(calendar) {
+  clearTimeout(calendar?.monthRead?.timer);
+  clearTimeout(calendar?.timer);
+  calendar?.stopMotion?.();
+}
 function closePicker(view4, forward = false) {
   if (!forward && view4.calendar && view4.trail?.fromCalendar) {
     view4.trail.fromCalendar = false;
@@ -40934,8 +41621,10 @@ function closePicker(view4, forward = false) {
   sheet.innerHTML = "";
   document.body.classList.remove("dj-picking");
   const trigger = view4.calendar ? "calendar" : "pick";
+  stopCalendar(view4.calendar);
   view4.calendar = null;
   $(`[data-dj="${trigger}"]`, view4.root)?.focus({ preventScroll: true });
+  if (!forward) markPickedDay(view4);
 }
 async function warmPicked(view4) {
   const month = pickedMonth(view4);
@@ -41036,10 +41725,15 @@ async function diaryAction(view4, target, event) {
   const { dj, date: date2, id: id2, value } = target.dataset;
   if (runtime.booting && !readOnlyActions.includes(dj)) await runtime.booting;
   if (!active5(view4)) return;
+  if (dj === "revisit" || dj === "recall") return recallAction(view4, target);
   if (dj === "day") return openDiaryDay(view4, date2 === view4.today && rolled(view4) ? dailyNotesToday() : date2, id2);
   if (dj === "back") return diaryBack();
   if (dj === "play") return playDiary(view4, target, event);
   if (dj === "confirm" || dj === "transcribe") return reviewVoice(view4, target, dj === "confirm");
+  if (dj === "monthly") {
+    const known3 = canReadHeart(view4) && view4.monthly.rows.get(target.dataset.month);
+    return known3 ? openMonthly(known3) : void 0;
+  }
   if (dj === "weekly") {
     const known3 = weeklyBetween(target.dataset.week, target.dataset.week)[0];
     return known3 ? openWeekly(known3.week, known3) : void 0;
@@ -41083,11 +41777,12 @@ async function diaryAction(view4, target, event) {
   if (dj === "line-write") return writeLine(view4);
   if (dj === "heart-retry") return readHeartPart(view4, view4.request?.signal);
   if (["title", "score"].includes(dj)) return metaAction(view4, dj, date2);
+  if (dj === "more" || dj === "order") view4.restore = null;
   if (dj === "more" && (view4.mode === "list" || !view4.found)) {
     view4.limit += PAGE;
     drawView(view4);
-    if (view4.mode === "list" && view4.request) readWeekPart(view4, view4.request.signal);
-    return view4.mode === "list" ? paint3(view4, { quiet: true }) : void 0;
+    if (view4.mode === "list") return paint3(view4, { quiet: true, append: true });
+    return;
   }
   if (dj === "more") {
     target.disabled = true;
@@ -41319,6 +42014,9 @@ var init_diary_controller = __esm({
     init_diary_drafts();
     init_diary_editor();
     init_diary_text2();
+    init_diary_preview();
+    init_diary_revisit();
+    init_diary_monthly();
     init_diary_segments2();
     init_diary_meta();
     init_diary();
@@ -41347,6 +42045,8 @@ var init_diary_controller = __esm({
     forgetDiaryPlace = djPlaceForget;
     driveHref = (id2) => "https://drive.google.com/file/d/" + encodeURIComponent(id2) + "/view";
     readOnlyActions = [
+      "revisit",
+      "recall",
       "today",
       "calendar",
       "day",
@@ -41363,7 +42063,8 @@ var init_diary_controller = __esm({
       "cancel",
       "seg",
       "daymenu",
-      "weekly"
+      "weekly",
+      "monthly"
     ];
   }
 });
@@ -42838,7 +43539,7 @@ var actions = {
   "buddy-chat-older": () => buddyChatOlder(),
   "buddy-chat-apply": () => buddyChatApplyDevice(),
   "buddy-chat-revoke": ({ target }) => buddyChatRevoke(target.dataset.id),
-  "buddy-chat-reload": () => reloadBuddyChat(),
+  "buddy-chat-reload": ({ target }) => reloadBuddyChat(target),
   "buddy-chat-mic": () => buddyChatMic(),
   "buddy-chat-voice-done": () => buddyChatVoiceDone(),
   "buddy-chat-voice-cancel": () => buddyChatVoiceCancel(),
@@ -46149,8 +46850,10 @@ init_daily_notes_state();
 init_workbench();
 init_recording_hooks();
 init_reading_room();
+init_fish_buddy_chat2();
 init_touch_feedback();
 var writerDetail = () => $("dialog.writer-detail[open]");
+var buddyMenuOpen = () => state.page === "buddy" && $("#buddy-chat-menu:not([hidden])");
 function workbenchBack() {
   if (readingBack()) return true;
   const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
@@ -46163,6 +46866,7 @@ function workbenchBack() {
   else if ($("#rl-sheet-layer")) return true;
   else if ($(".shell.menu-open")) setMenu(false);
   else if ($(".module-menu[open]")) $(".module-menu[open]").open = false;
+  else if (buddyMenuOpen()) buddyChatCloseMenu();
   else if (!state.me) return false;
   else if (backToResults()) return true;
   else if (diaryBack()) return true;
@@ -46365,10 +47069,11 @@ function handlePopstate() {
   }
   if (readingPopstate()) return;
   const modal = $("#overlay")?.firstChild;
-  if ((modal || runtime.activePopover || writerDetail()) && undoRouteStep()) {
+  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen()) && undoRouteStep()) {
     if (runtime.activePopover) closePopover();
     else if (modal) requestCloseModal();
-    else writerDetail().close();
+    else if (writerDetail()) writerDetail().close();
+    else buddyChatCloseMenu();
     return;
   }
   const results = returningToResults();

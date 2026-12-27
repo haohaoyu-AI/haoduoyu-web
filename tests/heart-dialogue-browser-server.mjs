@@ -36,6 +36,23 @@ const organized=JSON.stringify({v:1,voices:{[voiceKey(original)]:[{title:'合成
 await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,body,organized,drive_path,audio_json,visibility,fingerprint)
   VALUES('synthetic-heart-original','diary','obsidian',?,?,?,?,'Obsidian知识库/日记/synthetic.md','[]','public',?)`)
   .bind(today,today+' 合成记录',diary,organized,'a'.repeat(64)).run();
+// 只给时光回顾走查预置日期。用独立日历运算，避免把产品的选日逻辑复制到测试中。
+if(process.argv.includes('--revisit')) {
+  const dates=[shift(today,-7)];
+  const earlierMonth=shift(today.slice(0,8)+'01',-1).slice(0,7)+today.slice(7);
+  if(shift(earlierMonth,0)===earlierMonth)dates.push(earlierMonth);
+  for(let back=1;back<=12;back++){
+    const prior=(Number(today.slice(0,4))-back)+today.slice(4);
+    if(shift(prior,0)===prior)dates.push(prior);
+  }
+  for(const [index,date] of dates.entries()){
+    const title=['初冬散步','读到深夜','一页旧书','沿河而行'][index%4];
+    const body='我在湖边散步，路上看见一群白鹭。回来泡了杯热茶，读完了搁在窗边的那本书。';
+    await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,body,drive_path,audio_json,visibility,fingerprint)
+      VALUES(?,'diary','obsidian',?,?,?,?,'[]','public',?)`)
+      .bind('revisit-'+date,date,title,body,'synthetic/'+date+'.md',String(index+1).padStart(64,'0')).run();
+  }
+}
 if(process.argv.includes('--calendar')) {
   env.AI_KEYS_ENCRYPTION_SECRET=randomBytes(32).toString('hex');
   for(const [index,score] of [9,7,5,8,6,3,10,9,6,8,4,6,10,5,7,8,9,4,7,6,10,8,5,4,7].entries()){
@@ -45,6 +62,24 @@ if(process.argv.includes('--calendar')) {
       .bind('test-'+date,date,'九月漫步','仿真日记，湖边有风。\n\n来源：旅行笔记。\n\n---\n来源：得到 note_id 123456、789012；网站碎碎念 '+date,'synthetic/'+date+'.md',randomBytes(32).toString('hex')).run();
     await app.db.prepare('INSERT INTO matrix_daily_scores(user_id,date,score,version,created_at,updated_at) VALUES(?,?,?,1,?,?)')
       .bind(owner,date,score,time,time).run();
+  }
+}
+if(process.argv.includes('--diary-list')) {
+  const entries=[
+    ['2024-12-31','旧岁新笺','写好今年最后一页。',8],
+    ['2025-01-01','新年初晴','窗外天色正好。',9],
+    ['2025-09-30','桂花满巷','今天是2025年9月30日，星期二，现在是上午八点半。我给今天打八分。巷口的桂花开了，花香一路跟着我走到车站。',8],
+    ['2025-09-29','山间晨风','走到山顶，天边的云刚好散开。',7],
+    ['2025-09-28','周日小聚','和老朋友在街角的茶馆坐了一个下午。',9],
+    [historical,'微雨散步','今天是'+historical+'。现在是晚上九点，我给今天打七分。雨刚停，我沿着老街一路走回家。',7],
+    [shift(today,-2),'冬日来信','收到一封手写的信，拆信的时候忽然想起了那年一起旅行的夏天。',9],
+    [shift(today,-3),'围炉煮茶','屋外刮着风，和朋友围坐喝茶，聊到很晚。',8],
+    [shift(today,-4),'拾起画笔','翻出搁了很久的素描本，画完窗边的那盆花。',7]
+  ];
+  for(const [date,title,body,score] of entries) {
+    await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,score,body,drive_path,audio_json,visibility,fingerprint)
+      VALUES(?, 'diary','obsidian',?,?,?,?,?,'[]','public',?)`)
+      .bind('list-'+date,date,title,score,body,'synthetic/list-'+date+'.md',randomBytes(32).toString('hex')).run();
   }
 }
 // 云端字幕：合成钥匙，假的 OpenAI 只回固定的话。真正的应答由页面里的另一头给（browser-cloud-captions.mjs）。

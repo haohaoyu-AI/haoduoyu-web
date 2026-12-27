@@ -53,6 +53,15 @@ async function write(db,env,grant,source) {
 export async function dayLine(db,request,env,grant) {
   const actor='diary-input:'+grant.userId,params=new URL(request.url).searchParams;
   if(request.method==='GET') {
+    // 日记列表只查屏幕上这些日期已有的句子，一页一次。沿用单日的主人校验，不给外部连接批量读取。
+    if(params.size===1&&params.has('dates')) {
+      if(!grant.session)throw fail(403,'FORBIDDEN','请在日记页面查看');
+      const dates=params.get('dates').split(',');
+      if(dates.length>60)throw invalid('一次最多读取 60 天');
+      const keys=dates.map(date=>prefix+day(date));
+      const rows=await storeFor(db).all(`SELECT response_json FROM idempotency WHERE actor=? AND key IN (${keys.map(()=>'?').join(',')})`,actor,...keys);
+      return reply({items:rows.map(row=>JSON.parse(row.response_json))});
+    }
     if([...params.keys()].join()!=='date')throw invalid('请填写日期');
     return reply(await read(storeFor(db),actor,day(params.get('date'))));
   }

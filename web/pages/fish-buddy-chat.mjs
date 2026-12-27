@@ -2,7 +2,9 @@
 // 这一页只做三件事：把网站上那份照实画出来、替主人把话存上去（一句只存一次）、把语音先转成字放进输入框（不会自己发）。
 // 聊天不进碎碎念，也不进离线队列：连不上时话留在输入框或本机，连上后由主人自己再点。
 import { apiNetwork } from "../core/api.mjs";
-import { e } from "../core/dom.mjs";
+import { e, icon } from "../core/dom.mjs";
+import { focusChip } from "../focus-controller.mjs";
+import { readingEntry } from "../reading-room.mjs";
 import { isRequestAbort, requestAbort } from "../core/requests.mjs";
 import { runtime as buddyRuntime, state as buddyChatSite } from "../core/state.mjs";
 import { insertVoiceText, pickVoiceMimeType } from "../core/voice-input.mjs";
@@ -281,34 +283,41 @@ export function currentBuddyAgent(person) {
   if (activity === "idle") return {...base, state: "idle", label: "休息中"};
   return {...base, state: "nosignal", label: "未读取"};
 }
-function buddyChatAvaState(who) {
+function buddyTabStatus(person, who) {
   const view = buddyChatView;
   if (buddyAgent(who)) {
-    const current = currentBuddyAgent(buddyPerson(who));
-    if (current) return current.busy ? "busy" : current.state === "idle" ? "idle" : "off";
-    return buddyOptions(who).length ? "idle" : "off";
+    const current = currentBuddyAgent(person);
+    if (current) return current;
+    // Orca 或模型直连的回包没有固定助手的工作进度，不能猜成「休息中」。
+    if (view.unreachable || view.error) return {state: "off", label: "无信号"};
+    if (buddyChatReady() && buddyOptions(who).length) return {state: "available", label: "可切换"};
+    return {state: "off", label: "未读取"};
   }
-  if (view.unreachable || (view.loaded && view.can[who])) return "off";
-  const sig = view.people?.[who]?.state;
-  if (sig === "fault") return "fault";
-  if (sig === "busy" || view.chats[who].messages.some(r => r.role === "me" && r.state === "taken" && !String(r.stage || "").startsWith("hold-"))) return "busy";
-  if (sig === "idle" || view.desk?.on?.[who] === "all") return "idle";
-  return "off";
+  const signal = view.people?.[person];
+  if (signal?.state === "idle" && buddyChatReady() && !buddyDirect(view.who) && !view.unreachable && !view.can[who] &&
+      view.chats[who].messages.some(row => row.role === "me" && row.state === "taken" && !String(row.stage || "").startsWith("hold-")))
+    return {state: "busy", label: "回复中"};
+  return signal || {state: "off", label: "读取中"};
 }
 function buddyChatTabs() {
   const view = buddyChatView;
   return BUDDY_CHAT_WHO.map(person => {
     const who = buddyMain(person);
-    const on = who === view.who, unread = !on && view.device === "allowed" && buddyChatUnread(view.chats[who].messages, view.seen[who]);
-    const st = buddyChatAvaState(who);
-    const label = buddyAgent(who) ? currentBuddyAgent(person)?.label || (st === "idle" ? "已连接" : "未连接") :
-      view.people?.[who]?.label || (st === "busy" ? "工作中" : st === "idle" ? "休息中" : "");
-    const title = buddyChatName(who) + (label ? " · " + label : "");
+    // 能力恢复时，原对话仍然选中本人，点切换才会打开另一个对话。
+    const on = person === buddyPerson(view.who);
+    const unread = who !== view.who && view.device === "allowed" && buddyChatUnread(view.chats[who].messages, view.seen[who]);
+    const {state, label} = buddyTabStatus(person, on ? view.who : who);
+    const title = buddyChatName(who) + " · " + label + (on && who !== view.who ? " · 打开模型对话" : "");
     return `<button type="button" role="tab" id="buddy-chat-tab-${person}" class="buddy-chat-tab" aria-selected="${on}" aria-controls="buddy-chat-log" ` +
-      `title="${e(title)}" data-action="buddy-chat-who" data-who="${who}"><span class="buddy-chat-ava" data-state="${st}">` +
+      `title="${e(title)}" data-action="buddy-chat-who" data-who="${who}" data-state="${state}"><span class="buddy-chat-ava">` +
       `<img src="${BUDDY_CHAT_AVATAR[person]}" alt="" width="26" height="26" decoding="async"><i aria-hidden="true"></i></span>` +
-      `<span>${e(buddyChatName(who))}</span>${unread ? '<i class="buddy-chat-dot" role="img" aria-label="有新回信"></i>' : ""}</button>`;
+      `<span class="buddy-chat-name">${e(buddyChatName(who))}<small>${e(state === "fault" ? "故障" : label)}</small></span>` +
+      `${unread ? '<i class="buddy-chat-dot" role="img" aria-label="有新回信"></i>' : ""}</button>`;
   }).join("");
+}
+function buddyModelRetry(label) {
+  return `<button type="button" class="buddy-legacy-label buddy-model-retry" data-action="buddy-chat-reload" ` +
+    `title="重新读取可用模型" aria-label="${label}，重新读取可用模型">${label}${icon("refresh", 14)}</button>`;
 }
 function buddyModelSelect() {
   const view = buddyChatView, who = view.who;
@@ -316,13 +325,13 @@ function buddyModelSelect() {
   if (!buddyAgent(who)) {
     if (!BUDDY_CLI[who] && buddyMain(who) !== who) {
       return `<button type="button" class="buddy-model-pick" data-action="buddy-chat-who" data-who="${buddyMain(who)}" ` +
-        `title="保留 Orca 原对话和草稿，打开${buddyChatName(who)}的模型对话">切到模型对话</button>`;
+        `title="保留 Orca 原对话和草稿，打开${buddyChatName(who)}的模型对话">Orca · 切到模型对话</button>`;
     }
-    const legacy = BUDDY_CLI[who] || "Orca · 暂无可切换模型";
-    return `<span class="buddy-legacy-label" id="buddy-chat-tab-${who}-old">${e(legacy)}</span>`;
+    if (!BUDDY_CLI[who]) return buddyModelRetry("Orca · 暂无可切换模型");
+    return `<span class="buddy-legacy-label" id="buddy-chat-tab-${who}-old">${e(BUDDY_CLI[who])}</span>`;
   }
   const options = buddyOptions(who), selected = view.choices[who];
-  if (!options.length || view.unreachable) return '<span class="buddy-legacy-label">模型未连接</span>';
+  if (!options.length || view.unreachable) return buddyModelRetry("模型未连接");
   const key = buddyChoiceKey(selected), valid = options.some(pair => buddyChoiceKey(pair) === key);
   const label = valid ? BUDDY_CLI[selected.model].split(" · ").at(-1).replace(/GPT-[\d.]+ |Gemini /g, "") + " · " + BUDDY_EFFORT[selected.effort] : "重新选择";
   const choices = options.map(pair => {
@@ -337,11 +346,12 @@ function buddyModelSelect() {
 function buddyDirectSelect() {
   if (!buddyChatReady()) return "";
   const who = buddyChatView.who, active = Object.hasOwn(BUDDY_CLI, who);
-  const label = active ? "直连 · " + BUDDY_CLI[who].split(" · ").at(-1).replace(/GPT-[\d.]+ |Gemini /g, "") : "模型直连";
+  const label = active ? BUDDY_CLI[who].split(" · ").at(-1).replace(/GPT-[\d.]+ |Gemini /g, "") : "模型直连";
   const options = Object.entries(BUDDY_CLI).map(([key, name]) =>
     `<option value="${key}"${who === key ? " selected" : ""}>${e(name)}</option>`).join("");
   return `<label class="buddy-model-pick buddy-direct-pick" data-active="${active}" title="独立模型直聊，各自保留原记录">` +
-    `<span>${e(label)}</span><select id="buddy-direct-select" aria-label="模型直连，打开独立对话">` +
+    `<span>${active ? '<span class="buddy-direct-prefix">直连 · </span>' : ""}${e(label)}</span>` +
+    `<select id="buddy-direct-select" aria-label="模型直连，打开独立对话">` +
     `${active ? "" : '<option selected disabled value="">选择直连模型</option>'}${options}</select></label>`;
 }
 function buddyHistorySelect() {
@@ -389,10 +399,21 @@ function buddyChatMenuHtml() {
     `<span>开新对话</span><span class="buddy-chat-menu-arrow" aria-hidden="true">›</span></button>` : "";
   const scope = usable && view.loaded ? buddyChatScope(who, view.desk?.on?.[who]) :
     "开通后可直接和阿雅、二哈聊天和交办。发布、删除、付款、对外发送、改权限仍先在聊天里问你。";
+  const note = !buddyAgent(who) && view.people?.note ? `<p class="buddy-chat-popover-meta">${e(view.people.note)}</p>` : "";
+  const separate = usable && !buddyDirect(who) ? "Orca 原对话不能在这里换模型。模型对话和模型直连各自保留记录。" : "";
   return `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-chat-tasks"><span>碎碎念交办记录</span>${pending}</button>` +
     `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-security" data-tab="security">` +
     `<span>聊天设备管理</span><span class="buddy-chat-menu-sub">${e(count)}</span></button>${compare}${newItem}${usable ? buddyHistorySelect() : ""}` +
-    `<div class="buddy-chat-popover-sep" role="separator"></div><p class="buddy-chat-popover-meta">${e(scope)}</p>`;
+    `<div class="buddy-chat-popover-sep" role="separator"></div><p class="buddy-chat-popover-meta">${e(scope + separate)}</p>${note}`;
+}
+// 计时器由工作台每秒更新，独立于设备和聊天的局部刷新。手机原顶栏里的入口也放在这里。
+function buddyChatTools() {
+  return `<div class="buddy-chat-tools">${focusChip()}${readingEntry()}
+<button type="button" data-action="site-search" aria-haspopup="dialog">${icon("search")}搜索</button>
+<a data-nav="settings" href="?page=settings&amp;tab=todo">${icon("settings")}设置</a>
+<a data-nav="review" href="?page=review">${icon("chart")}内容复盘</a>
+<a data-nav="ai-reports" href="?page=ai-reports">${icon("calendar")}AI 日报</a></div>
+<div class="buddy-chat-sync"><small class="sync-status"></small></div>`;
 }
 function buddyChatFoot() {
   const view = buddyChatView, who = view.who;
@@ -415,18 +436,20 @@ function buddyChatVoiceBar() {
 const buddyChatMicIcon = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" ' +
   'stroke-linecap="round" stroke-linejoin="round" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>';
 /** 整块极简聊天。顶栏头像切换 + 右上角「⋯」，中间纯气泡流，底部输入框 + 麦克风 + 发送。 */
-export function renderBuddyChat({enter = false, companion = ""} = {}) {
+export function renderBuddyChat({enter = false} = {}) {
   buddyChatRecall();
   if (enter) buddyChatEnter();
   const view = buddyChatView, who = view.who, usable = buddyChatReady();
   const dot = view.pendingTasks > 0 ? '<span class="buddy-chat-more-dot" aria-hidden="true"></span>' : "";
   return `<section class="buddy-chat" id="buddy-chat" data-who="${who}" aria-label="和阿雅、二哈聊天">
-${companion}
-<div class="buddy-chat-head"><div class="buddy-chat-tabs" id="buddy-chat-tabs" role="tablist" aria-label="和谁聊">${buddyChatTabs()}</div>
+<div class="buddy-chat-head">
+<button class="icon-button site-back" type="button" aria-label="返回" title="返回">${icon("arrow", 20)}</button>
+<div class="buddy-chat-tabs" id="buddy-chat-tabs" role="tablist" aria-label="和谁聊">${buddyChatTabs()}</div>
 <div id="buddy-direct">${buddyDirectSelect()}</div>
 <button type="button" class="buddy-chat-more-btn" id="buddy-chat-more" data-action="buddy-chat-menu" aria-label="更多" aria-haspopup="menu" ` +
-    `aria-expanded="${view.menuOpen}">⋯${dot}</button>
-<div class="buddy-chat-popover" id="buddy-chat-menu" role="menu" aria-label="聊天选项"${view.menuOpen ? "" : " hidden"}>${buddyChatMenuHtml()}</div></div>
+    `aria-expanded="${view.menuOpen}" aria-controls="buddy-chat-menu">⋯${dot}</button>
+<div class="buddy-chat-popover" id="buddy-chat-menu" role="menu" aria-label="聊天选项"${view.menuOpen ? "" : " hidden"}>
+${buddyChatTools()}<div id="buddy-chat-options">${buddyChatMenuHtml()}</div></div></div>
 <div class="buddy-chat-banner-wrap" id="buddy-chat-banner">${buddyChatBannerHtml()}</div>
 <div class="buddy-chat-log" id="buddy-chat-log" role="log" aria-live="polite" aria-relevant="additions" aria-labelledby="${buddyTabId(who)}" tabindex="0">${
     buddyChatLog()}</div>
@@ -460,10 +483,9 @@ function buddyChatPaintTop(root) {
     if (more.buddyChatHtml !== html) { more.innerHTML = html; more.buddyChatHtml = html; }
   }
   const menu = root.querySelector("#buddy-chat-menu");
-  if (menu) { menu.hidden = !view.menuOpen; buddyChatSet(root, "buddy-chat-menu", buddyChatMenuHtml()); }
+  if (menu) { menu.hidden = !view.menuOpen; buddyChatSet(root, "buddy-chat-options", buddyChatMenuHtml()); }
 }
-export function syncBuddyChatOverview({people, pendingCount, paintHero} = {}) {
-  buddyChatView.paintHero = paintHero;
+export function syncBuddyChatOverview({people, pendingCount} = {}) {
   buddyChatView.people = people || null;
   buddyChatView.pendingTasks = Number(pendingCount) || 0;
   const root = buddyChatRoot();
@@ -485,7 +507,6 @@ function buddyChatPaint({bottom = false, draft = false} = {}) {
     if (lastSeen && lastSeen > view.seen[who]) { view.seen[who] = lastSeen; buddyChatRemember(); }
   }
   root.dataset.who = who;
-  view.paintHero?.(root);
   buddyChatPaintTop(root);
   const bannerChanged = buddyChatSet(root, "buddy-chat-banner", buddyChatBannerHtml());
   buddyChatKeepBottom(log);
@@ -498,8 +519,15 @@ function buddyChatPaint({bottom = false, draft = false} = {}) {
   let turned = false;
   if (bar) { bar.hidden = !voice; turned = buddyChatSet(root, "buddy-chat-voice", buddyChatVoiceBar()) && Boolean(voice); }
   if (!form || !field) return;
+  const restored = form.hidden && usable, changed = draft && field.value !== view.drafts[who];
   form.hidden = !usable; form.dataset.who = who;
-  if (draft && field.value !== view.drafts[who]) { field.value = view.drafts[who]; buddyChatGrow(field); }
+  if (changed) field.value = view.drafts[who];
+  if (changed || restored) buddyChatGrow(field);
+  // 重新进入时，HTML 里的草稿默认只有一行、光标停在最前。此时直接录音也应接在草稿后面。
+  if (restored && field.value) {
+    field.setSelectionRange?.(field.value.length, field.value.length);
+    field.scrollTop = field.scrollHeight;
+  }
   field.placeholder = "跟" + buddyChatName(who) + "说…"; field.setAttribute("aria-label", "跟" + buddyChatName(who) + "说的话");
   field.readOnly = !usable || Boolean(voice);
   const send = form.querySelector(".buddy-chat-send"), mic = form.querySelector(".buddy-chat-mic");
@@ -509,7 +537,6 @@ function buddyChatPaint({bottom = false, draft = false} = {}) {
   if (problem && problem.textContent !== buddyChatProblem(who)) problem.textContent = buddyChatProblem(who);
   if (turned) buddyChatVoiceShow();
 }
-// 手机上语音这一条一展开，按钮可能正好落到底栏后面：滚到看得见的地方，让开多少写在 workbench.css 的 scroll-margin。
 // 只在语音换了一步、手机横过来时滚一次，录着音自己往上翻聊天时不拽回来。先照顾整个输入区，放不下时保语音这一条。
 function buddyChatVoiceShow() {
   const root = buddyChatRoot();
@@ -660,6 +687,8 @@ function buddyChatActivity() {
 export async function loadBuddyChat() {
   buddyChatRecall();
   if (!buddyChatRoot() || buddyChatRest()) return;
+  buddyChatListen();
+  buddyChatWideViewport();
   const reading = buddyChatView.reading = buddyChatRead();
   buddyChatWatchAccess();
   try {
@@ -670,6 +699,8 @@ export async function loadBuddyChat() {
   buddyChatPaint({draft: !buddyChatRoot()?.querySelector(".buddy-chat-text")?.matches(":focus")});
   buddyChatWatch();
   buddyChatWatchAccess();
+}
+function buddyChatListen() {
   if (!buddyChatListening && globalThis.document?.addEventListener) {
     buddyChatListening = true;
     document.addEventListener("visibilitychange", buddyChatVisible);
@@ -711,6 +742,7 @@ export async function loadBuddyChat() {
     });
     globalThis.addEventListener?.("pagehide", () => buddyChatVoiceEnd(""));
     globalThis.visualViewport?.addEventListener?.("resize", buddyChatViewportResize);
+    globalThis.visualViewport?.addEventListener?.("scroll", buddyChatWideViewport);
     let width = globalThis.innerWidth;   // 只认宽度变了（横竖屏）：手机滑动时地址栏收起也会报 resize，那时不能抢着滚
     globalThis.addEventListener?.("resize", () => {
       if (width === globalThis.innerWidth) return;
@@ -797,10 +829,9 @@ function buddyChatToggled(event) {
 function buddyChatOutsideClick(event) {
   buddyChatActivity();
   if (!buddyChatView.menuOpen) return;
+  if (event.target?.closest?.(".buddy-chat-tools button,.buddy-chat-tools a")) { buddyChatCloseMenu(); return; }
   if (event.target?.closest?.("#buddy-chat-menu,#buddy-chat-more")) return;
-  buddyChatView.menuOpen = false;
-  const root = buddyChatRoot();
-  if (root) buddyChatPaintTop(root);
+  buddyChatCloseMenu();
 }
 // 手机上键盘开着时点按钮：手指按下的一瞬间输入框会失去焦点，底栏的位置跟着留回来，按钮挪走，松手就点空了（「发送」会没反应）。
 // 所以按这一块里能点的东西时不让输入框失焦：键盘留着，和平常的聊天软件一样；点话筒由 buddyChatMic 自己收键盘。
@@ -810,8 +841,25 @@ function buddyChatPress(event) {
   if (hit.classList?.contains("buddy-chat-mic") || document.activeElement?.classList?.contains("buddy-chat-text") &&
     globalThis.matchMedia?.("(pointer: coarse)").matches) event.preventDefault();
 }
+// 手机横过来超过 767px 时，工作台不再跟踪软键盘。仅聊天页按实际可见区域排版。
+function buddyChatWideViewport() {
+  const viewport = globalThis.visualViewport;
+  if (!viewport || buddyChatSite.page !== "buddy" || !globalThis.matchMedia?.("(min-width:768px) and (pointer:coarse)").matches) return;
+  const chat = buddyChatRoot(), shell = chat?.closest(".shell");
+  if (!shell) return;
+  const top = viewport.offsetTop || 0;
+  shell.style.setProperty("--buddy-viewport-height", Math.round(viewport.height) + "px");
+  shell.style.setProperty("--buddy-viewport-top", Math.round(top) + "px");
+  chat.toggleAttribute("data-keyboard", globalThis.innerHeight - viewport.height - top > 80);
+}
 function buddyChatViewportResize() {
-  if (buddyChatHere() && buddyChatVoice) buddyChatVoiceShow();
+  if (!buddyChatHere()) return;
+  buddyChatWideViewport();
+  if (buddyChatVoice) return buddyChatVoiceShow();
+  // 键盘弹起会缩短多行草稿框。浏览器只滚动页面，不会把末尾的光标一起带上来。
+  const field = document.activeElement;
+  if (field?.classList?.contains("buddy-chat-text") && field.selectionStart === field.value.length)
+    field.scrollTop = field.scrollHeight;
 }
 // 聊天区变矮变高（键盘弹起收起、语音条展开、输入框长高）：原来停在最下面的就还停在最下面；自己往上翻着的不动。
 // 不能等变完再看离底多远：键盘一下子占掉三百多像素，那时已经分不清是不是在翻旧话。
@@ -850,7 +898,11 @@ function buddyChatTyped(event) {
 // 电脑上回车就发，Shift+回车换行；手机上回车是换行，点「发送」才发。Esc 收起右上角菜单。
 function buddyChatKeydown(event) {
   buddyChatActivity();
-  if (event.key === "Escape" && buddyChatView.menuOpen) { buddyChatCloseMenu(); return; }
+  if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229 && buddyChatView.menuOpen) {
+    buddyChatCloseMenu();
+    buddyChatRoot()?.querySelector("#buddy-chat-more")?.focus?.();
+    return;
+  }
   const field = event.target;
   if ((event.key === "Enter" || event.key === " ") && field?.classList?.contains("is-tappable") && buddyChatRoot()?.contains(field)) {
     event.preventDefault(); buddyChatInspect(field.dataset.id); return;
@@ -1140,7 +1192,15 @@ export const buddyChatRevoke = id => buddyChatActing(id, async () => {
     await buddyChatDevice();
   }
 }, null);
-export const reloadBuddyChat = () => loadBuddyChat();
+export async function reloadBuddyChat(target) {
+  if (!target?.classList?.contains("buddy-model-retry")) return loadBuddyChat();
+  target.disabled = true;
+  try {
+    await loadBuddyChat();
+    if (target.isConnected && buddyChatReady() && !buddyChatView.error)
+      toast("暂时没有可切换的模型。上方「模型直连」可打开独立对话。", false, true);
+  } finally { target.disabled = false; }
+}
 // 在账号安全里撤销本机后，返回鱼搭子时也不能先画上一次读到的记录。
 export const buddyChatRevokedHere = () => buddyChatClose("none");
 
@@ -1186,12 +1246,18 @@ function buddyChatVoiceDenied(voice) {
 }
 /** 返回网站的明确答复（拒绝时是空对象，一定对不上授权）；没问到（断网、超时、网站一时出错）返回 null。 */
 async function buddyChatAsk(url, signal, checkOnly = false, viewing = {}) {
+  // WebView 113 没有 AbortSignal.any。取消和超时都要管到核验正文读完为止。
+  if (signal.aborted) return null;
+  const request = new AbortController(), abort = () => request.abort();
+  const timer = setTimeout(abort, checkOnly ? 5000 : BUDDY_CHAT_ASK_MS);
+  signal.addEventListener("abort", abort, {once: true});
   try {
     const reply = await fetch(url, {credentials: "same-origin", cache: "no-store", ...(checkOnly ? {headers: {"X-Buddy-Check": "1", ...viewing}} : {}),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(checkOnly ? 5000 : BUDDY_CHAT_ASK_MS)])});
+      signal: request.signal});
     if (reply.status >= 500 || reply.status === 408 || reply.status === 429) return null;
     return reply.ok ? (await reply.json())?.data || {} : {};
   } catch { return null; }
+  finally { clearTimeout(timer); signal.removeEventListener("abort", abort); }
 }
 export async function buddyChatMic() {
   const view = buddyChatView, who = view.who;

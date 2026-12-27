@@ -42,7 +42,11 @@ async function check(browser) {
     return ok(response(path,{url:req.url(),headers:req.headers()}));
   });
   const log=page.locator('#buddy-chat-log'),draft=page.locator('.buddy-chat-text');
-  const leave=async()=>{await page.click('.mobile-bar [data-nav=settings]');await page.locator('#buddy-chat').waitFor({state:'detached'});};
+  const leave=async()=>{
+    await page.click('#buddy-chat-more');
+    await page.click('#buddy-chat-menu [data-nav=settings]');
+    await page.locator('#buddy-chat').waitFor({state:'detached'});
+  };
   const enter=async()=>{await page.click('.mobile-bar .buddy-entry');await log.waitFor();};
   const locked=async()=>{
     assert.doesNotMatch(await log.textContent(),/合成记录/);

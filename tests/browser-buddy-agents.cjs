@@ -22,7 +22,9 @@ async function check(browser,width,height) {
     if(!path.startsWith('/api/v1/'))return route.abort();
     const ok=data=>route.fulfill({json:{data}});
     const name=path.split('/').at(-1),agentActivity={[aya]:'idle',[erha]:name===aya?'taken':'idle'};
-    const base={agentActivity,device:'allowed',grant:'synthetic',agents};
+    const base={device:'allowed',grant:'synthetic'};
+    if(!name.startsWith('cli-'))base.agents=agents;
+    if([aya,erha].includes(name))base.agentActivity=agentActivity;
     if(req.method()!=='GET'){
       if(![aya,erha].includes(name)){errors.push(path);return route.abort();}
       const body=req.postDataJSON();
@@ -64,17 +66,17 @@ async function check(browser,width,height) {
       await input.fill(['帮我看看这周的安排。','把刚才的安排再简化一点。'][index]);
       await select.selectOption(value);
       await page.locator('.buddy-chat-send').click();
-      await page.locator('.buddy-hero-compact[data-pose="3"] .buddy-person[data-who=aya] small').filter({hasText:'回复中'}).waitFor();
+      await page.locator('#buddy-chat-tab-aya[data-state=busy] small').filter({hasText:'回复中'}).waitFor();
       await page.getByText('收到第 '+(index+1)+' 句话。').waitFor();
       assert.equal(writes[index].model+':'+writes[index].effort,value);
       assert.equal(writes[index].epoch,1);
     }
     await page.getByText('收到第 1 句话。').waitFor();
-    await page.locator('.buddy-hero-compact[data-pose="2"]').waitFor();
+    await page.locator('#buddy-chat-tabs:has(#buddy-chat-tab-aya[data-state=idle]):has(#buddy-chat-tab-erha[data-state=busy])').waitFor();
     await input.fill('阿雅的草稿');
     await page.locator('#buddy-chat-tab-erha').click();
     await page.getByText('我是二哈。').waitFor();
-    await page.locator('.buddy-hero-compact[data-pose="0"]').waitFor();
+    await page.locator('#buddy-chat-tabs:has(#buddy-chat-tab-aya[data-state=idle]):has(#buddy-chat-tab-erha[data-state=idle])').waitFor();
     assert.equal(await select.inputValue(),'cli-neon:high');
     assert.equal(await input.inputValue(),'');
     await placement('二哈');
@@ -104,6 +106,15 @@ async function check(browser,width,height) {
     await page.reload();
     await page.getByText('原来的阿雅对话').waitFor();
     assert.equal(await page.locator('#buddy-chat-form').getAttribute('data-who'),'aya');
+    await input.fill('Orca 的原草稿');
+    await page.locator('#buddy-model button[data-who=agent-aya]').click();
+    await page.getByText('收到第 2 句话。').waitFor();
+    assert.equal(await input.inputValue(),'阿雅的草稿');
+    assert.equal(await select.inputValue(),'cli-opus:high');
+    await page.locator('#buddy-chat-more').click();
+    await page.locator('#buddy-history-select').selectOption('aya');
+    await page.getByText('原来的阿雅对话').waitFor();
+    assert.equal(await input.inputValue(),'Orca 的原草稿');
     await page.locator('#buddy-chat-tab-aya').click();
     await page.getByText('收到第 2 句话。').waitFor();
     await page.reload();

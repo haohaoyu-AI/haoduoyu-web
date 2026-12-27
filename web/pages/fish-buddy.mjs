@@ -1,7 +1,6 @@
-// 鱼搭子：阿雅抱着二哈同框。上面看两人在不在忙（后台报什么就显示什么，没信号就说没信号），
-// 中间集中交办，下面是交办过的事办到哪了。
+// 鱼搭子：开启聊天时，状态跟着切换按钮，交办记录在「更多」。未开启时仍可单独查看状态、交办和记录。
 // 交办不另起一套：就是替主人在今天的碎碎念里新写一条「阿雅，…」「二哈，…」，接单台照旧读它、把回执和结果写回它。
-// 所以这里没有聊天框，也不会派第二次：同一条碎碎念只有一个编号，重试带的是同一个保存号。
+// 同一条碎碎念只有一个编号，重试带的是同一个保存号。
 import { api, apiNetwork } from "../core/api.mjs";
 import { e } from "../core/dom.mjs";
 import { bjtDate } from "../core/format.mjs";
@@ -9,7 +8,7 @@ import { isRequestAbort } from "../core/requests.mjs";
 import { state as buddySite } from "../core/state.mjs";
 import { openModal } from "../ui/modal.mjs";
 import { toast } from "../ui/toast.mjs";
-import { currentBuddyAgent, loadBuddyChat, renderBuddyChat, syncBuddyChatOverview } from "./fish-buddy-chat.mjs";
+import { loadBuddyChat, renderBuddyChat, syncBuddyChatOverview } from "./fish-buddy-chat.mjs";
 import { BUDDY_PEOPLE, BUDDY_TEXT_MAX, buddyAskState, buddyFadesIn, buddyPerson, buddyPose, buddySend, buddySignalNote,
   buddyTasks } from "../fish-buddy-tasks.mjs";
 
@@ -59,25 +58,23 @@ const buddyMarks = '<svg class="buddy-mark buddy-zzz" viewBox="0 0 887 887" aria
   '<path class="buddy-trace buddy-trace-wide" d="M393 1081q16 -12 11 -4t17 -2q7 -6 5 1t13 1q7 -6 7 0t20 -1"/>' +
   '<path class="buddy-tap buddy-tap-2 buddy-tap-pen buddy-tap-wide" d="M284 842l-30 -14"/>' +
   '<path class="buddy-tap buddy-tap-pen buddy-tap-wide" d="M308 810l-14 -32"/></svg>';
-function buddyPeopleNow(withAgent = true) {
+function buddyPeopleNow() {
   // 每次画都按信号自己的时间重算：连不上网站、没有新回包时，满 5 分钟也会变成无信号。
   const now = buddyNow(), lost = buddyView.unreachable;
-  const active = key => withAgent && buddyView.chat && currentBuddyAgent(key);
-  const first = active("aya"), second = active("erha");
-  const aya = first || buddyPerson(buddyView.signal, "aya", now, lost), erha = second || buddyPerson(buddyView.signal, "erha", now, lost);
+  const aya = buddyPerson(buddyView.signal, "aya", now, lost), erha = buddyPerson(buddyView.signal, "erha", now, lost);
   // 没信号、没启用时不摆任何姿势的动效：画面停在休息那张，文字照实说。
   const known = [aya, erha].every(person => ["busy", "idle"].includes(person.state));
-  const note = first || second ? "" : buddySignalNote(buddyView.signal, now, lost);
+  const note = buddySignalNote(buddyView.signal, now, lost);
   return {aya, erha, pose: buddyPose(aya, erha), known, note};
 }
-function buddyHero({compact = false} = {}) {
-  const {aya, erha, pose, known, note: signalNote} = buddyPeopleNow(false);
+function buddyHero() {
+  const {aya, erha, pose, known, note: signalNote} = buddyPeopleNow();
   const note = buddyView.loaded ? signalNote : "";
   const one = person => `<span class="buddy-person" data-who="${person.key}" data-state="${person.state}"><i aria-hidden="true"></i>${
     e(person.name)} <small>${e(buddyView.loaded ? person.label : "读取中")}</small></span>`;
   const images = BUDDY_IMAGES.map((src, index) => `<img class="buddy-img" data-pose-img="${index}" alt="" width="384" height="384" ` +
     `decoding="async" ${index === pose ? `src="${src}"` : `data-src="${src}"`}>`).join("");
-  return `<div class="buddy-hero${compact ? " buddy-hero-compact" : ""}" aria-label="阿雅和二哈的状态" ` +
+  return `<div class="buddy-hero" aria-label="阿雅和二哈的状态" ` +
     `data-pose="${pose}" data-known="${known}" data-aya="${aya.state}" data-erha="${erha.state}">
 <div class="buddy-portrait" role="img" aria-label="${e(BUDDY_ALT[pose])}"><div class="buddy-face"><div class="buddy-frame">${images}${buddyMarks}</div></div>
 <span class="buddy-ring" aria-hidden="true"></span></div>
@@ -150,13 +147,16 @@ export function openBuddyTasksModal() {
 }
 export function renderBuddy() {
   if (!buddyAvailable()) return '<section class="buddy-page" id="fish-buddy"><p class="buddy-empty">鱼搭子要登录后才能看。</p></section>';
+  // 首次进来还不知道有没有聊天，先不加载交办页的大图，也不把交办框闪一下又换掉。
+  if (!buddyView.chat && !buddyView.loaded && !buddyView.error && buddyView.device === "checking")
+    return '<section class="buddy-page" id="fish-buddy" data-chat="loading"><p class="buddy-empty hdy-wait">正在读取…</p></section>';
   const old = `<section class="buddy-block" aria-label="交办"><h2>交办</h2>${buddyAskForm()}</section>
 <div class="buddy-records">${buddyRecords()}</div>`;
   if (!buddyView.chat) return `<section class="buddy-page" id="fish-buddy" data-chat="false">${buddyHero()}
 ${old}</section>`;
-  // 四态同框放在聊天内的小状态栏，滚动消息时仍能看见，输入框保留原有位置。
-  syncBuddyChatOverview({people: buddyPeopleNow(false), pendingCount: buddyPendingCount(), paintHero: buddyPaintHero});
-  const chat = renderBuddyChat({enter: true, companion: buddyHero({compact: true})});
+  // 聊天时状态直接放在切换按钮里。没有开启聊天时保留独立交办页。
+  syncBuddyChatOverview({people: buddyView.loaded ? buddyPeopleNow() : null, pendingCount: buddyPendingCount()});
+  const chat = renderBuddyChat({enter: true});
   return `<section class="buddy-page buddy-page-chat" id="fish-buddy" data-chat="true">${chat}</section>`;
 }
 
@@ -185,8 +185,8 @@ function buddyPaint({form = false} = {}) {
     if (buddyView.chat) void loadBuddyChat().catch(() => {});
     return;
   }
-  if (buddyView.chat) syncBuddyChatOverview({people: buddyPeopleNow(false), pendingCount: buddyPendingCount(), paintHero: buddyPaintHero});
-  buddyPaintHero(root);
+  if (buddyView.chat) syncBuddyChatOverview({people: buddyPeopleNow(), pendingCount: buddyPendingCount()});
+  else buddyPaintHero(root);
   const scope = buddyScopeRoot();
   if (!scope) return;
   const records = scope.querySelector(".buddy-records"), html = buddyRecords();
@@ -239,8 +239,7 @@ async function buddyRead(context) {
 export async function loadBuddy(context) {
   if (!buddyAvailable()) return;
   // 上次已知开着聊天：一进页面就核对，不等概览或碎碎念交办设备。首次发现开关时才等下面画出聊天区。
-  const chat = buddyRoot()?.querySelector("#buddy-chat");
-  if (chat) void loadBuddyChat().catch(() => {});
+  if (buddyRoot()?.querySelector("#buddy-chat")) void loadBuddyChat().catch(() => {});
   const reading = buddyReading = buddyRead(context).catch(error => {
     if (isRequestAbort(error) || error.staleSession) throw error;
     Object.assign(buddyView, {unreachable: true, error: error?.message || "没读出来，请稍后再试。"});
@@ -249,7 +248,6 @@ export async function loadBuddy(context) {
   try { await reading; } finally { if (buddyReading === reading) buddyReading = null; }
   buddyPaint();
   buddyWatch();
-  if (buddyView.chat && !chat) void loadBuddyChat().catch(() => {});
   if (!buddyListening && globalThis.document?.addEventListener) {
     buddyListening = true;
     document.addEventListener("visibilitychange", buddyVisible); // 切回前台马上重算、再看一眼，不等下一次到点

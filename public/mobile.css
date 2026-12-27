@@ -1032,61 +1032,71 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 /* 背景模糊会让固定定位的月历跟随长页面滚动。打开日历时让它以视口为准。 */
 .shell:has(.dj-sheet:not([hidden]) .dj-calendar) { backdrop-filter:none; -webkit-backdrop-filter:none; }
 .dj-sheet:has(.dj-calendar) { display:grid; place-items:center; z-index:110; }
-.dj-calendar { position:relative; width:min(720px,94vw); max-height:96dvh; overflow:auto; overscroll-behavior:contain;
+.dj-calendar { position:relative; display:flex; flex-direction:column; box-sizing:border-box;
+  width:min(720px,94vw); height:min(790px,94dvh); overflow:auto; overscroll-behavior:contain;
   padding:18px 32px 28px; background:var(--dj-bg,#faf6ef); color:var(--dj-ink,#382e27); border-radius:26px; box-shadow:0 20px 64px #0002; color-scheme:light; }
 /* 夜航：月历跟着换成皮肤的颜色；浅色皮肤没有这几个变量，用后面写着的原色。 */
 :root[data-skin="night"] .dj-calendar { color-scheme:dark; --dj-bg:var(--skin-page); --dj-ink:var(--skin-ink); --dj-muted:var(--skin-muted);
   --dj-seg:var(--skin-field); --dj-on:var(--skin-card); --dj-line:var(--skin-line); --dj-accent:var(--skin-accent);
-  --dj-week-bg:#244e45; --dj-week-ink:#dbfaea; }
-.dj-calendar header { display:flex; justify-content:space-between; align-items:center; text-align:center; margin-bottom:14px; }
+  --dj-week-ink:#88d8b3; --dj-month-ink:#ffcb77; }
+.dj-calendar header { flex:none; display:flex; justify-content:space-between; align-items:center; text-align:center; margin-bottom:14px; }
 .dj-calendar header div { background:var(--dj-seg,#eee8df); padding:3px; border-radius:14px; }
 .dj-calendar button { background:transparent; border:0; border-radius:12px; min-width:40px; min-height:40px; cursor:pointer; font:inherit; color:inherit; }
 .dj-calendar button:focus-visible { outline:2px solid var(--dj-accent,#794029); outline-offset:1px; }
 .dj-calendar header > button { font-size:24px; padding:0; border-radius:50%; }
 .dj-calendar header div button { min-height:34px; padding:0 16px; font-size:14px; }
 .dj-calendar header div button[aria-pressed=true] { background:var(--dj-on,#fffdf9); font-weight:650; box-shadow:0 1px 4px #0002; }
-.dj-calendar header:first-child > button:last-child { font-size:15px; color:var(--dj-accent,#a6491a); }
-.dj-calendar header:nth-last-child(2) > button { background:var(--dj-on,#fffcf8); border:1px solid var(--dj-line,#e5d6c3); }
-.dj-calendar strong { font-size:19px; font-weight:600; }
+.dj-calendar > header:first-child > button:last-child { font-size:15px; color:var(--dj-accent,#a6491a); }
+.dj-calendar .dj-period > button { background:var(--dj-on,#fffcf8); border:1px solid var(--dj-line,#e5d6c3); }
+.dj-calendar strong { display:flex; align-items:center; font-size:19px; font-weight:600; }
+.dj-calendar-area { position:relative; display:flex; flex:1 0 auto; min-width:0; }
+.dj-calendar-body { display:flex; flex-direction:column; flex:1; min-width:0; transform-origin:top left; }
+.dj-calendar-body:has(.dj-days) { z-index:1; background:var(--dj-bg,#faf6ef); }
+.dj-calendar-body[inert] { position:absolute; inset:0; pointer-events:none; }
 .dj-calendar small { display:block; font-size:13px; font-weight:400; margin-top:3px; color:var(--dj-muted,#79614e); }
-.dj-stats { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:18px 0 14px; padding:0 0 18px; border-bottom:1px solid var(--dj-line,#eadfce); }
+.dj-stats { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:0 0 14px; padding:0 0 14px; border-bottom:1px solid var(--dj-line,#eadfce); }
 .dj-stats > div { min-width:0; color:var(--dj-muted,#775c48); font-size:14px; }
 .dj-stats > div + div { text-align:right; }
 .dj-stats b { font:400 46px/1.15 Georgia,"Noto Serif SC",serif; color:var(--dj-ink,#382e27); font-variant-numeric:lining-nums; }
 .dj-stats > div + div b { color:var(--dj-accent,#b64c1c); }
 .dj-stats small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .dj-stats > div:first-child small { color:var(--dj-ink,#4c382a); }
-.dj-calendar .dj-months,.dj-days { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; text-align:center; }
-.dj-calendar .dj-months button { background:var(--dj-seg,#f1e9dc); min-height:clamp(68px,11dvh,94px); font-size:17px; font-weight:600; }
+.dj-calendar .dj-months,.dj-days { flex:1; display:grid; grid-auto-rows:1fr; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; text-align:center; }
+.dj-calendar .dj-months button[data-value] { background:var(--dj-seg,#f1e9dc); min-height:68px; font-size:17px; font-weight:600; }
 /* 年月标题逐层选月、选年。周小结与周一到周日对齐。 */
 .dj-calendar .dj-calendar-title { position:relative; padding:2px 22px; }
 .dj-calendar-title::after { content:""; position:absolute; right:6px; top:9px; width:7px; height:7px; transform:rotate(45deg);
   border:solid var(--dj-accent,#a6491a); border-width:0 1.5px 1.5px 0; }
 .dj-calendar .dj-decade { grid-template-columns:repeat(2,minmax(0,1fr)); }
-.dj-calendar .dj-decade button { min-height:clamp(48px,9dvh,78px); }
-.dj-days { grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; }
-.dj-sunday { position:relative; min-width:0; }
-.dj-sunday > button[data-value] { width:100%; height:100%; }
-.dj-days button.dj-week-tag { position:absolute; right:-21px; top:-3px; width:38px;
-  min-height:0; height:28px; padding:0; box-shadow:none; background:transparent; justify-content:flex-start; }
-.dj-week-tag span { white-space:nowrap; font-size:12px; font-weight:600; line-height:20px; padding:0 4px; border-radius:6px 6px 6px 1px;
-  color:var(--dj-week-ink,#20584b); background:var(--dj-week-bg,#dff1e9); box-shadow:0 0 0 1px var(--dj-bg,#faf6ef); }
-.dj-days .dj-week-tag:focus-visible span,.dj-days .dj-week-tag:hover span { outline:1.5px solid var(--dj-week-focus,#267557); }
+.dj-calendar .dj-decade button[data-value] { min-height:48px; }
+.dj-days { grid-template-columns:repeat(7,minmax(0,1fr)); grid-template-rows:auto; gap:6px; }
+.dj-sunday,.dj-month-cell { position:relative; min-width:0; }
+.dj-sunday > button[data-value],.dj-month-cell > button[data-value] { width:100%; height:100%; }
+.dj-sunday:has(> :only-child) { border-radius:10px; box-shadow:inset 0 0 0 1px var(--dj-line,#e9dac7); }
+.dj-calendar .dj-bookmark { display:block; width:24px; height:24px; }
+.dj-calendar button.dj-week-tag,.dj-calendar button.dj-month-tag {
+  display:grid; place-items:center; padding:0; min-width:0; min-height:0; width:34px; height:34px; border-radius:8px;
+  color:var(--dj-month-ink,#a36608); background:transparent; box-shadow:none; }
+.dj-calendar button.dj-week-tag,.dj-month-cell .dj-month-tag { position:absolute; right:0; top:0; }
+.dj-calendar button.dj-week-tag { width:30px; height:30px; color:var(--dj-week-ink,#146147); }
+.dj-week-tag .dj-bookmark { width:21px; height:21px; filter:drop-shadow(0 0 1px var(--dj-bg,#faf6ef)); }
+.dj-sunday > button[data-value] span { margin-right:clamp(0px,84px - 100%,24px); }
+.dj-calendar button:is(.dj-week-tag,.dj-month-tag):focus-visible { outline-offset:-2px; }
 .dj-week-error { text-align:center; font-size:13px; color:var(--dj-muted,#795e49); margin:10px 0 0; }
-/* 周小结单独占用整个可视区，长文只滚动正文，保留关闭键与月历原位置。 */
-#overlay .modal-backdrop:has(#weekly) { z-index:111; padding:0; align-items:stretch; }
-#overlay .modal:has(#weekly) { width:100%; max-width:none; height:100dvh; max-height:none; overflow:hidden; border:0;
+/* 周、月小结单独占用整个可视区，长文只滚动正文，保留关闭键与月历原位置。 */
+#overlay .modal-backdrop:has(.dj-summary-reader) { z-index:111; padding:0; align-items:stretch; }
+#overlay .modal:has(.dj-summary-reader) { width:100%; max-width:none; height:100dvh; max-height:none; overflow:hidden; border:0;
   border-radius:0; display:flex; flex-direction:column; background:var(--site-surface-warm,var(--surface)); }
-#overlay .modal:has(#weekly) .modal-head { flex:none; padding:calc(16px + env(safe-area-inset-top)) 20px 16px; }
-#overlay .modal:has(#weekly) :is(.modal-head,.modal-body) { width:100%; margin-inline:auto; max-width:760px; box-sizing:border-box; }
-#overlay .modal-body:has(#weekly) { min-height:0; flex:1; overflow:auto; overscroll-behavior:contain;
+#overlay .modal:has(.dj-summary-reader) .modal-head { flex:none; padding:calc(16px + env(safe-area-inset-top)) 20px 16px; }
+#overlay .modal:has(.dj-summary-reader) :is(.modal-head,.modal-body) { width:100%; margin-inline:auto; max-width:760px; box-sizing:border-box; }
+#overlay .modal-body:has(.dj-summary-reader) { min-height:0; flex:1; overflow:auto; overscroll-behavior:contain;
   padding:22px 22px calc(32px + env(safe-area-inset-bottom)); }
-#weekly .dj-markdown { line-height:1.85; font-size:16px; overflow-wrap:anywhere; }
-#weekly .dj-markdown p { line-height:1.85; margin-block:10px 18px; }
-#weekly .dj-markdown h3 { line-height:1.45; }
+.dj-summary-reader .dj-markdown { line-height:1.85; font-size:16px; overflow-wrap:anywhere; }
+.dj-summary-reader .dj-markdown p { line-height:1.85; margin-block:10px 18px; }
+.dj-summary-reader .dj-markdown h3 { line-height:1.45; }
 .dj-days > span { color:var(--dj-muted,#795e49); font-size:13px; padding:2px 0; }
 .dj-days button { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0; gap:2px;
-  min-height:clamp(54px,9dvh,88px); min-width:0; font-size:13px; box-shadow:inset 0 0 0 1px var(--dj-line,#e9dac7); color:var(--dj-muted,#816a54); }
+  min-height:60px; min-width:0; font-size:13px; box-shadow:inset 0 0 0 1px var(--dj-line,#e9dac7); color:var(--dj-muted,#816a54); }
 .dj-days button:disabled { cursor:default; }
 .dj-days button:disabled:not([data-points]) { opacity:.65; }
 .dj-days button i { font:normal 18px/1.3 Georgia,serif; }
@@ -1110,29 +1120,44 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 .dj-return { border:0; background:transparent; color:var(--site-accent-deep,#a44420); font-size:14px; padding:0 6px; min-height:42px; white-space:nowrap; cursor:pointer; }
 @media(max-width:767px) {
   /* 四边都留白的卡片，停在屏幕中间偏上，不贴底边和手势条。 */
-  .dj-sheet:has(.dj-calendar) { display:flex; flex-direction:column; padding:calc(12px + env(safe-area-inset-top)) 12px calc(20px + env(safe-area-inset-bottom)); }
+  .dj-sheet:has(.dj-calendar) { display:flex; flex-direction:column; padding:calc(12px + env(safe-area-inset-top)) 8px calc(20px + env(safe-area-inset-bottom)); }
   .dj-sheet:has(.dj-calendar)::before { content:""; flex:0 1000 clamp(0px,7dvh,64px); }
-  .dj-calendar { flex:0 1 auto; width:100%; min-height:0; max-height:none; box-sizing:border-box; border-radius:24px; padding:14px 14px 18px; }
-  .dj-stats { margin:14px 0; padding-bottom:12px; grid-template-columns:46fr 54fr; }
+  .dj-calendar { flex:0 1 auto; width:100%; min-height:0; height:min(660px,88dvh); border-radius:24px; padding:14px 8px 16px; }
+  .dj-stats { margin:0 6px 10px; padding-bottom:10px; grid-template-columns:46fr 54fr; }
   .dj-stats > div, .dj-stats small, .dj-days > span { font-size:12px; }
   .dj-stats > div:first-child > span { word-break:keep-all; text-wrap:balance; }
   .dj-stats > div + div small { white-space:normal; }
   .dj-stats small span { white-space:nowrap; }
   .dj-stats b { font-size:36px; }
-  .dj-sheet:has(.dj-calendar .dj-days) { padding-inline:8px; }
-  .dj-calendar:has(.dj-days) { padding-inline:8px 28px; }
-  .dj-calendar:has(.dj-days) :is(header,.dj-stats) { margin-inline:6px -14px; }
-  .dj-days button.dj-week-tag { right:-23px; top:-3px; width:34px; height:27px; }
-  .dj-days .dj-week-tag span { font-size:10.5px; line-height:17px; }
+  .dj-calendar button.dj-week-tag { width:clamp(24px,100% - 20px,28px); height:24px; }
+  .dj-sunday > button[data-value] span { line-height:18px; margin-right:clamp(0px,75px - 100%,min(26px,100% - 16px)); }
+  .dj-week-tag .dj-bookmark { width:18px; height:18px; }
+  .dj-calendar .dj-month-cell button.dj-month-tag { width:28px; height:28px; }
+  .dj-month-cell .dj-bookmark { width:20px; height:20px; }
+  .dj-calendar .dj-calendar-title { padding-inline:16px; }
+  .dj-calendar-title::after { right:2px; }
+  .dj-calendar strong { font-size:clamp(16px,4.9vw,19px); }
   .dj-calendar header div { display:flex; }
   .dj-calendar header div button { padding-inline:clamp(7px,2.7vw,16px); white-space:nowrap; }
   .dj-days { gap:5px 4px; }
-  .dj-days button { min-height:clamp(48px,6.8dvh,60px); border-radius:9px; font-size:12px; }
+  .dj-days button { min-height:50px; border-radius:9px; font-size:12px; }
   .dj-days .dj-rating { font-size:22px; }
-  .dj-calendar header { margin-bottom:10px; }
+  .dj-calendar header { margin:0 6px 10px; }
 }
 @media(max-width:350px) {
   .dj-stats { grid-template-columns:1fr 1fr; }
+  .dj-days { column-gap:1px; }
+  .dj-sunday > button[data-value] span { font-size:11px; }
+  .dj-calendar .dj-months { gap:6px; }
+  .dj-month-cell > button[data-value] { padding-right:18px; }
+}
+@media(max-width:767px) and (max-height:660px) {
+  .dj-sheet:has(.dj-calendar)::before { display:none; }
+  .dj-calendar { height:100%; padding-block:8px; }
+  .dj-calendar header { margin-bottom:6px; }
+  .dj-stats { margin-bottom:6px; padding-bottom:6px; }
+  .dj-stats b { font-size:28px; }
+  .dj-stats > div,.dj-stats small { font-size:11px; }
 }
 @media(max-width:400px) {
   #diary .dj-top:has(.dj-return:not([hidden])) { gap:0; }
@@ -1451,25 +1476,22 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
   .mobile-bar .reading-entry { font-size:13px; padding-inline:3px; min-width:36px; }
 }
 
-/* 鱼搭子极简一屏聊天：手机上藏掉顶栏版本号，聊天区铺满顶栏与底栏之间，键盘弹出/收起与语音条互不遮挡。 */
+/* 让聊天和底栏按真实高度分配空间，键盘或宿主收起底栏时，不留空位。 */
+@media (max-width:767px), (pointer:coarse) {
+  .shell:has(#buddy-chat) .workspace { height:100%; }
+  .shell:has(#buddy-chat) #main.content { padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  .shell:has(#buddy-chat) .mobile-nav { position:static; flex:none; }
+  .shell:has(#buddy-chat) #fish-buddy { max-width:100%; }
+  .shell:has(#buddy-chat) #buddy-chat { border:0; border-radius:0; box-shadow:none; }
+  #buddy-chat .buddy-chat-text { font-size:16px; }
+  .shell:has(.nav-record) .buddy-chat-tools > :is([data-nav=review],[data-nav=ai-reports]) { display:flex; }
+  .buddy-chat-tools > :is([data-nav=settings],[data-action=site-search]) { display:flex; }
+  .buddy-chat-sync:has(.is-offline,.sync-conflicts) { display:flex; align-items:center; gap:8px; padding:4px 10px; }
+  .buddy-chat-sync .sync-conflicts { min-height:40px; }
+  .buddy-chat-sync .sync-conflicts::before { content:none; }
+}
 @media (max-width:767px) {
-  .shell:has(#fish-buddy[data-chat="true"]) .mobile-bar .mobile-build-info { display:none; }
-  .shell:has(#fish-buddy[data-chat="true"]) { height:var(--mobile-viewport-height,100dvh); min-height:0; overflow:hidden; }
-  .shell:has(#fish-buddy[data-chat="true"]) .workspace { display:flex; flex-direction:column; height:100%; min-height:0; overflow:hidden; }
-  .shell:has(#fish-buddy[data-chat="true"]) .mobile-bar { flex:none; }
-  .shell:has(#fish-buddy[data-chat="true"]) #main.content {
-    flex:1 1 auto; min-height:0; display:flex; flex-direction:column; overflow:hidden;
-    padding:0 0 calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom)) 0;
-  }
-  /* 安卓 App 里键盘弹起时网页自己不知道，只是底栏被 App 藏掉（行内 display:none）：那时也不留底栏的空位。 */
-  html[data-mobile-keyboard="true"] .shell:has(#fish-buddy[data-chat="true"]) #main.content,
-  .shell:has(#fish-buddy[data-chat="true"]):has(.mobile-nav[style*="display: none"]) #main.content { padding-bottom:0; }
-  .shell:has(#fish-buddy[data-chat="true"]) #page-header { flex:none; margin:0; }
-  .shell:has(#fish-buddy[data-chat="true"]) #page-content,
-  .shell:has(#fish-buddy[data-chat="true"]) #fish-buddy { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; max-width:100%; }
-  .shell:has(#fish-buddy[data-chat="true"]) #buddy-chat {
-    flex:1 1 auto; min-height:0; height:100%; border:0; border-radius:0; box-shadow:none;
-  }
+  .shell:has(#buddy-chat) { top:var(--mobile-viewport-top,0px); }
   #buddy-chat .buddy-chat-tab { min-height:34px; min-width:0; }
   #buddy-chat .buddy-chat-more-btn { min-width:36px; min-height:36px; }
   #buddy-chat .buddy-chat-prog-sum { min-height:28px; min-width:0; }
@@ -1480,16 +1502,11 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
   #buddy-chat .buddy-chat-send { min-height:36px; min-width:0; }
 }
 @media (min-width:768px) and (pointer:coarse) {
-  .shell:has(.nav-record):has(#fish-buddy[data-chat="true"]) .mobile-bar .mobile-build-info { display:none; }
-  .shell:has(.nav-record):has(#fish-buddy[data-chat="true"]) .workspace {
-    display:flex; flex-direction:column; height:var(--mobile-viewport-height,100dvh); min-height:0; overflow:hidden;
-  }
-  .shell:has(.nav-record):has(#fish-buddy[data-chat="true"]) #main.content {
-    flex:1 1 auto; min-height:0; display:flex; flex-direction:column; overflow:hidden;
-    padding:0 0 calc(84px + env(safe-area-inset-bottom)) 0;
-  }
-  .shell:has(.nav-record):has(#fish-buddy[data-chat="true"]) :is(#page-content,#fish-buddy,#buddy-chat) {
-    flex:1 1 auto; min-height:0; display:flex; flex-direction:column; max-width:100%;
-  }
-  .shell:has(.nav-record):has(#fish-buddy[data-chat="true"]) #buddy-chat { height:100%; border-inline:0; border-radius:0; box-shadow:none; }
+  .shell:has(#buddy-chat) { top:var(--buddy-viewport-top,0px); height:calc(var(--buddy-viewport-height,100dvh) - var(--page-inset) * 2); }
+  .shell:has(.nav-record):has(#buddy-chat) { --page-inset:0px; width:100%; margin:0; border:0; border-radius:0; }
+  .shell:has(#buddy-chat[data-keyboard]) .mobile-nav:not(:has(.is-recording)) { display:none; }
+}
+/* 安卓浏览器也可能直接把整个窗口缩短，键盘高度差为零。打字时给输入区和消息让位。 */
+@media (max-height:360px) and (pointer:coarse) {
+  .shell:has(#buddy-chat-form:focus-within) .mobile-nav:not(:has(.is-recording)) { display:none; }
 }

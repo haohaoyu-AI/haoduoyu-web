@@ -16,7 +16,7 @@ async function page(t) {
   const mic={classList:{toggle(){}}},send={},form={dataset:{},querySelector:q=>nodes[q]};
   const part=()=>({querySelector:()=>null,setAttribute(){}});
   const log=part(),menu=part(),banner=part(),voice=part(),waits=[];
-  const nodes={'#buddy-chat-problem':{textContent:''},'#buddy-chat-log':log,'#buddy-chat-menu':menu,'#buddy-chat-banner':banner,
+  const nodes={'#buddy-chat-problem':{textContent:''},'#buddy-chat-log':log,'#buddy-chat-menu':menu,'#buddy-chat-options':menu,'#buddy-chat-banner':banner,
     '#buddy-model':part(),'#buddy-chat-more':part(),'#buddy-chat-tabs':part(),'#buddy-chat-form':form,'#buddy-chat-voice':voice,'#buddy-chat-foot':part(),
     '.buddy-chat-text':field,'.buddy-chat-mic':mic,'.buddy-chat-send':send};
   const root={dataset:{},contains:()=>true,querySelector:q=>nodes[q]};
@@ -736,28 +736,27 @@ test('切换模型不切换固定助手。未收回执的原话带原模型、�
   assert.doesNotMatch(p.log.innerHTML,/固定助手的上文|接着聊/);
 });
 
-test('同框按两个助手的已确认任务判断排队、回复和休息，离线、撤权及原对话不会冒认',async t=>{
+test('切换按钮按两个助手的已确认任务判断排队、回复和休息，离线、撤权及原对话不会冒认',async t=>{
   const p=await page(t);
-  const paints=[];
-  p.chat.syncBuddyChatOverview({paintHero:()=>paints.push(p.chat.currentBuddyAgent('aya')?.label)});
+  const label=()=>p.tabs.innerHTML.match(/id="buddy-chat-tab-aya".*?<small>(.*?)<\/small>/)?.[1];
   assert.equal(p.chat.currentBuddyAgent('aya'),null);
   p.once(agentWho,agentView(p,agentCaps,[row('queued-id','合成请求')]));
   p.chat.buddyChatChoose(agentWho);await tick();
   assert.equal(p.chat.currentBuddyAgent('aya').busy,true);
-  assert.equal(paints.at(-1),'排队中');
+  assert.equal(label(),'排队中');
   assert.equal(p.chat.currentBuddyAgent('erha').label,'未读取');
   const active=(await agentView(p,agentCaps,[row('queued-id','合成请求','taken')]).json()).data;
   active.agentActivity={[agentWho]:'taken','agent-erha':'queued'};
   p.once(agentWho,ok(active));
   await p.chat.loadBuddyChat();
-  assert.equal(paints.at(-1),'回复中');
+  assert.equal(label(),'回复中');
   assert.equal(p.chat.currentBuddyAgent('erha').label,'排队中');
   p.once(agentWho,agentView(p));
   await p.chat.loadBuddyChat();
-  assert.equal(paints.at(-1),'休息中');
+  assert.equal(label(),'休息中');
   p.once(agentWho,agentView(p,{},[row('queued-id','过时的合成请求','taken')]));
   await p.chat.loadBuddyChat();
-  assert.equal(paints.at(-1),'未连接');
+  assert.equal(label(),'未连接');
   assert.equal(p.chat.currentBuddyAgent('aya').busy,false);
   p.chat.buddyChatChoose('aya');await tick();
   assert.equal(p.chat.currentBuddyAgent('aya'),null);
