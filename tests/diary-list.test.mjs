@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {diaryExcerpt,summaryExcerpt} from '../web/diary-preview.mjs';
 import {monthlyBook,listMonths,calendarMonths} from '../web/diary-monthly.mjs';
-import {calendarGrid} from '../web/diary-calendar.mjs';
+import {diaryTimeline} from '../web/diary-order.mjs';
+import {calendarGrid,calendarWeeks} from '../web/diary-calendar.mjs';
 import {diaryList} from '../web/pages/diary.mjs';
 import {dayLine} from '../src/day-line.mjs';
 import {fixture} from './harness.mjs';
@@ -104,6 +105,38 @@ test('只有月稿的年份分次翻完，日行不能越过留到下一页的�
     assert.ok(await book.read(book.page(later,today,'asc',50,50).months));
   }
   assert.equal(calls,2);
+});
+
+test('全部按已翻到的日、月截断周稿，正反序逐页保留原有开头，周日撞月底和今天都只出现一次',async()=>{
+  const today='2025-10-15', months=['2025-02','2025-03','2025-04','2025-05','2025-06','2025-07','2025-08','2025-10'];
+  const book=monthlyBook(new AbortController().signal,()=>1,async()=>({items:months.map(month=>({month,version:1}))}));
+  assert.ok(await book.readDirectory());
+  const weeks=['2025-02-02','2025-08-31','2025-09-14','2025-09-28',today].map(date=>({date,weekly:true}));
+  const days=['2025-02-01','2025-08-31','2025-09-21','2025-10-01'].map(date=>({date}));
+  const key=row=>(row.monthly?'月':row.weekly?'周':'日')+row.date;
+  for(const order of ['asc','desc'])for(const daily of [days,[]]) {
+    const input=order==='asc'?daily:[...daily].reverse();
+    let previous=[];
+    for(let limit=1;limit<=10;limit++) {
+      const page=book.page(input,today,order,limit,1);
+      const monthly=page.months.map(month=>({date:month==='2025-10'?today:calendarWeeks(month).to,monthly:true}));
+      const sorted=[...monthly,...weeks,...page.days].sort((a,b)=>b.date.localeCompare(a.date));
+      const now=diaryTimeline(sorted,order,page).map(key);
+      assert.deepEqual(now.slice(0,previous.length),previous);
+      assert.ok(now.length>previous.length,'翻页必须继续前进');
+      previous=now;
+      if(!page.more)break;
+    }
+    assert.equal(new Set(previous).size,daily.length+weeks.length+months.length);
+    assert.equal(previous.length,new Set(previous).size);
+    const on=date=>previous.filter(k=>k.endsWith(date)).map(k=>k[0]).join('');
+    assert.equal(on(today),order==='asc'?'周月':'月周');
+    if(daily.length)assert.equal(on('2025-08-31'),order==='asc'?'日周月':'月周日');
+  }
+  assert.deepEqual(diaryTimeline(weeks,'desc',{days:[],more:false}),weeks);
+  assert.deepEqual(diaryTimeline(weeks,'asc',{days:[],more:false}),[...weeks].reverse());
+  const edge=[{monthly:true,date:today},weeks.at(-1),weeks.at(-2)];
+  assert.deepEqual(diaryTimeline(edge,'desc',{days:[],more:true}),edge.slice(0,2));
 });
 
 test('目录新版能覆盖已查空和较旧的月稿，错误不报空，登录往返及离开日记丢弃晚到目录',async()=>{

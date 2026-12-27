@@ -7,6 +7,15 @@ const djPlaceMonth = value => typeof value === 'string' && /^(?:\d{4}-(?:0[1-9]|
 const djPlaceDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const djPlaceStore = () => { try { return globalThis.sessionStorage || null; } catch { return null; } };
 
+// 只存日期类型、日期和屏幕位置。旧记录没有这一项，仍可按原来的滚动距离恢复。
+function djPlaceRow(row) {
+  if (!row || !Number.isFinite(row.top)) return;
+  const {attr,value,top} = row;
+  if (attr === 'month' ? !djPlaceMonth(value) || value.length !== 7 :
+    (attr !== 'date' && attr !== 'week') || !djPlaceDate(value)) return;
+  return {attr,value,top};
+}
+
 /** place：{step, mode, month, scroll, limit, date, id, jump}。scope 是谁的日记（换了人就不认）。 */
 export function djPlaceKeep(scope, place, now = Date.now()) {
   const store = djPlaceStore();
@@ -16,6 +25,7 @@ export function djPlaceKeep(scope, place, now = Date.now()) {
     date:djPlaceDate(place.date) ? place.date : '', id:typeof place.id === 'string' ? place.id.slice(0,80) : '',
     jump:djPlaceDate(place.jump) ? place.jump : ''};
   if (place.fromCalendar && saved.jump && saved.jump.startsWith(saved.month+'-')) saved.fromCalendar = true;
+  if (saved.mode === 'list' && !saved.fromCalendar) saved.row = djPlaceRow(place.row);
   try { store.setItem(DJ_PLACE_KEY, JSON.stringify(saved)); return true; } catch { return false; }
 }
 /** 这次打开页面是不是「刷新、后退回来、被系统收走后重开」；重新输网址、点书签这种新打开的不算。 */
@@ -38,7 +48,9 @@ export function djPlaceTake(scope, step, now = Date.now(), {opened = 0, reopened
   // 从搜索结果点开的：搜的字没存，回去时改成那一天所在的月份，把那一天摆在中间。
   const searched = saved.mode === 'search', date = djPlaceDate(saved.date) ? saved.date : '';
   if (searched && !date) return null;
-  return {...(saved.fromCalendar === true ? {fromCalendar:true} : {}),step, mode:'list', query:'', month:searched ? date.slice(0,7) : saved.month,
+  const row = !searched && !saved.fromCalendar && djPlaceRow(saved.row);
+  return {...(saved.fromCalendar === true ? {fromCalendar:true} : {}), ...(row ? {row} : {}),
+    step, mode:'list', query:'', month:searched ? date.slice(0,7) : saved.month,
     scroll:searched ? null : Math.max(0, Number(saved.scroll) || 0), limit:searched ? 0 : Math.max(0, Number(saved.limit) || 0),
     date, id:typeof saved.id === 'string' ? saved.id : '', jump:searched ? date : djPlaceDate(saved.jump) ? saved.jump : ''};
 }

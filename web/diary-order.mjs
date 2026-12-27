@@ -3,6 +3,19 @@
 export const ordered = (items, order) => order === 'asc' ? [...items.filter(item => item.date).reverse(), ...items.filter(item => !item.date)] : items;
 const withHit = (items, hit) => hit && !items.some(item => item.date === hit.date) ? [hit, ...items] : items;
 
+// 周稿按周日混排。还有下一页时，只展示到已翻到的末条日记或月稿，避免后面的周稿抢先出现。
+// 同一天沿用原有的月、周、日顺序，旧的在上时整体反转。最后一页保留全部尾行，包括只有周稿的列表。
+export function diaryTimeline(items, order, page) {
+  const sorted = ordered(items,order);
+  if (!page?.more) return sorted;
+  const day = page.days.at(-1)?.date;
+  let end = sorted.length;
+  while (end && !sorted[end-1].monthly && sorted[end-1].date !== day) end--;
+  // 月末恰好是周日（或本月、本周都算今天），同一天的周稿和月稿一起显示。
+  if (end && sorted[end]?.date === sorted[end-1].date) end++;
+  return sorted.slice(0,end);
+}
+
 // 记住的顺序只用在一次就拿全的结果上；没拿全时照网站的新到旧，不放排序钮。
 // 「查看更多」永远只往下接，翻页过程中绝不自动重排；翻完以后要换顺序由人自己点。
 // 返回的 order 是这一页实际的顺序，排序钮照它亮。

@@ -4,7 +4,7 @@ import {$, e, icon} from './core/dom.mjs';
 import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
 import {runtime,state} from './core/state.mjs';
 import {diaryOrderKey, savedOrder, saveOrder} from './core/sort-order.mjs';
-import {localSearchPage, ordered, siteSearchPage} from './diary-order.mjs';
+import {diaryTimeline, localSearchPage, ordered, siteSearchPage} from './diary-order.mjs';
 import {beginModalRequests} from './core/requests.mjs';
 import {getOfflineRuntime} from './offline/runtime.mjs';
 import {openModal, closeModal} from './ui/modal.mjs';
@@ -305,7 +305,7 @@ function listItems(view, row, page) {
     line:lines?.get(item.date)?.text, wait:waiting(item.date), voice:heard.has(item.date) || hasVoiceDay(item.date)}));
   // 周总结排在前面再按日期排：同一天时它在周日那条的上面（旧的在上时倒过来，在周日下面）。
   const months = page ? page.months : listMonths(view.month,view.today);
-  return {months, items:ordered([...djSummaryItems(view, rows, months, page), ...items].sort(byDate), view.order)};
+  return {months, items:diaryTimeline([...djSummaryItems(view, rows, months, page), ...items].sort(byDate), view.order, page)};
 }
 // 周总结在列表里算哪一天：那一周的周日；这一周还没过完就先算今天。跨月的周归周日所在的月。
 const djWeekEnd = (week, today) => { const end = shiftDate(week,6); return end > today ? today : end; };
@@ -322,13 +322,14 @@ function djWeekSpan(view, rows, page) {
   const more = page.moreDays;
   const oldest = more ? page.days.reduce((min,row) => row.date < min ? row.date : min, today) :
     (rows || shownRows(view,page)).reduce((min,row) => row.date && row.date < min ? row.date : min, shiftDate(today,-360));
-  return {from:shiftDate(oldest,-6), to:today, oldest:more ? oldest : ''};
+  return {from:shiftDate(oldest,-6), to:today};
 }
 function djSummaryItems(view, rows, months, page) {
   const span = djWeekSpan(view, rows, page);
   if (!span) return [];
-  const items = weeklyBetween(span.from,span.to).map(weekly => ({weekly, date:djWeekEnd(weekly.week,view.today), id:'', preview:weekly.preview}));
-  const weeks = items.filter(item => span.month ? item.date.startsWith(span.month) : !span.oldest || item.date >= span.oldest);
+  // 「全部」按日记、月稿合并后的页尾裁剪已读周稿，不因这一页只有月稿就把先前的周稿藏起来。
+  const items = weeklyBetween(page ? '' : span.from,span.to).map(weekly => ({weekly, date:djWeekEnd(weekly.week,view.today), id:'', preview:weekly.preview}));
+  const weeks = span.month ? items.filter(item => item.date.startsWith(span.month)) : items;
   const summaries = view.monthly.rows;
   const monthlyItems = [];
   for (const month of months) {
@@ -460,23 +461,31 @@ function visibleListRow(view) {
   }
   return cards[start];
 }
-// 一句话、周月稿等晚到时，守住重画前正在看的那条。
-function keepListPosition(view, data) {
-  if (!view.html || view.mode !== 'list' || !window.scrollY || view.restore != null ||
-      view.data?.month !== data.month || view.data?.order !== data.order) return;
-  const node = visibleListRow(view);
+// 进详情优先记下点的那天，刷新列表时记下当前可见的一条。今天和回顾在时间线外，保留原来的位置。
+function listPosition(view, date) {
+  if (view.mode !== 'list' || !window.scrollY) return;
+  const node = date ? $(`.dj-tl .dj-day[data-date="${CSS.escape(date)}"]`,view.results) : visibleListRow(view);
   if (!node) return;
   const {top,bottom} = node.getBoundingClientRect();
   if (top >= innerHeight || bottom <= 0) return;
   const attr = node.dataset.date ? 'date' : node.dataset.week ? 'week' : 'month';
-  const selector = '.dj-tl .dj-day[data-'+attr+'="'+CSS.escape(node.dataset[attr])+'"]';
-  return () => {
-    const next = $(selector,view.results);
-    if (!next) return;
-    const delta = next.getBoundingClientRect().top - top;
-    if (Math.abs(delta) >= .5) window.scrollBy({top:delta,behavior:'instant'});
-    if (node.classList.contains('dj-picked')) view.pickScroll = window.scrollY;
-  };
+  return {attr,value:node.dataset[attr],top};
+}
+function alignListRow(view, {attr,value,top}) {
+  const node = $('.dj-tl .dj-day[data-'+attr+'="'+CSS.escape(value)+'"]',view.results);
+  if (!node) return false;
+  const delta = node.getBoundingClientRect().top - top;
+  if (Math.abs(delta) >= .5) window.scrollBy({top:delta,behavior:'instant'});
+  if (attr === 'date' && value === view.jump) view.pickScroll = window.scrollY;
+  return true;
+}
+// 刷新后，目录、周月稿和原文会分批回来。目标尚未出现时先用旧像素，不能把临时列表中间的日期当成新目标。
+function restoreListPosition(view, data) {
+  const saved = view.restore;
+  if (!saved || view.mode === 'day' || !data.items?.length) return;
+  if (!saved.row || !alignListRow(view,saved.row)) window.scrollTo({top:saved.scroll,behavior:'instant'});
+  saved.y = window.scrollY;
+  if (!saved.row && (Math.abs(saved.y-saved.scroll)<1 || !data.items.some(item => item.waiting))) view.restore = null;
 }
 // 浏览器返回时可能还要恢复上一次的滚动位置。等日历收起后定位一次，之后只补偿实际的高度差。
 function markPickedDay(view) {
@@ -502,7 +511,10 @@ function drawView(view) {
   const html = {day:diaryDay, list:diaryList, search:diarySearch}[view.mode](view,data);
   // 有录音放到一半停着：变的只是标题、分数、一句话的话，只换那几处，录音不回到开头。
   const partly = html !== view.html && view.html && $('audio',view.root)?.currentTime > 0 && onlyParts(view,data);
-  const restorePosition = html !== view.html && keepListPosition(view,data);
+  // 手动滚动后以眼前的位置为准，晚到的摘要不能再把人拉回原位。
+  if (view.restore?.y != null && view.restore.y !== window.scrollY) view.restore = null;
+  const row = html !== view.html && view.html && !view.restore && view.data?.month === data.month &&
+    view.data?.order === data.order && listPosition(view);
   view.data = data;
   if (partly) { paintMeta(view); paintLine(view,data.line); view.html = html; }
   if (html !== view.html) {
@@ -515,7 +527,7 @@ function drawView(view) {
     // 点开过的「原文」重画以后还开着。
     for (const node of view.results.querySelectorAll('details[data-orig]')) if (view.opened.has(node.dataset.orig)) node.open = true;
     foldBlocks(view);
-    restorePosition?.();
+    if (row) alignListRow(view,row);
   }
   const order = view.mode === 'list' && view.month !== 'none' ? orderButton(view.order, data.items.length) : '';
   const slot = $('.dj-order', view.root);
@@ -529,10 +541,7 @@ function drawView(view) {
     if (target && target !== view.results.querySelector('[data-entry]')) target.scrollIntoView({block:'center'});
     view.id = '';
   }
-  if (view.restore != null && view.mode !== 'day' && data.items?.length) {
-    window.scrollTo({top:view.restore,behavior:'instant'});
-    if (Math.abs(window.scrollY-view.restore)<1 || !data.items.some(item => item.waiting)) view.restore = null;
-  }
+  restoreListPosition(view,data);
   return true;
 }
 // 收起过的那几块，画完再收。
@@ -718,10 +727,12 @@ async function readView(view,signal,{append,force}) {
     const meta = readMetaPart(view,signal,force);
     // 哪几天有录音：手机里存的已经画上了，过了 10 分钟才问网站，变了再补画。自己刷新，不拖住存今天这页和预读。
     if (view.mode === 'list') checkVoiceDays().then(changed => { if (changed && !signal.aborted) drawView(view); }).catch(() => {});
-    // 周总结：这个月的一次取齐，五分钟内读过的不再问；读到了再补画，不挡着日记先出来。
-    readWeekPart(view,signal);
+    // 直接刷新「全部」且本机没有目录时，等目录回来再算这一页的周稿范围，避免只读了最近一年。
+    const waitForBook = view.mode === 'list' && view.month === 'all' && archiveAllowed() && !currentBook();
+    if (!waitForBook) readWeekPart(view,signal);
     await Promise.all([readBookPart(view,signal,force), view.extraJob, meta]);
     if (signal.aborted) return;
+    if (waitForBook) readWeekPart(view,signal);
     if (view.mode === 'list' && view.extraJob && view.fresh) view.listExtra = {date, at:Date.now(), value:view.extra};
     if (!currentBook() && (view.mode === 'list' || !view.date)) {
       if (!view.extra) throw new Error('没读到日记');
@@ -777,16 +788,18 @@ function paint(view, {quiet=false, append=false, wait=false} = {}) {
 }
 function leaveList(view) {
   if (view.mode === 'list') view.listScroll = window.scrollY;
+  view.restore = null;
 }
 let diaryStep = Date.now();
-// 浏览器只保存不透明的步骤编号，查询词和日期仅在本页内存保留。
+// 浏览器历史只保存步骤编号和是否在详情里。位置单独记在这个标签页，查询词只留在内存里。
 function openDiaryDay(view,date,id='',fromCalendar=false) {
   if (view.mode !== 'day' && typeof history !== 'undefined' && history.pushState && history.replaceState) {
     const route = history.state || {};
     // 重新打开后还站在「某一天」那一条上（或从那一天直接换成了列表）：接着用它，不再叠一条。
     const again = Boolean(route.detail && route.diaryStep), step = again ? route.diaryStep : ++diaryStep;
     view.restore = null;
-    view.trail = {step, mode:view.mode, scroll:window.scrollY, limit:view.limit, query:view.query, fromCalendar};
+    view.trail = {step, mode:view.mode, scroll:window.scrollY, limit:view.limit, query:view.query, fromCalendar,
+      row:fromCalendar ? undefined : listPosition(view,date)};
     if (!again) {
       history.replaceState({...route, diaryStep:step, detail:false},'');
       history.pushState({...route, diaryStep:step, detail:true},'');
@@ -802,7 +815,8 @@ function keepPlace(view, live = false) {
   const trail = view.trail;
   if (!trail || globalThis.history?.state?.diaryStep !== trail.step) return;
   // 还停在列表上（没点进某一天）：滚到哪、翻了几页按眼前的记。
-  if (live && view.mode !== 'day') Object.assign(trail,{mode:view.mode, scroll:window.scrollY, limit:view.limit, query:view.query});
+  if (live && view.mode !== 'day') Object.assign(trail,{mode:view.mode, scroll:window.scrollY, limit:view.limit, query:view.query,
+    row:view.restore?.y === window.scrollY ? view.restore.row : listPosition(view)});
   djPlaceKeep(placeScope(),{...trail, month:view.month, jump:view.jump});
 }
 /** 退出登录时一起忘掉。 */
@@ -833,7 +847,7 @@ export function restoreDiaryStep() {
 // 回到点开某一天之前的列表：原来的月份、搜的字、翻了几页、滚到哪。
 function backToList(view, trail) {
   Object.assign(view,{mode:trail.mode, query:trail.query, date:'', id:'', limit:trail.limit || PAGE, keepLimit:true,
-    restore:trail.fromCalendar ? null : trail.scroll});
+    restore:trail.fromCalendar || trail.scroll == null ? null : {scroll:trail.scroll, row:trail.row}});
   if (trail.mode === 'search') view.field.value = trail.query;
   const done = paint(view);
   if (trail.fromCalendar && view.jump) { view.jumped = false; calendarAction(view); }
@@ -871,7 +885,7 @@ function showList(view, month, {restore = false, mark = Boolean(month)} = {}) {
   const today = dailyNotesToday();
   if (today !== view.today) { view.todayData = null; view.today = today; }
   if (month) { view.month = month; view.jump = ''; }
-  view.restore = restore ? view.listScroll ?? null : null;
+  view.restore = restore && view.listScroll != null ? {scroll:view.listScroll} : null;
   view.keepLimit = restore;
   Object.assign(view,{mode:'list', date:'', id:''});
   if (mark) markList(view);
@@ -1457,6 +1471,7 @@ async function diaryAction(view,target,event) {
   if (dj === 'line-write') return writeLine(view);
   if (dj === 'heart-retry') return readHeartPart(view,view.request?.signal);
   if (['title','score'].includes(dj)) return metaAction(view, dj, date);
+  if (dj === 'more' || dj === 'order') view.restore = null;
   if (dj === 'more' && (view.mode === 'list' || !view.found)) {
     view.limit += PAGE;
     drawView(view);

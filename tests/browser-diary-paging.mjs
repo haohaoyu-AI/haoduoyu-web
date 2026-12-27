@@ -24,13 +24,14 @@ try {
   };
   page.setDefaultTimeout(10000);
   page.on('pageerror',e=>errors.push(e.message));
-  let pause;
+  let pause,directory;
   await ctx.route('**/*',async route=>{
     const request=route.request(), url=new URL(request.url());
     if(url.origin!==origin)return route.abort();
     if(url.pathname.endsWith('/assistant/monthly')) {
       if(request.method()!=='GET'||!request.headers()['x-diary-owner'])errors.push('月稿请求有误');
       months.push(url.search);
+      if(!url.search&&directory)await directory.promise;
     }
     const dates=url.searchParams.get('dates')?.split(',');
     if(url.pathname.endsWith('/assistant/day-line')&&dates?.includes('2025-09-05')&&pause) {
@@ -95,7 +96,7 @@ try {
   await monthly('2025-07').click();
   await el('#monthly').getByText(/2025-07 的月稿/).waitFor();
   await page.keyboard.press('Escape');
-  const keys=()=>el('.dj-tl .dj-day').evaluateAll(nodes=>nodes.map(n=>n.dataset.month||n.dataset.date));
+  const keys=()=>el('.dj-tl .dj-day').evaluateAll(nodes=>nodes.map(n=>n.dataset.month||n.dataset.date||'week-'+n.dataset.week));
   const desc=await keys();
   assert.ok(desc.indexOf('2025-09-01')<desc.indexOf('2025-07')&&desc.indexOf('2025-07')<desc.indexOf('2025-01-01'));
   await el('.dj-order button').click();
@@ -107,19 +108,92 @@ try {
   // 目录里有连续十二个月的稿件，也只取已翻到的那几份。每个范围都走实际 HTTP 和隔离 Worker。
   const year=Array.from({length:12},(_,i)=>'2024-'+String(i+1).padStart(2,'0'));
   for(const month of year)await save(month);
+  const weeks=['2025-09-15','2025-09-22','2025-09-29','2025-10-06','2025-10-13'];
+  for(const week of weeks){
+    const result=await ctx.request.post(origin+'/api/v1/assistant/weekly',{headers:{Origin:origin,'X-Public-Business':'1'},
+      data:{week,version:0,markdown:'## 合成周小结\n\n这一周，我沿湖走了三次，和朋友喝了茶。'}});
+    assert.equal(result.status(),200);
+  }
   months.length=0;
   await page.reload();
   await el('.dj-when').getByText('全部').waitFor();
   const cards=el('.dj-month-summary');
   const visible=()=>cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.month));
+  let previous=[];
   for(const n of [6,12,13]) {
-    if(n!==6)await el('.dj-more').click();
+    if(n!==6){
+      await el('.dj-more').evaluate(n=>n.scrollIntoView({block:'center',behavior:'instant'}));
+      await el('.dj-more').click();
+    }
     await cards.nth(n-1).waitFor();
     assert.deepEqual(await visible(),[...year,'2025-07'].slice(0,n));
+    if(n===13)await el('.dj-week').nth(weeks.length-1).waitFor();
+    const now=await keys();
+    assert.deepEqual(now.slice(0,previous.length),previous);
+    if(n<13)assert.equal(await el('.dj-week').count(),0);
+    if(n===13){
+      assert.deepEqual(now.slice(previous.length,previous.length+2),['2025-07','2025-09-01']);
+      assert.deepEqual(now.filter(k=>k.startsWith('week-')),weeks.map(week=>'week-'+week));
+      const added=await monthly('2025-07').boundingBox();
+      assert.ok(added.y>0&&added.y<700,'首条新月稿应在旧页尾下方可见');
+      await shot('more');
+    }
+    previous=now;
   }
   assert.equal(await el('.dj-more').count(),0);
   assert.deepEqual(months,['','?from=2024-01&to=2024-06','?from=2024-07&to=2024-12','?from=2025-07&to=2025-07']);
   console.log('合成月稿分页',months);
+  // 刷新详情或列表都会丢失内存月稿。分开控制目录到达时机，不能只验证恢复的像素数字。
+  const at=locator=>locator.evaluate(node=>node.getBoundingClientRect().top);
+  const center=async locator=>{
+    await locator.evaluate(n=>n.scrollIntoView({block:'center',behavior:'instant'}));
+    return at(locator);
+  };
+  const settled=async()=>{
+    await cards.nth(12).waitFor();
+    await el('.dj-week').nth(weeks.length-1).waitFor();
+    await row('05').getByText(/湖边有风/).waitFor();
+    await page.waitForTimeout(250);
+  };
+  const checkPosition=async(locator,before,label)=>{
+    const after=await at(locator);
+    console.log(label,{before,after});
+    assert.ok(Math.abs(after-before)<2,label);
+  };
+  await settled();
+  for(const mode of ['直接返回','刷新详情','刷新列表','返回后手动滚动']){
+    const target=row('05'), before=await center(target);
+    if(mode!=='刷新列表'){
+      await target.click();
+      await el('.dj-read').getByText(/仿真日记/).first().waitFor();
+      if(mode!=='直接返回'){
+        await page.reload();
+        await el('.dj-read').getByText(/仿真日记/).first().waitFor();
+      }
+    }
+    if(mode!=='直接返回')directory=Promise.withResolvers();
+    const requested=directory&&page.waitForRequest(request=>request.url().endsWith('/assistant/monthly'));
+    if(mode==='刷新列表')await page.reload();else await page.goBack();
+    await requested;
+    await target.waitFor();
+    if(directory)assert.equal(await cards.count(),0);
+    const manual=mode==='返回后手动滚动';
+    if(manual)await row('20').getByText(/湖边有风/).waitFor();
+    const saved=manual?await center(row('20')):before;
+    directory?.resolve();
+    directory=null;
+    await settled();
+    await checkPosition(manual?row('20'):target,saved,mode);
+    assert.deepEqual(await keys(),previous);
+    assert.equal(await el('.dj-more').count(),0);
+    await shot(mode);
+  }
+  for(const [label,card] of [['月稿',monthly('2024-07')],['周稿',el('.dj-week[data-week="2025-09-15"]')]]){
+    const before=await center(card);
+    await page.reload();
+    await settled();
+    await checkPosition(card,before,label);
+  }
   assert.deepEqual(errors,[]);
 } finally {
   await browser?.close();
