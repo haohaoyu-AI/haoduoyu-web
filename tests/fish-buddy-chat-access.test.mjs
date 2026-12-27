@@ -793,7 +793,11 @@ test('手动选 Orca 后切后台再回仍留在原会话，缓存模型选项�
 async function homePage(t) {
   const link={reads:[],changes:[],clears:0,read:()=>null,change:()=>({pending:true})};
   globalThis.__testBuddyHome={
-    readBuddyHome:async args=>{link.reads.push(args);return link.read(args);},
+    readBuddyHome:async args=>{
+      link.reads.push(args);
+      const data=await link.read(args);
+      return data?{revision:args.revision,...data}:data;
+    },
     changeBuddyHome:async args=>{link.changes.push(args);return link.change(args);},
     clearBuddyHome:()=>{link.clears++;},
   };
@@ -841,7 +845,7 @@ test('主聊天优先，按编号合并，网站分页游标独立，没变时�
   assert.doesNotMatch(p.menu.innerHTML,/开新对话/);
   assert.match(p.model.innerHTML,/蓝山.*最高.*Orca.*阿雅/);
   assert.doesNotMatch(p.model.innerHTML,/select/);
-  assert.deepEqual({...p.link.reads[0],signal:null},{who:'aya',grant:'one',version:'opaque-a',revision:'first',signal:null});
+  assert.deepEqual({...p.link.reads[0],signal:null},{who:'aya',grant:'one',version:'opaque-a',revision:'first',signal:null,refresh:true});
   assert.match(p.log.innerHTML,/看更早的.*只同步最近.*相同的两句话.*相同的两句话.*站内原话.*&lt;合成回信&gt;/);
   assert.doesNotMatch(p.log.innerHTML,/副本|buddy-chat-quick/);
   await p.chat.buddyChatOlder();
@@ -1026,8 +1030,11 @@ test('同一主聊天换修订先撤下旧原文，空回包和旧回包都不�
   assert.doesNotMatch(p.log.innerHTML,/旧原文/);
   late.resolve(historyResult([remote('r','迟到的旧原文')]));await tick();
   assert.doesNotMatch(p.log.innerHTML,/旧原文/);assert.match(p.log.innerHTML,/站内原话/);
+  p.link.read=()=>({...historyResult([remote('r','错误修订的旧原文')]),revision:'first'});await p.same();
+  assert.doesNotMatch(p.log.innerHTML,/旧原文/);assert.equal(p.link.reads.at(-1).refresh,true);
   p.link.read=()=>historyResult([remote('s','新的授权记录')]);await p.same();
   assert.match(p.log.innerHTML,/新的授权记录/);
+  await p.same();assert.equal(p.link.reads.at(-1).refresh,false);
 });
 
 for(const code of ['HOME_CHANGED','HOME_EXPIRED'])test(code+' 收起失效的近况，等下次完整快照再读',async t=>{

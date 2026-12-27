@@ -702,8 +702,8 @@ async function buddyHomeSync() {
   const current = () => job === buddyHomeReading && bound() && buddyHomeHere(who) &&
     view.home[who]?.version === version && view.home[who].revision === revision && view.home[who].history;
   try {
-    const result = await readBuddyHome({who, grant: view.grant, version, revision, signal: controller.signal});
-    if (!current() || !result || result.version !== version || !Array.isArray(result.messages)) return;
+    const result = await readBuddyHome({who, grant: view.grant, version, revision, signal: controller.signal, refresh: !info.recent});
+    if (!current() || !result || result.version !== version || result.revision !== revision || !Array.isArray(result.messages)) return;
     view.home[who].recent = result;
     buddyChatPaint();
   } catch (error) {

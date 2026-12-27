@@ -41,18 +41,18 @@ function delay(ms,signal) {
   });
 }
 // 空闲聊天原本每 20 秒轮询一次。首次进入先限次查这一份结果，无需整页重读。
-export async function readBuddyHome({who,grant,version,revision,signal}) {
+export async function readBuddyHome({who,grant,version,revision,signal,refresh=false}) {
   if(signal?.aborted)throw stopped();
   if(!['aya','erha'].includes(who)||!grant||!hex.test(version)||!hex.test(revision)||!globalThis.crypto?.subtle)throw bad();
   let item=sessions.get(who);
-  if(item?.version!==version||item.grant!==grant) {
+  if(item?.version!==version||item.grant!==grant||item.observed!==revision||item.cancel?.signal.aborted) {
     item?.cancel?.abort();
-    item={version,grant,at:0};
+    item={version,grant,observed:revision,at:0};
     sessions.set(who,item);
   }
   const now=Date.now();
   if(item.running)return null;
-  if(!item.id&&(now-item.at<3500||item.revision===revision&&revision))return null;
+  if(!item.id&&(now-item.at<3500||!refresh&&item.revision===revision))return null;
   if(item.id&&(item.requested!==revision||now-item.at>40000)) {item.id=null;item.keyPair=null;}
   item.running=true;
   const controller=new AbortController(),stop=()=>controller.abort();
