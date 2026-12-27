@@ -171,6 +171,7 @@ export function createCompanion({ui,scope,locate,check}){
     const jump=button(citation(note.source),()=>guard(()=>{close();void locate(note.source); }),'companion-source');
     jump.title='回到书中';
     item.append(jump);
+    if(note.source.simplified)item.append(el('small','简体显示','muted'));
     if(note.source.quote)item.append(el('blockquote',note.source.quote));
     if(note.thought)item.append(el('p','我的感悟 · '+note.thought));
     if(note.question)item.append(el('p','我的问题 · '+note.question));
@@ -303,6 +304,7 @@ export function createCompanion({ui,scope,locate,check}){
     tabs.firstChild.hidden=false;
     tabs.firstChild.textContent='写笔记';
     const quote=field('书中原文',note.source.quote,'可手动摘录，最多 1000 字',2000);
+    if(note.source.simplified)quote.input.before(el('small',' · 简体显示','muted'));
     quote.input.readOnly=!note.manual;
     const thought=field('我的感悟',note.thought,'记下自己的想法…',12000);
     if(quote.input.readOnly&&quote.input.value.length<30)quote.input.rows=2;
