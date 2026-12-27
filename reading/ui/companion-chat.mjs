@@ -78,7 +78,7 @@ export function connectChat({box,source,quote,note,persist,excerpt,question,look
   controls.append(select,refresh);
   box.append(controls,send,details,status);
   const original=quote.readOnly;
-  let grant='',pending=note.pendingChat,timer,busy=false,loading=false,finished=note.answeredText||'';
+  let grant='',pending=note.pendingChat,timer,wait=2500,busy=false,loading=false,finished=note.answeredText||'';
   const active=()=>!signal.aborted&&box.isConnected;
   const fields=()=>({title:source.title,chapterTitle:source.chapterTitle,quote:excerpt(),question:question.value});
   function update(){
@@ -116,7 +116,9 @@ export function connectChat({box,source,quote,note,persist,excerpt,question,look
         prior&&prior!==select.value?'上次的模型已离线，当前选择 '+names[select.value]:'';
     }catch(error){
       grant='';
-      if(active())status.textContent=error.rejected?error.message:'无法连接，请稍后刷新模型';
+      if(!active())return;
+      status.textContent=error.rejected?error.message:pending?'网络还没恢复，会继续查询原问题的回答':'无法连接，请稍后刷新模型';
+      if(!error.rejected)later();
     }finally{loading=false;update();}
   }
   function clearReceipt(saved=false){
@@ -127,12 +129,15 @@ export function connectChat({box,source,quote,note,persist,excerpt,question,look
     if(!saved)persist();
     try{sessionStorage.removeItem(key);}catch{/* 未能移除也只会再次核对 */}
   }
-  function later(delay=2500){
+  // 只查原回执，查到明确结果为止。过了服务端四分钟期限仍没确认，逐次放慢到半分钟一次。
+  function later(){
     clearTimeout(timer);
-    if(pending&&active()&&!document.hidden&&!box.hidden&&Date.now()-pending.start<245000)
-      timer=setTimeout(submit,delay);
+    if(!pending||!active()||document.hidden||box.hidden)return;
+    timer=setTimeout(submit,wait);
+    if(Date.now()-pending.start>=245000)wait=Math.min(wait*2,30000);
   }
   function resume(){
+    wait=2500;
     if(pending&&active()&&!document.hidden&&!box.hidden){
       clearTimeout(timer);
       timer=setTimeout(submit,300);
@@ -191,16 +196,18 @@ export function connectChat({box,source,quote,note,persist,excerpt,question,look
       const result=await request(signal,grant,id);
       if(!active())return;
       if(result.id!==id)throw new Error();
-      if(result.found===false&&pending.grant===grant&&!pending.received&&Date.now()-pending.start>=240000){
-        clearReceipt();
-        status.textContent='没有送到，请重新点发送';
+      if(result.found===false&&Date.now()-pending.start>=240000){
+        if(pending.grant===grant&&!pending.received){
+          clearReceipt();
+          status.textContent='没有送到，请重新点发送';
+        }else status.textContent='查不到原来的回执，不会自动重发。可稍后再点「查询回答」';
         return;
       }
       if(!result.found||result.model!==engine)throw new Error();
       if(!pending.received){pending.received=true;persist();}
       if(result.state==='done'&&result.answer&&Number.isFinite(Date.parse(result.at))){
         if(!await check(signal)||!active()){
-          if(active()){status.textContent='登录待确认，请稍后查询回答';later();}
+          if(active()){status.textContent='回答已到，正在等待确认登录…';later();}
           return;
         }
         finished=note.answeredText=pending.text||text;

@@ -632,3 +632,66 @@ test('只选原文看一眼不留草稿，书架仍开全部笔记，写了再�
   await open(null);
   assert.equal(await box.getByLabel('书中原文').inputValue(),'手打的摘录');
 });
+
+const hide=(page,value)=>page.evaluate(value=>{
+  Object.defineProperty(document,'hidden',{configurable:true,value});
+  document.dispatchEvent(new Event('visibilitychange'));
+},value);
+const later=(page,ms)=>page.evaluate(ms=>{const now=Date.now;Date.now=()=>now()+ms;},ms);
+test('离开超过四分钟，回来网慢、登录晚确认，仍自动显示回答，全程只发一次',async t=>{
+  const results=[{state:'taken'}],{sent,respond}=service(results);
+  let broken=0;
+  const {box,open,click,page}=await setup(t,route=>broken-->0?route.abort():respond(route));
+  await open(sample);
+  await click('查字');await click('发送问题');
+  await box.getByText(/等待.*回答/).waitFor();
+  await hide(page,true);
+  await later(page,360000);
+  results[0]={state:'done',answer:'隔了很久的回答'};
+  broken=1;
+  await page.evaluate(()=>{window.allowed=false;});
+  await hide(page,false);
+  await box.getByText(/结果未确认/).waitFor();
+  await box.getByText(/正在等待确认登录/).waitFor({timeout:5000});
+  await page.evaluate(()=>{window.allowed=true;});
+  await box.getByText(/隔了很久的回答/).waitFor({timeout:9000});
+  assert.equal(sent.length,1);
+});
+test('重开网页时没连上也自动再查，四分钟后没答成给出明确结果',async t=>{
+  const results=[{state:'taken'}],{sent,respond}=service(results);
+  let broken=0;
+  const {box,open,click,page}=await setup(t,route=>broken-->0?route.abort():respond(route));
+  await open(sample);
+  await click('查字');await click('发送问题');
+  await box.getByText(/等待.*回答/).waitFor();
+  await reload(page);
+  await later(page,360000);
+  results[0]={state:'failed',why:'timeout'};
+  broken=1;
+  await open(null);
+  await box.getByText(/网络还没恢复/).waitFor();
+  await box.getByText(/等太久没有等到回答/).waitFor({timeout:5000});
+  assert.ok(await box.getByRole('button',{name:'发送问题'}).isEnabled());
+  assert.equal(sent.length,1);
+});
+test('服务端收过却查不到时不再自动查，也不放行重发',async t=>{
+  const results=[{state:'taken'}],{sent,respond}=service(results);
+  let reads=0;
+  const {box,open,click,page}=await setup(t,route=>{
+    if(route.request().url().includes('?id='))reads++;
+    return respond(route);
+  });
+  await open(sample);
+  await click('查字');await click('发送问题');
+  await box.getByText(/等待.*回答/).waitFor();
+  results[0]={found:false};
+  await later(page,360000);
+  await box.getByText(/查不到原来的回执/).waitFor({timeout:5000});
+  const before=reads;
+  await page.waitForTimeout(3000);
+  assert.equal(reads,before);
+  assert.equal(await box.getByText('发送问题').count(),0);
+  await click('查询回答');
+  await box.getByText(/查不到原来的回执/).waitFor();
+  assert.equal(sent.length,1);
+});
