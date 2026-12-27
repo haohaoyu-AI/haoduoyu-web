@@ -214,7 +214,10 @@ function choosePosition(row){
 }
 async function locate(source){
   if(locked)return false;
-  const book=[...library,...drive,...catalog].find(item=>item.id===source?.bookId);
+  // 打开原件可能需要等待，固定本次请求的书和位置。
+  const {bookId,chapter,offset,paragraph}=source||{};
+  const target={bookId,chapter,offset,paragraph};
+  const book=[...library,...drive,...catalog].find(item=>item.id===bookId);
   if(!book){
     notify('本机找不到这本书，请先导入同一版本或刷新书库');
     return false;
@@ -223,8 +226,8 @@ async function locate(source){
     notify('正在打开书籍，请稍后再试');
     return false;
   }
-  if(reader.active()!==book.id)return open(book,null,source);
-  const found=await reader.locate(source);
+  if(reader.active()!==book.id)return open(book,null,target);
+  const found=await reader.locate(target);
   if(!found)notify('找不到这条笔记的原文位置');
   return !!found;
 }
@@ -244,6 +247,13 @@ async function open(book,file,source){
   const background=switching?$('reader'):page;
   background.inert=true;
   $('cancel').focus();
+  function finishOpening(){
+    if(opening!==controller)return;
+    requestedId=null;
+    opening=null;
+    background.inert=false;
+    $('busy').hidden=true;
+  }
   let doc;
   try{
     const [{openDocument},blob]=await Promise.all([import('../formats/index.mjs'),file||obtain(book,signal)]);
@@ -274,6 +284,8 @@ async function open(book,file,source){
       document.title=book.title+' · 好多鱼书房';
       if(!switching)history.pushState({reading:true},'',location.pathname+'#read');
     }
+    // 原件交给阅读器后，返回键应退出阅读，不能再由加载框中止 PDF。
+    finishOpening();
     const ready=reader.open(book,doc,controller,source);
     if(source){
       const found=await ready;
@@ -296,7 +308,7 @@ async function open(book,file,source){
     }
     return false;
   }finally{
-    if(opening===controller){requestedId=null;opening=null;background.inert=false;$('busy').hidden=true;}
+    finishOpening();
   }
 }
 async function bootstrap(){
