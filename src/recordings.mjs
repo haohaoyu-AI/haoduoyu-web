@@ -283,6 +283,12 @@ async function writeRow(db,request,env,origin,apply) {
     return {actor,response:null};
   })).response;
 }
+// 登录和写入权限在请求进来时已核过，投递前又查过同一会话。只让服务器收尾这次已完成的整理，
+// 退出后不再拿旧 Cookie 发起网页写入。录音归属、原文、删除状态等仍由对应保存语句检查。
+function saveOrganized(db,request,env,origin,owner,apply) {
+  if(env.aiLoginSession?.userId===owner)return systemWrite(db,apply);
+  return writeRow(db,request,env,origin,apply);
+}
 function refreshAudioBytes(store,id,owner,now,extraSql,extraArgs) {
   store.queue('UPDATE matrix_recordings SET audio_bytes=(SELECT coalesce(sum(bytes),0) FROM matrix_recording_segments WHERE recording_id=?),updated_at=?'+extraSql+' WHERE id=? AND user_id=?',
     id,now,...extraArgs,id,owner);
@@ -685,9 +691,11 @@ async function finishLong(db,request,env,origin,owner,row,segments,transcript,he
     .bind(Date.now(),...(snapshot?[transcript]:[]),row.id,owner,READY,Date.now()-RETRY_GAP_MS).first();
   if(!claim)return afterFinish(db,request,owner,row.id,segments);
   const result=await organize(db,env,owner,transcript,row.lecture);
-  await writeRow(db,request,env,origin,store=>{
+  const save=result.ok&&!row.lecture?apply=>saveOrganized(db,request,env,origin,owner,apply):
+    apply=>writeRow(db,request,env,origin,apply);
+  await save(store=>{
     // 超过等待期可能已有新请求接手。旧请求迟到时只读当前结果，不覆盖它。
-    const guard=row.lecture?" AND status='organizing' AND deleted_at IS NULL AND attempts=?":'';
+    const guard=row.lecture?" AND status='organizing' AND deleted_at IS NULL AND attempts=?":result.ok?" AND status='organizing' AND deleted_at IS NULL":'';
     const target=row.lecture?[row.id,owner,claim.attempts]:[row.id,owner];
     if(!result.ok)store.queue("UPDATE matrix_recordings SET status='failed',error=?,duration_ms=?,updated_at=? WHERE id=? AND user_id=?"+guard,result.error,heard,Date.now(),...target);
     else {
@@ -1253,7 +1261,7 @@ export async function handleRecordings(db,request,route,env,origin) {
   const {owner}=await editor(db,request,env,origin,!['GET','HEAD'].includes(request.method));
   if(route==='/recordings/auto-organize'||/^\/recordings\/[0-9a-f-]{36}\/organize$/i.test(route)) {
     if(new URL(request.url).search)throw fail(400,'VALIDATION_ERROR','不接受查询参数');
-    return handleOrganize(db,request,route,env,owner,apply=>writeRow(db,request,env,origin,apply));
+    return handleOrganize(db,request,route,env,owner,apply=>saveOrganized(db,request,env,origin,owner,apply));
   }
   if(route==='/recordings/labels')return handleRecordingLabels(db,request,env,owner,apply=>writeRow(db,request,env,origin,apply));
   if(route==='/recordings'&&request.method==='GET')return listRecordings(db,request,env,origin,owner);

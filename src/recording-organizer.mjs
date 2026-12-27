@@ -245,7 +245,7 @@ async function step(db,env,owner,row,input,write) {
   return {...progress(row,job),...(notice?{notice}:{})};
 }
 
-/** write 是录音库自己的写法：同一次提交里再核对一遍身份。 */
+/** write 只用于保存已经完成的整理，提交时再核对原文和旧整理稿。 */
 export async function handleOrganize(db,request,route,env,owner,write) {
   if(!ownerHere(request,env,owner))throw fail(404,'NOT_FOUND','录音接口不存在');
   if(route==='/recordings/auto-organize') {
