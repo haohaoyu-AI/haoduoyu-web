@@ -377,3 +377,29 @@ test('查询断网后恢复连接只读回执',async t=>{
   await box.getByText(/恢复回答/).waitFor();
   assert.equal(writes,1);
 });
+
+test('等回答时先保存再编辑，查字保留整句和原编号，自动取回且不重发',async t=>{
+  let sent,done=false;
+  const {box,click,page,open}=await setup(t,route=>{
+    const req=route.request(),id=new URL(req.url()).searchParams.get('id');
+    if(req.method()==='POST'){assert.ok(!sent);sent=req.postDataJSON();}
+    if(!id)return route.fulfill({json:{data:{models:['cli-sol'],grant:'yes'}}});
+    assert.equal(id,sent.id);
+    return route.fulfill({json:{data:{id,found:true,model:'cli-sol',state:done?'done':'taken',answer:'本句解释',at:new Date().toISOString()}}});
+  });
+  await open({...sample,quote:'風'},'春風又綠。');
+  await click('查字');
+  await click('发送问题');
+  await box.getByText(/等待.*回答/).waitFor();
+  await click('存为笔记');
+  await box.locator('article').waitFor();
+  await page.evaluate(()=>sessionStorage.clear());
+  done=true;
+  await click('编辑');
+  await box.getByText(/本句解释/).waitFor();
+  assert.equal(await box.locator('.companion-preview p').textContent(),readingQuestion(sent));
+  assert.ok(await box.getByText('发送问题').isDisabled());
+  await page.evaluate(()=>panelApi.close());
+  await open(null);
+  await box.getByText(/本句解释/).waitFor();
+});

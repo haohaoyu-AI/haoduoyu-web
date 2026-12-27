@@ -171,6 +171,7 @@ export function createCompanion({ui,scope,locate,check}){
     if(note.thought)item.append(el('p','我的感悟 · '+note.thought));
     if(note.question)item.append(el('p','我的问题 · '+note.question));
     if(note.ai)item.append(el('p','AI 整理 · '+note.ai));
+    if(note.pendingChat)item.append(el('p','回答待查，点「编辑」自动取回。','muted'));
     const edit=button('编辑',()=>guard(()=>write(note)),'line');
     const remove=button('删除',()=>confirmAction('删除这条本机笔记？删除后无法恢复。','确认删除',()=>run(async signal=>{
       await notes(scope,signal,{note,remove:true});
@@ -226,10 +227,10 @@ export function createCompanion({ui,scope,locate,check}){
       if(suggest)refreshTimer=setTimeout(refresh,350);
     };
   }
-  function ask(note,quote,persist,restored){
+  function ask(note,quote,persist,restored,selectedSentence){
     const box=el('div',null,'companion-ask');
     box.hidden=true;
-    let context='',lookupQuestion='';
+    let context=note.context||'',lookupQuestion=note.lookupQuestion||'';
     const question=field('我的问题',note.question||'','例如，这句话是什么意思？',500);
 
     question.input.rows=2;
@@ -249,9 +250,11 @@ export function createCompanion({ui,scope,locate,check}){
       lookupQuestion=add;
       context='';
       if(size<=4){
-        if(note.source===source&&sentence&&sentence.includes(selected))context=sentence;
+        if(selectedSentence&&selectedSentence.includes(selected))context=selectedSentence;
         else if(selectionStart!==selectionEnd)context=sentenceAt(value,selectionStart,selectionEnd);
       }
+      note.context=context;
+      note.lookupQuestion=add;
       question.input.value=next;
       question.input.dispatchEvent(new Event('input',{bubbles:true}));
       tell('');
@@ -262,7 +265,7 @@ export function createCompanion({ui,scope,locate,check}){
     actions.classList.add('companion-actions');
     box.append(el('small','使用鱼搭子模型直连的订阅额度，不使用 API','muted'),question.group);
     editor.append(actions,box);
-    quote.addEventListener('input',()=>{context='';});
+    quote.addEventListener('input',()=>{context=note.context='';});
     const output=el('p',null,'companion-answer');
     editor.append(output);
     function showAnswer(){
@@ -270,7 +273,7 @@ export function createCompanion({ui,scope,locate,check}){
       output.textContent=note.ai?'AI 整理 · '+note.ai:'';
     }
     showAnswer();
-    const show=connectChat({box,source:note.source,quote,
+    const show=connectChat({box,source:note.source,quote,note,persist,
       excerpt:()=>context&&question.input.value.includes(lookupQuestion)?context:quote.value,
       question:question.input,lookup,signal:chat.signal,scope,check,
       answer:(model,at,text)=>{
@@ -282,7 +285,7 @@ export function createCompanion({ui,scope,locate,check}){
         requestAnimationFrame(()=>{if(output.isConnected&&!editor.hidden)output.scrollIntoView({block:'start'});});
         return stored;
       }});
-    if(restored&&note.question)queueMicrotask(()=>{if(box.isConnected)show(false);});
+    if(note.pendingChat||restored&&note.question)queueMicrotask(()=>{if(box.isConnected)show(false);});
     return question.input;
   }
   function write(savedNote,restored){
@@ -303,7 +306,7 @@ export function createCompanion({ui,scope,locate,check}){
     const context=restored?.sentence??(note.source===source?sentence:'');
     const snapshot=()=>({...note,source:{...note.source,quote:quote.input.value},thought:thought.input.value,question:question.value});
     const persist=()=>draft.put(snapshot(),context);
-    const question=ask(note,quote.input,persist,restored);
+    const question=ask(note,quote.input,persist,restored,context);
     if(restored)tell('已恢复本机草稿');
     const save=button('存为笔记',()=>run(async signal=>{
       if(!quote.input.value.trim()&&!thought.input.value.trim()&&!note.ai&&!question.value.trim())return tell('请先摘录或写点感悟');
@@ -321,7 +324,7 @@ export function createCompanion({ui,scope,locate,check}){
       all=[saved,...all.filter(n=>n.id!==saved.id)];
       reset();
       tab(source?.bookId===saved.source.bookId?'本书笔记':'全部笔记');
-      tell('已保存到本机');
+      tell(saved.pendingChat?'已保存到本机，点「编辑」查询回答':'已保存到本机');
     }),'primary');
     editor.append(thought.group,save);
     const update=suggestions(note,quote.input,thought.input);
@@ -346,7 +349,7 @@ export function createCompanion({ui,scope,locate,check}){
     status.setAttribute('role','status');
     warning=el('p',null,'companion-status');
     warning.setAttribute('role','alert');
-    body.append(head,tabs,warning,status,editor,listing,el('small','本机笔记随网站数据清除。只有勾选并确认的内容会存进碎碎念。','muted'));
+    body.append(head,tabs,status,warning,editor,listing,el('small','本机笔记随网站数据清除。只有勾选并确认的内容会存进碎碎念。','muted'));
     dialog.append(body);
     dialog.showModal();
     run(async signal=>{
