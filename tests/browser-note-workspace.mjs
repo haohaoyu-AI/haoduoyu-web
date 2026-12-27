@@ -234,7 +234,7 @@ async function run({origin,today},width,height,skin){
       await el('[data-todo-move="'+tomorrow+'"]').click();
       await el('.toast.has-action:has-text("已改到")').waitFor();
       await el('.tp-due-row [data-tp="open-day"][data-id="'+scheduled+'"]').waitFor();
-      const current=(await api('todos/plan')).items.find(t=>t.id===scheduled);
+      const current=(await api('todos/plan','GET',undefined,headers)).items.find(t=>t.id===scheduled);
       assert.equal(current.date,tomorrow);
       assert.equal(current.due_date,due);
       assert.equal((await api('ideas/organize?note='+sourceId)).tasks[0].id,scheduled);
@@ -242,6 +242,8 @@ async function run({origin,today},width,height,skin){
     await shiftTask();
     await el('.toast.has-action:has-text("已改到") button').click();
     await el(menu).waitFor();
+    await el('.tp-due-row [data-tp="open-day"][data-id="'+scheduled+'"]').waitFor({state:'detached'});
+    await el('.toast.has-action:has-text("已改到")').last().waitFor({state:'detached',timeout:13000});
     let retrace=0;
     page.on('request',req=>{if(req.method()==='POST'&&req.url().endsWith('/todos/plan/schedule'))retrace++;});
     let dropped=false;
