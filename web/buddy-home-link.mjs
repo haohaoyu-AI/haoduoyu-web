@@ -43,7 +43,7 @@ function delay(ms,signal) {
 // 空闲聊天原本每 20 秒轮询一次。首次进入先限次查这一份结果，无需整页重读。
 export async function readBuddyHome({who,grant,version,revision,signal}) {
   if(signal?.aborted)throw stopped();
-  if(!['aya','erha'].includes(who)||!grant||!hex.test(version)||!globalThis.crypto?.subtle)throw bad();
+  if(!['aya','erha'].includes(who)||!grant||!hex.test(version)||!hex.test(revision)||!globalThis.crypto?.subtle)throw bad();
   let item=sessions.get(who);
   if(item?.version!==version||item.grant!==grant) {
     item?.cancel?.abort();
@@ -53,7 +53,7 @@ export async function readBuddyHome({who,grant,version,revision,signal}) {
   const now=Date.now();
   if(item.running)return null;
   if(!item.id&&(now-item.at<3500||item.revision===revision&&revision))return null;
-  if(item.id&&now-item.at>40000) {item.id=null;item.keyPair=null;}
+  if(item.id&&(item.requested!==revision||now-item.at>40000)) {item.id=null;item.keyPair=null;}
   item.running=true;
   const controller=new AbortController(),stop=()=>controller.abort();
   const timer=setTimeout(stop,19000);
@@ -66,10 +66,10 @@ export async function readBuddyHome({who,grant,version,revision,signal}) {
       const keyPair=await crypto.subtle.generateKey(curve,false,['deriveKey']);
       const key=encode(await crypto.subtle.exportKey('raw',keyPair.publicKey));
       guard(who,item,signal);
-      item.keyPair=keyPair;
+      item.keyPair=keyPair;item.requested=revision;
       item.id=crypto.randomUUID();
-      body={op:'start',id:item.id,key,version};
-    } else body={op:'read',id:item.id,version};
+      body={op:'start',id:item.id,key,version,revision};
+    } else body={op:'read',id:item.id,version,revision};
     const call=payload=>apiNetwork('/buddy/chat/'+who+'/home',{method:'POST',body:payload,silent:true,cache:'no-store',
       headers:{'X-Public-Business':'1','X-Buddy-Chat':'1','X-Buddy-Grant':grant},signal:controller.signal,rejectAuthHeaders:true});
     let data=await call(body);
@@ -79,7 +79,7 @@ export async function readBuddyHome({who,grant,version,revision,signal}) {
       if(data.pending!==true)break;
       await delay(ms,controller.signal);
       guard(who,item,signal);
-      data=await call({op:'read',id:item.id,version});
+      data=await call({op:'read',id:item.id,version,revision});
       guard(who,item,signal);
     }
     if(data?.id!==item.id)throw bad();
@@ -87,6 +87,7 @@ export async function readBuddyHome({who,grant,version,revision,signal}) {
     let opened;
     try {opened=await openBox(item,who,data.box);} catch {throw bad();}
     guard(who,item,signal);
+    if(opened.revision!==revision)throw Object.assign(bad(),{code:'HOME_CHANGED'});
     item.revision=opened.revision;item.at=now;item.id=null;item.keyPair=null;
     return opened;
   } catch(error) {

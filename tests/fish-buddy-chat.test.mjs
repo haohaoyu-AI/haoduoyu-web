@@ -1039,9 +1039,9 @@ const catalog=(who='aya',version='1',revision='a')=>({provider:'codex',model:'ho
 const deskHeaders={'X-Buddy-Accept-Viewing':'1','X-Buddy-Accept-Home':'1'};
 const viewPull=(s,home,opts={})=>s.desk({op:'pull',slots:{aya:[0],erha:[0]},on:ON,home,...opts},{headers:deskHeaders});
 const random64=length=>randomBytes(length).toString('base64');
-const requestView=(record,id=randomUUID())=>({id,key:random64(65),version:record.version,op:'start'});
-const readView=({id,version})=>({id,version,op:'read'});
-const viewAnswer=(who,{id,version})=>({op:'homeReply',id,version,who,box:{key:random64(65),iv:random64(12),data:random64(1024)}});
+const requestView=(record,id=randomUUID())=>({id,key:random64(65),version:record.version,revision:record.revision,op:'start'});
+const readView=({id,version,revision})=>({id,version,revision,op:'read'});
+const viewAnswer=(who,{id,version,revision})=>({op:'homeReply',id,version,revision,who,box:{key:random64(65),iv:random64(12),data:random64(1024)}});
 
 test('主聊天独立展示本人模型和忙碌状态，旧版接单台兼容，改变或失效会唤醒页面',async t=>{
   const s=await chatSite(t),me=await s.device({chat:true});
@@ -1087,7 +1087,7 @@ test('主聊天临时密封结果分设备、助手和代次隔离，取走即�
   assert.equal((await post(read)).data.pending,true);
   const pull=await viewPull(s,home);
   assert.deepEqual(pull.data.items,[]);
-  assert.deepEqual(pull.data.requests,[{id:request.id,key:request.key,who:'aya',version:request.version}]);
+  assert.deepEqual(pull.data.requests,[{id:request.id,key:request.key,who:'aya',version:request.version,revision:request.revision}]);
   assert.equal((await s.desk({...answer,text:'没有正文'})).status,400);
   assert.equal((await s.desk({...answer,who:'erha'})).data.saved,false);
   const done=await s.desk(answer);
@@ -1115,6 +1115,15 @@ test('主聊天已切换、设备撤权或页面超时，未取的密文和迟�
   assert.equal((await s.desk(viewAnswer('erha',a))).data.saved,false);
   assert.equal(await count(),0);
   await viewPull(s,home);
+  const sealed=requestView(home.erha);
+  await post(sealed);
+  assert.equal((await s.desk(viewAnswer('erha',sealed))).data.saved,true);
+  // 同一次主聊天中撤回整轮。切换前密封好的结果也不能再取。
+  home.erha.revision='f'.repeat(64);
+  await viewPull(s,home);
+  assert.equal((await post(readView(sealed))).code,'HOME_CHANGED');
+  assert.equal((await post({...readView(sealed),revision:home.erha.revision})).code,'HOME_EXPIRED');
+  assert.equal(await count(),0);
   const abandoned=requestView(home.erha);
   await post(abandoned);
   await s.app.db.prepare("UPDATE matrix_buddy_chat SET created_at=? WHERE state='home-wait'").bind(new Date(Date.now()-46000).toISOString()).run();
