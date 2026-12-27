@@ -403,3 +403,22 @@ test('等回答时先保存再编辑，查字保留整句和原编号，自动�
   await open(null);
   await box.getByText(/本句解释/).waitFor();
 });
+
+test('超过四分钟原授权明确查无回执，允许本人重新发送，不自动投递',async t=>{
+  let count=0;
+  const {box,open,page,click}=await setup(t,route=>{
+    const req=route.request(),id=new URL(req.url()).searchParams.get('id');
+    if(req.method()==='POST'){count++;return route.abort();}
+    return route.fulfill({json:{data:id?{id,found:false}:{grant:'one',models:['cli-sol']}}});
+  });
+  await open(sample);
+  await click('查字');await click('发送问题');
+  await box.getByText(/结果未确认/).waitFor();
+  await page.evaluate(()=>{const now=Date.now();Date.now=()=>now+241000;});
+  await click('查询回答');
+  await box.getByText(/没有送到/).waitFor();
+  assert.equal(count,1);
+  await click('发送问题');
+  await box.getByText(/结果未确认/).waitFor();
+  assert.equal(count,2);
+});

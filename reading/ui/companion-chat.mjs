@@ -161,7 +161,9 @@ export function connectChat({box,source,quote,note,persist,excerpt,question,look
           }
           status.textContent='正在发送…';
           try{
-            await request(signal,grant,null,{id:entry.id,model,...input});
+            const sent=await request(signal,grant,null,{id:entry.id,model,...input});
+            if(!active())return;
+            if(sent?.message?.id===entry.id){pending.received=true;persist();}
           }catch(error){
             if(!active())return;
             if(error.rejected){
@@ -176,7 +178,14 @@ export function connectChat({box,source,quote,note,persist,excerpt,question,look
       const {id,model:engine}=pending;
       const result=await request(signal,grant,id);
       if(!active())return;
-      if(result.id!==id||!result.found||result.model!==engine)throw new Error();
+      if(result.id!==id)throw new Error();
+      if(result.found===false&&pending.grant===grant&&!pending.received&&Date.now()-pending.start>=240000){
+        clearReceipt();
+        status.textContent='没有送到，请重新点发送';
+        return;
+      }
+      if(!result.found||result.model!==engine)throw new Error();
+      if(!pending.received){pending.received=true;persist();}
       if(result.state==='done'&&result.answer&&Number.isFinite(Date.parse(result.at))){
         if(!await check(signal)||!active()){
           if(active()){status.textContent='登录待确认，请稍后查询回答';later();}
@@ -189,6 +198,7 @@ export function connectChat({box,source,quote,note,persist,excerpt,question,look
         if(stored)clearReceipt(true);
         else pending=null;
       }else if(['failed','cancelled'].includes(result.state)){
+        finished=note.answeredText=pending.text||text;
         clearReceipt();
         status.textContent=errors[result.why]||'这次未能回答，问题已保留';
       }else{
