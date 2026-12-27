@@ -26,14 +26,18 @@ test('color remains on author names through rerenders without altering reports o
   }};
   const originalDocument = globalThis.document;
   globalThis.document = {querySelector: () => root};
-  const items = authors.map(author => ({author, content: '2026-11-06\n**重点**\n\n- 保留原文', created_at: '2026-11-07T01:00:00Z'}));
+  const items = authors.map(author => ({id:author, author, content: '2026-11-06\n**重点**\n\n- 保留原文', created_at: '2026-11-07T01:00:00Z'}));
   const originalItems = JSON.stringify(items);
   try {
     for (const date of ['2026-11-07', '2026-11-06', '2026-11-07']) {
       paintAiReports(items, '', false, date);
+      const folded = elements.get('#ai-report-list').innerHTML;
+      assert.doesNotMatch(folded, /ai-report-markdown|保留原文|<details[^>]+ open/);
+      assert.equal((folded.match(/class="ai-read-title">重点/g) || []).length, 3);
+      paintAiReports(items, '', false, date, date.slice(0,7), {expanded:new Set(authors)});
       const html = elements.get('#ai-report-list').innerHTML;
       for (const [index, author] of authors.entries()) {
-        assert.ok(html.includes(`<strong class="ai-report-author ai-report-author--${classes[index]}">${author}：</strong>`));
+        for (const rendered of [folded, html]) assert.ok(rendered.includes(`<strong class="ai-report-author ai-report-author--${classes[index]}">${author}：</strong>`));
       }
       assert.doesNotMatch(html, /<h3[^>]*>Grok bot<\/h3>/);
       assert.equal((html.match(/<div class="ai-report-markdown"><p><strong>重点<\/strong><\/p><ul><li>保留原文<\/li><\/ul><\/div>/g) || []).length, 3);

@@ -1,9 +1,8 @@
-import {state} from '../core/state.mjs';
-import {e} from '../core/dom.mjs';
-import {dailyNotesToday} from '../core/daily-notes-state.mjs';
+import {e,icon} from '../core/dom.mjs';
+import {dailyNotesToday,validDailyNotesDate} from '../core/daily-notes-state.mjs';
+import {day as bjDay,reviewDateTime} from '../core/review-data.mjs';
 import {renderSafeMarkdown} from '../core/safe-markdown.mjs';
 
-// 2026-12-16 主人：一页纸、待拍板都不用了，只留日报和周报。
 export function renderAiReports() {
   return `<section id="ai-reports" aria-label="AI 日报">
     <div class="ai-board">
@@ -14,52 +13,52 @@ export function renderAiReports() {
         <button class="btn" type="button" data-ai-daily-tab="weekly" aria-pressed="false">周报</button>
       </div></header>
       <section data-ai-daily-panel="reports">
-      <div class="ai-calendar-layout"><button class="btn ai-calendar-step" type="button" data-ai-report-month="-1" aria-label="上个月">‹</button>
-        <div class="ai-calendar-body"><h2 id="ai-report-date-title" aria-live="polite"></h2><div id="ai-report-calendar"></div></div>
-        <button class="btn ai-calendar-step" type="button" data-ai-report-month="1" aria-label="下个月">›</button></div>
-      <p id="ai-report-list-status" role="status"></p>
-      <div id="ai-report-dayhead"></div><div id="ai-report-list" aria-live="polite"></div>
+      <div class="ai-read-filters">
+        <select class="input" id="ai-read-axis" aria-label="按哪种日期查看">
+          <option value="work">工作日期</option><option value="submitted">提交日期</option>
+        </select>
+        <select class="input" id="ai-read-by" aria-label="按作者筛选"><option value="">全部作者</option></select>
+        <label class="ai-read-search">${icon('search')}<input class="input" id="ai-read-query" type="search"
+          placeholder="跨月搜标题、正文或署名" aria-label="跨月搜标题、正文或署名" autocomplete="off"></label>
+      </div>
+      <div class="ai-calendar-layout">
+        <button class="btn ai-calendar-step" type="button" data-ai-report-month="-1" aria-label="上个月">‹</button>
+        <button type="button" id="ai-report-date-title" aria-expanded="false" aria-controls="ai-report-calendar" title="选择日期"></button>
+        <button class="btn ai-calendar-step" type="button" data-ai-report-month="1" aria-label="下个月">›</button>
+        <button type="button" class="ai-read-action" data-ai-range>全部月份</button>
+      </div>
+      <div id="ai-report-calendar" hidden></div>
+      <div class="ai-read-tools"><p id="ai-report-list-status" role="status"></p>
+        <button type="button" class="ai-read-action" data-ai-clear hidden>清除筛选</button>
+        <button type="button" class="ai-read-action" data-ai-unfold hidden>全部展开</button>
+      </div>
+      <div id="ai-report-list"></div>
       </section>
-      <section data-ai-daily-panel="weekly" hidden><p id="ai-weekly-status" role="status"></p>
+      <section data-ai-daily-panel="weekly" hidden>
+        <p class="ai-weekly-note">二哈每周日北京时间 20:00 整理写作技能包升级草案，标明「等主人确认」。主人确认、改动生效后，二哈会在同一份周报里补记生效步骤。</p>
+        <p id="ai-weekly-status" role="status"></p>
         <div id="ai-weekly-list" class="content-review"></div></section>
       </section>
     </div>
   </section>`;
 }
 
-const dateFormatter = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
-});
-const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false
-});
-
 export function reportContent(value) {
   const content = String(value ?? '');
   const firstLine = content.split(/\r?\n/, 1)[0];
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(firstLine) ? new Date(`${firstLine}T00:00:00Z`) : null;
-  if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== firstLine)
-    return {workDate: null, body: content};
+  if (!validDailyNotesDate(firstLine)) return {workDate: null, body: content};
   return {workDate: firstLine, body: content.slice(firstLine.length).replace(/^\r?\n/, '')};
 }
 
 export function reportDay(row) {
-  const {workDate} = reportContent(row.content);
-  const date = new Date(row.created_at);
-  if (workDate) return workDate;
-  if (!Number.isFinite(date.getTime())) return '';
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts(date).map(part => [part.type, part.value]));
-  return `${parts.year}-${parts.month}-${parts.day}`;
+  return reportContent(row.content).workDate || bjDay(row.created_at);
 }
 
-/** The day a report is shown on: the morning after the work day it reports, the same rule as the day view. */
+// Legacy morning-view helper. The reader itself groups by the actual work or submission day.
 export function reportShownDay(row) {
   const day = reportDay(row);
   return day ? new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : '';
 }
-const shortDay = date => `${Number(date.slice(5,7))}月${Number(date.slice(8))}日`;
 
 // Only explicit known names are mapped. Unrecognized historical names remain visible.
 export function reportGroup(author) {
@@ -75,108 +74,114 @@ export function reportAuthorClass(author) {
   return `ai-report-author ai-report-author--${colors[reportGroup(author)]}`;
 }
 
-export function paintAiCalendar(selectedDate, visibleMonth = selectedDate.slice(0,7), selector = '#ai-reports') {
+export function paintAiCalendar(selectedDate, visibleMonth = selectedDate.slice(0,7), selector = '#ai-reports', daysWithReports = new Set()) {
   const root = document.querySelector(selector);
   if (!root) return;
   root.querySelector('#ai-report-date-title').textContent = `${Number(visibleMonth.slice(0, 4))}年${Number(visibleMonth.slice(5, 7))}月`;
   const first = new Date(`${visibleMonth}-01T00:00:00Z`);
-  const days = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const end = new Date(first);
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
   let calendar = '<div class="ai-calendar-grid">' + ['日','一','二','三','四','五','六'].map(d => `<span>${d}</span>`).join('');
   calendar += '<span></span>'.repeat(first.getUTCDay());
-  for (let day = 1; day <= days; day++) {
+  for (let day = 1; day <= end.getUTCDate(); day++) {
     const date = `${visibleMonth}-${String(day).padStart(2, '0')}`;
     calendar += `<button type="button" class="btn text" data-ai-report-select="${date}" aria-label="${date}" ` +
-      `${date === selectedDate ? 'aria-current="date"' : ''}>${day}</button>`;
+      `${date === selectedDate ? 'aria-current="date"' : ''}${daysWithReports.has(date) ? ' data-has-report' : ''}>${day}</button>`;
   }
   root.querySelector('#ai-report-calendar').innerHTML = calendar + '</div>';
 }
 
-export function paintAiReports(items, error = '', loading = false, selectedDate = dailyNotesToday(), visibleMonth = selectedDate.slice(0,7)) {
-  const root = document.querySelector('#ai-reports');
-  if (!root) return;
-  const status = root.querySelector('#ai-report-list-status');
-  status.textContent = error || (loading || items.length ? '' : '暂无汇报');
-  paintAiCalendar(selectedDate, visibleMonth);
-  const rows = [];
-  const groups = { 'Grok bot': [], Gemini: [], GPT: [], '其他作者': [] };
-  for (const row of items) {
-    const date = new Date(row.created_at);
-    const validDate = Number.isFinite(date.getTime());
-    const submissionDay = validDate ? dateFormatter.format(date) : '日期未知';
-    const {body} = reportContent(row.content);
-    const stamp = validDate ? `${submissionDay} ${timeFormatter.format(date)}（北京时间）` : String(row.created_at ?? '未知');
-    const author = String(row.author ?? '');
-    const group = reportGroup(author);
-    groups[group].push(`<article class="card field-spaced ai-report-card" title="提交于 ${e(stamp)}">` +
-      `<p><strong class="${reportAuthorClass(author)}">${e(author)}：</strong></p>` +
-      `<div class="ai-report-markdown">${renderSafeMarkdown(body)}</div></article>`);
-  }
-  for (const [name, entries] of Object.entries(groups)) {
-    if (name === '其他作者' && !entries.length) continue;
-    const heading = name === '其他作者' ? `<h3 class="${reportAuthorClass(name)}">${name}</h3>` : '';
-    rows.push(`<section>${heading}${entries.length ? entries.join('') : '<p>暂无汇报</p>'}</section>`);
-  }
-  root.querySelector('#ai-report-list').innerHTML = loading || error ? '' : rows.join('');
-}
-
 const WEEKDAYS = ['周日','周一','周二','周三','周四','周五','周六'];
-/** "11月13日 周五", the same date wording as the notes timeline. */
 export function reportDayTitle(date) {
   return `${Number(date.slice(5,7))}月${Number(date.slice(8))}日 ${WEEKDAYS[new Date(date + 'T00:00:00Z').getUTCDay()]}`;
 }
-/** Plain first lines of a Markdown report, for the timeline card. */
+
+// Keep explicit titles intact, including punctuation. For untitled text stop at the first sentence or line.
 export function reportPreview(markdown) {
-  return String(markdown ?? '').replace(/```[\s\S]*?```/g, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[\s#>*+-]+/gm, '').replace(/[*_`~|]/g, '')
-    .split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 2).join(' ');
+  let first = '', code = false;
+  for (const line of String(markdown ?? '').split(/[\r\n\u2028\u2029]/)) {
+    if (/^\s*```/.test(line)) { code = !code; continue; }
+    if (code || !line.trim()) continue;
+    const heading = line.trim().match(/^(?:#{1,6}\s+|标题[：:]\s*)(.+)$/);
+    if (first && (!heading || /^#{2,}/.test(line.trim()))) continue;
+    const text = (heading?.[1] || line.trim()).replace(/^(?:[-*+>]\s+|\d+[.)]\s+|\d+、\s*)/, '')
+      .replace(/\[([^\[\]]+)\]\([^()]*\)/g, '$1').replace(/\*\*|__|`/g, '').trim();
+    if (heading && text) return text;
+    if (!first && text) {
+      if (/^(?:\*\*.*\*\*|__.*__)$/.test(line.trim())) return text;
+      first = text.match(/^.*?(?:[。！？!?]+|\.(?=\s|$)|$)/u)[0];
+    }
+  }
+  return first || '查看原文';
 }
-/** AI reports as a diary timeline: one row per work day in the month, newest first; a row opens that day. */
-export function paintAiReportTimeline(items, month, {loading = false, error = ''} = {}) {
+
+// Read pages return immutable rows. Keep derived text only for the lifetime of those rows.
+const reportFields = new WeakMap();
+export function reportEntry(row) {
+  if (reportFields.has(row)) return reportFields.get(row);
+  const {body,workDate} = reportContent(row.content), title = reportPreview(body);
+  const stamp = reviewDateTime(row.created_at), submitted = stamp.slice(0,10);
+  const author = String(row.author || '未署名');
+  const entry = {author,body,title,workDate,work:workDate || submitted,submitted,stamp,
+    search:[author,title,body].join('\n').toLowerCase()};
+  reportFields.set(row, entry);
+  return entry;
+}
+
+export function reportDays(items, {axis = 'work', author = '', query = ''} = {}) {
+  const days = new Map(), keyword = query.trim().toLowerCase();
+  for (const row of items) {
+    const entry = reportEntry(row);
+    if (author && entry.author !== author || keyword && !entry.search.includes(keyword)) continue;
+    const date = axis === 'submitted' ? entry.submitted : entry.work;
+    if (!days.has(date)) days.set(date, []);
+    days.get(date).push(row);
+  }
+  return days;
+}
+
+function reportAvatar(author) {
+  const name = author.trim();
+  const who = name === '阿雅' ? 'aya' : ['二哈','二哈写作'].includes(name) ? 'erha' : '';
+  const image = who ? `<img src="/buddy-avatar-${who}.webp" alt="" loading="lazy" width="36" height="36">` : '';
+  return `<span class="ai-read-face" aria-hidden="true">${e(String.fromCodePoint(name.codePointAt(0) || 63))}${image}</span>`;
+}
+
+export function reportBody(row) {
+  return `<div class="ai-report-markdown">${renderSafeMarkdown(reportEntry(row).body)}</div>`;
+}
+
+function reportCard(row, axis, open) {
+  const {author,workDate,title,stamp,submitted} = reportEntry(row);
+  const time = stamp ? stamp.slice(11) : '';
+  const work = !workDate ? '未写工作日期' : axis === 'submitted' && submitted !== workDate ? `工作日 ${workDate}` : '';
+  const full = submitted && axis !== 'submitted' && submitted !== workDate;
+  const stampText = full && workDate?.slice(0,4) === submitted.slice(0,4) ? stamp.slice(5) : stamp;
+  const meta = [work, submitted ? `${full ? stampText : time} 提交` : '提交时间未知'].filter(Boolean)
+    .map(text => `<span>${e(text)}</span>`).join('');
+  const hint = stamp ? `提交于 ${stamp.replaceAll('-', '/')}（北京时间）` : '提交时间未知';
+  return `<details class="ai-read-item" data-ai-row="${e(row.id)}"${open ? ' open' : ''}>` +
+    `<summary title="${e(hint)}">${reportAvatar(author)}<span class="ai-read-copy"><span class="ai-read-meta">` +
+    `<strong class="${reportAuthorClass(author)}">${e(author)}：</strong>${meta}</span>` +
+    `<span class="ai-read-title">${e(title)}</span></span>${icon('chev')}</summary>${open ? reportBody(row) : ''}</details>`;
+}
+
+export function paintAiReports(items, error = '', loading = false, selectedDate = dailyNotesToday(), visibleMonth = selectedDate.slice(0,7), options = {}) {
   const root = document.querySelector('#ai-reports');
   if (!root) return;
-  paintAiCalendar(`${month}-01`, month);
-  const days = new Map();
-  for (const row of items) {
-    const day = reportShownDay(row);
-    if (day.startsWith(month)) days.set(day, [...(days.get(day) || []), row]);
-  }
-  root.querySelector('#ai-report-list-status').textContent = error || (loading ? '' : days.size ? '' : '这个月还没有汇报');
-  const head = root.querySelector('#ai-report-dayhead');
-  if (head) head.innerHTML = '';
-  const today = dailyNotesToday(), pinned = days.get(today) || [];
-  days.delete(today);
-  const rows = [...days.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([date, list]) => {
-    const preview = list.map(row => `${reportGroup(row.author)}：${reportPreview(reportContent(row.content).body)}`).join('\n');
-    const authors = [...new Set(list.map(row => reportGroup(row.author)))].join(' · ');
-    const covered = [...new Set(list.map(reportDay))].sort().map(shortDay).join('、');
-    return `<button type="button" class="notes-tl-day" data-ai-report-open="${date}" aria-label="${e(reportDayTitle(date))}的汇报，打开">` +
-      `<span class="notes-tl-date"><span class="notes-tl-num">${Number(date.slice(8))}</span>` +
-      `<span class="notes-tl-week">${reportDayTitle(date).split(' ')[1]}</span></span><span class="notes-tl-dot"></span>` +
-      `<span class="notes-tl-card"><span class="notes-tl-preview">${e(preview)}</span>` +
-      `<span class="notes-tl-foot">汇报 ${e(covered)} · ${e(authors)} · ${list.length} 份</span></span></button>`;
-  });
-  const top = month === today.slice(0, 7) ? todayReports(today, pinned) : '';
-  root.querySelector('#ai-report-list').innerHTML = loading || error ? '' :
-    top + (rows.length ? `${top ? '<h3 class="ai-today-more">更早</h3>' : ''}<div class="notes-tl">${rows.join('')}</div>` : '');
-  if (!loading && !error && top) root.querySelector('#ai-report-list-status').textContent = '';
-}
-/** Today's reports, open in full above the timeline; they cover yesterday's work. */
-function todayReports(today, list) {
-  const yesterday = new Date(Date.parse(today + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
-  const head = `<h3 class="ai-today-title">今天 · ${e(reportDayTitle(today))}</h3>` +
-    `<p class="notes-read-sub">说的是昨天（${e(reportDayTitle(yesterday))}）</p>`;
-  if (!list.length) return `<section class="ai-today">${head}<p class="muted">今天的汇报还没到。</p></section>`;
-  const order = ['Grok bot', 'Gemini', 'GPT', '其他作者'];
-  const sorted = [...list].sort((a, b) => order.indexOf(reportGroup(a.author)) - order.indexOf(reportGroup(b.author)) ||
-    String(a.created_at).localeCompare(String(b.created_at)));
-  return `<section class="ai-today">${head}${sorted.map(row => `<article class="ai-today-report">` +
-    `<p><strong class="${reportAuthorClass(row.author)}">${e(String(row.author ?? ''))}：</strong></p>` +
-    `<div class="ai-report-markdown">${renderSafeMarkdown(reportContent(row.content).body)}</div></article>`).join('')}</section>`;
-}
-/** Back link and title above one opened day. */
-export function paintAiReportDayHead(date) {
-  const head = document.querySelector('#ai-reports #ai-report-dayhead');
-  if (head) head.innerHTML = date ? '<button type="button" class="notes-read-back" data-ai-report-back="1">← 返回时间轴</button>' +
-    `<h3 class="notes-read-title">${e(reportDayTitle(date))} 的汇报</h3>` +
-    `<p class="notes-read-sub">说的是前一天（${e(reportDayTitle(new Date(Date.parse(date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10)))}）</p>` : '';
+  const {axis,range = '',expanded = new Set()} = options, days = reportDays(items, options);
+  paintAiCalendar(selectedDate, visibleMonth, '#ai-reports', new Set(days.keys()));
+  const dates = [...days.keys()].filter(day => day.startsWith(range)).sort().reverse();
+  const count = dates.reduce((n, day) => n + days.get(day).length, 0);
+  const empty = !items.length ? '还没有日报。' : options.query || options.author ? '没有找到符合条件的日报。' :
+    range.length === 10 ? '这天没有日报。' : '这个月还没有日报。';
+  root.querySelector('#ai-report-list-status').textContent = error || (loading ? '正在读取日报…' : count ? `${count} 份 · 北京时间` : empty);
+  const toggle = root.querySelector('[data-ai-unfold]');
+  toggle.hidden = !count || loading || Boolean(error);
+  toggle.textContent = expanded.size && dates.every(day => days.get(day).every(row => expanded.has(row.id))) ? '全部收起' : '全部展开';
+  root.querySelector('#ai-report-list').innerHTML = loading || error ? '' : dates.map(date => {
+    const heading = date ? (range ? '' : date.slice(0,4) + '年') + reportDayTitle(date) : '日期未知';
+    return `<section class="ai-read-day"><h3>${e(heading)}</h3>` +
+      days.get(date).map(row => reportCard(row, axis, expanded.has(row.id))).join('') + '</section>';
+  }).join('');
 }
