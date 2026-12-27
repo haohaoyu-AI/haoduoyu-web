@@ -6,46 +6,68 @@ import {validDate} from '../shared/drive-archive.mjs';
 import {markdownSections} from '../shared/diary-voice.mjs';
 
 const reply=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
-const invalid=()=>fail(400,'INVALID_DIARY_CHANGE','请核对日期和内容，周总结最多 6000 字');
 const stale=()=>fail(409,'VERSION_CONFLICT','内容已更新，请刷新后再改');
 const monday=date=>validDate(date)&&new Date(date).getUTCDay()===1&&date<=beijingDay(Date.now());
 
-// Like voice summaries, keep immutable revisions in the backed-up audit table.
-// The primary key prefix bounds reads to this owner's weeks, even on a large site.
-export async function weekly(db,request,grant) {
-  const prefix='weekly:'+grant.userId+':';
+const validMonth=value=>typeof value==='string'&&/^(?!0000)\d{4}-(0[1-9]|1[012])$/.test(value);
+const monthNumber=value=>Number(value.slice(0,4))*12+Number(value.slice(5));
+const monthRange=(from,to)=>validMonth(from)&&validMonth(to)&&from<=to&&monthNumber(to)-monthNumber(from)<12;
+const weekRange=(from,to)=>validDate(from)&&validDate(to)&&from<=to&&shift(from,366)>=to;
+const thisMonth=value=>validMonth(value)&&value<=beijingDay(Date.now()).slice(0,7);
+const weekSpec={kind:'weekly',field:'week',label:'周总结',valid:monday,range:weekRange};
+const monthSpec={kind:'monthly',field:'month',label:'月小结',valid:thisMonth,range:monthRange};
+export const weekly=(db,request,grant)=>summary(db,request,grant,weekSpec);
+export const monthly=(db,request,grant)=>summary(db,request,grant,monthSpec);
+
+// Keep immutable revisions in the backed-up audit table. The period kind and owner
+// bound every read. A calendar range fetches just the newest revision per period.
+async function summary(db,request,grant,{kind,field,label,valid,range}) {
+  const prefix=kind+':'+grant.userId+':';
+  const invalid=()=>fail(400,'INVALID_DIARY_CHANGE','请核对日期和内容，'+label+'最多 6000 字');
   const query=new URL(request.url).searchParams;
   const read=request.method==='GET';
+  const unpack=row=>{
+    const {[field]:period,markdown,version}=JSON.parse(row.detail_json);
+    return {[field]:period,markdown,version};
+  };
   if(read&&!query.size) {
-    const items=await storeFor(db).all(`SELECT entity_id AS week,COUNT(*) AS version FROM audit
+    const rows=await storeFor(db).all(`SELECT entity_id,COUNT(*) AS version FROM audit
       WHERE id>=? AND id<? GROUP BY entity_id ORDER BY entity_id DESC`,prefix,prefix+'~');
-    return reply({items});
+    return reply({items:rows.map(row=>({[field]:row.entity_id,version:row.version}))});
   }
-  // 日记列表一次取齐一段时间里各周的最新一版（from、to 是周一的范围，最多跨 366 天），不用每周问一次。
   if(read&&(query.has('from')||query.has('to'))) {
     const from=query.get('from'),to=query.get('to');
-    if(query.size!==2||!validDate(from)||!validDate(to)||from>to||shift(from,366)<to)throw invalid();
+    if(query.size!==2||!range(from,to))throw invalid();
     const rows=await storeFor(db).all(`SELECT detail_json FROM audit WHERE id IN
       (SELECT MAX(id) FROM audit WHERE id>=? AND id<? GROUP BY entity_id) ORDER BY id DESC`,prefix+from+':',prefix+to+':~');
-    return reply({items:rows.map(row=>JSON.parse(row.detail_json))});
+    return reply({items:rows.map(unpack)});
   }
   const body=read?Object.fromEntries(query):await bodyFor(request);
-  const {week,markdown,version}=body;
-  if(!monday(week)||(read?query.size!==1:query.size||Object.keys(body).sort().join()!=='markdown,version,week'||
-      !Number.isSafeInteger(version)||version<0||!markdownSections(markdown)))throw invalid();
-  const key=prefix+week+':';
+  const {[field]:period,markdown,version}=body;
+  if(!valid(period))throw invalid();
+  const key=prefix+period+':';
+  const revision=id=>key+String(id).padStart(12,'0');
+  if(read&&kind==='monthly'&&version!==undefined) {
+    if(query.size!==2||!/^[1-9]\d{0,11}$/.test(version))throw invalid();
+    const row=await storeFor(db).get('SELECT detail_json FROM audit WHERE id=?',revision(version));
+    if(!row)throw fail(404,'NOT_FOUND','找不到这版月小结');
+    return reply(unpack(row));
+  }
+  if(read?query.size!==1:query.size||Object.keys(body).length!==3||
+      !Number.isSafeInteger(version)||version<0||!markdownSections(markdown))throw invalid();
   async function latest(store) {
     const row=await store.get('SELECT detail_json FROM audit WHERE id>=? AND id<? ORDER BY id DESC LIMIT 1',key,key+'~');
-    return row?JSON.parse(row.detail_json):{week,markdown:'',version:0};
+    return row?unpack(row):{[field]:period,markdown:'',version:0};
   }
   if(read)return reply(await latest(storeFor(db)));
   const result=await mutate(db,async store=>{
     const current=await latest(store);
     if(current.markdown===markdown)return {replayed:true,data:current};
     if(current.version!==version)throw stale();
-    const data={week,markdown,version:version+1};
-    store.queue("INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,'diary.weekly',?,?,?)",
-      key+String(data.version).padStart(12,'0'),'user:'+grant.userId,week,JSON.stringify(data),now());
+    const data={[field]:period,markdown,version:version+1};
+    const detail=kind==='monthly'?{...data,by:grant.mcp?grant.id:'owner'}:data;
+    store.queue('INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)',
+      revision(data.version),'user:'+grant.userId,'diary.'+kind,period,JSON.stringify(detail),now());
     return {actor:diaryActor(grant),data};
   });
   return reply(result.data);

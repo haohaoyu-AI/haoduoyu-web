@@ -1084,3 +1084,65 @@ test('一句话总结今天：主人点了才请 AI 写，助理能读能改；�
   const kept=await target.db.prepare("SELECT response_json FROM matrix_idempotency WHERE key=?").bind('day-line:'+day).first();
   assert.equal(JSON.parse(kept.response_json).text,'稿子写完了，心里踏实。','备份里带着');
 });
+
+test('月小结按自然月保留原稿和来源，换助理修订，网页与旧连接读的都是当前稿',async t=>{
+  const app=await setup(t),one=await app.connect('第一位'),two=await app.connect('第二位');
+  const route='/assistant/monthly',month='2023-12',url='/api/v1'+route;
+  const read=(query,options)=>app.call(url+query,{cookie:app.cookie,...options});
+  const get=(version)=>app.tool(two.token,'get_monthly_summary',{month,version});
+  const save=(agent,version,markdown)=>app.tool(agent.token,'save_monthly_summary',{month,version,markdown});
+  const tools=(await app.rpc(one.token,'tools/list')).json.result.tools.map(tool=>tool.name);
+  for(const name of ['list_monthly_summaries','get_monthly_summary','save_monthly_summary'])assert.ok(tools.includes(name));
+  assert.equal((await api(app,one,'GET','/assistant/me')).monthly_summary.path,route);
+  assert.deepEqual(await get(),{month,markdown:'',version:0});
+  assert.deepEqual((await read('?from=2023-01&to=2023-12')).data.items,[]);
+  const first={month,version:1,markdown:'## 月末回望\n\n- 一段合成记录'};
+  const second={month,version:2,markdown:'## 月末回望\n\n- 新修订的合成记录'};
+  assert.deepEqual(await save(one,0,first.markdown),first);
+  assert.deepEqual(await save(one,0,first.markdown),first);
+  assert.match((await save(two,0,'迟到的初稿')).error,/内容已更新/);
+  assert.deepEqual(await get(),first);
+  assert.deepEqual(await api(app,two,'POST',route,{...second,version:1}),second);
+  assert.match((await save(one,1,'迟到的修订')).error,/内容已更新/);
+  assert.deepEqual(await get(1),first);
+  assert.deepEqual(await get(),second);
+  assert.deepEqual(await api(app,one,'GET',route+'?month='+month),second);
+  const current=await read('?month='+month);
+  assert.deepEqual(current.data,second);
+  assert.match(current.headers.get('cache-control'),/no-store/);
+  const rows=await app.db.prepare("SELECT detail_json FROM matrix_audit WHERE action='diary.monthly' ORDER BY id").all();
+  assert.deepEqual(rows.results.map(row=>JSON.parse(row.detail_json).by),[one.id,two.id]);
+  const next={month:'2024-01',markdown:'下月的合成记录',version:1};
+  assert.deepEqual(await app.tool(one.token,'save_monthly_summary',{...next,version:0}),next);
+  assert.deepEqual((await app.tool(one.token,'list_monthly_summaries')).items,[{month:next.month,version:1},{month,version:2}]);
+  assert.deepEqual((await read('?from=2023-12&to=2024-01')).data.items,[next,second]);
+  assert.deepEqual((await read('?from=2023-01&to=2023-12')).data.items,[second]);
+  assert.deepEqual((await read('?from=2024-01&to=2024-01')).data.items,[next]);
+  assert.deepEqual((await app.tool(two.token,'list_weekly_summaries')).items,[]);
+  assert.equal((await read('?month='+month+'&version=3')).status,404);
+});
+
+test('月小结校验月份、范围、版本和归属，不接受空稿，不开放未登录或关闭日记的写入',async t=>{
+  const app=await setup(t),agent=await app.connect('合成连接'),url='/api/v1/assistant/monthly';
+  const headers={Origin:app.origin,'X-Public-Business':'1'},owner={cookie:app.cookie};
+  const valid={month:'2024-02',version:0,markdown:'合成记录'};
+  const write=(changes,opts)=>app.call(url,{...owner,method:'POST',headers,body:{...valid,...changes},...opts});
+  for(const query of ['month=2024-00','month=2024-13','month=2024-1','month=2024-01&month=2024-02','month=2024-02&version=0',
+    'month=2024-02&version=-1','from=2024-01&to=2025-01','from=2024-02&to=2024-01','from=2024-01','from=2024-02&to=2024-13'])
+    assert.equal((await app.call(url+'?'+query,owner)).status,400,query);
+  for(const changes of [{month:'0000-01'},{month:'9999-12'},{month:['2024-02']},{version:-1},{version:'0'},{extra:1},
+    {markdown:' \n'},{markdown:'长'.repeat(6001)},{markdown:'不可见\0字符'}])assert.equal((await write(changes)).status,400);
+  assert.equal((await write({},{headers:{}})).status,403);
+  assert.equal((await write({},{headers:{...headers,'X-Diary-Owner':'wrong'}})).status,403);
+  assert.equal((await write({},{settings:{...app.env,DIARY_PAGE:'0'}})).status,403);
+  assert.ok([401,403].includes((await write({},{cookie:undefined})).status));
+  assert.ok([401,403].includes((await app.call(url+'?month=2024-02')).status));
+  const disabled={...app.env,LOGIN_REQUIRED:'0'};
+  const listed=await app.rpc(agent.token,'tools/list',{},disabled);
+  assert.ok(!listed.json.result.tools.some(tool=>tool.name.includes('monthly_summar')));
+  assert.ok((await app.tool(agent.token,'save_monthly_summary',valid,disabled)).error);
+  assert.deepEqual((await app.call(url,owner)).data.items,[]);
+  const results=await Promise.all([write({markdown:'并发甲'}),write({markdown:'并发乙'})]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  assert.deepEqual((await app.call(url,owner)).data.items,[{month:valid.month,version:1}]);
+});
