@@ -10,8 +10,15 @@ const errors={
   VALIDATION_ERROR:'书名、章节、摘录或问题含有不支持的隐藏字符，请检查内容',
   CHAT_DEVICE:'请先在这台设备开通鱼搭子聊天',CHAT_GRANT:'设备授权已变化，请重新打开',
   CHAT_OFFLINE:'所选模型已离线，问题已保留',CHAT_BUSY:'上一条还在处理或额度已达上限',
-  BUDDY_CHAT_CLOSED:'模型直连尚未开启',timeout:'回答超时','cli-quota':'所选模型额度不足',
-  'cli-login':'所选模型需要重新登录','cli-unavailable':'所选模型暂时不可用'
+  BUDDY_CHAT_CLOSED:'模型直连尚未开启'
+};
+// 只解释服务端明确返回的原因，其余一律说没有答成，不猜。
+const failures={
+  'cli-quota':'这个模型额度用完了，换一个再试',
+  'cli-login':'这个模型需要重新登录，先换一个再试',
+  'cli-unavailable':'这个模型暂时用不了，换一个或稍后再试',
+  'cli-long':'回答太长，没能送回来，把问题问小一点再试',
+  timeout:'等太久没有等到回答，可以再发一次，也可以换一个模型'
 };
 
 async function request(signal,grant,id,body){
@@ -203,9 +210,9 @@ export function connectChat({box,source,quote,note,persist,excerpt,question,look
         if(stored)clearReceipt(true);
         else pending=null;
       }else if(['failed','cancelled'].includes(result.state)){
-        finished=note.answeredText=pending.text||text;
+        // 模型明确没答成，不算已有回答。本人再点一次是新的提问。
         clearReceipt();
-        status.textContent=errors[result.why]||'这次未能回答，问题已保留';
+        status.textContent=failures[result.why]||'这次没有答成，问题已保留，可以再发一次';
       }else{
         status.textContent='等待 '+names[engine]+' 回答…';
         later();

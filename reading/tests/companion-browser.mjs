@@ -510,3 +510,85 @@ test('草稿写入失败有明确提示，编辑框中的文字保留',async t=>
   await box.getByText(/本机草稿存储不可用/).waitFor();
   assert.equal(await box.getByLabel('我的感悟').inputValue(),'保留文字');
 });
+
+// 合成服务端：按 results 依次给出每次提问的结果，同一编号只收一次。
+function service(results){
+  const sent=[];
+  return {sent,respond:route=>{
+    const req=route.request(),id=new URL(req.url()).searchParams.get('id');
+    if(req.method()==='POST'){
+      const body=req.postDataJSON();
+      assert.ok(!sent.some(p=>p.id===body.id));
+      sent.push(body);
+      return route.fulfill({json:{data:{message:{id:body.id}}}});
+    }
+    if(!id)return route.fulfill({json:{data:{models:['cli-sol','cli-opus'],grant:'yes'}}});
+    const n=sent.findIndex(p=>p.id===id);
+    return route.fulfill({json:{data:{id,found:true,model:sent[n].model,at:new Date().toISOString(),...results[n]}}});
+  }};
+}
+const reload=async page=>{
+  await page.reload();
+  await page.evaluate(value=>{window.css=value;},css);
+  await page.addScriptTag({content:script});
+};
+test('额度用完后换模型，同一句能再发并得到回答，答完不重复发',async t=>{
+  const {sent,respond}=service([{state:'failed',why:'cli-quota'},{state:'done',answer:'换模型的回答'}]);
+  const {box,open,click}=await setup(t,respond);
+  await open(sample);
+  await click('查字');await click('发送问题');
+  await box.getByText('这个模型额度用完了，换一个再试').waitFor();
+  await box.getByLabel('直连模型').selectOption('cli-opus');
+  assert.equal(await box.getByText(/额度用完/).count(),0);
+  await click('发送问题');
+  await box.getByText(/换模型的回答/).waitFor();
+  assert.deepEqual(sent.map(p=>p.model),['cli-sol','cli-opus']);
+  assert.equal(sent[0].question,sent[1].question);
+  const send=box.getByRole('button',{name:'发送问题'});
+  assert.ok(await send.isDisabled());
+  await box.getByLabel('直连模型').selectOption('cli-sol');
+  assert.ok(await send.isDisabled());
+  assert.equal(sent.length,2);
+});
+test('超时后重开网页，同一模型能再发，等待时连点只查询',async t=>{
+  const results=[{state:'failed',why:'timeout'},{state:'taken'}];
+  const {sent,respond}=service(results);
+  const {box,open,click,page}=await setup(t,respond);
+  await open(sample);
+  await click('查字');await click('发送问题');
+  await box.getByText(/等太久没有等到回答/).waitFor();
+  assert.ok(await box.getByRole('button',{name:'发送问题'}).isEnabled());
+  await reload(page);
+  await open(null);
+  await click('发送问题');
+  await box.getByText(/等待.*回答/).waitFor();
+  assert.equal(sent.length,2);
+  assert.equal(sent[0].model,sent[1].model);
+  await box.getByText('查询回答').evaluate(n=>{n.click();n.click();});
+  await reload(page);
+  await open(null);
+  await box.getByText(/等待.*回答/).waitFor();
+  assert.equal(await box.getByText('发送问题').count(),0);
+  results[1]={state:'done',answer:'第二次的回答'};
+  await box.getByText(/第二次的回答/).waitFor();
+  assert.ok(await box.getByText('发送问题').isDisabled());
+  assert.equal(sent.length,2);
+});
+test('没有原因或原因不认识时不猜是额度，关页期间没答成的也能再发',async t=>{
+  const results=[{state:'taken'},{state:'failed',why:'crashed'}];
+  const {sent,respond}=service(results);
+  const {box,open,click,page}=await setup(t,respond);
+  await open(sample);
+  await click('查字');await click('发送问题');
+  await box.getByText(/等待.*回答/).waitFor();
+  await page.evaluate(()=>panelApi.close());
+  results[0]={state:'failed'};
+  await reload(page);
+  await open(null);
+  await box.getByText(/这次没有答成/).waitFor();
+  assert.equal(sent.length,1);
+  await click('发送问题');
+  await box.getByText(/这次没有答成/).waitFor();
+  assert.equal(sent.length,2);
+  assert.doesNotMatch(await box.innerText(),/额度用完/);
+});
