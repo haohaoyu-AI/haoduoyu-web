@@ -146,6 +146,7 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
           if(record.data&&!usable(record.data))continue;
           try{
             if(record.data)await notes(scope,signal,{keep:true,note:{...record.data,id:id.slice(2),revision:now?.revision||0,updated:record.data.updated||record.at,
+              ...(now?.review?{review:true}:{}),...(now?.material==='saved'?{material:'saved'}:{}),       // 哪台都不能把这两样改没
               ...(now?.pendingChat?{pendingChat:now.pendingChat}:{})}});
             else if(now)await notes(scope,signal,{note:now,remove:true,keep:true});
           }catch(error){if(signal.aborted)throw error;continue;}               // 刚好又改了，下次再合

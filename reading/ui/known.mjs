@@ -89,3 +89,41 @@ export function pickOld(lines,day,skip=0){
   while(gcd(jump,lines.length)!==1)jump++;
   return lines[(seed+skip*jump)%lines.length];
 }
+// 只留有意思的相邻两字：带「的、了、是、不」这类字的不算，免得句句都像。
+const idle=new Set('的了是在不我你他她它们这那有就也和与都而之其以于为到说要会能把被从着过得地个一上下里来去很还又没么什吗呢吧啊人');
+function pairs(value){
+  const out=new Set();
+  for(const [part] of value.normalize('NFKC').toLowerCase().matchAll(/[\p{Script=Han}]+|[a-z]{4,}/gu)){
+    if(/^[a-z]/.test(part)){out.add(part);continue;}
+    const chars=Array.from(part);
+    for(let i=1;i<chars.length;i++)if(!idle.has(chars[i-1])&&!idle.has(chars[i]))out.add(chars[i-1]+chars[i]);
+  }
+  return out;
+}
+/** 从以前划过的句子里找相近的。lines：[{text,thought,…}]。只比字面，少见的词分量重；够像才给，不凑数。 */
+export function nearby(lines,text,max=5){
+  const keys=pairs(text);
+  if(!keys.size||!lines.length)return [];
+  const held=lines.map(line=>pairs(line.text+' '+(line.thought||''))),often=new Map();
+  for(const set of held)for(const key of set)if(keys.has(key))often.set(key,(often.get(key)||0)+1);
+  const weight=key=>Math.log(1+lines.length/often.get(key));
+  const found=[];
+  for(const [i,line] of lines.entries()){
+    const same=[...keys].filter(key=>held[i].has(key));
+    if(same.length<2)continue;
+    const score=same.reduce((n,key)=>n+weight(key),0)/Math.sqrt(4+Math.min(keys.size,held[i].size));
+    found.push({...line,same,score});
+  }
+  return found.sort((a,b)=>b.score-a.score).slice(0,max);
+}
+/** 一本书的划线和想法，按书里的先后排好。太多时想法全留，划线隔着取，并说明取了多少。 */
+export function gather(items,max=20000){
+  const chapterOf=i=>i.title?'【'+i.title+'】':'',lineOf=i=>[i.text&&'划线：'+i.text,i.thought&&'我的想法：'+i.thought].filter(Boolean).join('\n');
+  const size=list=>list.reduce((n,i)=>n+lineOf(i).length+(i.title||'').length+3,0);
+  let kept=items;
+  for(let step=2;size(kept)>max&&step<60;step++)kept=items.filter((i,n)=>i.thought||n%step===0);
+  while(kept.length&&size(kept)>max)kept=kept.slice(0,-1);
+  let last='';
+  const text=kept.map(i=>{const head=chapterOf(i),out=(head!==last&&head?head+'\n':'')+lineOf(i);last=head;return out;}).join('\n');
+  return {text,used:kept.length,all:items.length,own:items.filter(i=>i.thought)};
+}
