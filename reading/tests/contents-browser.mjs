@@ -5,15 +5,16 @@ import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
 import {nestedEpub,outlinePdf} from './formats-fixtures.mjs';
 import {comicEpub} from './pictures-fixtures.mjs';
+import {readBooks} from './sample-shelf.mjs';
 
 const dir=process.argv[2]||'artifacts/contents';
 await mkdir(dir,{recursive:true});
 const outline=[{title:'封面',page:1},...Array.from({length:4},(_,i)=>({title:'第'+'一二三四'[i]+'部分 '+['港口','航線','灯塔','归途'][i],page:3+i*20,
   kids:Array.from({length:5},(_,k)=>({title:'图 '+(i*5+k+1)+' '+['东岸','西岸','外海','浅湾','河口'][k],page:4+i*20+k*3}))}))];
-// 图片书的目录：两卷，每卷三话。
+// 图片书的目录：两卷，每卷三话。够大，翻到哪页才去云盘取哪页，目录也是点开才取。
 const nav='<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>'+[0,1].map(v=>`<li><span>第${'上下'[v]}卷</span><ol>`+
   [0,1,2].map(k=>`<li><a href="html/${String(1+v*15+k*5).padStart(4,'0')}.xhtml">第 ${v*3+k+1} 话</a></li>`).join('')+'</ol></li>').join('')+'</ol></nav></body></html>';
-const comic=comicEpub({pages:30,title:'海岛漫游',padding:1000,linked:true,extra:{'OPS/nav.xhtml':new TextEncoder().encode(nav)}});
+const comic=comicEpub({pages:30,title:'海岛漫游',padding:260000,linked:true,extra:{'OPS/nav.xhtml':new TextEncoder().encode(nav)}});
 const browser=await chromium.launch();
 
 async function walk(width,height,mobile){
@@ -256,6 +257,13 @@ async function walk(width,height,mobile){
   await read('海岛漫游');
   const at=n=>page.waitForFunction(n=>document.querySelector('#text .kicker')?.textContent.startsWith(n+' / '),n);
   await at(1);
+  // 目录头一次没取到，先给页码；再点开就是真目录，不用关书重开。
+  await page.waitForTimeout(400);
+  await page.route('**/api/reading/drive/local-*',route=>route.abort());
+  await toc();
+  assert.equal(await list.locator('.contents-go').first().innerText(),'第 1 页');
+  await page.click('#close');
+  await page.unroute('**/api/reading/drive/local-*');
   await toc();
   await row('第 5 话').waitFor();
   assert.deepEqual(await list.locator('.contents-row[data-level="0"] .contents-go').allTextContents(),['第上卷','第下卷']);
@@ -309,6 +317,37 @@ async function walk(width,height,mobile){
   close();
   console.log('✓ '+width+' × '+height+' 目录、书签、划线、笔记走通，'+n+' 张截图');
 }
+// 第一页还没取来就退出去、换了一本：「接着上次读？」不能弹在别的书上，也不能弹在书架上。
+async function late(){
+  const {origin,drive,close}=await startPreview();
+  drive.file('comic','海岛漫游.epub',comic);
+  drive.file('books','books.json',JSON.stringify([...readBooks,{...readBooks[1],id:'3001',title:'海岛漫游',author:'小舟',state:'在读',progress:70,marks:[],thoughts:[]}]),'away');
+  const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage(),held=[];
+  page.setDefaultTimeout(9000);
+  const read=name=>page.locator('#books').getByRole('button',{name:'阅读《'+name+'》',exact:true}).click(),shut=async why=>assert.equal(await page.locator('#panel[open]').count(),0,why);
+  await page.route('**/api/reading/drive/local-*',route=>{
+    const [from,to]=route.request().headers().range?.match(/\d+/g)||[];
+    if(to-from>200000)held.push(route);else return route.continue();
+  });
+  await page.goto(origin+'/reading/');
+  await page.locator('.book').filter({hasText:'70%'}).waitFor();
+  await read('海岛漫游');
+  await page.locator('#reader:not([hidden])').waitFor();
+  while(!held.length)await page.waitForTimeout(50);
+  await page.click('#back');
+  await page.locator('#library:not([hidden])').waitFor();
+  await page.waitForTimeout(400);
+  await shut('退回书架了还在问');
+  await read('潮汐笔记');
+  await page.locator('#text h1').waitFor();
+  await page.getByRole('button',{name:'从头看'}).click();
+  for(const route of held)await route.continue().catch(()=>{});
+  await page.waitForTimeout(900);
+  await shut('问在别的书上了');
+  await context.close();
+  close();
+  console.log('✓ 第一页没到就走开，不再问要不要跳');
+}
 // 三千章：打开、收放、搜索都不卡。
 async function long(){
   const {origin,drive,close}=await startPreview();
@@ -346,6 +385,7 @@ async function long(){
 }
 try{
   for(const size of [[1360,900,false],[390,844,true],[320,560,true]])if(!process.env.ONLY||process.env.ONLY===String(size[0]))await walk(...size);
+  if(!process.env.ONLY||process.env.ONLY==='late')await late();
   if(!process.env.ONLY||process.env.ONLY==='long')await long();
 }finally{await browser.close();}
 process.exit(0);
