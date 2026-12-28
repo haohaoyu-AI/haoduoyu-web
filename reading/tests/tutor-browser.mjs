@@ -453,6 +453,47 @@ test('第一句停下以后点了别的，写到一半关掉再开：正在写�
   assert.equal(s.sent.length,2,'没有多问');
   assert.equal(await box.locator('.answer').first().getByRole('button',{name:'再试一次'}).count(),1,'第一句由本人决定');
 });
+test('对着整本书连着问两句再关掉：正在写的那句接着取，后一句点再试也不停掉它、不多问',async t=>{
+  const results=[{state:'taken'}],s=service(results),{page,box}=await setup(t,s);
+  const sent=async n=>{for(let i=0;s.sent.length<n&&i<200;i++)await page.waitForTimeout(30);assert.equal(s.sent.length,n);};
+  const whole=()=>page.evaluate(source=>tutor.open({kind:'book',source:{...source,quote:'',paragraph:null},tools:[],background:async()=>'读过的部分'}),source);
+  const ask=async text=>{await box.getByLabel('接着问').fill(text);await box.getByLabel('接着问').press('Enter');await page.waitForTimeout(250);};
+  await whole();
+  await ask('讲什么？');await sent(1);await ask('谁写的？');await sent(1);
+  await box.getByRole('button',{name:'关闭小书童'}).click();await page.waitForTimeout(200);await whole();
+  await box.getByText('正在想…').waitFor();
+  assert.equal(await box.getByText(/^以前问过的/).count(),0,'两句都直接摆出来');
+  await box.locator('.answer',{hasText:'谁写的？'}).getByRole('button',{name:'再试一次'}).click();await page.waitForTimeout(300);
+  await sent(1);
+  results.push({state:'taken'});results[0]=done('讲潮水');
+  await box.getByText('讲潮水').waitFor();
+  await sent(2);results[1]=done('甲写的');
+  await box.getByText('甲写的').waitFor();
+  assert.deepEqual([s.sent.length,s.sent.filter(q=>q.question.startsWith('讲什么')).length],[2,1],'第一句只问过一次');
+});
+test('348 留下的记录：第一句停下过、打字问的正在写，换成新版再打开，不重问也不停掉',async t=>{
+  const results=[{state:'taken'},{state:'taken'}],s=service(results),{page,box,open}=await setup(t,s);
+  const sent=async n=>{for(let i=0;s.sent.length<n&&i<200;i++)await page.waitForTimeout(30);assert.equal(s.sent.length,n);};
+  await open();await sent(1);await page.waitForTimeout(200);
+  await box.locator('.answer').first().getByRole('button',{name:'停下'}).click();
+  await box.getByText('已停下').waitFor();
+  await page.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('hdy-reading-ask-'))localStorage.removeItem(k);});
+  await box.getByLabel('接着问').fill('谁写的？');await box.getByLabel('接着问').press('Enter');
+  await sent(2);await page.waitForTimeout(200);
+  await box.getByRole('button',{name:'关闭小书童'}).click();
+  // 348 不记没答成的第一句。
+  assert.equal(await page.evaluate(async()=>{
+    const db=await new Promise(done=>{indexedDB.open('hdy-answers-test',1).onsuccess=e=>done(e.target.result);});
+    const store=db.transaction('answers','readwrite').objectStore('answers'),rows=await new Promise(done=>{store.getAll().onsuccess=e=>done(e.target.result);});
+    const row=rows.find(r=>r.waiting?.some(i=>i.id==='first'));delete row.waiting;
+    await new Promise(done=>{store.put(row).onsuccess=done;});db.close();return row.items.length;
+  }),1);
+  await open();
+  await box.getByText('正在想…').waitFor();await page.waitForTimeout(500);
+  results[1]=done('王湾写的');
+  await box.getByText('王湾写的').waitFor();
+  assert.equal(s.sent.length,2,'没有多问');
+});
 test('没答成的不占问过的位置，旧版网页也看不见',async t=>{
   const {page,box,open,button,nth,done,saved}=await writing(t);
   await open();await done(model);await button('存笔记').first().waitFor();

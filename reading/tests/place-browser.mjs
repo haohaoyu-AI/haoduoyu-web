@@ -2,6 +2,7 @@
 import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
+import {tallPdf} from './formats-fixtures.mjs';
 
 const {origin,close}=await startPreview(),browser=await chromium.launch(),wrong=[];
 const show=(ok,what)=>{console.log((ok?'✓ ':'✗ ')+what);if(!ok)wrong.push(what);};
@@ -27,14 +28,14 @@ const top=page=>page.evaluate(()=>{
 });
 const at=page=>page.locator('#viewport').evaluate(v=>v.scrollTop);
 // 本机记着的进度，网站收到的也从这里来。
-const progress=(page,name)=>page.evaluate(async id=>{
+const progress=(page,id)=>page.evaluate(async id=>{
   for(const {name} of await indexedDB.databases()){
     if(!name.startsWith('hdy-reading-'))continue;
     const db=await new Promise(done=>{indexedDB.open(name).onsuccess=e=>done(e.target.result);});
     try{const rows=await new Promise(done=>{db.transaction('progress').objectStore('progress').getAll().onsuccess=e=>done(e.target.result);});
       const row=rows.find(r=>r.saved&&r.id===id);if(row)return {chapter:row.chapter,offset:row.offset,reach:row.reach?.offset};}finally{db.close();}
   }
-},'local-'+createHash('sha256').update(bookFor(name)).digest('hex'));
+},id);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),near=(a,b)=>a.line===b.line&&Math.abs(a.word-b.word)<=1;
 async function ask(page){
   // 选屏幕靠下、露得全的一行里的两个字。
@@ -60,7 +61,7 @@ const size=async(page,name)=>{
   await page.waitForTimeout(1200);
 };
 const cases=[['手机 390',390,760,true],['窄手机 320',320,640,true],['横过来的手机 760',760,390,true],['窄网页 410',410,560,false],['宽网页 1270',1270,760,false]].map(([name,width,height,phone])=>async is=>{
-  const page=await open(name,width,height,phone),saved=()=>progress(page,name);
+  const page=await open(name,width,height,phone),saved=()=>progress(page,'local-'+createHash('sha256').update(bookFor(name)).digest('hex'));
   await go(page,700);
   const before=await saved(),spot=await top(page),still=await at(page),percent=await page.locator('#seek').inputValue();
   await ask(page);
@@ -115,6 +116,116 @@ const cases=[['手机 390',390,760,true],['窄手机 320',320,640,true],['横过
   }
   await page.close();
 });
+// 这几样各用各的书。一段话长短不一，换行不同时按比例算就对不上原处。
+const long=(name,n=70)=>['第一回　潮水',...Array.from({length:n},(_,i)=>`第${i+1}段，`+'老周把船系在码头边的木桩上，抬头看见云从西山那边压过来，镇上的人都在收晾着的鱼干。'.repeat(1+(i*7+3)%5)),name].join('\n');
+async function begin(name,body,width,height,{phone,file='合成的书.txt',mimeType='text/plain'}={}){
+  const page=await browser.newPage({viewport:{width,height},...(phone?{isMobile:true,hasTouch:true}:{})}),buffer=Buffer.from(body);
+  page.setDefaultTimeout(15000);
+  await page.goto(origin+'/reading/');
+  await page.locator('#import:enabled').waitFor();
+  await page.setInputFiles('#file',{name:file,mimeType,buffer});
+  await page.locator('#reader:not([hidden]) #text > *').first().waitFor();
+  await page.waitForTimeout(500);
+  return {page,saved:()=>progress(page,'local-'+createHash('sha256').update(buffer).digest('hex'))};
+}
+const rows=page=>page.evaluate(()=>{const area=document.querySelector('.tutor:not([hidden])'),low=area&&area.offsetWidth>=innerWidth?area.getBoundingClientRect().top:innerHeight;
+  const s=[...document.querySelectorAll('.textLayer span')].find(s=>s.textContent===window.mine),b=s.getBoundingClientRect();return {scroll:document.querySelector('#viewport').scrollTop,seen:b.top>=0&&b.bottom<=low};});
+cases.push(
+  async is=>{
+    // 末章很短，一屏放得下，开着小书童点读完、拖进度条都要记下来。
+    const {page,saved}=await begin('短尾',long('短尾',30)+'\n第二回　尾声\n船靠了岸，灯一盏一盏地亮了。\n人都散了。',1270,760);
+    await page.click('#next');await page.waitForTimeout(1300);
+    await page.click('#reader-tutor');await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(400);
+    await page.locator('#seek').evaluate(s=>{s.value=9000;s.dispatchEvent(new Event('input'));s.dispatchEvent(new Event('change'));});await page.waitForTimeout(1300);
+    is(Math.abs((await saved()).offset-.8)<.01&&await page.locator('#percent').textContent()==='90%',`末章一屏放得下：开着小书童拖到 90% 记得下 ${JSON.stringify(await saved())}`);
+    await page.getByRole('button',{name:'读完本书'}).click();await page.waitForTimeout(1300);
+    is((await saved()).offset===1&&await page.locator('#percent').textContent()==='100%',`末章一屏放得下：开着小书童点读完本书记得下 ${JSON.stringify(await saved())}`);
+    await shut(page);await page.waitForTimeout(1200);
+    is((await saved()).offset===1,'末章一屏放得下：关上以后还是读完了');
+    await page.close();
+  },
+  async is=>{
+    // 宽窗口开着小书童，正文变窄。跳去别处再回来、换成简体，眼前还是那几行。
+    const {page,saved}=await begin('变窄',long('变窄'),940,760);
+    await go(page,await page.locator('#viewport').evaluate(v=>Math.round((v.scrollHeight-v.clientHeight)*.6)));
+    const start=await at(page),spot=await top(page),before=await saved();
+    await page.evaluate(()=>{for(const p of document.querySelectorAll('#text p')){const k=p.textContent.indexOf('老周');if(k<0)continue;const r=document.createRange();r.setStart(p.firstChild,k);r.setEnd(p.firstChild,k+2);
+      if(r.getBoundingClientRect().top<120)continue;const s=getSelection();s.removeAllRanges();s.addRange(r);p.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));return;}});
+    await page.locator('.pick-menu:not([hidden]) [data-act=word]').click();await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(500);
+    const seen=await top(page),held=await at(page);
+    await page.locator('.tutor').getByRole('button',{name:'这是谁 / 哪里'}).click();await page.locator('.tutor .spots .spot').first().click();await page.waitForTimeout(900);
+    is(Math.abs(await at(page)-held)>60,`宽网页 940：点出处跳走了 ${held} → ${await at(page)}`);
+    await page.click('#return-position');await page.waitForTimeout(900);
+    is(near(await top(page),seen),`宽网页 940：回到刚才读到的地方，眼前还是那几行 ${JSON.stringify([seen,await top(page)])}`);
+    await page.locator('#tune').click();await page.locator('#panel .option-row',{hasText:'文字'}).getByRole('button',{name:'简体'}).click();
+    await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(1200);
+    const turned=await top(page);
+    is(near(turned,seen),`宽网页 940：开着小书童换成简体，眼前没有跳 ${JSON.stringify([seen,turned])}`);
+    is(Math.abs((await saved()).offset-before.offset)<.02,`宽网页 940：换成简体以后的进度 ${before.offset} → ${(await saved()).offset}`);
+    await shut(page);await page.waitForTimeout(1200);
+    const rest=await top(page);
+    is(rest.line===spot.line&&Math.abs(await at(page)-start)<60,`宽网页 940：关上以后还在那一段 ${JSON.stringify([spot,rest])}`);
+    await page.close();
+  },
+  async is=>{
+    // PDF 开着小书童：手机收放键盘、换纸张都不跳，关上回到原处。
+    const {page,saved}=await begin('合成 PDF',tallPdf(3,1200,60),390,760,{phone:true,file:'合成的书.pdf',mimeType:'application/pdf'});
+    await page.waitForFunction(()=>document.querySelectorAll('.textLayer span').length>20);
+    await page.locator('#tune').click();await page.locator('#panel .option-row',{hasText:'缩放'}).getByRole('button',{name:'200%'}).click();
+    await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(900);
+    await go(page,300);
+    const start=await at(page),before=await saved();
+    await page.evaluate(()=>{
+      const all=[...document.querySelectorAll('.textLayer span')].filter(s=>{const b=s.getBoundingClientRect();return s.textContent.startsWith('Row')&&b.top>80&&b.bottom<innerHeight-120;}),s=all.at(-1),r=document.createRange();
+      window.mine=s.textContent;r.setStart(s.firstChild,0);r.setEnd(s.firstChild,5);const g=getSelection();g.removeAllRanges();g.addRange(r);s.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+    });
+    await page.locator('.pick-menu:not([hidden]) [data-act=ask]').click();await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(600);
+    const pushed=await rows(page);
+    is(pushed.scroll!==start&&pushed.seen,`PDF 手机：选靠下的一句，正文让开了 ${start} → ${pushed.scroll}`);
+    await page.setViewportSize({width:390,height:480});await page.waitForTimeout(1100);
+    await page.setViewportSize({width:390,height:760});await page.waitForTimeout(1100);
+    const back=await rows(page);
+    is(Math.abs(back.scroll-pushed.scroll)<4&&back.seen,`PDF 手机：键盘弹出又收起，眼前没有跳 ${pushed.scroll} → ${back.scroll}`);
+    await page.locator('#tune').click();await page.locator('#panel .option-row',{hasText:'纸张'}).getByRole('button',{name:'夜间'}).click();
+    await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(600);
+    is(Math.abs((await rows(page)).scroll-back.scroll)<4,`PDF 手机：换纸张，眼前没有跳 ${back.scroll} → ${(await rows(page)).scroll}`);
+    is(Math.abs((await saved()).offset-before.offset)<1e-4,'PDF 手机：进度一直是让开以前的');
+    await shut(page);await page.waitForTimeout(600);
+    is(Math.abs(await at(page)-start)<4,`PDF 手机：关上回到原处 ${start} → ${await at(page)}`);
+    await page.close();
+  },
+  async is=>{
+    // 章节后半截，开着小书童转成横的：正文变短，会被夹到章末。关上还要是原来那几个字。
+    const {page,saved}=await begin('后半截',long('后半截'),390,760,{phone:true});
+    await go(page,await page.locator('#viewport').evaluate(v=>Math.round((v.scrollHeight-v.clientHeight)*.8)));
+    const spot=await top(page),before=await saved();
+    await ask(page);
+    await page.setViewportSize({width:760,height:390});await page.waitForTimeout(1300);
+    is(Math.abs((await saved()).offset-before.offset)<1e-4,`手机 390 章节后半截：开着转成横的，进度没有跑到章末 ${JSON.stringify([before,await saved()])}`);
+    await shut(page);await page.waitForTimeout(1200);
+    const rest=await top(page),later=await saved();
+    is(rest.line===spot.line&&spot.word>=rest.word&&spot.word-rest.word<60,`手机 390 章节后半截：关上最上面还是那几个字 ${JSON.stringify([spot,rest])}`);
+    is(Math.abs(later.offset-before.offset)<.05,`手机 390 章节后半截：关上以后的进度 ${before.offset} → ${later.offset}`);
+    await page.close();
+  },
+  async is=>{
+    // 开着小书童按顶栏书签：记的是打开前最上面那一行。
+    const {page}=await begin('书签',long('书签'),390,760,{phone:true}),marks=()=>page.evaluate(async()=>{
+      const out=[];for(const {name} of await indexedDB.databases()){const db=await new Promise(done=>{indexedDB.open(name).onsuccess=e=>done(e.target.result);});
+        for(const s of db.objectStoreNames)for(const r of await new Promise(done=>{db.transaction(s).objectStore(s).getAll().onsuccess=e=>done(e.target.result);}))if(r?.spot&&!r.deleted)out.push([r.source.paragraph,r.source.start,+r.source.offset.toFixed(4)]);db.close();}
+      return out;}),lit=()=>page.locator('#mark-spot').getAttribute('aria-pressed'),hit=async()=>{await page.locator('#mark-spot').click();await page.waitForTimeout(500);};
+    await go(page,900);
+    await hit();const plain=await marks();is(plain.length===1&&await lit()==='true','书签：没开小书童时加上了');
+    await hit();is(!(await marks()).length,'书签：再按一次就取消');
+    const start=await at(page);
+    await ask(page);is(await at(page)!==start,'书签：开着小书童，正文让开了');
+    await hit();
+    is(same(await marks(),plain)&&await lit()==='true',`书签：开着小书童加的也是那一行 ${JSON.stringify([plain,await marks()])}`);
+    await hit();is(!(await marks()).length&&await lit()==='false','书签：开着再按一次取消得掉');
+    await hit();await shut(page);
+    is(same(await marks(),plain)&&await lit()==='true','书签：关上以后按钮还亮着');
+    await page.close();
+  });
 try{
   // 三个一起走，各说各的。
   const turns=cases.values();

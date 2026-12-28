@@ -429,10 +429,10 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
       const held=[];
       // 不是本人打字问的，写到一半关掉的，还取得回来才摆出来接着取。带的上文后来会变长，重新问就成了另一问。
       const all=(now.thread?await store.talk(now.thread):[]).toSorted((a,b)=>a.born-b.born);
-      let going=false;
+      const live=new Set();
       for(const item of all){
         const alive=!item.text&&!!item.sending&&await store.pending(item.sending);
-        going||=alive;
+        if(alive)live.add(item);
         if(item.text||item.mine||alive)held.push(item);
       }
       if(signal.aborted)return;
@@ -444,20 +444,20 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
       };
       if(!whole){
         const first=all.find(i=>i.id==='first');
-        // 别的还在写，就先不重问没答成的第一句：一重问会把正在写的停掉。
-        if(!held.some(i=>i.id==='first')){if(first&&going)held.unshift(first);else card(make.first());}
+        // 别的还在写，就先不问没答成的第一句：一问会把正在写的停掉。
+        if(!held.some(i=>i.id==='first')){if(!live.size)card(make.first());else if(first)held.unshift(first);}
         for(const item of held)back(item);
         return;
       }
-      // 刚问出去就关掉的那句直接摆出来接着取，其余收在下面。
-      const last=held.at(-1),waiting=last&&!last.text&&Date.now()-last.born<600000,done=waiting?held.slice(0,-1):held;
+      // 刚问出去就关掉的、还在写的，直接摆出来接着取，其余收在下面。
+      const out=held.filter(i=>!i.text&&Date.now()-i.born<600000&&(live.has(i)||i===held.at(-1))),done=held.filter(i=>!out.includes(i));
       if(done.length){
         const old=el('details',null,'tutor-past'),asked=done.filter(i=>i.mine).length;
         old.append(el('summary','以前问过的 '+asked+' 条'));
         old.addEventListener('toggle',()=>{for(const item of done)back(item,old);reveal(old);},{once:true});
         body.append(old);
       }
-      if(waiting)back(last);
+      for(const item of out)back(item);
     }
   }
   // 有的手机键盘是盖在页面上的，不会让页面变矮。把面板垫高到键盘上方。
