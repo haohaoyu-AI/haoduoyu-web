@@ -159,11 +159,11 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const under=bars.pane().top+Math.min(0,before-edge)-spot().top;
     if(under>0)view.scrollTop-=under;
   }
-  // 开着小书童时正文变窄，字重新换行，照着屏幕最上面那段来回挪会差出几行。记下打开前停在哪，没再翻动就关上的，照原样放回去。
+  // 开着小书童时，宽窗口正文变窄、字重新换行，窄窗口正文往上让出选中的那句。记下打开前停在哪，没再翻动就关上的，照原样放回去。翻走又翻回同一处也算翻动过。
   let parked=null;
+  const unmoved=()=>parked?.index===current.index&&view.scrollTop===parked.still;
   function beside(open){
-    const kept=parked&&parked.index===current.index&&view.scrollTop===parked.still;
-    const spot=kept?parked:{index:current.index,width:view.clientWidth,top:view.scrollTop};
+    const spot=unmoved()?parked:{index:current.index,width:view.clientWidth,top:view.scrollTop};
     open();
     parked=Object.assign(spot,{still:view.scrollTop});
   }
@@ -722,7 +722,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     go(index,target-index);
   };
   view.onscroll=()=>{
-    if(!current?.ready||current.top===view.scrollTop)return;
+    if(!current?.ready)return;
+    if(!unmoved())parked=null;
+    if(current.top===view.scrollTop)return;
     // 换字号会带着位置跳，那不是读过去的。
     if(tall===view.scrollHeight)passed((view.scrollTop-current.top)/(view.clientHeight||1));
     tall=view.scrollHeight;
@@ -774,7 +776,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   return {open,exit,prepare,locate,go,dress,undress,active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
     // 小书童关上时排版宽度会变。盯住屏幕最上面那个字，变完停回原处，再去掉临时标出的那句。
     around(change){
-      const back=current&&parked?.index===current.index&&view.scrollTop===parked.still&&view.clientWidth!==parked.width?parked:null;
+      const back=current&&unmoved()?parked:null;
       parked=null;
       hold(()=>{change();erase('pick');},true);
       if(back&&view.clientWidth===back.width)view.scrollTop=back.top;
