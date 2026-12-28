@@ -104,15 +104,16 @@ export async function bookDrive(env,signal,send=fetch) {
   const config=audioConfigs(env).get('haoduoyu');
   if(!config)throw unavailable();
   const authorization=await readToken(env,config,send);
-  const get=async(url,media=false)=>{
-    const response=await googleRequest(send,url,{headers:{authorization,...(media?{'Accept-Encoding':'identity'}:{})},signal},media);
-    if(response.status===200)return response;
+  const get=async(url,media=false,range='')=>{
+    const response=await googleRequest(send,url,{headers:{authorization,...(media?{'Accept-Encoding':'identity'}:{}),
+      ...(range?{Range:range}:{})},signal},media);
+    if(response.status===(range?206:200))return response;
     await response.body?.cancel();
     if(response.status===401)held=null;
     if(response.status===404)throw missing();
     throw unavailable();
   };
-  return {root:config.haoduoyu,json:async url=>(await get(url)).json(),media:url=>get(url,true)};
+  return {root:config.haoduoyu,json:async url=>(await get(url)).json(),media:(url,range)=>get(url,true,range)};
 }
 
 // 历史录音阅读只沿用回听的只读身份。调用方负责核实目录、主人、文件名和版本。

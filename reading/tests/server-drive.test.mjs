@@ -11,8 +11,8 @@ function fixture(t){
   // 每个用例换一份等价的密钥文本，避免沿用上个用例留在内存里的令牌和目录。
   const env={DRIVE_ARCHIVE_AUDIO:secret+' '.repeat(++turn)};
   t.mock.method(globalThis,'fetch',(url,init)=>drive.reply(new Request(url,init)));
-  drive.call=async(path='drive',extra=env,owner=ownerId)=>{
-    const response=await handleReading(new Request('https://fixture.invalid/api/reading/'+path),extra,{ownerId:owner});
+  drive.call=async(path='drive',extra=env,owner=ownerId,headers={})=>{
+    const response=await handleReading(new Request('https://fixture.invalid/api/reading/'+path,{headers}),extra,{ownerId:owner});
     assert.equal(response.headers.get('cache-control'),'private, no-store');
     assert.equal(response.headers.has('access-control-allow-origin'),false);
     return response;
@@ -55,7 +55,7 @@ test('列出三种能读的格式，一层子文件夹也算；打不开的说�
   drive.file('D','戊.txt','再下一层','deep');
   drive.file('M','己.mobi','x');drive.file('A','庚.azw3','x');
   drive.file('Z','辛.txt','','shelf');
-  drive.file('B','壬.epub','x','shelf',{size:String(129*1024*1024)});
+  drive.file('B','壬.pdf','x','shelf',{size:String(129*1024*1024)});
   drive.file('N','癸.pdf','x','shelf',{capabilities:{canDownload:false}});
   drive.file('I','截图.png','x');
   drive.add('G',{name:'快捷方式.epub',mimeType:'application/vnd.google-apps.shortcut',parents:['shelf'],size:'3'});
@@ -67,7 +67,7 @@ test('列出三种能读的格式，一层子文件夹也算；打不开的说�
   assert.deepEqual(data.books.map(b=>b.name).sort(),['丁.txt','丙.txt','乙.PDF','甲 - 作者.epub'].sort());
   assert.deepEqual(data.books.find(b=>b.name==='丁.txt'),{id:'local-'+sha('子目录里的书'),name:'丁.txt',format:'txt',size:18});
   assert.deepEqual(Object.fromEntries(data.problems.map(p=>[p.name,p.problem])),
-    {'己.mobi':'format','庚.azw3':'format','辛.txt':'empty','壬.epub':'size','癸.pdf':'file','快捷方式.epub':'file'});
+    {'己.mobi':'format','庚.azw3':'format','辛.txt':'empty','壬.pdf':'size','癸.pdf':'file','快捷方式.epub':'file'});
   assert.deepEqual(data.weread,{version:sha('[]'),size:2});
   assert.ok(!JSON.stringify(data).includes('"W"')&&!JSON.stringify(data).includes('"away"'),'不把云盘编号给页面');
   assert.equal(await (await drive.call('weread')).text(),'[]');
@@ -104,6 +104,34 @@ test('改名、移动、重新上传同一个文件，编号不变；内容换�
   assert.equal((await drive.call('drive/'+id)).status,404);
 });
 
+test('子文件夹整个移出或删掉后，里面的书和微信读书记录马上取不到',async t=>{
+  const drive=fixture(t);
+  drive.folder('series','一套书','shelf');
+  drive.file('one','样书.txt','原文','series');
+  drive.folder('weread','微信读书','shelf');
+  drive.file('record','books.json','{"books":[]}','weread');
+  const {books:[{id}]}=await drive.list();
+  const status=async()=>[(await drive.call('drive/'+id)).status,(await drive.call('weread')).status];
+  assert.deepEqual(await status(),[200,200]);
+  for(const node of ['series','weread'])drive.nodes.get(node).parents=['elsewhere'];
+  assert.deepEqual(await status(),[404,404],'目录还留在内存里也不放行');
+  for(const node of ['series','weread'])Object.assign(drive.nodes.get(node),{parents:['shelf'],trashed:true});
+  assert.deepEqual(await status(),[404,404]);
+  for(const node of ['series','weread'])drive.nodes.get(node).trashed=false;
+  assert.deepEqual(await status(),[200,200]);
+});
+
+test('三十个以上的子文件夹也都列出，实在太多或记录太大就说明',async t=>{
+  const drive=fixture(t);
+  for(let i=0;i<152;i++){drive.folder('f'+i,'第'+i+'套','shelf');drive.file('b'+i,'书'+i+'.txt','正文'+i,'f'+i);}
+  drive.folder('weread','微信读书','shelf');
+  drive.file('record','books.json','{}','weread',{size:String(25*1024*1024)});
+  const {books,problems,weread}=await drive.list();
+  assert.equal(books.length,150);
+  assert.equal(weread,null);
+  assert.deepEqual(problems.map(p=>p.problem),['folders','folders','record']);
+});
+
 test('半截文件会中断，云盘出错回 503，地址参数和别的编号一律不认',async t=>{
   const drive=fixture(t);
   drive.file('one','样书.txt','一二三四');
@@ -136,4 +164,26 @@ test('封面只转微信读书的图片，不带身份，不认别的地址',asy
     assert.equal((await drive.call('cover/'+key(url))).status,404);
   }
   assert.equal(asked.length,2);
+});
+
+test('EPUB 可以只取一段；范围写错、超出、一次要太多都拒绝，太大的不能整本取',async t=>{
+  const drive=fixture(t);
+  drive.file('one','样书.epub','0123456789');
+  drive.file('two','样书.txt','0123456789甲');
+  drive.file('huge','大书.epub','0123',undefined,{size:String(200*1024*1024)});
+  const {books}=await drive.list(),id=name=>books.find(b=>b.name===name).id;
+  const get=(name,range)=>drive.call('drive/'+id(name),undefined,undefined,range?{range}:{});
+  const part=await get('样书.epub','bytes=2-5');
+  assert.equal(part.status,206);
+  assert.equal(part.headers.get('content-range'),'bytes 2-5/10');
+  assert.equal(await part.text(),'2345');
+  const before=drive.calls.length;
+  await get('样书.epub','bytes=6-9');
+  assert.deepEqual(drive.calls.slice(before).map(c=>c.url.searchParams.get('alt')),['media'],'一分钟内不重复核对');
+  for(const range of ['bytes=5-2','bytes=0-10','bytes=-3','bytes=3-','bytes=0-1,3-4','items=0-1'])assert.equal((await get('样书.epub',range)).status,416,range);
+  assert.equal((await get('大书.epub')).status,416);
+  assert.equal((await get('大书.epub','bytes=0-'+(24*1024*1024))).status,416);
+  assert.equal((await get('样书.txt','bytes=0-1')).status,200,'别的格式照旧整本取');
+  drive.media=node=>new Response(node.body);
+  assert.equal((await get('样书.epub','bytes=2-5')).status,503,'云盘没按段给就不转');
 });

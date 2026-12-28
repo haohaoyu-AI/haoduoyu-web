@@ -163,8 +163,22 @@ test('失败原因说人话：额度用完可换模型再问；超过四分钟�
     await later(241000);
     await box.getByText(again?/没有送到，请再点一次/:/查不到原来的回答，不会自动重发/).waitFor();
     assert.equal(await button('再试一次').count(),again);
+    assert.equal(await button('重新问一次').count(),1-again);
     assert.equal(s.sent.length,1);
+    if(again)continue;
+    await button('重新问一次').click();
+    await box.getByText(/已交给/).waitFor();
+    assert.equal(s.sent.length,2);
+    assert.notEqual(s.sent[0].id,s.sent[1].id);
   }
+});
+test('原文里看不见的控制符和方向符先去掉再发，看得见的字不变',async t=>{
+  const s=service([done('好')]),{box,open}=await setup(t,s);
+  const quote='潮\u202e平\u0007两岸\u2069阔\n风正';
+  await open({source:{...source,quote}});
+  await box.getByText('好',{exact:true}).waitFor();
+  assert.equal(s.sent[0].quote.replace(/[\u202a-\u202e\u2066-\u2069\x07]/g,''),s.sent[0].quote);
+  assert.ok(s.sent[0].quote.includes('潮平两岸阔\n风正'));
 });
 test('登录没确认、服务端拒绝时都不留回执，能再点',async t=>{
   let refuse=true;

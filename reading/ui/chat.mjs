@@ -70,6 +70,9 @@ async function hash(text){
   return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
 }
 
+// 书里偶尔夹着看不见的控制符和方向符，服务端不收。发送前去掉，看得见的字一个不动。
+const plain=text=>text.toWellFormed().replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,'');
+
 export function createChat({scope,check,signal}){
   const preference='hdy-companion-model-'+scope,receipts='hdy-reading-ask-'+scope+'-';
   let grant='',models=[],preferred='',queue=Promise.resolve(),loading;
@@ -124,7 +127,7 @@ export function createChat({scope,check,signal}){
         if(result.found===false&&age>=240000){
           // 从来没被收到过，才允许本人再问一次。
           if(entry.grant===grant&&!entry.received){receipt.drop(key);throw fault('没有送到，请再点一次',{again:true});}
-          throw fault('查不到原来的回答，不会自动重发',{lost:true});
+          throw fault('查不到原来的回答，不会自动重发',{lost:true,forget:()=>receipt.drop(key)});
         }
         if(result.found){
           if(!entry.received){entry.received=true;try{receipt.write(key,entry);}catch{/* 仍按原编号查 */}}
@@ -168,7 +171,8 @@ export function createChat({scope,check,signal}){
     return follow(entry,key,tell,stop);
   }
   // fields：书名、章节、摘录、问题。再问同一句时优先用答过的；fresh 只在本人点「重新回答」时用。
-  async function ask(fields,{stop=signal,tell=()=>{},fresh=false}={}){
+  async function ask(raw,{stop=signal,tell=()=>{},fresh=false}={}){
+    const fields=Object.fromEntries(Object.entries(raw).map(([name,value])=>[name,plain(value)]));
     const text=readingQuestion(fields);
     if(!text)throw fault('这段太长了，少选一点再问');
     const key=await hash(text);
