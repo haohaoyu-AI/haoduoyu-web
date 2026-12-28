@@ -116,10 +116,12 @@ h2{font-size:23px;letter-spacing:.025em}
 .pager{align-self:end;justify-content:center;gap:14px;min-height:calc(64px + env(safe-area-inset-bottom));border:0;border-top:1px solid var(--line);padding:0 24px env(safe-area-inset-bottom);transition:opacity .16s}
 #seek{flex:1;min-width:45px;max-width:530px;height:38px;accent-color:var(--green);cursor:pointer}
 #percent{font:14px system-ui;text-align:center;color:var(--muted);min-width:42px}
-#review-location{grid-area:1/1;z-index:1;align-self:end;justify-self:center;display:flex;margin:0 var(--shift) calc(var(--foot) + 8px) 0;
+/* 「回到刚才」和从目录跳走后的「回到刚才的位置」：浮在进度条上面，不推动正文。 */
+#review-location,#reader>.contents-return{grid-area:1/1;z-index:1;align-self:end;justify-self:center;display:flex;margin:0 var(--shift) calc(var(--foot) + 8px) 0;
  border:1px solid var(--line);border-radius:22px;background:var(--paper);color:var(--green);box-shadow:0 4px 18px #1a24331f;transition:transform .2s}
-#review-location button{padding:0 16px;min-height:42px;font-size:14px;white-space:nowrap}
-#review-location button+button{border-left:1px solid var(--line)}
+#review-location button,#reader>.contents-return button{padding:0 16px;min-height:42px;font-size:14px;white-space:nowrap}
+#review-location button+button,#reader>.contents-return button+button{border-left:1px solid var(--line)}
+#review-location:not([hidden])~.contents-return{display:none!important}
 #return-position{font-weight:600}
 #viewport{grid-area:1/1;overflow:auto;overscroll-behavior:contain;outline:none;padding-right:var(--shift);scroll-padding:var(--top) 0 var(--foot)}
 /* 一行放整数个字，每行右边才齐。字号改了，这一栏的宽度不变。 */
@@ -169,7 +171,7 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--fil
 @keyframes spin{to{transform:rotate(360deg)}}
 #toast{pointer-events:none;left:50%;bottom:max(12vh,82px);transform:translateX(-50%);background:var(--tone);color:white;font-size:14px;padding:13px 19px;width:max-content;max-width:90%}
 /* 底部还浮着「回到刚才」这类按钮时，提示往上让，不盖住它们。 */
-.reading-surface:has(#reader:not([hidden]) :is(#review-location,#recall):not([hidden])) #toast{bottom:max(12vh,128px)}
+.reading-surface:has(#reader:not([hidden]) :is(#review-location,.contents-return,#recall):not([hidden])) #toast{bottom:max(12vh,128px)}
 @media (hover:hover){
  .open:hover .jacket{transform:translateY(-4px)}
  .primary:hover{filter:brightness(1.12)}
@@ -196,7 +198,7 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--fil
 /* 手机、阅读小窗、小书童开着时的窄正文：正文占满，两条栏一起收、一起出来。 */
 @container(max-width:860px){
  #reader>.reader-bar{width:100%}
- #reader>.reader-bar,#review-location,#viewport,#text{--top:calc(54px + env(safe-area-inset-top));--foot:calc(54px + env(safe-area-inset-bottom))}
+ #reader>.reader-bar,#review-location,.contents-return,#viewport,#text{--top:calc(54px + env(safe-area-inset-top));--foot:calc(54px + env(safe-area-inset-bottom))}
  #reader>.reader-bar{min-height:var(--top);padding-left:8px;padding-right:8px;transition:transform .2s}
  #reader>.pager{min-height:var(--foot);gap:6px}
  #current{font-size:16px}
@@ -205,7 +207,7 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--fil
  #text{--name:calc(var(--size)*1.3)}
  #reader[data-bars=off] .pager:not(:has(:focus-visible)){opacity:1;transform:translateY(100%)}
  #reader[data-bars=off]>.reader-bar:first-child:not(:has(:focus-visible)){transform:translateY(-100%)}
- #reader[data-bars=off]>#review-location{transform:translateY(calc(var(--foot) - env(safe-area-inset-bottom)))}
+ #reader[data-bars=off]>:is(#review-location,.contents-return){transform:translateY(calc(var(--foot) - env(safe-area-inset-bottom)))}
 }
 @media(max-width:1000px){
  .grid{grid-template-columns:repeat(5,minmax(0,1fr))}

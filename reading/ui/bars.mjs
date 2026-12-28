@@ -4,7 +4,7 @@
 const narrow=860,sided=1063;
 export function createBars({$,root,view,signal,changed}){
   const head=root.querySelector('.reader-bar'),foot=root.querySelector('.pager'),tools=root.querySelector('.controls');
-  const review=$('review-location'),toc=$('toc');
+  const toc=$('toc');
   let safe=0,last=0,travel=0,hand=-1e9,near=false,until=0,timer,flat=true,was;
   const small=()=>root.clientWidth<=narrow;
   const lit=()=>root.dataset.bars!=='off';
@@ -49,8 +49,10 @@ export function createBars({$,root,view,signal,changed}){
     // 画着才算盖住。Windows 阅读小窗平时把两条栏整个隐去，位置还在。
     const over=bar=>getComputedStyle(bar).opacity!=='0';
     const covered=small()?over(foot):lit()||reached(foot);
+    // 浮在底栏上面的「回到刚才」这类小按钮，占着的那一条也不算露出来。
+    const floats=Array.from(root.querySelectorAll('#review-location,.contents-return'),n=>n.getBoundingClientRect()).filter(r=>r.height).map(r=>r.top);
     return {top:Math.max(box.top+safe,over(head)?head.getBoundingClientRect().bottom:0),
-      bottom:Math.min(box.bottom,covered?foot.getBoundingClientRect().top:Infinity,review.hidden?Infinity:review.getBoundingClientRect().top)};
+      bottom:Math.min(box.bottom,covered?foot.getBoundingClientRect().top:Infinity,...floats)};
   }
   const options={signal,passive:true};
   // 只认本人动手滚的。程序跳到某一段、换宽度后挪回原处，都不算往下读。
