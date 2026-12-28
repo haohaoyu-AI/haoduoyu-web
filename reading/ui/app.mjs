@@ -9,11 +9,10 @@ import {createNotebook} from './notebook.mjs';
 import {createCloud} from './cloud.mjs';
 import {isNote} from '../merge.mjs';
 import {createPickMenu} from './pick-menu.mjs';
-import {gather,pickOld} from './known.mjs';
-import {guideTool,pageTool,reviewTool} from './book-tools.mjs';
+import {pickOld} from './known.mjs';
 import {createTutor} from './tutor.mjs';
 import {findInBook} from './reader-selection.mjs';
-import {chaptersOf,recordList,recordPage} from './record.mjs';
+import {recordList,recordPage} from './record.mjs';
 import {canLocate,createReader} from './reader.mjs';
 
 export function mountReading(root,onBack){
@@ -138,43 +137,20 @@ function showResume(){
 }
 // 旧划线：每天一条，从自己划过的句子里挑。只在本机算，没有 AI，不提醒，可以换、可以关。
 const today=at=>new Date(at+8*3600000).toISOString().slice(0,10);
-// 一本书里划过、想过的，按书里的先后。自己的笔记和微信读书里的是同一句时并成一条。AI 写的不算。
-function linesOf(book,notes=ownNotes){
-  const out=[],ids=bookIds(book),short=text=>(text||'').trim();
-  const add=(text,thought,date,title,source,at)=>{
-    const same=text&&out.find(line=>line.text===text);
-    if(same){if(thought)same.thought=[same.thought,thought].filter(Boolean).join('\n');return;}
-    if(text||thought)out.push({book,title:book.title,chapter:title,text,thought,date,source,at});
+function oldLines(){
+  const day=today(Date.now()),seen=new Set(),out=[];
+  const add=(book,quote,date,source)=>{
+    const text=(quote||'').trim(),key=book.id+text;
+    if(text.length<8||date===day||seen.has(key))return;
+    seen.add(key);
+    out.push({book,text,date,source});
   };
-  if(book.read)for(const chapter of chaptersOf(book.read))for(const item of chapter.items)
-    add(short(item.text),item.notes.map(n=>short(n.text)).join('\n'),item.date||'',chapter.title,
-      {...recordSource(book,{text:item.text},chapter),bookId:'weread-'+book.read.id},chapter.index);
-  for(const note of notes)if(ids.includes(note.source.bookId))
-    add(short(note.source.quote),short(note.thought),today(note.created||note.updated||Date.now()),note.source.chapterTitle||'',note.source,note.source.chapter||0);
+  for(const book of shelf){
+    const ids=bookIds(book);
+    for(const note of ownNotes)if(ids.includes(note.source.bookId))add(book,note.source.quote,today(note.created||note.updated||Date.now()),note.source);
+    for(const mark of book.read?.marks||[])add(book,mark.text,mark.date||'',{bookId:'weread-'+book.read.id,chapter:0,offset:0,paragraph:null,quote:mark.text,from:'weread',chapterTitle:mark.ch?.[1]||''});
+  }
   return out;
-}
-const oldLines=()=>shelf.flatMap(book=>linesOf(book)).filter(line=>line.text.length>=8&&line.date!==today(Date.now()));
-// 整理一本书、找别处相近的句子时，现读一遍笔记，刚划的也算上。
-const gathered=async book=>linesOf(book,await notebook.all()).map(({chapter:title,text,thought})=>({title,text,thought}));
-async function elsewhere(source){
-  const notes=await notebook.all();
-  return shelf.filter(book=>!bookIds(book).includes(source.bookId)).flatMap(book=>linesOf(book,notes)).filter(line=>line.text);
-}
-// 没有正文的书也能问：只带划线和想法，不猜没划到的。
-function askRecord(){
-  const book=reading;
-  if(!book||record.hidden||tutor.close())return;
-  tutor.open({kind:'book',bodyless:true,source:recordSource(book,{text:''},null),tools:[pageTool(()=>gathered(book)),guideTool({author:book.author})],
-    background:async()=>'读者的划线和想法：\n'+gather(await gathered(book),6000).text});
-}
-// 读后感：本人的原话已经存好，整理出来的放回同一条，分开标明。
-function review(note){
-  tutor.open({kind:'book',source:note.source,start:'整理成读后感',background:async()=>note.question+'\n读者的回答：\n'+note.thought,
-    tools:[reviewTool(note,async ai=>{
-      const latest=(await notebook.all()).find(n=>n.id===note.id);
-      if(!latest)throw new Error('这条笔记已经删掉了，没有放进去');
-      await notebook.save({...latest,ai});
-    })]});
 }
 function keepMemory(next){
   memory=next;
@@ -189,7 +165,7 @@ function showMemory(){
   box.replaceChildren();
   if(!line)return;
   const open=button('',()=>void locate(line.source),'memory-line');
-  open.append(el('q',line.text),el('small','《'+line.title+'》'+(line.date?' · '+line.date:'')));
+  open.append(el('q',line.text),el('small','《'+line.book.title+'》'+(line.date?' · '+line.date:'')));
   const tools=el('div',null,'memory-tools');
   tools.append(el('span','旧划线'));
   if(lines.length>1)tools.append(button('换一条',()=>keepMemory({day,skip:skip+1}),'text-button'));
@@ -278,11 +254,8 @@ const recordSource=(book,item,chapter)=>({bookId:book.id,title:book.title,author
   chapterTitle:chapter?.title||'',offset:0,paragraph:null,start:null,quote:item.text,from:'weread'});
 function showRecord(book,quote){
   if(opening||locked)return false;
-  const inside=page.hidden;
-  // 正在读别的书时跳过来：先把那本的位置存好收起，不然会盖在上面。
-  if(reader.active())reader.exit();
-  if(!inside)remember(book);
-  if(!onBack&&!inside)history.pushState({reading:true},'',location.pathname+'#read');
+  if(!page.hidden)remember(book);
+  if(!onBack&&!page.hidden)history.pushState({reading:true},'',location.pathname+'#read');
   reading=book;
   page.hidden=true;
   record.hidden=false;
@@ -597,10 +570,10 @@ async function bootstrap(){
   notebook=createNotebook({scope:session.scope,signal:ui.signal});
   notebook.watch(()=>{void countOwn().then(draw);if(!settling)cloud?.soon();});
   chat=createChat({scope:session.scope,check,signal:ui.signal});
-  tutor=createTutor({ui,chat,notebook,library:elsewhere,jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
-  companion=createCompanion({ui,review,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});
+  tutor=createTutor({ui,chat,notebook,around:change=>reader?.active()?reader.around(change):change()});
+  companion=createCompanion({ui,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});
   covers=createCovers({store,request,signal:ui.signal});
-  reader=createReader({ui,sync,settings,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),gathered,leave:fromReader,back:onBack||(()=>history.back()),
+  reader=createReader({ui,sync,settings,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
   // 划线页里也能自己选几个字，用的是同一条菜单。
   recordMenu=createPickMenu({ui,text:recordView,scroller:recordView,act:actOnRecord,enabled:()=>!record.hidden&&!companion.active,
@@ -616,7 +589,6 @@ async function bootstrap(){
     }});
   const back=onBack||(()=>history.back());
   $('record-back').onclick=back;
-  $('record-tutor').onclick=askRecord;
   record.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||event.defaultPrevented||event.repeat)return;
     event.preventDefault();

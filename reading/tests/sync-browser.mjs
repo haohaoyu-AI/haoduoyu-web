@@ -282,50 +282,6 @@ try{
   assert.equal((await f.notes()).length,count,'没有多出旧的那份');
   console.log('✓ 云盘读不出来时照实说，恢复后自己补上');
 
-  // 书童问的、送过素材的：甲写，乙改，再回到甲，都还在。没有这两样的旧数据传回来，本机的也不会被抹掉。
-  const talk={source:{bookId:'weread-1001',title:'潮汐笔记',author:'小舟',chapter:0,chapterTitle:'第一章 退潮',offset:0,paragraph:null,quote:''},
-    thought:'甲说的原话',ai:'',kind:'thought',question:'老周为什么不急？',review:true,material:'saved',delivery:'saved'};
-  const id='old-334-'+crypto.randomUUID(),mine=async d=>(await raw(d)).find(n=>n.id===id);
-  const settled=async(d,ok,why)=>{for(let i=0;i<60&&!ok(await mine(d));i++)await d.page.waitForTimeout(150);const n=await mine(d);assert.ok(ok(n),why+' '+JSON.stringify(n));return n;};
-  const g=await device(1000,800),h=await device(390,844);
-  await g.page.evaluate(async({talk,id})=>{
-    const {name}=(await indexedDB.databases()).find(d=>d.name.startsWith('hdy-companion-'));
-    const db=await new Promise(r=>{indexedDB.open(name).onsuccess=e=>r(e.target.result);}),tx=db.transaction('notes','readwrite');
-    tx.objectStore('notes').put({...talk,id,revision:1,created:Date.now(),updated:Date.now()});
-    await new Promise(r=>{tx.oncomplete=r;});db.close();
-  },{talk,id});
-  up=g.sent();await g.home();await up;
-  await desk();
-  await h.home();
-  await settled(h,n=>n?.review===true&&n.material==='saved','乙收到时标记都在');
-  up=h.sent();await h.edit('甲说的原话','乙补了一句');await up;
-  await h.page.locator('.companion article',{hasText:'乙补了一句'}).getByText('小书童问 · 老周为什么不急？').waitFor();
-  assert.equal(await h.page.getByText('我的问题 · 老周为什么不急？').count(),0);
-  await h.shut();await desk();
-  await g.home();
-  await settled(g,n=>n?.thought==='乙补了一句'&&n.review===true&&n.material==='saved'&&n.question===talk.question,'回到甲');
-  await g.page.click('#shelf-companion');
-  const shown=g.page.locator('.companion article',{hasText:'乙补了一句'});
-  await shown.getByText('小书童问 · 老周为什么不急？').waitFor();
-  await shown.getByText('已送进素材').waitFor();
-  await g.shut();
-  const cloudCopy=JSON.parse(drive.nodes.get('records').body.toString()).records.find(r=>r.id==='n:'+id);
-  assert.deepEqual([cloudCopy.data.review,cloudCopy.data.material],[true,'saved'],'云盘里也有');
-  // 有一台把两样都弄丢了又传上来：甲收下改动，标记还在，并把它补回云盘。
-  const {review:_r,material:_m,...bare}=cloudCopy.data;
-  const node=drive.nodes.get('records'),file=JSON.parse(node.body.toString()),row=file.records.find(r=>r.id==='n:'+id);
-  Object.assign(row,{past:[...row.past,row.stamp],stamp:'old-client-'+Date.now(),at:Date.now(),data:{...bare,thought:'旧端改的'}});
-  const body=Buffer.from(recordsText(file));
-  Object.assign(node,{body,size:String(body.length),sha256Checksum:sha(body),version:String(Date.now()),modifiedTime:new Date().toISOString()});
-  up=g.sent();
-  await g.home();
-  await settled(g,n=>n?.thought==='旧端改的'&&n.review===true&&n.material==='saved','旧端缺字段');
-  await g.page.waitForTimeout(3200);await g.page.evaluate(()=>dispatchEvent(new Event('online')));
-  await up;await desk();
-  const healed=JSON.parse(drive.nodes.get('records').body.toString()).records.find(r=>r.id==='n:'+id).data;
-  assert.deepEqual([healed.thought,healed.review,healed.material],['旧端改的',true,'saved'],'云盘那份补回来了');
-  console.log('✓ 书童问的、送过素材的：甲到乙再回甲都不变');
-
   // 两台都存着第一版；改成第二版已收走，另一台还没看到；这时云盘坏了，又改成第三版。早就改掉的第一版不能重新冒出来。
   const versions=async d=>(await d.notes()).filter(n=>/第[一二三]稿/.test(n)).map(n=>n.slice(-3));
   up=f.sent();await f.edit('云盘坏着时写的','第一稿');await f.shut();await up;await desk();await f.home();await j.home();

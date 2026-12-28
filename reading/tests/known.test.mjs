@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {contextOf,gather,nearby,lastPart,mentions,pickOld,readSoFar,sentenceEnd} from '../ui/known.mjs';
+import {contextOf,lastPart,mentions,pickOld,readSoFar,sentenceEnd} from '../ui/known.mjs';
 
 const book=[
   {title:'第一章',paragraphs:['阿海把船拴好。','老周说，潮要来了。阿海点点头。']},
@@ -70,24 +70,4 @@ test('一天一条不变，换一条不重复，全看过才回头',()=>{
   assert.equal(pickOld(lines,'2026-12-28'),pickOld(lines,'2026-12-28'));
   assert.equal(new Set(lines.map((_,i)=>pickOld(lines,'2026-12-28',i))).size,17);
   assert.equal(pickOld([],'2026-12-28'),null);assert.equal(pickOld([5],'2026-12-28',9),5);
-});
-
-test('别处划过的：够像才给，按少见的词排，不拿套话凑数',()=>{
-  const lines=['赶海的日子要看月亮，上山的日子要看云。','我们都是这样的人，没有什么可以说的。','月亮升起来的时候，他还在路上。','The patient reader finds the harbour lights.'].map(text=>({text}));
-  assert.deepEqual(nearby(lines,'镇上的人都说，赶海要看月亮').map(l=>l.text),[lines[0].text]);
-  assert.deepEqual(nearby(lines,'我们这样的人没有什么可以说'),[]);
-  assert.deepEqual(nearby(lines,'harbour lights').map(l=>l.text),[lines[3].text]);
-  assert.deepEqual(nearby([],'赶海看月亮'),[]);
-  assert.equal(nearby([{text:'旧网',thought:'赶海看月亮的日子'}],'赶海要看月亮').length,1,'想法里写过的也算');
-});
-test('一页总结的材料：按章排好，装不下时想法全留、划线隔着取，并说明取了多少',()=>{
-  const items=Array.from({length:400},(_,i)=>({title:'第'+Math.floor(i/40)+'章',text:'划过的一句话'.repeat(8)+i,thought:i%50?'':'想法'+i}));
-  const small=gather(items.slice(0,3));
-  assert.equal(small.used,3);
-  assert.equal(small.text.split('【第0章】').length,2,'同一章只写一次章名');
-  assert.match(small.text,/我的想法：想法0/);
-  const big=gather(items,9000);
-  assert.ok(big.text.length<=9000&&big.used<400&&big.all===400);
-  for(let i=0;i<400;i+=50)assert.ok(big.text.includes('想法'+i),'想法 '+i);
-  assert.equal(gather([]).text,'');
 });

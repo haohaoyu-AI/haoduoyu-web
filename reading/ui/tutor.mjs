@@ -1,7 +1,6 @@
 // 小书童：选中一句点「问书童」，在旁边（电脑）或下方（手机）打开，不离开正文。
 // 打开时只处理这一句；段落、本章、典故、引申、追问都要本人再点一下才生成。
 import {el,button,closeIcon} from './common.mjs';
-import {nearby} from './known.mjs';
 
 const short='先直接给结果，再用一两句点出难懂的地方。总共不超过 200 字，不用 Markdown 符号。';
 export const prompts={
@@ -12,7 +11,7 @@ export const prompts={
   chapter:'摘录是这一章的正文。先用一句话总括，再按原文顺序列三到五个要点，每点一行。只根据这里给出的文字，不补充后面的情节。不用 Markdown 符号。',
   marks:'摘录只是读者在这一章画的线，不是全文。根据这些划线，说说读者关注了什么、它们讲了什么。不要说成整章的内容，也不要猜没画到的部分。不超过 200 字，不用 Markdown 符号。',
   story:'说明摘录里出现的人物、地名、典故或引用，每条一行：是什么，在这里起什么作用。没有就直说没有，不确定就说不确定，不提后面的情节。不用 Markdown 符号。',
-  link:'摘录里先是读者选中的这句，后面是他以前在别的书里划过的句子。用两三句话说说它们有什么相通或不同，点明说的是哪一本。只比较给出的句子，看不出关系就直说。不超过 200 字，不用 Markdown 符号。',
+  recap:'摘录是读者已经读过的最后一部分。用两三句话说清上次读到哪、刚发生或刚讲了什么，让人能接着读。只根据摘录，不提后面的内容，不评价。不用 Markdown 符号。',
   who:(name,count)=>'摘录是读者已经读过的部分里提到「'+name+'」的几处（一共 '+count+' 段）。说明它是谁或是什么地方、和主要人物是什么关系、到目前为止做过什么。'+
     '只根据摘录，不用你知道的后文，不剧透。摘录里看不出来就直说看不出来。不超过 150 字，不用 Markdown 符号。',
   more:'由选中的这句引申两三点：它能联系到什么道理、作品或现实里的事。每点一行，写明是延伸，不是原文的意思。不用 Markdown 符号。'
@@ -21,8 +20,7 @@ export const prompts={
 export const tidy=text=>text.replace(/\r\n?/g,'\n').replace(/^\s{0,3}#{1,6}\s+/gm,'').replace(/\*\*([^*\n]+)\*\*/g,'$1')
   .replace(/^(\s*)[*-]\s+/gm,'$1· ').replace(/`([^`\n]+)`/g,'$1').replace(/\n{3,}/g,'\n\n').trim();
 
-const stamp=at=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）';
-export function createTutor({ui,chat,notebook,library,jump,around=change=>change()}){
+export function createTutor({ui,chat,notebook,around=change=>change()}){
   const box=el('aside',null,'tutor');
   box.setAttribute('role','dialog');
   box.setAttribute('aria-label','小书童');
@@ -46,14 +44,13 @@ export function createTutor({ui,chat,notebook,library,jump,around=change=>change
     return context&&context!==quote&&context.length<=2000?'选中的话：'+quote+'\n所在段落：'+context:quote;
   };
   // 一个问题一张卡。失败时留在原处，由本人决定重试或换模型。
-  function card(title,build,{question='',open=true,below,keep:instead,after}={}){
+  function card(title,build,{question='',open=true,below}={}){
     const {signal}=session,here=now;
     const node=el('section',null,'answer'),head=el('h3',title),body=el('p',null,'answer-text'),tools=el('div',null,'answer-tools');
     const state=el('p','…','answer-wait');
     state.setAttribute('role','status');
     node.append(head,state,body,tools);
-    if(typeof below==='function')void Promise.resolve(below()).then(extra=>{if(extra&&!signal.aborted)node.append(extra);},()=>{});
-    else if(below)node.append(below);
+    if(below)node.append(below);
     list.append(node);
     if(!open)node.scrollIntoView({block:'nearest',behavior:'smooth'});
     async function run(fresh=false){
@@ -70,23 +67,14 @@ export function createTutor({ui,chat,notebook,library,jump,around=change=>change
         const text=tidy(answer.text);
         body.textContent=text;
         here.answers.push({question:question||title,text});
-        let keep=button('存进摘抄',async()=>{
+        const keep=button('存进摘抄',async()=>{
           keep.disabled=true;
           try{
             await notebook.save({source:here.source,thought:'',kind:'excerpt',question:question||title,
-              ai:chat.name(answer.model)+' · '+stamp(answer.at)+'\n'+text});
+              ai:chat.name(answer.model)+' · '+new Date(answer.at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）\n'+text});
             keep.textContent='已存，标明是 AI 写的';
           }catch(error){keep.disabled=false;ui.notify(error.message);}
         });
-        if(instead)keep=button(instead.label,()=>instead.done(text),'go-on');
-        // 结果要放回原来那条笔记的，放好再说。
-        if(after){
-          keep=el('small','正在放进这条笔记…');
-          const put=()=>after(chat.name(answer.model)+' · '+stamp(answer.at)+'\n'+text)
-            .then(()=>{keep.replaceChildren('已放进这条笔记，标明是 AI 写的');},error=>{
-              if(!signal.aborted)keep.replaceChildren(error.message+' ',button('再放一次',()=>void put(),'text-button'));});
-          void put();
-        }
         tools.append(keep,button('复制',()=>ui.copy(text)),button('重新回答',()=>run(true)));
         const sent=el('details');
         sent.append(el('summary','发送了什么'),el('p',fields.quote.length>600?fields.quote.slice(0,600)+'……（共 '+fields.quote.length+' 字）':fields.quote),el('p',fields.question));
@@ -121,31 +109,6 @@ export function createTutor({ui,chat,notebook,library,jump,around=change=>change
         places.append(go);
       }
       card(name,()=>({quote:spots.map(s=>'【'+s.title+'】'+s.text).join('\n'),question:prompts.who(name,count)}),{question:name+'是谁',open:false,below:places});
-    });
-    return chip;
-  }
-  // 别的书里划过的相近句子：只在本机比对真实的划线。要不要请书童说说关系，再点一下。
-  function linkChip(source){
-    const chip=button('别处划过的',async()=>{
-      chip.disabled=true;
-      const {signal}=session,node=el('section',null,'answer'),places=el('div',null,'spots');
-      node.append(el('h3','别的书里划过的相近句子'),places);
-      list.append(node);
-      let found;
-      try{found=nearby(await library(source),source.quote);}
-      catch{found=null;}
-      if(signal.aborted)return;
-      if(!found?.length){places.append(el('p',found?'没有找到相近的划线。':'这次没有读出以前的划线，请再试一次','answer-text'));if(!found)chip.disabled=false;return;}
-      for(const line of found){
-        const go=button('',()=>{if(innerWidth<=760)close();jump(line.source);},'spot');
-        go.append(el('b','《'+line.title+'》'+(line.date?' · '+line.date:'')),el('span',line.text));
-        if(line.thought)go.append(el('small','我的想法 · '+line.thought));
-        places.append(go);
-      }
-      const ask=button('书童说说有什么关系',()=>{ask.remove();
-        card('有什么关系',()=>({quote:'选中的句子：'+source.quote+'\n以前划过的：\n'+found.map(l=>'《'+l.title+'》'+l.text.slice(0,400)).join('\n'),question:prompts.link}),{open:false});},'text-button');
-      node.append(ask);
-      node.scrollIntoView({block:'nearest',behavior:'smooth'});
     });
     return chip;
   }
@@ -184,9 +147,8 @@ export function createTutor({ui,chat,notebook,library,jump,around=change=>change
     };
     const whole=kind==='book';
     if(kind==='word'&&who)chips.append(whoChip(source.quote.trim(),who));
-    if(whole)for(const {label,title,build,...more} of tools){
-      const chip=button(label,()=>{chip.disabled=true;card(title||label,build,{open:false,question:label,...more});});
-      chips.append(chip);
+    if(whole)for(const {label,build} of tools){
+      const chip=once(label,build);
       if(label===start)queueMicrotask(()=>{if(!session?.signal.aborted)chip.click();});
     }
     else if(!bodyless){
@@ -199,7 +161,6 @@ export function createTutor({ui,chat,notebook,library,jump,around=change=>change
     }else if(marks?.length)once('本章划线讲什么',()=>({quote:marks.join('\n').slice(0,20000),question:prompts.marks}));
     if(!whole)once('人物典故',()=>({quote:passage(),question:prompts.story}));
     if(!whole)once('引申',()=>({quote:passage(),question:prompts.more}));
-    if(!whole&&library)chips.append(linkChip(source));
     const form=el('form',null,'tutor-ask');
     const input=el('textarea');
     input.rows=1;
@@ -227,7 +188,7 @@ export function createTutor({ui,chat,notebook,library,jump,around=change=>change
     picker.onchange=()=>chat.choose(picker.value);
     foot.append(picker,el('small','走鱼搭子直连的订阅额度'));
     if(!whole)body.append(quote);
-    else if(!start&&!bodyless)body.append(el('p','只用你读过的部分回答，后面的不说。','muted'));
+    else if(!start)body.append(el('p','只用你读过的部分回答，后面的不说。','muted'));
     if(bodyless)body.append(el('p','这本书在微信读书里，这里没有正文，只根据你的划线回答。','muted'));
     body.append(list,chips);
     box.replaceChildren(grow,head,body,form,foot);
