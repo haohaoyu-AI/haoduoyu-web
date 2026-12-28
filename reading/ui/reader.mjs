@@ -99,7 +99,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     while(from<to){const mid=from+to>>1;if(lines[mid].getBoundingClientRect().bottom<=top)from=mid+1;else to=mid;}
     return {lines,first:from,top,bottom};
   }
-  function arm(wait=400){if(!watch)watch=setTimeout(look,wait);}
+  function arm(){if(!watch)watch=setTimeout(look,400);}
   // 一段露出来的是从几成到几成。
   function shown(line,top,low){
     const at=line.getBoundingClientRect(),all=at.height||1;
@@ -111,7 +111,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   function look(){
     watch=0;
     if(!current?.ready||current.review||document.hidden||!textual()){trail=[];return;}
-    if($('panel').open||companion.active){trail=[];return arm(1000);}
+    // 面板开着时接着看，关上就能从头算，不多等。
+    if($('panel').open||companion.active){trail=[];return arm();}
     const {lines,first,top,bottom}=onScreen(),low=Math.min(bottom,tutor.top?.()??Infinity),now=performance.now(),parts=new Map(),done=[];
     for(let i=first;i<lines.length&&lines[i].getBoundingClientRect().top<low;i++)parts.set(i,shown(lines[i],top,low));
     const key=[first,...parts.values()].join();

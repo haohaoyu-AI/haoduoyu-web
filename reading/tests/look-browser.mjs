@@ -206,14 +206,18 @@ async function look(browser,width,height,mobile){
     const last=[...text.matchAll(/"seen":"([^"]*)"/g)].map(m=>m[1]).join(';').split(';').find(p=>p.startsWith('1:'))||'';
     return last.slice(2).split(',').filter(Boolean).flatMap(p=>p.split('-').map(Number)).reduce((a,b)=>Math.max(a,b),-1);
   };
+  // 机器忙时记得慢一点，等到记下为止，最多六秒。
+  const reached=async to=>{for(let i=0;i<30&&await seen()<to;i++)await page.waitForTimeout(200);};
   if(narrow){
     await page.evaluate(()=>{
       // 让一整段正好躲在底栏后面。
       const view=document.querySelector('#viewport'),{bottom}=window.edges();
       view.scrollTop+=document.querySelectorAll('#text p')[4].getBoundingClientRect().bottom-bottom-24;
     });
-    await page.waitForTimeout(1700);
     const {whole}=await readable();
+    await reached(whole);
+    // 记到了再多停一会儿，躲在底栏后面的那段还是不算。
+    await page.waitForTimeout(1300);
     assert.equal(await seen(),whole,'底栏后面的不算');
     await page.evaluate(()=>{document.querySelector('#viewport').scrollTop+=1;});
     if(mobile)await page.touchscreen.tap(width/2,height/2);else await page.mouse.click(width/2,height/2);
@@ -221,8 +225,7 @@ async function look(browser,width,height,mobile){
     const now=await readable();
     assert.deepEqual(await bars(page),{head:false,foot:false});
     assert.ok(now.whole>whole,'收起后多露出来一段');
-    // 机器忙时记得慢一点，多等几次；上面「不算」那条是先等够了才看的。
-    for(let i=0;i<20&&await seen()!==now.whole;i++)await page.waitForTimeout(200);
+    await reached(now.whole);
     assert.equal(await seen(),now.whole,'露出来停够了就算');
     if(mobile)await page.touchscreen.tap(width/2,height/2);else await page.mouse.click(width/2,height/2);
     await page.waitForTimeout(700);
