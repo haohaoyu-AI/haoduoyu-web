@@ -29,10 +29,10 @@ const paces=['quick','deep'],warmId=owner=>'cli:warm:'+owner;
 export const READER_LIVE=Object.freeze({
   warm:65000,  // 标记多久没续就算离开了。页面每 30 秒续一次，漏一次不算
   desk:20,     // 东京一次最多能要几秒
-  // 免费额度里每次请求只有 10 毫秒计算时间，看一次库约花 0.4 毫秒，所以一次请求最多看十来次，等满了由对方接着来。
-  // look 是隔多久看一次，hold 是一次最多等多久。没人在书房时看得慢、等得久，请求比九秒来一次还少，刚打开书房两秒内也能知道。
-  look:450,hold:5500,page:4500,
-  shelf:{look:1000,hold:10000},idle:{look:2000,hold:20000},
+  // 免费额度里每次请求只有 10 毫秒计算时间，看一次库连同醒来约花 0.7 毫秒，所以一次请求等着的时候最多看六次，等满了由对方接着来。
+  // look 是隔多久看一次，hold 是一次最多等多久。没人在书房时一次等十秒，请求比原来九秒来一次还少一点，刚打开书房两秒内也能知道。
+  look:450,hold:3000,page:2700,
+  shelf:{look:1000,hold:6000},idle:{look:2000,hold:12000},
 });
 const sleep=ms=>new Promise(done=>setTimeout(done,ms));
 // 写到一半的字只在回答途中留着，结束、停下、撤权时一起去掉。
@@ -198,9 +198,9 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
       " AND (SELECT COUNT(*) FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND role='me' AND created_at>?)<120 ON CONFLICT(id) DO NOTHING")
       .bind(id,owner,msg.epoch,prefix+'-queued',msg.text,JSON.stringify(details),at,at,...grant,...args,msg.epoch,...args,recent(now),owner,iso(now-3600000)),
     db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=? AND '+thread).bind(id,...args),
-    // 刚问过一句，多半还要接着问。顺手续上标记，并清掉一天内没写完就超时的那几行里的半截文字。
+    // 刚问过一句，多半还要接着问。顺手续上标记，并清掉一天内已经不在写的那几行里的半截文字：超时的，和写到一半网站退回老版、由老版收尾的。
     ...(reader?[markWarm(db,owner,engine,device,at),
-      db.prepare('UPDATE matrix_buddy_chat SET meta_json='+settled+" WHERE user_id=? AND who='-' AND created_at>? AND created_at<=? AND state='cli-taken' AND json_extract(meta_json,'$.partial') IS NOT NULL")
+      db.prepare('UPDATE matrix_buddy_chat SET meta_json='+settled+" WHERE user_id=? AND who='-' AND created_at>? AND (state<>'cli-taken' OR created_at<=?) AND json_extract(meta_json,'$.partial') IS NOT NULL")
         .bind(owner,iso(now-86400000),recent(now))]:[])]);
   const row=found.results[0];
   if(!written.meta.changes&&(!row||row.text!==msg.text||row.epoch!==msg.epoch||rowMeta(row).grant!==device.grant||
@@ -233,7 +233,7 @@ async function cliPull(db,owner,input,env,stamp) {
   const [,first]=await db.batch([
     db.prepare(stampSql+" VALUES(?,?,'-',0,'state','cli-live','',?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json "+
       'WHERE updated_at<excluded.updated_at AND (updated_at<? OR meta_json<>excluded.meta_json)')
-      // 一次等二十秒的来得稀，早一点续，免得漏一次就被当成不在线。
+      // 长等待的来得稀，早一点续，免得漏一次就被当成不在线。
       .bind(deskId(owner),owner,info,at,at,iso(stamp-(waits?30000:40000))),look()]);
   let found=sort(first);
   if(!waits)return reply({items:found.items});
