@@ -78,7 +78,7 @@ async function request(path,options={},consume){
       source.addEventListener('abort',cancel,{once:true});
     }
     const response=await fetch('/api/reading/'+path,{...options,signal:controller.signal,credentials:'same-origin',cache:'no-store',
-      headers:{...(session?{'X-Reading-Owner':session.scope}:{}),...(options.range?{Range:options.range}:{}),
+      headers:{...(session?{'X-Reading-Owner':session.scope}:{}),...(options.range?{Range:options.range}:{}),...(path==='sync'?{'X-Reading-Sync':'2'}:{}),
         ...(options.body?{'Content-Type':'application/json','X-CSRF-Token':session.csrf}:{})}});
     if(response.status===401||response.status===403||(path==='session'&&response.status===404)){
       if(!locked)lock();

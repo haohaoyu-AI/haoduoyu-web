@@ -55,6 +55,9 @@ async function add(request, env, owner) {
 
 export async function handleSync(request, env, owner) {
   if (!syncReady(env, owner)) return missing();
+  // 网站 344 和更早的页面可能还开着没关，云盘坏的时候会把旧稿当成新改动传出来。它们不带这个标记，收和发都先不给：
+  // 改动留在那台设备上，重新打开书房换成新页面以后自己补传。以后同步规则再有不兼容的改动，把数字加一。
+  if (request.headers.get('X-Reading-Sync') !== '2') return json({error: 'PAGE_OUTDATED'}, 409);
   try {
     if (request.method === 'GET') return await list(request, env, owner);
     if (request.method === 'PUT') return await add(request, env, owner);

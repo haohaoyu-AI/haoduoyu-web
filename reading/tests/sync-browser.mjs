@@ -325,6 +325,39 @@ try{
   const healed=JSON.parse(drive.nodes.get('records').body.toString()).records.find(r=>r.id==='n:'+id).data;
   assert.deepEqual([healed.thought,healed.review,healed.material],['旧端改的',true,'saved'],'云盘那份补回来了');
   console.log('✓ 书童问的、送过素材的：甲到乙再回甲都不变');
+
+  // 两台都存着第一版；改成第二版已收走，另一台还没看到；这时云盘坏了，又改成第三版。早就改掉的第一版不能重新冒出来。
+  const versions=async d=>(await d.notes()).filter(n=>/第[一二三]稿/.test(n)).map(n=>n.slice(-3));
+  up=f.sent();await f.edit('云盘坏着时写的','第一稿');await f.shut();await up;await desk();await f.home();await j.home();
+  for(let i=0;i<60&&!(await versions(j)).length;i++)await j.page.waitForTimeout(150);
+  assert.deepEqual(await versions(j),['第一稿']);
+  up=f.sent();await f.edit('第一稿','第二稿');await f.shut();await up;await desk();
+  drive.reply=async()=>new Response(null,{status:500});
+  up=f.sent();await f.edit('第二稿','第三稿');await f.shut();await up;
+  await j.home();await j.page.waitForTimeout(2000);
+  assert.equal((await versions(j)).length,1,'坏着时另一台不会同时有两版');
+  assert.deepEqual(await versions(f),['第三稿']);
+  drive.reply=real;
+  await j.home();
+  for(let i=0;i<60&&(await versions(j))[0]!=='第三稿';i++)await j.page.waitForTimeout(150);
+  await desk();await f.home();await j.home();await j.page.waitForTimeout(1500);
+  assert.deepEqual([await versions(f),await versions(j)],[['第三稿'],['第三稿']]);
+  assert.ok(!JSON.parse(drive.nodes.get('records').body.toString()).records.some(r=>/第[一二]稿/.test(r.data?.thought)),'云盘里也没有旧稿');
+  console.log('✓ 云盘坏着时，早就改掉的旧稿不会在另一台冒出来');
+
+  // 还开着没关的旧页面（请求里没有新标记）：收不到也传不出，改动留在它本机；重新打开成新页面就自己补传。
+  await j.context.route('**/api/reading/sync',r=>{const {'x-reading-sync':_,...headers}=r.request().headers();return r.continue({headers});});
+  up=f.sent();await f.edit('第三稿','新页面写的');await f.shut();await up;
+  await j.home();await j.edit('第三稿','旧页面写的');await j.shut();
+  await j.page.waitForTimeout(3500);
+  const texts=async d=>(await raw(d)).map(n=>n.thought).filter(t=>/页面写的|第三稿/.test(t)).sort();
+  assert.deepEqual(await texts(j),['旧页面写的'],'旧页面没有收');
+  await f.home();await f.page.waitForTimeout(800);
+  assert.deepEqual(await texts(f),['新页面写的'],'旧页面没有传出来');
+  up=j.sent();await j.context.unroute('**/api/reading/sync');await j.home();await up;await f.home();
+  for(let i=0;i<60&&(await texts(f)).length<2;i++)await f.page.waitForTimeout(150);
+  assert.deepEqual([await texts(f),await texts(j)],[['新页面写的','旧页面写的'].sort(),['新页面写的','旧页面写的'].sort()],'换成新页面后两份都在');
+  console.log('✓ 没关的旧页面不收不发，重新打开后自己补传');
   assert.deepEqual(errors,[]);
 }catch(error){if(process.env.SHOT)for(const [i,c] of browser.contexts().entries())for(const p of c.pages())await p.screenshot({path:process.env.SHOT+i+'.png'}).catch(()=>{});throw error;}
 finally{await browser.close();close();}

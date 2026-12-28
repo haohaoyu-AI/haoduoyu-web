@@ -4,7 +4,7 @@ import {readSeen} from '../merge.mjs';
 
 /**
  * 读过的段落，按章给出。seen：停留过的段落（写法见 merge.mjs）。stop：{chapter,paragraph} 现在停在哪一段，这段也算在内。
- * stop.end：正选着字的那段不一定看完了，只取到第几个字。at 是每一行在原章里的第几段。
+ * stop.end：正选着字的那段不一定看完了，只取到第几个字；前面有跳过没看的，从 stop.from 取起。at 是每一行在原章里的第几段。
  */
 export function readSoFar(chapters,seen,stop){
   const out=[],map=readSeen(seen);
@@ -15,21 +15,28 @@ export function readSoFar(chapters,seen,stop){
     const lines=chapters[i].paragraphs,last=Math.min(lines.length-1,i===stop.chapter?stop.paragraph:Infinity),at=new Set();
     for(const [from,to] of map.get(i))for(let k=from;k<=Math.min(to,last);k++)at.add(k);
     const order=[...at].sort((a,b)=>a-b);
-    if(order.length)out.push({chapter:i,title:chapters[i].title,at:order,
-      lines:order.map(k=>stop.end&&i===stop.chapter&&k===stop.paragraph?lines[k].slice(0,stop.end):lines[k])});
+    if(order.length)out.push({chapter:i,title:chapters[i].title,at:order,skip:stop.end&&i===stop.chapter?{[stop.paragraph]:stop.from||0}:{},
+      lines:order.map(k=>stop.end&&i===stop.chapter&&k===stop.paragraph?lines[k].slice(stop.from||0,stop.end):lines[k])});
   }
   return out;
 }
 /** 第 at 个字所在的那句话到哪结束。已经选到句末的，不再带上后一句。没有标点的长段最多再带 120 字。 */
 export function sentenceEnd(line,at){
-  const done=/[。！？!?…][”’」』）"]*$/u.test(line.slice(0,at)),rest=line.slice(at);
-  if(done)return at+/^[”’」』）"]*/u.exec(rest)[0].length;
+  const before=line.slice(0,at),rest=line.slice(at);
+  // 英文句点后面要是空格或结尾才算句末，小数点不算。
+  if(/[。！？!?…][”’」』）"]*\s*$/u.test(before)||/\.[”’"')\]]*\s*$/u.test(before)&&(/\s$/.test(before)||/^[”’"')\]]*(?:\s|$)/u.test(rest)))return at+/^[”’」』）"]*/u.exec(rest)[0].length;
   const end=/[。！？!?…]+[”’」』）"]*|\.(?=\s|$)/u.exec(rest);
   return Math.min(end?at+end.index+end[0].length:line.length,at+120);
 }
+/** 第 at 个字所在的那句话从哪开始。 */
+export function sentenceStart(line,at){
+  let from=0;
+  for(const found of line.slice(0,at).matchAll(/[。！？!?…]+[”’」』）"]*|\.[”’"')\]]*\s+/gu))from=found.index+found[0].length;
+  return from;
+}
 /**
  * 选中一句时，带上它前后的话。整段都读过才给整段；没读完的只到这句话为止，后面的不带。
- * lines 是页面上的各段，from 是从哪段第几个字选起，read(段) 说这段读完没有，begun(段) 说这段是不是从头看下来的。
+ * lines 是页面上的各段，from 是从哪段第几个字选起，read(段) 说这段读完没有，begun(段) 说这段从头到眼前这里有没有跳着看。
  */
 export function contextOf(lines,{paragraph,start,quote},read,begun){
   if(!Number.isInteger(paragraph)||!Number.isInteger(start)||!lines[paragraph])return '';
@@ -37,7 +44,7 @@ export function contextOf(lines,{paragraph,start,quote},read,begun){
   for(let i=paragraph;i<=last;i++){
     const line=lines[i]||'';
     if(read(i)){out.push(line);continue;}
-    const from=i>paragraph||begun(i)?0:line.slice(0,start).search(/[^。！？!?…]*$/u);
+    const from=i>paragraph||begun(i)?0:sentenceStart(line,start);
     out.push(line.slice(from,i<last?undefined:sentenceEnd(line,(i>paragraph?0:start)+parts.at(-1).length)));
   }
   return out.join('\n');
@@ -71,9 +78,9 @@ export function mentions(read,name,{first=3,last=5,room=220}={}){
   const word=name.trim(),all=[];
   if(!word)return {count:0,spots:[]};
   const same=/^[\x20-\x7e]+$/.test(word)?new RegExp('(?<![A-Za-z])'+word.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?![A-Za-z])','iu'):null;
-  for(const {chapter,title,lines,at:order} of read)for(const [i,line] of lines.entries()){
+  for(const {chapter,title,lines,at:order,skip} of read)for(const [i,line] of lines.entries()){
     const paragraph=order?order[i]:i,at=same?line.search(same):line.indexOf(word);
-    if(at>=0)all.push({chapter,title,paragraph,start:at,text:around(line,at,word.length,room),quote:line.slice(at,at+word.length)});
+    if(at>=0)all.push({chapter,title,paragraph,start:at+(skip?.[paragraph]||0),text:around(line,at,word.length,room),quote:line.slice(at,at+word.length)});
   }
   const spots=all.length<=first+last?all:[...all.slice(0,first),...all.slice(-last)];
   return {count:all.length,spots};
