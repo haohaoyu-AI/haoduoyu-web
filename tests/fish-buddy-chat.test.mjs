@@ -1303,3 +1303,106 @@ test('小书童与直连双向隔离，原接单格式、单次回执、离线�
     assert.equal((await s.desk({op:'cliFinish',...key,answer:'迟到'})).status,409);
   }
 });
+
+test('书房边写边出：开着书才长等待，半截按序号交、只给发问的设备看，停下、撤权、超时、写完后都不留',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true}),other=await s.device({chat:true}),model='cli-sonnet',models=['cli-sol',model];
+  const ask=(id,more={},user=me)=>user.chat('POST','/reader',{id,model,title:'春日',chapterTitle:'第二章',quote:'春風',question:'怎么读？',pace:'quick',...more});
+  const read=(id,seen,user=me)=>user.chat('GET','/reader?id='+id+(seen===undefined?'':'&seen='+seen));
+  const row=async id=>s.app.db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind('cli:'+id).first();
+  const timed=async work=>{const from=Date.now(),value=await work;return [value,Date.now()-from];};
+  const poll=(wait,more={})=>s.desk({op:'cliPull',models,...(wait===undefined?{}:{wait}),...more});
+  for(const wait of [0,21,1.5,'5',null])assert.equal((await poll(wait)).status,400);
+  // 没人看书：带不带 wait 都马上回，老东京程序看到的格式一个字不变。
+  assert.deepEqual((await poll()).data,{items:[]});
+  const [idle,quick]=await timed(poll(20));
+  assert.deepEqual(idle.data,{items:[],warm:null});assert.ok(quick<900,quick+'ms');
+  assert.deepEqual((await me.chat('GET','/reader')).data,{grant:me.grant,models,stream:true});
+  // 报到只认开通过的设备、固定的模型名，别的对话没有这个口。
+  assert.equal((await (await s.device()).chat('POST','/reader/ready',{model})).status,403);
+  assert.equal((await me.chat('POST','/reader/ready',{model},'0'.repeat(64))).status,409);
+  for(const body of [{},{model:'cli-other'},{model,id:randomUUID()}])assert.equal((await me.chat('POST','/reader/ready',body)).status,400);
+  for(const path of ['/aya/ready','/'+model+'/ready','/reader/reset','/reader/home'])assert.equal((await me.chat('POST',path,{model})).status,404);
+  assert.deepEqual((await me.chat('POST','/reader/ready',{model})).data,{grant:me.grant,models,stream:true});
+  assert.equal((await poll()).data.warm,undefined);
+  const [open,held]=await timed(poll(1));
+  assert.deepEqual(open.data,{items:[],warm:{model}});assert.ok(held>=400&&held<1500,held+'ms');
+  // 等着的时候来了问题，马上回；换模型也马上回。
+  const id=randomUUID(),turn=randomUUID(),key={id,model,turn};
+  const waiting=timed(poll(5));
+  await new Promise(done=>setTimeout(done,300));
+  assert.equal((await ask(id)).status,200);
+  const [found,took]=await waiting;
+  assert.deepEqual(found.data.items,[{id,model,reader:true,pace:'quick'}]);assert.ok(took<2500,took+'ms');
+  assert.deepEqual((await poll()).data.items,[{id,model}]);
+  assert.equal((await ask(id)).data.message.id,id,'同一编号重复提交还是那一句');
+  assert.equal((await ask(randomUUID())).code,'CHAT_BUSY');
+  assert.equal((await ask(randomUUID(),{pace:'fast'})).status,400);
+  const part=(seq,text,more={})=>s.desk({op:'cliPart',...key,seq,text,...more});
+  assert.equal((await part(1,'太早')).status,409,'还没认领的不收');
+  assert.deepEqual((await s.desk({op:'cliTake',...key})).data.history,[]);
+  for(const bad of [{seq:0},{seq:1.5},{text:''},{text:'  '},{text:'字'.repeat(24001)},{text:'a\u202eb'},{more:1}])assert.equal((await part(1,'x',bad)).status,400);
+  assert.equal((await part(1,'别人的',{turn:randomUUID()})).status,409);
+  assert.deepEqual((await part(2,'潮水')).data,{active:true,saved:true});
+  for(const old of [1,2])assert.deepEqual((await part(old,'旧的')).data,{active:true,saved:false});
+  const now=(await read(id)).data;
+  assert.deepEqual([now.state,now.partial,now.answer],['taken','潮水',undefined]);
+  assert.deepEqual((await read(id,undefined,other)).data,{id,found:false});
+  assert.deepEqual((await read(id,0,other)).data,{id,found:false});
+  assert.equal((await me.chat('GET','/reader?id='+id,undefined,other.grant)).status,409);
+  for(const query of ['&seen=-1','&seen=x','&seen=','&seen=1&more=1'])assert.equal((await me.chat('GET','/reader?id='+id+query)).status,400);
+  // 带着已看到的字数来等：有新字马上回。
+  const following=timed(read(id,2));
+  await new Promise(done=>setTimeout(done,300));
+  await part(3,'潮水退到很远');
+  const [more,late]=await following;
+  assert.equal(more.data.partial,'潮水退到很远');assert.ok(late<2500,late+'ms');
+  // 写完以最终内容为准，行里不剩半截，晚到的半截不收。
+  assert.equal((await s.desk({op:'cliFinish',...key,answer:'最后的回答'})).status,200);
+  const final=(await read(id,6)).data;
+  assert.deepEqual([final.state,final.answer,final.partial],['done','最后的回答',undefined]);
+  assert.doesNotMatch((await row(id)).meta_json,/partial|"seq"/);
+  assert.equal((await part(9,'晚到')).status,409);
+  // 停下：只有发问的设备能停，停完马上能问下一句，旧的那一问交不进来。
+  const start=async(more={})=>{const id=randomUUID(),ref={id,model,turn:randomUUID()};assert.equal((await ask(id,more)).status,200);await s.desk({op:'cliTake',...ref});await s.desk({op:'cliPart',...ref,seq:1,text:'半截'});return ref;};
+  const first=await start({pace:'deep'});
+  assert.deepEqual((await other.chat('POST','/reader/cancel',{id:first.id})).data,{cancelled:false});
+  assert.equal((await me.chat('POST','/reader/cancel',{id:first.id,stop:true})).status,400);
+  const watching=timed(read(first.id,2));
+  assert.deepEqual((await me.chat('POST','/reader/cancel',{id:first.id})).data,{cancelled:true});
+  const [stopped]=await watching;
+  assert.deepEqual([stopped.data.state,stopped.data.why,stopped.data.partial],['failed','stopped',undefined]);
+  assert.doesNotMatch((await row(first.id)).meta_json,/partial/);
+  assert.deepEqual((await me.chat('POST','/reader/cancel',{id:first.id})).data,{cancelled:false});
+  assert.equal((await s.desk({op:'cliPart',...first,seq:2,text:'还在写'})).status,409);
+  assert.equal((await s.desk({op:'cliFinish',...first,answer:'写完了'})).status,409);
+  const queued=randomUUID();
+  assert.equal((await ask(queued)).status,200,'停下以后马上能问');
+  assert.deepEqual((await me.chat('POST','/reader/cancel',{id:queued})).data,{cancelled:true});
+  assert.equal((await read(queued)).data.state,'cancelled');
+  // 书房在写的时候，直聊照常发、照常取，也不收半截。
+  const second=await start(),chat={id:randomUUID(),model,turn:randomUUID()};
+  assert.equal((await me.say(model,'日常聊天',chat.id)).status,200);
+  assert.deepEqual((await poll(1)).data.items,[{id:chat.id,model}]);
+  await s.desk({op:'cliTake',...chat});
+  assert.equal((await s.desk({op:'cliPart',...chat,seq:1,text:'半截'})).status,400);
+  assert.equal((await s.desk({op:'cliFinish',...chat,answer:'日常回答'})).status,200);
+  // 东京中途没了：四分钟后算超时，半截清掉，能再问。
+  const old=new Date(Date.now()-241000).toISOString(),age=id=>s.app.db.prepare('UPDATE matrix_buddy_chat SET created_at=? WHERE id=?').bind(old,'cli:'+id).run();
+  await age(second.id);
+  const expired=(await read(second.id,0)).data;
+  assert.deepEqual([expired.state,expired.why,expired.partial],['failed','timeout',undefined]);
+  assert.doesNotMatch((await row(second.id)).meta_json,/partial/);
+  const third=await start();
+  await age(third.id);
+  const fourth=await start();
+  assert.doesNotMatch((await row(third.id)).meta_json,/partial/,'没再看过的，下一次提问时清掉');
+  // 标记过期就不再等。
+  await s.app.db.prepare("UPDATE matrix_buddy_chat SET updated_at=? WHERE state='cli-warm'").bind(new Date(Date.now()-66000).toISOString()).run();
+  assert.equal((await poll(1)).data.warm,null);
+  // 撤权：半截和最终都交不进来，行里也不留。
+  const mine=(await me.web('GET','/auth/buddy-chat-devices')).data.devices.find(d=>d.current);
+  await me.web('POST','/auth/buddy-chat-devices/revoke',{id:mine.id});
+  assert.equal((await s.desk({op:'cliPart',...fourth,seq:2,text:'更多'})).status,409);
+  assert.doesNotMatch((await row(fourth.id)).meta_json,/partial/);
+  assert.equal((await read(fourth.id,0)).status,403);
+});
