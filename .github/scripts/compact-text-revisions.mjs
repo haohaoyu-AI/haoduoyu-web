@@ -12,6 +12,8 @@ import {resolveRevisions} from '../../src/text-replace.mjs';
 
 export const MODES=Object.freeze(['check','compact','restore']);
 const READ_BYTES=4_000_000;
+// 新格式随 #577 合并上线的时刻。只碰这之前写的行：它们原来全是整篇，所以 restore 只补回压缩过的，不会把后来新写的也撑成整篇。
+export const BEFORE='2026-12-28T07:20:33.000Z';
 const swap=(item,from,to,value)=>Object.fromEntries(Object.entries(item).map(([key,old])=>key===from?[to,value]:[key,old]));
 const light=item=>swap(item,'previous_text','previous_text_from',item.rev-1);
 const whole=(item,text)=>swap(item,'previous_text_from','previous_text',text);
@@ -26,6 +28,7 @@ export function planRows(rows,mode) {
     const firstArchived=item.kind==='recording'&&item.drive_state==='done'&&!archived;
     archived||=firstArchived;
     if(full===(mode==='restore'))continue;
+    if(!(item.edited_at<BEFORE)){keep('recent');continue;}
     if(text===null||row.request_hash!==item.new_hash||Number(row.key.slice(-6))!==item.rev){keep('unverified');continue;}
     let to;
     if(mode==='restore')to=whole(item,text);
@@ -49,8 +52,8 @@ export function planRows(rows,mode) {
   return {updates,kept,texts};
 }
 
-/** query(sql,params) 返回 {results,meta}。maxRows 是这一次最多改几行。 */
-export async function run(query,{mode='check',maxRows=200}={}) {
+/** query(sql,params) 返回 {results,meta}。maxRows 是这一次最多改几行，readBytes 是一次最多取回多少（单行更大时只取那一行）。 */
+export async function run(query,{mode='check',maxRows=200,readBytes=READ_BYTES}={}) {
   if(!MODES.includes(mode))throw new Error('MODE');
   if(!Number.isInteger(maxRows)||maxRows<1||maxRows>5000)throw new Error('MAX_ROWS');
   const range="actor=? AND key>=? AND key<=?";
@@ -62,12 +65,13 @@ export async function run(query,{mode='check',maxRows=200}={}) {
     const id=row.actor+' '+row.key.slice(0,-7);
     groups.set(id,[...(groups.get(id)??[]),row]);
   }
-  const total={mode,texts:groups.size,rows:list.length,bytes_before:list.reduce((sum,row)=>sum+row.bytes,0),rows_changed:0,bytes_saved:0,kept:{},more:false};
+  const total={mode,texts:groups.size,rows:list.length,bytes_before:list.reduce((sum,row)=>sum+row.bytes,0),rows_changed:0,bytes_saved:0,kept:{},more:false,
+    ...(mode==='check'?{unreadable:0}:{})};
   const readGroup=async group=>{
     const rows=[];
     for(let i=0;i<group.length;) {
       let end=i,size=0;
-      do size+=group[end++].bytes;while(end<group.length&&size+group[end].bytes<=READ_BYTES);
+      do size+=group[end++].bytes;while(end<group.length&&size+group[end].bytes<=readBytes);
       rows.push(...(await query(`SELECT key,request_hash,response_json FROM matrix_idempotency WHERE ${range} ORDER BY key`,[group[i].actor,group[i].key,group[end-1].key])).results);
       i=end;
     }
@@ -83,14 +87,20 @@ export async function run(query,{mode='check',maxRows=200}={}) {
   };
   for(const group of groups.values()) {
     const wholes=group.filter(row=>row.whole).length;
-    if(mode==='restore'?wholes===group.length:wholes<2)continue;
+    // check 每条都读，顺便数有几版推不出整篇，压缩前后都能拿来验收。
+    if(mode==='restore'&&wholes===group.length||mode==='compact'&&wholes<2)continue;
     if(mode!=='check'&&total.rows_changed>=maxRows){total.more=true;break;}
     const actor=group[0].actor,plan=planRows(await readGroup(group),mode==='restore'?'restore':'compact');
+    if(mode==='check')total.unreadable+=plan.texts.filter(text=>text===null).length;
     for(const [why,n] of Object.entries(plan.kept))total.kept[why]=(total.kept[why]??0)+n;
     const updates=mode==='check'?plan.updates:plan.updates.slice(0,maxRows-total.rows_changed);
     if(updates.length<plan.updates.length)total.more=true;
     if(mode!=='check'&&updates.length) {
-      for(const item of updates)await write(actor,item.key,item.from,item.to);
+      for(const item of updates) {
+        await write(actor,item.key,item.from,item.to);
+        // 读回来时按改后的大小分批，还原后变大的行不会一次取太多。
+        group.find(row=>row.key===item.key).bytes=Buffer.byteLength(item.to);
+      }
       // 写完读回来再推一遍；有一版不对，就把这条原文刚改的行全部放回去并停下。
       const texts=resolveRevisions((await readGroup(group)).map(row=>JSON.parse(row.response_json)));
       if(texts.some((text,i)=>text!==plan.texts[i])) {

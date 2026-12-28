@@ -6,12 +6,12 @@ import {randomUUID} from 'node:crypto';
 import {fixture} from './harness.mjs';
 import {storeFor} from '../src/storage.mjs';
 import {originalTextHash,resolveRevisions,archivedTranscript} from '../src/text-replace.mjs';
-import {planRows,run} from '../.github/scripts/compact-text-revisions.mjs';
+import {planRows,run,BEFORE} from '../.github/scripts/compact-text-revisions.mjs';
 
 const at='2026-12-20T12:00:00.000Z',date='2026-12-20',owner=randomUUID(),actor='diary-input:'+owner;
 const start=n=>Array.from({length:n},(_,i)=>`第${i}句🐟合成「呵呵」散步，换行\n引号"也有\\。`).join('');
 /** 照旧格式造一条原文的历史：每一版都带整篇。steps 里 jump = 改词之前经别的途径变过，move = 改词之前改了归属日期，done = 归档以后。 */
-function legacy(kind,id,steps) {
+function legacy(kind,id,steps,at='2026-12-20T12:00:00.000Z') {
   let text=start(60),day=date;const rows=[],texts=[];
   steps.forEach((step,i)=>{
     if(step.jump)text+='别处补了一句。';
@@ -46,8 +46,8 @@ test('先看不改；分批改写时历史随时完整；重复跑不再改；�
   const archived=()=>archivedTranscript(storeFor(db),owner,JSON.parse(a.rows[0].response_json).id);
   assert.equal(await archived(),a.texts[7]);
   const seen=await run(query);
-  // 12 版里第 1 版、第 5 版（接不上）、第 8 版（归档后第一次）留整篇，6 版的那条留第 1 版。
-  assert.deepEqual([seen.texts,seen.rows,seen.rows_changed,seen.more,seen.kept],[3,19,14,false,{first:2,gap:1,archived:1}]);
+  // 12 版里第 1 版、第 5 版（接不上）、第 8 版（归档后第一次）留整篇，另两条各留第 1 版。
+  assert.deepEqual([seen.texts,seen.rows,seen.rows_changed,seen.more,seen.kept],[3,19,14,false,{first:3,gap:1,archived:1}]);
   assert.deepEqual(await table(),before);
   let changed=0,rounds=0;
   for(;;) {
@@ -61,6 +61,7 @@ test('先看不改；分批改写时历史随时完整；重复跑不再改；�
   assert.deepEqual(small.map(({response_json:_,...row})=>row),before.map(({response_json:_,...row})=>row));
   assert.equal(seen.bytes_saved,seen.bytes_before-(await run(query)).bytes_before);
   assert.deepEqual(small.filter(row=>row.key.includes(':diary:')).map(row=>JSON.parse(row.response_json).previous_text_from),[undefined,1,2,3,4,5]);
+  assert.deepEqual([seen.unreadable,(await run(query)).unreadable],[0,0]);
   assert.equal((await run(query,{mode:'compact'})).rows_changed,0);
   assert.deepEqual(await table(),small);
   const back=await run(query,{mode:'restore',maxRows:5});
@@ -90,6 +91,37 @@ test('三种整篇一定留着：第一版、哈希接不上的那一版、归�
     assert.ok(updates.every(item=>!('previous_text' in JSON.parse(item.to))),name);
     assert.deepEqual(resolveRevisions(after.map(row=>JSON.parse(row.response_json))),texts,name);
   }
+});
+
+test('新格式上线以后写的行，压缩和还原都不碰，隔多久还原都只涨回原来那么多',()=>{
+  const old=legacy('diary','synthetic-diary_4',steps(4)).rows;
+  const mixed=legacy('diary','synthetic-diary_4',steps(8)).rows.map((row,i)=>{
+    if(i<4)return old[i];
+    const {previous_text:_,...item}=JSON.parse(row.response_json);
+    return {...row,response_json:JSON.stringify({...item,edited_at:BEFORE,previous_text_from:i})};
+  });
+  const apply=(rows,{updates})=>rows.map(row=>({...row,response_json:updates.find(item=>item.key===row.key)?.to??row.response_json}));
+  const small=apply(mixed,planRows(mixed,'compact')),plan=planRows(small,'restore');
+  assert.deepEqual([plan.updates.length,plan.kept],[3,{recent:4}]);
+  assert.deepEqual(apply(small,plan),mixed);
+  assert.deepEqual(planRows(legacy('diary','synthetic-diary_5',steps(3),BEFORE).rows,'compact').updates,[]);
+});
+
+test('还原后读回来核对按变大后的大小分批；只看不改时能数出推不出来的版本',async t=>{
+  const a=legacy('diary','synthetic-diary_6',steps(6)),{db,query,table}=await setup(t,[a]),before=await table();
+  await run(query,{mode:'compact'});
+  // 一次最多取两行整篇那么多；还原以后读回来也不许超过。
+  const readBytes=2*Buffer.byteLength(a.rows[5].response_json);let most=0;
+  await run(async(sql,params)=>{
+    const result=await query(sql,params);
+    if(/^SELECT key,request_hash/.test(sql))most=Math.max(most,result.results.reduce((sum,row)=>sum+Buffer.byteLength(row.response_json),0));
+    return result;
+  },{mode:'restore',readBytes});
+  assert.ok(most>0&&most<=readBytes,most+' / '+readBytes);
+  assert.deepEqual(await table(),before);
+  await run(query,{mode:'compact'});
+  await db.prepare("UPDATE matrix_idempotency SET response_json=replace(response_json,'\"rev\":3','\"rev\":9') WHERE key LIKE '%000003'").run();
+  assert.equal((await run(query)).unreadable,4);
 });
 
 test('核对不过的行原样保留',()=>{
@@ -131,5 +163,6 @@ test('运行单默认只看不改，只能手动运行，钥匙只给那一步',
   assert.match(text,/on:\n  workflow_dispatch:/);
   assert.ok(!/\n  (?:push|schedule|pull_request)/.test(text));
   assert.match(text,/default: check/);
+  assert.match(text,/if: github\.ref == 'refs\/heads\/main'/);
   assert.equal(text.split('secrets.').length,2);
 });
