@@ -68,6 +68,21 @@ function pageExcerpt(layer,range){
   return {quote:text,paragraph:null,start:null,sentence:sentenceAt(flat,before.length,before.length+text.length),context:''};
 }
 
+// 一行里被选中的部分。段落只有一个文字节点；章名的号和字分在两处，按整行的位置来算。
+function cut(line,range){
+  const walker=document.createTreeWalker(line,NodeFilter.SHOW_TEXT);
+  let value='',part='',from=0;
+  while(walker.nextNode()){
+    const node=walker.currentNode;
+    if(range.intersectsNode(node)){
+      const piece=slice(node,range);
+      if(piece&&!part)from=value.length+(node===range.startContainer?range.startOffset:0);
+      part+=piece;
+    }
+    value+=node.data;
+  }
+  return {value,part,from};
+}
 // 只取实际显示的章名和正文。按文字节点裁切，兼容反选、整段和末端正好落在下一段开头。
 export function excerpt(text,range){
   if(!range)return;
@@ -76,17 +91,15 @@ export function excerpt(text,range){
   let quote='',paragraph=null,start=null,index=-1,sentence='',context='';
   for(const line of text.querySelectorAll('h1,p')){
     if(line.tagName==='P')index++;
-    const node=line.firstChild;
-    if(!node||!range.intersectsNode(node))continue;
-    const part=slice(node,range);
+    if(!line.firstChild||!range.intersectsNode(line))continue;
+    const {value,part,from}=cut(line,range);
     if(!part)continue;
-    const from=node===range.startContainer?range.startOffset:0;
     if(!quote&&index>=0){paragraph=index;start=from;}
     if(quote){
       sentence='';
       quote+='\n';
-    }else sentence=sentenceAt(node.data,from,from+part.length);
-    if(index>=0)context+=(context?'\n':'')+node.data;
+    }else sentence=sentenceAt(value,from,from+part.length);
+    if(index>=0)context+=(context?'\n':'')+value;
     quote+=part;
     if(quote.length>quoteLimit&&size(quote)>quoteLimit)return {tooLong:true};
   }

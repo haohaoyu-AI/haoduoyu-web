@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
+import {settled,watchEdges} from './edges.mjs';
 
 /** 像人那样一屏一屏往下读，每屏停一停。screens 是最多读几屏。 */
 export async function readThrough(page,screens=40){
@@ -60,7 +61,7 @@ async function known(browser,width,height,mobile){
   const who=async()=>{
     // 选屏幕上最后一个看得见的「老周」。
     await page.evaluate(()=>{
-      const edge=document.querySelector('#viewport').getBoundingClientRect();
+      const edge=window.edges();
       const p=[...document.querySelectorAll('#text p')].filter(p=>{const r=p.getBoundingClientRect();return r.top>=edge.top&&r.bottom<=edge.bottom&&p.textContent.includes('老周');}).at(-1);
       const range=document.createRange(),from=p.firstChild.data.indexOf('老周');
       range.setStart(p.firstChild,from);range.setEnd(p.firstChild,from+2);
@@ -74,6 +75,7 @@ async function known(browser,width,height,mobile){
     });
     return {sent,shown:await box.innerText()};
   };
+  await watchEdges(page);
   await page.goto(origin+'/reading/');
   await page.locator('#books').getByRole('button',{name:'阅读《夜航船》',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#text small')?.textContent.startsWith('第 1 / '));
@@ -81,9 +83,12 @@ async function known(browser,width,height,mobile){
   // 读到第一章三成多：凶手那段还没露出来。
   await readThrough(page,2);
   const last=()=>page.evaluate(()=>{
-    const edge=document.querySelector('#viewport').getBoundingClientRect();
+    const edge=window.edges();
     return [...document.querySelectorAll('#text p')].findLastIndex(p=>p.getBoundingClientRect().bottom<=edge.bottom+1);
   });
+  // 进度条收起后才露出来的那一段，也要停够才算。
+  await settled(page);
+  await page.waitForTimeout(1350);
   const seen=await last();
   assert.ok(seen>5&&seen<69,'停在短对话里 '+seen);
   let sent=await recap();

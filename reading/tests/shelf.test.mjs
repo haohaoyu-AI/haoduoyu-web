@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildShelf,match,parseName,progressOf} from '../ui/shelf.mjs';
+import {buildShelf,match,parseName,progressOf,shortTitle} from '../ui/shelf.mjs';
 
 const read=(id,title,author,more)=>({id,title,author,marks:[],thoughts:[],progress:0,...more});
 const file=(n,name)=>({id:'local-'+String(n).repeat(64),name,format:'epub',size:9});
@@ -122,4 +122,30 @@ test('「[书名][卷号]」开头的括号是书名，不当组名去掉；真�
   assert.equal(one('[海岛][01]','[海岛][01]'),'same');
   assert.equal(one('[甲组][海岛(完全版)]卷01','海岛完全版 - 卷01'),'same');
   assert.equal(one('[甲组][海岛]卷01','[甲组][海岛]卷01'),'same');
+});
+test('书名后面的宣传语不显示，分得清版本的话留着',()=>{
+  for(const [title,short] of [
+    ['潮汐笔记（豆瓣评分9.9，赶海人必读，附赠手绘地图）','潮汐笔记'],
+    ['潮汐笔记：一部写给每个赶海人的温柔之书，读者口碑力荐','潮汐笔记'],
+    ['潮汐笔记【口碑力荐】','潮汐笔记'],['潮汐笔记 口碑力荐','潮汐笔记'],
+    ['潮汐笔记（全三册）（豆瓣评分9.9，畅销百万册）','潮汐笔记（全三册）'],
+    ['潮汐笔记（套装上下册，豆瓣高分推荐，读者盛赞）','潮汐笔记（套装上下册）'],
+    ['潮汐笔记（下）（年度畅销，口碑力荐）','潮汐笔记（下）'],
+    ['潮汐笔记（完全版，读者盛赞的赶海故事）','潮汐笔记（完全版）'],
+    ['潮汐笔记（单行本）','潮汐笔记（单行本）'],['潮汐笔记（第8版）','潮汐笔记（第8版）'],
+    ['潮汐笔记 卷03','潮汐笔记 卷03'],['海岛完全版 - 卷09','海岛完全版 - 卷09'],['潮汐笔记（卷三：远行）','潮汐笔记（卷三：远行）'],
+    ['潮汐笔记：远行','潮汐笔记：远行'],['潮汐笔记','潮汐笔记'],['1984','1984'],['[某组][海岛(完全版)]卷01','[某组][海岛(完全版)]卷01'],['（无题）','（无题）'],['','']])
+    assert.equal(shortTitle(title),short,title);
+});
+test('短书名只管显示：书名、编号、能不能合上都不变；两本变得一样时照原来的显示',()=>{
+  const long='潮汐笔记（豆瓣评分9.9，赶海人必读）',book=file(1,'a.epub'),meta={[book.id]:{title:long,author:'小舟'}};
+  const [one]=buildShelf({drive:[book],meta});
+  assert.deepEqual([one.title,one.short,one.id],[long,'潮汐笔记',book.id]);
+  assert.equal(match({title:long,author:'小舟'},read('7',long,'小舟')),'same');
+  const other='潮汐笔记（口碑力荐，附赠手绘地图）';
+  const both=buildShelf({drive:[file(1,long+'.epub'),file(2,other+'.epub')]});
+  assert.deepEqual(both.map(b=>b.short),[long,other]);
+  // 只有划线的那本本来就标着，不算撞名。
+  const apart=buildShelf({drive:[book],meta,weread:[read('7',other,'林间客')]});
+  assert.deepEqual(apart.map(b=>b.short),['潮汐笔记','潮汐笔记']);
 });
