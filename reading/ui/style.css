@@ -386,3 +386,8 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .found .found-done{color:var(--green);font-weight:600}
 .found .found-bad{color:var(--red)}
 #find-more{display:block;margin:30px auto 0;max-width:100%;overflow-wrap:anywhere}
+
+/* 真封面的比例和书皮差得多时，书皮跟着封面变，底边仍和旁边的对齐；图不拉伸，也不裁掉边上的书名。 */
+.jacket.shaped{aspect-ratio:var(--shape);background:var(--paper)}
+.jacket.shaped .cover{object-fit:contain}
+.open>.jacket.shaped{width:var(--wide);margin-top:var(--drop)}

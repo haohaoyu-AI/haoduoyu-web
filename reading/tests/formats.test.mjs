@@ -111,6 +111,9 @@ test('Obfuscated embedded fonts do not stop a readable book from opening', async
     const doc = await epub({ 'META-INF/encryption.xml': sealed(method, '书/fonts/song.ttf'), '书/fonts/song.ttf': 'x' })
     assert.equal(doc.chapters.length, 2)
   }
+  // 混淆了几十个字体的书，加密清单很长，也照样能开。
+  const many = '<encryption>' + sealed('http://www.idpf.org/2008/embedding', '书/fonts/song.ttf').replace(/<\/?encryption[^>]*>/g, '').repeat(60) + '</encryption>'
+  assert.equal((await epub({ 'META-INF/encryption.xml': many })).chapters.length, 2)
 })
 
 test('A comic with a few words of copyright text is explained instead of opening empty', async () => {

@@ -399,25 +399,26 @@ async function obtain(book,signal){
   void keep(book.id,blob);
   return blob;
 }
+// 云盘里的 EPUB 只取其中一段。漫画翻页、书架找封面都用它。
+const partsOf=(book,signal)=>(from,to)=>request('drive/'+book.id,{signal,range:'bytes='+from+'-'+to},async(response,alive)=>{
+  if(response.status!==206)throw new Error(response.status===404?'云盘里的这个文件有变动，请刷新书架再试':'云盘暂时没有响应，请稍后重试');
+  const bytes=new Uint8Array(to-from+1),stream=response.body.getReader();
+  let got=0;
+  for(;;){
+    const {done,value}=await stream.read();
+    if(done)break;
+    alive();
+    if(got+value.byteLength>bytes.length)throw new Error('这次没有收完整，请再点一次');
+    bytes.set(value,got);
+    got+=value.byteLength;
+  }
+  if(got!==bytes.length)throw new Error('这次没有收完整，请再点一次');
+  return bytes;
+});
 // 大的 EPUB 先看目录：是漫画就翻到哪页取哪页，不是再整本取。
 async function openCloudPictures(book,formats,signal){
   if(!book.cloud||book.format!=='epub'||!(book.size>6*1048576)||await store.get('blobs',book.id).catch(()=>null))return null;
-  const range=(from,to)=>request('drive/'+book.id,{signal,range:'bytes='+from+'-'+to},async(response,alive)=>{
-    if(response.status!==206)throw new Error(response.status===404?'云盘里的这个文件有变动，请刷新书架再试':'云盘暂时没有响应，请稍后重试');
-    const bytes=new Uint8Array(to-from+1),stream=response.body.getReader();
-    let got=0;
-    for(;;){
-      const {done,value}=await stream.read();
-      if(done)break;
-      alive();
-      if(got+value.byteLength>bytes.length)throw new Error('这次没有收完整，请再点一次');
-      bytes.set(value,got);
-      got+=value.byteLength;
-    }
-    if(got!==bytes.length)throw new Error('这次没有收完整，请再点一次');
-    return bytes;
-  });
-  const doc=await formats.openRemotePictures(range,book.size,book.title,signal);
+  const doc=await formats.openRemotePictures(partsOf(book,signal),book.size,book.title,signal);
   if(!doc&&book.size>128*1048576)throw new Error('这本文字书超过 128 MB，请换一份小一点的');
   return doc;
 }
@@ -529,6 +530,7 @@ async function open(book,file,source){
       return !!found;
     }
     await ready;
+    if(book.format==='pdf')void covers.page(book,doc).catch(()=>{});
     if(first&&book.read?.progress>0&&book.read.progress<100)offerPlace(book,doc);
     return true;
   }catch(err){
@@ -602,7 +604,7 @@ async function bootstrap(){
   chat=createChat({scope:session.scope,check,signal:ui.signal});
   tutor=createTutor({ui,chat,notebook,library:elsewhere,jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
   companion=createCompanion({ui,review,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});
-  covers=createCovers({store,request,signal:ui.signal});
+  covers=createCovers({store,request,range:partsOf,signal:ui.signal});
   reader=createReader({ui,sync,settings,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),gathered,leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
   // 划线页里也能自己选几个字，用的是同一条菜单。
@@ -635,6 +637,7 @@ async function bootstrap(){
   memory=await store.get('prefs','memory').catch(()=>null)||{};
   $('memory-on').onclick=()=>keepMemory({});
   const saved=await store.get('prefs','cloud').catch(()=>null);
+  covers.learn(await store.get('prefs','covers').catch(()=>null));
   if(saved){drive=saved.books||[];problems=saved.problems||[];weread=(await store.get('prefs','weread').catch(()=>null))?.books||[];}
   if(locked)return;
   await sync.init();
@@ -678,7 +681,8 @@ async function bootstrap(){
   },{signal:ui.signal});
   let asked=0;
   // 云盘清单两分钟内不重复问。取不到时沿用上次看到的书架，不把书变没。
-  async function loadDrive(ticket,force=false,told=false){
+  const loadDrive=(...args)=>readDrive(...args).finally(()=>covers.settle());
+  async function readDrive(ticket,force=false,told=false){
     if(!session.drive||!force&&Date.now()-asked<120000)return;
     asked=Date.now();
     try{
@@ -690,6 +694,7 @@ async function bootstrap(){
       void store.put([['prefs','cloud',{books:drive,problems}]]).catch(()=>{});
       draw();
       if(told)notify('书架已刷新，云盘里有 '+drive.length+' 本能读');
+      const addresses=readCovers(result.covers);
       if(result.weread){
         const old=await store.get('prefs','weread').catch(()=>null);
         if(old?.version!==result.weread.version){
@@ -700,10 +705,22 @@ async function bootstrap(){
         }else weread=old.books;
         draw();
       }
+      if(await addresses&&!locked)draw();
     }catch{
       asked=0;
       if(!locked)$('source-status').textContent='云盘暂时连不上，先显示上次的书架。';
     }
+  }
+  // 东京核对好的封面地址，版本没变就用本机存着的。取不到不碍事，封面还有别处可找。返回有没有换。
+  async function readCovers(file){
+    try{
+      const old=await store.get('prefs','covers');
+      if((old?.version||'')===(file?.version||''))return false;
+      const {books,reads}=file?await request('covers',{slow:true},response=>{if(!response.ok)throw new Error();return response.json();}):{};
+      covers.learn({books,reads});
+      await store.put([['prefs','covers',{version:file?.version||'',books,reads}]]);
+      return true;
+    }catch{return false;}                              // 下次再取
   }
   async function recheck(){
     if(document.hidden||locked)return;
@@ -715,6 +732,7 @@ async function bootstrap(){
       session=current;
       delete app.dataset.checking;
       void cloud?.look();
+      covers.retry();
       await Promise.all([loadDrive(ticket),sync.refresh().catch(()=>notify('暂时无法更新进度'))]);
     }catch{
       // 登录失效时 request 已经锁上。走到这里只是网络不通，继续看本机已有的内容，写入等联网。

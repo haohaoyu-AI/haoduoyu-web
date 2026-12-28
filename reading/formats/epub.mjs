@@ -2,6 +2,8 @@ import { SaxesParser } from 'saxes'
 import { encrypted, openArchive, openRemoteArchive, relativePath } from './archive.mjs'
 import { addText, chapterList, MiB, titleText } from './text.mjs'
 
+export { container, locked, packagePath, sealed, walk }
+
 function xmlText(bytes) {
   const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
     : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8'
@@ -31,7 +33,10 @@ function walk(bytes, visitor) {
     visitor.open?.(tag, node.attributes, parents.at(-1))
     parents.push(tag)
   })
-  parser.on('closetag', () => visitor.close?.(parents.pop()))
+  parser.on('closetag', () => {
+    const tag = parents.pop()
+    visitor.close?.(tag)
+  })
   if (visitor.text) {
     parser.on('text', visitor.text)
     parser.on('cdata', visitor.text)
