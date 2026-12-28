@@ -4,6 +4,7 @@ import {csrfFor,digest,equalSecret,originFor,requireOrigin} from '../src/securit
 import {handleReading} from './server/index.mjs';
 import {driveReady} from './server/drive.mjs';
 import {deskPath,handleDesk,syncReady} from './server/sync.mjs';
+import {finderPath,handleFinderDesk} from './server/finder.mjs';
 
 function problem(status) {
   return Response.json({error:'reading_unavailable'}, {status});
@@ -13,6 +14,7 @@ async function route(request,env) {
   if (env.READING_ENABLED !== '1' || !loginRequired(env) || !url.pathname.startsWith('/api/reading/')) return problem(404);
   // 东京收件程序不登录，凭它自己的密钥来取。网页带着登录走不到这里。
   if (url.pathname === deskPath) return handleDesk(request,env);
+  if (url.pathname === finderPath) return handleFinderDesk(request,env);
   const origin = originFor(env);
   if (url.origin !== origin || url.search || request.headers.has('authorization')) return problem(403);
   const {session,state,cookie} = await admit(env.DB,request,'/reading',env,origin);

@@ -64,12 +64,18 @@ export async function handleSync(request, env, owner) {
   }
 }
 
+// 东京来的请求凭它自己的密钥，不带登录。对不上就当没有这个地址。
+export function deskOwner(request, env) {
+  const owner = ownerOf(env);
+  return request.method === 'POST' && request.headers.get('X-Reading-Desk') === '1' && !request.headers.has('Origin') &&
+    !request.headers.has('Cookie') && !new URL(request.url).search && syncReady(env, owner) &&
+    equalSecret(request.headers.get('Authorization'), 'Bearer ' + env.DRIVE_ARCHIVE_SYNC_TOKEN) ? owner : '';
+}
+
 // 收件程序：pull 取全部改动，ack 只删它确实写进云盘的那几版。取走以后又改过的是另一行，不会被误删。
 export async function handleDesk(request, env) {
-  const owner = ownerOf(env);
-  if (request.method !== 'POST' || request.headers.get('X-Reading-Desk') !== '1' || request.headers.has('Origin') ||
-    request.headers.has('Cookie') || new URL(request.url).search || !syncReady(env, owner) ||
-    !equalSecret(request.headers.get('Authorization'), 'Bearer ' + env.DRIVE_ARCHIVE_SYNC_TOKEN)) return missing();
+  const owner = deskOwner(request, env);
+  if (!owner) return missing();
   try {
     const {action, keys} = await bodyFor(request);
     if (action === 'pull') {
