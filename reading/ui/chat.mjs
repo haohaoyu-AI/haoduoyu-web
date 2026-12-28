@@ -74,11 +74,15 @@ export async function hash(text){
 // 书里偶尔夹着看不见的控制符和方向符，服务端不收。发送前去掉，看得见的字一个不动。
 export const plain=text=>text.toWellFormed().replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,'');
 
+// 问出去、还没取回来的，按人和问题各记一条。answer-store.mjs 也用它认哪句还在写。
+export const receiptsOf=scope=>'hdy-reading-ask-'+scope+'-';
+
 export function createChat({scope,check,signal}){
-  const preference='hdy-companion-model-'+scope,receipts='hdy-reading-ask-'+scope+'-';
+  const preference='hdy-companion-model-'+scope,receipts=receiptsOf(scope);
   let grant='',models=[],preferred='',queue=Promise.resolve(),loading;
   // live：网站认得边写边出的那几样。老网站不认，就照原来的办法问。loaded、warmed 是上次核对和上次报到的时间。
-  let live=false,loaded=0,warmed=0;
+  // near：上次报到时已经开着书。
+  let live=false,loaded=0,warmed=0,near=false;
   // 这一页问出去还没答完的：编号对应 {key,entry,watched}。watched 为假就是没人在看了。
   const running=new Map();
   try{preferred=localStorage.getItem(preference)||'';}catch{/* 只在本次选择 */}
@@ -104,23 +108,28 @@ export function createChat({scope,check,signal}){
   function choose(key){
     preferred=key;
     try{localStorage.setItem(preference,key);}catch{/* 只在本次生效 */}
-    void warm(true);
+    void warm({now:true});
   }
-  // 主人正开着书、可能要问：告诉网站一声，那边就先把选中的模型备好。不发书名和内容，失败了也不打扰。
-  async function warm(now=false){
-    if(document.hidden||signal.aborted||!now&&Date.now()-warmed<28000)return;
-    warmed=Date.now();
+  // 主人在书房里，告诉网站一声。shelf 是看着书架，那边只是醒着等；开着书、可能要问，就先把选中的模型备好。
+  // 半分钟说一次，书一打开马上说。不发书名和内容，失败了也不打扰。
+  async function warm({shelf=false,now=false}={}){
+    const at=Date.now(),opened=!shelf&&!near&&warmed<=at;
+    if(document.hidden||signal.aborted||!now&&!opened&&at-warmed<28000)return;
+    warmed=at;near=!shelf;
     try{
-      if(!grant||!models.length)await load();
-      if(live&&model())return adopt(await request(signal,grant,'/ready',{model:model()}));
+      if(!live||!grant||!models.length)await load();
+      // 核对的工夫书已经打开，由打开书的那一次去说。
+      if(shelf&&near)return;
+      if(live&&model())return adopt(await request(signal,grant,'/ready',shelf?{shelf}:{model:model()}));
       // 模型这会儿都不在线，过几秒再看。
       if(live)warmed-=20000;
+      // 老网站没有这个口，十分钟后再看。
+      else warmed=at+600000;
     }catch(error){
       if(error.code==='CHAT_GRANT')grant='';
-      if(!error.rejected)return;
+      // 没开通、没登录、网站不收，都用不上，也是十分钟。只是断了网，过一会儿再说。
+      warmed=error.rejected?at+600000:at-13000;
     }
-    // 老网站没有这个口，没开通的设备也用不上：十分钟后再看。
-    if(!live||!grant)warmed=Date.now()+600000;
   }
   async function cancel(id,key){
     // 停下的不再取回，马上再点同一句就是重新问。其实已经写完、或没停成的，把回执放回去，再打开那一句还能看到。
@@ -189,9 +198,12 @@ export function createChat({scope,check,signal}){
       const age=Date.now()-entry.start;
       if(result){
         if(result.id!==entry.id)throw fault('没有对上原来的回答，请稍后再看');
+        // 从来没被收到过的，发送早就断开了，网站也说没有，不用陪着等满四分钟。仍由本人再点，不自动重发。
+        if(result.found===false&&age>=30000&&entry.grant===grant&&!entry.received){
+          receipt.drop(key);
+          throw fault('没有送到，请再点一次',{again:true});
+        }
         if(result.found===false&&age>=240000){
-          // 从来没被收到过，才允许本人再问一次。
-          if(entry.grant===grant&&!entry.received){receipt.drop(key);throw fault('没有送到，请再点一次',{again:true});}
           throw fault('查不到原来的回答，不会自动重发',{lost:true,forget:()=>receipt.drop(key)});
         }
         if(result.found){
@@ -235,7 +247,7 @@ export function createChat({scope,check,signal}){
         const [allowed]=await Promise.all([check(stop),recent?null:load(),clear()]);
         const engine=model();
         if(!engine)throw fault('模型直连都不在线，稍后再问',{again:true});
-        if(!allowed||stop.aborted)throw fault('暂时无法确认登录，这次没有发送',{again:true});
+        if(!allowed||stop.aborted)throw fault(navigator.onLine===false?'没有连上网，这次没有发送':'暂时无法确认登录，这次没有发送',{again:true});
         entry={id:crypto.randomUUID(),model:engine,start:Date.now(),grant};
         try{receipt.write(key,entry);}catch{throw fault('本机存储不可用，没有发送');}
         watch();
@@ -249,7 +261,7 @@ export function createChat({scope,check,signal}){
             if(error.code==='VALIDATION_ERROR'){await load();if(!live)return put();}
             throw error;
           });
-          if(sent?.message?.id===entry.id){entry.received=true;receipt.write(key,entry);warmed=Date.now();}
+          if(sent?.message?.id===entry.id){entry.received=true;receipt.write(key,entry);warmed=Date.now();near=true;}
         }catch(error){
           if(error.rejected){receipt.drop(key);loaded=0;throw Object.assign(error,{again:true});}
           if(stop.aborted)throw error;
@@ -277,7 +289,11 @@ export function createChat({scope,check,signal}){
     const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,pace:pace==='deep'?'deep':'quick'});});
     if(!receipt.read(key))tell('排队中…');
     queue=turn;
-    return turn;
+    // 排着队时停下，马上就算停，不等前面那句写完。
+    return Promise.race([turn,new Promise((_,stopped)=>{
+      const quit=()=>stopped(new DOMException('已停止','AbortError'));
+      if(stop.aborted)quit();else stop.addEventListener('abort',quit,{once:true});
+    })]);
   }
   // 旧版留在笔记和草稿里的未取回的回答，只按原编号查。
   async function recover(old,{stop=signal,tell=()=>{},grow=()=>{}}={}){
@@ -285,5 +301,5 @@ export function createChat({scope,check,signal}){
     const key='old-'+old.id,entry={id:old.id,model:old.model,start:old.start,grant:old.grant,received:old.received};
     return follow(entry,key,tell,stop,grow);
   }
-  return {ask,recover,warm:()=>warm(),halt,load:()=>load().then(found=>{void warm();return found;}),choose,model,models:()=>models,name:key=>names[key]||key};
+  return {ask,recover,warm,halt,load:()=>load().then(found=>{void warm();return found;}),choose,model,models:()=>models,name:key=>names[key]||key};
 }
