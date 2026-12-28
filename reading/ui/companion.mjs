@@ -1,4 +1,3 @@
-import {canSpeak,speakButton} from './voice.mjs';
 import {el,button} from './common.mjs';
 import {keepVisible} from './keep-visible.mjs';
 import {related} from './companion-links.mjs';
@@ -36,7 +35,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
   const dialog=el('dialog',null,'companion');
   dialog.setAttribute('aria-label','笔记');
   ui.app.append(dialog);
-  let draft,warning,work,session,source,ids,extra,all,editor,listing,status,tabs,prompt,dirty,busy,speaking;
+  let draft,warning,work,session,source,ids,extra,all,editor,listing,status,tabs,prompt,dirty,busy;
   const drafts=draftStore(scope,()=>{
     if(!warning)return;
     warning.textContent='本机草稿存储不可用，可能无法恢复。请先复制文字。';
@@ -49,17 +48,15 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
     clearTimeout(refreshTimer);
     work?.abort();
     session?.abort();
-    draft=warning=work=session=source=ids=extra=all=editor=listing=status=tabs=prompt=speaking=null;
+    draft=warning=work=session=source=ids=extra=all=editor=listing=status=tabs=prompt=null;
     dirty=busy=false;
     dialog.close();
     dialog.replaceChildren();
   }
   function back(){
     if(!dialog.open)return false;
-    const said=!prompt&&unsaid();
     if(prompt)cancelPrompt();
     else if(busy&&dirty)return true;
-    else if(said)confirmAction(said+'，现在关掉，这段话就没有了。'+(dirty?'打的字会留作草稿。':''),'仍然关闭',close);
     else if(busy)close();
     else if(dirty){
       confirmAction('还没有保存，是否放弃这次修改？','放弃修改',()=>{draft.remove();close();});
@@ -68,7 +65,6 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
     else close();
     return true;
   }
-  const unsaid=()=>speaking?.pending()||'';
   dialog.onkeydown=e=>{
     if(e.key==='Escape'&&!e.isComposing){e.preventDefault();e.stopPropagation();if(!e.repeat)back();}
   };
@@ -125,9 +121,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
     dialog.scrollTop=0;
   }
   function guard(action){
-    const said=unsaid();
-    if(said)confirmAction(said+'，现在离开，这段话就没有了。','仍然离开',action);
-    else if(dirty)confirmAction('当前草稿还没保存，放弃后继续吗？','放弃并继续',()=>{draft.remove();action();});
+    if(dirty)confirmAction('当前草稿还没保存，放弃后继续吗？','放弃并继续',()=>{draft.remove();action();});
     else action();
   }
   function send(note,verify){
@@ -238,7 +232,6 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
   }
   function write(savedNote,restored){
     draft=drafts.edit(restored);
-    speaking=null;
     work?.abort();
     work=new AbortController();
     const {signal}=work,note={...savedNote};
@@ -265,7 +258,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
     const showAnswer=()=>{answer.hidden=!note.ai;answer.textContent=note.ai?'AI 写的 · '+note.ai:'';};
     showAnswer();
     if(restored)tell('已恢复本机草稿');
-    const store=()=>run(async signal=>{
+    const save=button('保存',()=>run(async signal=>{
       if(!quote.input.value.trim()&&!thought.input.value.trim()&&!note.ai&&!note.question)return tell('先写点什么');
       if(Array.from(quote.input.value).length>1000)return tell('摘录最多 1000 字');
       const copy=snapshot();
@@ -279,22 +272,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
       all=[saved,...all.filter(n=>n.id!==saved.id)];
       tab(mine(saved)?'本书笔记':'全部笔记');
       tell('已保存');
-    });
-    // 说的话还没写成字就先不存，免得只存下打的那几个字。实在转不成，由本人决定只存打好的。
-    const save=button('保存',()=>{
-      const said=unsaid();
-      if(!said)return store();
-      if(speaking.working())return tell(said+'，写好了再保存');
-      confirmAction(said+'。只保存打好的字吗？这段话就没有了。','只保存打好的字',store);
-    },'primary');
-    // 嘴上说的原样接在「我的想法」后面，不经 AI 改写。
-    if(canSpeak())thought.group.append(speaking=speakButton({signal,check,csrf:()=>ui.readingCsrf(),onText:said=>{
-      const input=thought.input;
-      input.value=(input.value.trim()?input.value.trimEnd()+'\n':'')+said;
-      input.dispatchEvent(new Event('input',{bubbles:true}));
-      input.scrollTop=input.scrollHeight;
-      tell('');
-    }}));
+    }),'primary');
     editor.append(thought.group,answer,save);
     keepVisible(thought.input,save,signal);
     const update=suggestions(note,quote.input,thought.input);

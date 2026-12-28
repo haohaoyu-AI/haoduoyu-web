@@ -9,7 +9,6 @@ import {createNotebook} from './notebook.mjs';
 import {createCloud} from './cloud.mjs';
 import {isNote} from '../merge.mjs';
 import {createPickMenu} from './pick-menu.mjs';
-import {pickOld} from './known.mjs';
 import {createTutor} from './tutor.mjs';
 import {findInBook} from './reader-selection.mjs';
 import {recordList,recordPage} from './record.mjs';
@@ -27,7 +26,7 @@ const query=$('query');
 const page=$('library');
 const record=$('record'), recordView=$('record-view');
 let session, store, sync, reader, companion, tutor, chat, notebook, covers, cloud, recordMenu, opening, locked=false, settling=false;
-let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, shelf=[], reading=null, own=new Map(), ownNotes=[], memory={};
+let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, shelf=[], reading=null, own=new Map();
 let lastFocus, oldScroll=0;
 // 从 Obsidian 的摘抄点「回到原文」进来的。
 const wanted=!onBack&&/^#note=([\w-]{8,80})$/.exec(location.hash)?.[1];
@@ -135,43 +134,6 @@ function showResume(){
   link.append(art,el('strong',recent.title),el('small',displayPercent(recent.now.progress)+'%'),el('span','接着读 ›'));
   box.append(link);
 }
-// 旧划线：每天一条，从自己划过的句子里挑。只在本机算，没有 AI，不提醒，可以换、可以关。
-const today=at=>new Date(at+8*3600000).toISOString().slice(0,10);
-function oldLines(){
-  const day=today(Date.now()),seen=new Set(),out=[];
-  const add=(book,quote,date,source)=>{
-    const text=(quote||'').trim(),key=book.id+text;
-    if(text.length<8||date===day||seen.has(key))return;
-    seen.add(key);
-    out.push({book,text,date,source});
-  };
-  for(const book of shelf){
-    const ids=bookIds(book);
-    for(const note of ownNotes)if(ids.includes(note.source.bookId))add(book,note.source.quote,today(note.created||note.updated||Date.now()),note.source);
-    for(const mark of book.read?.marks||[])add(book,mark.text,mark.date||'',{bookId:'weread-'+book.read.id,chapter:0,offset:0,paragraph:null,quote:mark.text,from:'weread',chapterTitle:mark.ch?.[1]||''});
-  }
-  return out;
-}
-function keepMemory(next){
-  memory=next;
-  showMemory();
-  void store.put([['prefs','memory',next]]).catch(()=>notify('没有记住这个设置'));
-}
-function showMemory(){
-  const box=$('memory'),day=today(Date.now()),quiet=!!query.value||filter!=='全部';
-  const lines=quiet?[]:oldLines(),skip=memory.day===day?memory.skip||0:0,line=memory.off?null:pickOld(lines,day,skip);
-  $('memory-on').hidden=!memory.off||!lines.length;
-  box.hidden=!line;
-  box.replaceChildren();
-  if(!line)return;
-  const open=button('',()=>void locate(line.source),'memory-line');
-  open.append(el('q',line.text),el('small','《'+line.book.title+'》'+(line.date?' · '+line.date:'')));
-  const tools=el('div',null,'memory-tools');
-  tools.append(el('span','旧划线'));
-  if(lines.length>1)tools.append(button('换一条',()=>keepMemory({day,skip:skip+1}),'text-button'));
-  tools.append(button('关掉',()=>keepMemory({off:true}),'text-button'));
-  box.append(open,tools);
-}
 function card(book){
   const node=el('article',null,'book');
   const open=button('',()=>choose(book),'open');
@@ -214,7 +176,6 @@ function draw(){
     return b;
   }));
   showResume();
-  showMemory();
   $('note').hidden=!!result.length;
   if(!result.length)$('note').replaceChildren(...(shelf.length?[el('strong',q?'书架里没有这本':'这里暂时没有书'),button('看全部',()=>{filter='全部';query.value='';draw();},'line')]:
     [el('strong','把想读的书放进来'),el('span','把 EPUB、TXT 或文字版 PDF 放进云盘「好多鱼书房」文件夹，这里会自动出现。')]));
@@ -226,10 +187,9 @@ function draw(){
 }
 async function countOwn(){
   try{
-    const next=new Map(),all=await notebook.all();
-    for(const note of all)next.set(note.source.bookId,(next.get(note.source.bookId)||0)+1);
+    const next=new Map();
+    for(const note of await notebook.all())next.set(note.source.bookId,(next.get(note.source.bookId)||0)+1);
     own=next;
-    ownNotes=all;
   }catch{/* 本机笔记读不出时，书架照常显示 */}
 }
 function remember(book){
@@ -568,12 +528,12 @@ async function bootstrap(){
     }catch{return false;}
   }
   notebook=createNotebook({scope:session.scope,signal:ui.signal});
-  notebook.watch(()=>{void countOwn().then(draw);if(!settling)cloud?.soon();});
+  notebook.watch(()=>{void countOwn();if(!settling)cloud?.soon();});
   chat=createChat({scope:session.scope,check,signal:ui.signal});
   tutor=createTutor({ui,chat,notebook,around:change=>reader?.active()?reader.around(change):change()});
   companion=createCompanion({ui,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});
   covers=createCovers({store,request,signal:ui.signal});
-  reader=createReader({ui,sync,settings,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),leave:fromReader,back:onBack||(()=>history.back()),
+  reader=createReader({ui,sync,settings,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
   // 划线页里也能自己选几个字，用的是同一条菜单。
   recordMenu=createPickMenu({ui,text:recordView,scroller:recordView,act:actOnRecord,enabled:()=>!record.hidden&&!companion.active,
@@ -596,8 +556,6 @@ async function bootstrap(){
     else if(!tutor.close())back();
   });
   [local,meta,links]=await Promise.all([store.get('books'),store.get('prefs','meta').then(v=>v||{}),store.get('prefs','links').then(v=>v||{})]);
-  memory=await store.get('prefs','memory').catch(()=>null)||{};
-  $('memory-on').onclick=()=>keepMemory({});
   const saved=await store.get('prefs','cloud').catch(()=>null);
   if(saved){drive=saved.books||[];problems=saved.problems||[];weread=(await store.get('prefs','weread').catch(()=>null))?.books||[];}
   if(locked)return;

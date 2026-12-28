@@ -11,9 +11,6 @@ export const prompts={
   chapter:'摘录是这一章的正文。先用一句话总括，再按原文顺序列三到五个要点，每点一行。只根据这里给出的文字，不补充后面的情节。不用 Markdown 符号。',
   marks:'摘录只是读者在这一章画的线，不是全文。根据这些划线，说说读者关注了什么、它们讲了什么。不要说成整章的内容，也不要猜没画到的部分。不超过 200 字，不用 Markdown 符号。',
   story:'说明摘录里出现的人物、地名、典故或引用，每条一行：是什么，在这里起什么作用。没有就直说没有，不确定就说不确定，不提后面的情节。不用 Markdown 符号。',
-  recap:'摘录是读者已经读过的最后一部分。用两三句话说清上次读到哪、刚发生或刚讲了什么，让人能接着读。只根据摘录，不提后面的内容，不评价。不用 Markdown 符号。',
-  who:(name,count)=>'摘录是读者已经读过的部分里提到「'+name+'」的几处（一共 '+count+' 段）。说明它是谁或是什么地方、和主要人物是什么关系、到目前为止做过什么。'+
-    '只根据摘录，不用你知道的后文，不剧透。摘录里看不出来就直说看不出来。不超过 150 字，不用 Markdown 符号。',
   more:'由选中的这句引申两三点：它能联系到什么道理、作品或现实里的事。每点一行，写明是延伸，不是原文的意思。不用 Markdown 符号。'
 };
 // 模型偶尔还是会带上星号和井号，显示前去掉，内容不动。
@@ -44,13 +41,12 @@ export function createTutor({ui,chat,notebook,around=change=>change()}){
     return context&&context!==quote&&context.length<=2000?'选中的话：'+quote+'\n所在段落：'+context:quote;
   };
   // 一个问题一张卡。失败时留在原处，由本人决定重试或换模型。
-  function card(title,build,{question='',open=true,below}={}){
+  function card(title,build,{question='',open=true}={}){
     const {signal}=session,here=now;
     const node=el('section',null,'answer'),head=el('h3',title),body=el('p',null,'answer-text'),tools=el('div',null,'answer-tools');
     const state=el('p','…','answer-wait');
     state.setAttribute('role','status');
     node.append(head,state,body,tools);
-    if(below)node.append(below);
     list.append(node);
     if(!open)node.scrollIntoView({block:'nearest',behavior:'smooth'});
     async function run(fresh=false){
@@ -91,27 +87,6 @@ export function createTutor({ui,chat,notebook,around=change=>change()}){
     void run();
     return node;
   }
-  // 人物和地名：前面在哪出现过由本机查，能点回原文；是谁、什么关系再请书童说。
-  function whoChip(name,{find,jump}){
-    const chip=button('这是谁 / 哪里',()=>{
-      chip.disabled=true;
-      const {count,spots}=find(name),places=el('div',null,'spots');
-      if(!count){
-        const node=el('section',null,'answer');
-        node.append(el('h3',name),el('p','读过的部分里没有找到「'+name+'」。','answer-text'));
-        list.append(node);
-        return;
-      }
-      places.append(el('small',count>1?'读过的部分里有 '+count+' 段提到'+(count>spots.length?'，列出最早和最近的 '+spots.length+' 处':''):'读过的部分里只有这一处'));
-      for(const spot of spots){
-        const go=button('',()=>jump(spot),'spot');
-        go.append(el('b',spot.title),el('span',spot.text));
-        places.append(go);
-      }
-      card(name,()=>({quote:spots.map(s=>'【'+s.title+'】'+s.text).join('\n'),question:prompts.who(name,count)}),{question:name+'是谁',open:false,below:places});
-    });
-    return chip;
-  }
   let list,picker;
   function showModels(){
     if(!picker||!now)return;
@@ -120,8 +95,7 @@ export function createTutor({ui,chat,notebook,around=change=>change()}){
     picker.value=chat.model();
     picker.hidden=models.length<1;
   }
-  // kind 为 book 时不对着某一句，是对着整本书已经读过的部分：tools 是能点的几样，start 是一打开就做的那样。
-  function open({source,kind='ask',sentence='',context='',chapter,marks,bodyless=false,who,tools=[],start='',background}){
+  function open({source,kind='ask',sentence='',context='',chapter,marks,bodyless=false}){
     close();
     session=new AbortController();
     now={source,quote:source.quote,context,answers:[]};
@@ -143,15 +117,8 @@ export function createTutor({ui,chat,notebook,around=change=>change()}){
     const once=(label,build)=>{
       const chip=button(label,()=>{chip.disabled=true;card(label,build,{open:false});});
       chips.append(chip);
-      return chip;
     };
-    const whole=kind==='book';
-    if(kind==='word'&&who)chips.append(whoChip(source.quote.trim(),who));
-    if(whole)for(const {label,build} of tools){
-      const chip=once(label,build);
-      if(label===start)queueMicrotask(()=>{if(!session?.signal.aborted)chip.click();});
-    }
-    else if(!bodyless){
+    if(!bodyless){
       if(context)once('段落大意',()=>({quote:context,question:prompts.part}));
       if(chapter)once(chapter.label,async()=>{
         const text=(await chapter.text()).slice(0,26500);
@@ -159,8 +126,8 @@ export function createTutor({ui,chat,notebook,around=change=>change()}){
         return {quote:text,question:prompts.chapter};
       });
     }else if(marks?.length)once('本章划线讲什么',()=>({quote:marks.join('\n').slice(0,20000),question:prompts.marks}));
-    if(!whole)once('人物典故',()=>({quote:passage(),question:prompts.story}));
-    if(!whole)once('引申',()=>({quote:passage(),question:prompts.more}));
+    once('人物典故',()=>({quote:passage(),question:prompts.story}));
+    once('引申',()=>({quote:passage(),question:prompts.more}));
     const form=el('form',null,'tutor-ask');
     const input=el('textarea');
     input.rows=1;
@@ -176,7 +143,7 @@ export function createTutor({ui,chat,notebook,around=change=>change()}){
       input.value='';
       input.style.height='';
       const past=now.answers.slice(-2).map(a=>'问：'+a.question+'\n答：'+a.text.slice(0,1200)).join('\n');
-      card(question,async()=>({quote:(whole?(await background?.()||'（还没有读过的正文）'):passage())+(past?'\n前面的问答（回答由 AI 生成）：\n'+past:''),question:question+'\n（回答不超过 300 字，不用 Markdown 符号，不提后面的情节。）'}),{question,open:false});
+      card(question,()=>({quote:passage()+(past?'\n前面的问答（回答由 AI 生成）：\n'+past:''),question:question+'\n（回答不超过 300 字，不用 Markdown 符号，不提后面的情节。）'}),{question,open:false});
     };
     form.onsubmit=event=>{event.preventDefault();submit();};
     input.oninput=()=>{input.style.height='auto';input.style.height=Math.min(input.scrollHeight,110)+'px';};
@@ -187,8 +154,7 @@ export function createTutor({ui,chat,notebook,around=change=>change()}){
     picker.hidden=true;
     picker.onchange=()=>chat.choose(picker.value);
     foot.append(picker,el('small','走鱼搭子直连的订阅额度'));
-    if(!whole)body.append(quote);
-    else if(!start)body.append(el('p','只用你读过的部分回答，后面的不说。','muted'));
+    body.append(quote);
     if(bodyless)body.append(el('p','这本书在微信读书里，这里没有正文，只根据你的划线回答。','muted'));
     body.append(list,chips);
     box.replaceChildren(grow,head,body,form,foot);
@@ -197,7 +163,6 @@ export function createTutor({ui,chat,notebook,around=change=>change()}){
     ui.app.dataset.tutor='open';
     lift();
     const word=source.quote.trim();
-    if(whole){chat.load().then(showModels,()=>{});return;}
     if(kind==='word')Array.from(word).length<=12&&!/[，。！？；：、,.;:!?\n]/u.test(word)?
       card('查词',()=>({quote:sentence||(context.length<=1000?context:'')||word,question:prompts.word(word)})):
       card('这段里的字词',()=>({quote:word,question:prompts.words}));
