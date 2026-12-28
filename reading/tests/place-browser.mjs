@@ -1,10 +1,10 @@
-// node tests/place-browser.mjs  小书童把正文往上推的时候，进度照本人停的地方算；换字号、转屏幕、自己翻动都不乱。先 node build.mjs。全是合成的。
+// node tests/place-browser.mjs [换字号|其余]  不带就全走。小书童把正文往上推的时候，进度照本人停的地方算；换字号、转屏幕、自己翻动都不乱。先 node build.mjs。全是合成的。
 import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
 import {tallPdf} from './formats-fixtures.mjs';
 
-const {origin,close}=await startPreview(),browser=await chromium.launch(),wrong=[];
+const only=process.argv[2],{origin,close}=await startPreview(),browser=await chromium.launch(),wrong=[];
 const show=(ok,what)=>{console.log((ok?'✓ ':'✗ ')+what);if(!ok)wrong.push(what);};
 const chapter=name=>[name,...Array.from({length:30},(_,i)=>`合成段落 ${i+1}。山路绕过竹林，溪水在石头间慢慢流过，远处有人推着小车往桥边走去。天色一点点暗下来，灯一盏一盏地亮了。`)].join('\n');
 // 几种屏幕一起走，各看各的书，不然会当成几台设备在读同一本。
@@ -90,9 +90,10 @@ const cases=[['手机 390',390,760,true],['窄手机 320',320,640,true],['横过
   // 开着换字号，再关上：最上面还是那个字。
   await ask(page);
   await size(page,/^2[2-4]/);
-  is(Math.abs((await saved()).offset-before.offset)<1e-4,`${name}：开着换字号，进度没有按让开以后的算`);
+  const early=await saved();
   await shut(page);await page.waitForTimeout(1200);
   const big=await top(page),later=await saved();
+  is(same(early,later),`${name}：开着换字号，当场记的就是关上以后的位置，没有按让开以后的算 ${JSON.stringify([early,later])}`);
   is(near(big,spot),`${name}：换过字号关上，最上面还是那个字 ${JSON.stringify([spot,big])}`);
   is(Math.abs(later.offset-before.offset)<.04,`${name}：换过字号以后的进度 ${before.offset} → ${later.offset}`);
   // 自己翻动过：留在翻到的地方，进度跟着走。
@@ -261,37 +262,6 @@ cases.push(
       await page.close();
     }
   },
-  // 开着小书童换字号，关上时滚动数可能刚好没变，也要照新的排法记；连按两下返回、来不及等的也一样。只开关的不多记。
-  ...[[1270,760,false],[390,760,true]].flatMap(([width,height,phone])=>['关上再退','连按返回','翻过再关','只开关'].map(way=>async is=>{
-    const name=`${phone?'手机':'宽网页'} ${width} 换字号${way}`,body=['第一回　潮水','第二回　山门'].map((h,c)=>[h,...Array.from({length:70},(_,i)=>`第${c+1}之${i+1}段，`+'老周把船系在码头边的木桩上，抬头看见云从西山那边压过来，镇上的人都在收晾着的鱼干。'.repeat(1+(i*7+c*3+3)%6))].join('\n')).join('\n')+'\n'+name;
-    const {page}=await begin(name,body,width,height,{phone}),row=()=>progress(page,page.book,true);
-    // 某个字现在离屏幕顶多高。
-    const high=({line,word})=>page.evaluate(([line,word])=>{const r=document.createRange(),node=document.querySelectorAll('#text p')[line].firstChild;r.setStart(node,word);r.setEnd(node,word+1);return Math.round(r.getClientRects()[0].top);},[line,word]);
-    await go(page,await part(page,.4));
-    const before=await row();
-    let spot=await top(page);
-    await page.locator('#reader-tutor').evaluate(b=>b.click());await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(400);
-    if(way!=='只开关'){
-      await page.locator('#tune').evaluate(b=>b.click());await page.locator('#panel .option-row',{hasText:'字号'}).getByRole('button').nth(5).click();
-      await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(1000);
-    }
-    if(way==='翻过再关')await go(page,await at(page)+1500);
-    if(way!=='连按返回'){await shut(page);await page.waitForTimeout(1200);}
-    if(way==='翻过再关')spot=await top(page);
-    if(way==='连按返回')await page.locator('#back').evaluate(b=>b.click());
-    await page.locator('#back').evaluate(b=>b.click());await page.locator('#library:not([hidden])').waitFor();await page.waitForTimeout(500);
-    const after=await row();
-    if(way==='只开关')is(same(before,after),`${name}：进度没有多记一次 ${before.updatedAt} ${after.updatedAt}`);
-    else {
-      // 开着小书童翻的，按那时的宽窄算，跟关上以后的差一点点。
-      const far=after.reach.offset,want=Math.max(before.reach.offset,after.offset);
-      is(way==='翻过再关'?far>=want&&far-want<.01:far===want,`${name}：最远处不往回，也不多跑 ${JSON.stringify([before.reach.offset,after.offset,far])}`);
-    }
-    await page.getByRole('button',{name:/^阅读《/}).first().click();await page.locator('#reader:not([hidden]) #text h1').waitFor();await page.waitForTimeout(800);
-    const now=await high(spot);
-    is(Math.abs(now-spot.at)<40,`${name}：退出再打开，最上面那几个字还在原处 ${spot.at} → ${now}`);
-    await page.close();
-  })),
   async is=>{
     // 前半长段、后半短句，正文宽窄一变比例就差得远。先关再回、先回再关，都是原处。
     const said='老周把船系在码头边的木桩上，抬头看见云从西山那边压过来，镇上的人都在收晾着的鱼干，孩子们光脚跑过石板路。';
@@ -345,9 +315,126 @@ cases.push(
     }
     await page.close();
   });
+// 开着小书童换字号：当场就按收起以后的排法记好。关上、连按返回、不关就刷新、切到后台，再打开都在原处；最远处只有本人往下读了才动。
+const tale=(name,mixed)=>['第一回　潮水','第二回　山门'].map((h,c)=>[h,...Array.from({length:mixed?240:70},(_,i)=>mixed&&i>=60?`「嗯，第${i+1}句。」`:`第${c+1}之${i+1}段，`+'老周把船系在码头边的木桩上，抬头看见云从西山那边压过来，镇上的人都在收晾着的鱼干。'.repeat(mixed?7:1+(i*7+c*3+3)%6))].join('\n')).join('\n')+'\n'+name;
+const restyled=[[1270,760,false],[390,760,true],[880,700,false,true]].flatMap(([width,height,phone,mixed])=>(mixed?['关上再退','马上刷新','改回再刷新']:['关上再退','连按返回','翻过再关','只开关','马上刷新','改回再刷新','切到后台','加书签']).map(way=>async is=>{
+  const name=`${phone?'手机':'网页'} ${width}${mixed?' 长短段':''} 换字号${way}`,{page}=await begin(name,tale(name,mixed),width,height,{phone}),row=()=>progress(page,page.book,true);
+  // 某个字现在离屏幕顶多高。
+  const high=({line,word})=>page.evaluate(([line,word])=>{const r=document.createRange(),node=document.querySelectorAll('#text p')[line].firstChild;r.setStart(node,word);r.setEnd(node,word+1);return Math.round(r.getClientRects()[0].top);},[line,word]);
+  const sizes=page.locator('#panel .option-row',{hasText:'字号'}).getByRole('button');
+  await go(page,await part(page,mixed?.18:.4));
+  const before=await row();
+  let spot=await top(page);
+  await page.locator('#reader-tutor').evaluate(b=>b.click());await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(400);
+  if(way!=='只开关'){
+    await page.locator('#tune').evaluate(b=>b.click());
+    const usual=await sizes.evaluateAll(all=>all.findIndex(b=>b.getAttribute('aria-pressed')==='true'));
+    await sizes.nth(5).click();
+    if(way==='改回再刷新'){await page.waitForTimeout(1000);await sizes.nth(usual).click();}
+    if(/刷新/.test(way))await page.waitForTimeout(60);
+    else{await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(1000);}
+  }
+  if(way==='翻过再关')await go(page,await at(page)+1500);
+  if(way==='加书签'){await hit(page);is((await spots(page)).length===1,`${name}：加上了`);}
+  if(way==='切到后台'){
+    const early=await row(),turn=hidden=>page.evaluate(hidden=>{
+      Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new PageTransitionEvent(hidden?'pagehide':'pageshow',{persisted:true}));},hidden);
+    await turn(true);await page.waitForTimeout(500);await turn(false);await page.waitForTimeout(1200);await shut(page);await page.waitForTimeout(1200);
+    is(same(early,await row()),`${name}：换完就记好了，切走再回来、再关上都没有多记`);
+    is(Math.abs(await high(spot)-spot.at)<4,`${name}：关上还在原处 ${spot.at} → ${await high(spot)}`);
+  }
+  if(/关上|翻过|只开关/.test(way)){await shut(page);await page.waitForTimeout(1200);}
+  if(way==='翻过再关')spot=await top(page);
+  if(/刷新|后台|书签/.test(way))await page.reload();
+  else{
+    if(way==='连按返回')await page.locator('#back').evaluate(b=>b.click());
+    await page.locator('#back').evaluate(b=>b.click());
+  }
+  await page.locator('#import:enabled').waitFor();await page.locator('#library:not([hidden])').waitFor();await page.waitForTimeout(500);
+  const after=await row();
+  if(way==='只开关')is(same(before,after),`${name}：进度没有多记一次 ${before.updatedAt} ${after.updatedAt}`);
+  else if(way==='翻过再关'){
+    // 开着小书童翻的，按那时的宽窄算，跟关上以后的差一点点。
+    const far=after.reach.offset;
+    is(far>=after.offset&&far-after.offset<.01,`${name}：最远处跟着翻到的地方 ${JSON.stringify([after.offset,far])}`);
+  }else is(same(after.reach,before.reach),`${name}：没往下读，最远处不动 ${JSON.stringify([before.reach.offset,after.offset,after.reach.offset])}`);
+  if(way==='改回再刷新')is(Math.abs(after.offset-before.offset)<1e-4,`${name}：记的还是原来的数 ${before.offset} → ${after.offset}`);
+  await page.getByRole('button',{name:/^阅读《/}).first().click();await page.locator('#reader:not([hidden]) #text h1').waitFor();await page.waitForTimeout(800);
+  const now=await high(spot);
+  is(Math.abs(now-spot.at)<(way==='翻过再关'?40:4),`${name}：再打开，最上面那几个字还在原处 ${spot.at} → ${now}`);
+  if(way==='加书签'){
+    is(await lit(page)==='true',`${name}：再打开按钮还亮着`);
+    await hit(page);is(!(await spots(page)).length,`${name}：再按一下是取消，不多加一条`);
+  }
+  await page.close();
+}));
+restyled.push(async is=>{
+  // 刚往下翻完、还没来得及记就换字号：翻到的那一处算读过。接着改大改小，最远处不再动。
+  const {page}=await begin('手快',tale('手快'),1270,760),row=()=>progress(page,page.book,true);
+  await go(page,await part(page,.3));
+  const near=await part(page,.5);
+  await page.evaluate(async near=>{
+    const wait=ms=>new Promise(done=>setTimeout(done,ms));
+    document.querySelector('#viewport').scrollTop=near;await wait(200);
+    document.querySelector('#reader-tutor').click();await wait(200);
+    document.querySelector('#tune').click();
+    const sizes=[...document.querySelectorAll('#panel .option-row')].find(r=>r.textContent.includes('字号')).querySelectorAll('button');
+    sizes[5].click();await wait(200);sizes[1].click();await wait(200);sizes[5].click();
+  },near);
+  await page.waitForTimeout(1200);
+  const {offset,reach}=await row();
+  is(Math.abs(reach.offset-.5)<.001,`刚翻完就换字号：翻到的那一处算读过，换来换去不再动 ${JSON.stringify([offset,reach.offset])}`);
+  await page.close();
+},async is=>{
+  // 点出处回看别处时开小书童换字号，再点回到刚才：没有往下读，不多记。
+  const {page}=await begin('回看换字号',tale('回看换字号'),1270,760),row=()=>progress(page,page.book,true);
+  await go(page,await part(page,.4));
+  await who(page);await source(page);await shut(page);
+  await page.locator('#reader-tutor').evaluate(b=>b.click());await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(400);
+  const before=await row();
+  await page.locator('#tune').evaluate(b=>b.click());await page.locator('#panel .option-row',{hasText:'字号'}).getByRole('button').nth(5).click();
+  await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(1000);
+  await shut(page);await page.click('#return-position');await page.waitForTimeout(1200);
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));});await page.waitForTimeout(500);
+  is(same(before,await row()),`回看时换字号，回来、切走都没有多记 ${before.updatedAt} ${(await row()).updatedAt}`);
+  await page.close();
+});
+restyled.push(...['简体再字号','字号再简体'].flatMap(way=>[[1270,760,false],[390,760,true]].map(([width,height,phone])=>async is=>{
+  // 开着小书童转简体，正文整个换过，也找得回原来那几个字。
+  const name=`${phone?'手机':'网页'} ${width} ${way}`,{page}=await begin(name,tale(name).replaceAll('边','邊').replaceAll('云','雲'),width,height,{phone});
+  const high=({line,word})=>page.evaluate(([line,word])=>{const r=document.createRange(),node=document.querySelectorAll('#text p')[line].firstChild;r.setStart(node,word);r.setEnd(node,word+1);return Math.round(r.getClientRects()[0].top);},[line,word]);
+  await go(page,await part(page,.4));
+  const spot=await top(page);
+  await page.locator('#reader-tutor').evaluate(b=>b.click());await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(400);
+  await page.locator('#tune').evaluate(b=>b.click());
+  for(const what of way.split('再')){
+    if(what==='字号')await page.locator('#panel .option-row',{hasText:'字号'}).getByRole('button').nth(5).click();
+    else{await page.locator('#panel .option-row',{hasText:'文字'}).getByRole('button',{name:'简体'}).click();await page.waitForFunction(()=>!document.querySelector('#text').textContent.includes('邊'));}
+    await page.waitForTimeout(900);
+  }
+  await page.reload();await page.locator('#import:enabled').waitFor();
+  await page.getByRole('button',{name:/^阅读《/}).first().click();await page.locator('#reader:not([hidden]) #text h1').waitFor();await page.waitForTimeout(900);
+  is(Math.abs(await high(spot)-spot.at)<4,`${name}，不关就刷新：再打开还在原处 ${spot.at} → ${await high(spot)}`);
+  await page.close();
+})),...['关上','刷新'].map(way=>async is=>{
+  // 末章一屏放得下，读完了。放大到一屏放不下，也还是读完了。
+  const {page}=await begin('短章'+way,tale('短章')+'\n第三回　尾声\n'+Array.from({length:4},(_,i)=>`船靠了岸，灯一盏一盏地亮了，第${i+1}盏。`).join('\n')+'\n'+way,1270,760),row=()=>progress(page,page.book,true),room=()=>page.locator('#viewport').evaluate(v=>v.scrollHeight-v.clientHeight);
+  for(let i=0;i<2;i++){await page.locator('#next').evaluate(b=>b.click());await page.waitForTimeout(500);}
+  await page.getByRole('button',{name:'读完本书'}).evaluate(b=>b.click());await page.waitForTimeout(1100);
+  const small=await room(),before=await row();
+  await page.locator('#reader-tutor').evaluate(b=>b.click());await page.locator('.tutor:not([hidden])').waitFor();
+  await page.locator('#tune').evaluate(b=>b.click());await page.locator('#panel .option-row',{hasText:'字号'}).getByRole('button').nth(5).click();
+  await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(1000);
+  const large=await room();
+  if(way==='关上'){await shut(page);await page.waitForTimeout(1200);}
+  await page.reload();await page.locator('#import:enabled').waitFor();
+  is(small<=0&&large>0&&before.progress===100&&(await row()).progress===100,`末章一屏放得下，换字号后${way}：还是读完了 ${JSON.stringify([small,large,(await row()).progress])}`);
+  await page.close();
+}));
 try{
   // 三个一起走，各说各的。
-  const turns=cases.values();
+  const turns=(only==='换字号'?restyled:only==='其余'?cases:[...cases,...restyled]).values();
   await Promise.all([0,1,2].map(async()=>{for(const run of turns){const said=[];try{await run((ok,what)=>said.push([ok,what]));}catch(error){said.push([false,String(error.message).split('\n').slice(0,3).join(' ')]);}said.forEach(([ok,what])=>show(ok,what));}}));
 }finally{await browser.close();close();}
 if(wrong.length){console.error(wrong.length+' 处没做到');process.exit(1);}

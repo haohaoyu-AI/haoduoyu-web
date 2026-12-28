@@ -80,7 +80,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     seek.value=Math.round(progress*100);
     showMeter(progress);
   }
-  function remember(){
+  // 只是换了排法、没往下读的，最远处不动。
+  function remember(read=true){
     clearTimeout(timer);
     if(!current?.ready||current.review||!current.changed)return;
     current.changed=false;
@@ -88,7 +89,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const old=sync.read(current.book.id);
     if(old.chapter===next.chapter&&Math.abs(old.offset-next.offset)<=.00001)return;
     // 读到过的最远处单独记，往回翻不会变小。以后「只讲读过的部分」都以它为准。
-    const far=old.reach,further=!far||next.chapter>far.chapter||next.chapter===far.chapter&&next.offset>far.offset;
+    const far=old.reach,further=!far||read&&(next.chapter>far.chapter||next.chapter===far.chapter&&next.offset>far.offset);
     sync.change(current.book.id,{...next,saved:true,reach:further?{chapter:next.chapter,offset:next.offset}:far});
   }
   const textual=()=>!current.doc.renderPage&&!current.doc.pictures;
@@ -171,8 +172,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   function beside(open){
     let spot=parked;
     if(!unmoved()){
-      const {lines,first,top}=onScreen(),line=lines[first],word=line&&{line,from:shownFrom(line,top)};
-      spot={index:current.index,width:view.clientWidth,top:view.scrollTop,at:position(),word,wordTop:word&&wordTop(word),edge:top,
+      const {lines,first,top}=onScreen(),line=lines[first],word=line&&{line,n:first,from:shownFrom(line,top)};
+      spot={index:current.index,width:view.clientWidth,top:view.scrollTop,at:position(),fits:view.scrollHeight<=view.clientHeight,word,wordTop:word&&wordTop(word),edge:top,
         mark:!textual()||line?spotPlace():null,held:spotsHere().map(note=>note.id)};
     }
     open();
@@ -181,8 +182,45 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   // 换字号、转屏幕挪动的，不算本人翻动。
   function restyle(word){
     const still=unmoved();
+    // 刚翻到的地方还没来得及记，先照旧的排法记下，算读过。
+    if(still&&word)remember();
     hold(theme,word);
-    if(still)Object.assign(parked,{still:view.scrollTop,restyled:true});
+    if(!still)return;
+    Object.assign(parked,{still:view.scrollTop,restyled:true});
+    if(word)rehearse();
+  }
+  // 转成简体时正文整个换过，按第几段找回来。
+  function sameWord({word}){
+    if(word&&!word.line.isConnected)word.line=text.getElementsByTagName('p')[word.n]||word.line;
+    return !!word?.line.isConnected;
+  }
+  // 打开前最上面那个字放回原来的高度。顶栏比打开时高了，让出多的那一截。
+  function putBack({word,wordTop:was,edge}){
+    view.scrollTop+=wordTop(word)-was;
+    const under=bars.pane().top-Math.max(edge,was);
+    if(under>0)view.scrollTop-=under;
+  }
+  // 照现在的排法马上记一次。一屏就放得下的章没有位置可算，读完了就还是读完了。正在回看别处的不记。
+  function jot({fits}){
+    if(fits)return;
+    meter();
+    if(current.review)return;
+    current.changed=true;
+    remember(false);
+  }
+  // 开着小书童换了字号、行距：先照收起以后的宽窄排一遍，量出会停在哪，马上记下，再照原样摆回来。
+  // 等不到收起就刷新、关掉、切走被系统收走的，再打开也还在原处。
+  function rehearse(){
+    const {tutor:open}=app.dataset,back=parked;
+    if(!open||!sameWord(back))return;
+    delete app.dataset.tutor;
+    bars.rail();
+    putBack(back);
+    if(!back.fits)back.at=position();
+    app.dataset.tutor=open;
+    bars.rail();
+    view.scrollTop=back.still;
+    jot(back);
   }
   // 一段的头几行滚出去了，露在外面的从第几个字开始。
   function shownFrom(line,edge){
@@ -810,19 +848,16 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     // 小书童关上时排版宽度会变。盯住屏幕最上面那个字，变完停回原处，再去掉临时标出的那句。
     around(change){
       const back=current&&unmoved()?parked:null;
+      if(back)remember();
       parked=null;
       hold(()=>{change();erase('pick');},true);
       // 按页看的书认不出最上面是哪个字，照比例放。
       if(back&&!back.word)view.scrollTop=back.at.offset*Math.max(0,view.scrollHeight-view.clientHeight);
       else if(back&&!back.restyled&&view.clientWidth===back.width)view.scrollTop=back.top;
-      else if(back?.word?.line.isConnected){
-        view.scrollTop+=wordTop(back.word)-back.wordTop;
-        // 顶栏比打开时高了，让出多的那一截。
-        const under=bars.pane().top-Math.max(back.edge,back.wordTop);
-        if(under>0)view.scrollTop-=under;
-        // 滚动数可能刚好没变，不会有滚动事件，照现在的排法记一次。
-        meter();
-        schedule();
+      else if(back&&sameWord(back)){
+        putBack(back);
+        // 滚动数可能刚好没变，不会有滚动事件。
+        jot(back);
       }
     },destroy:()=>exit(false)};
 }
