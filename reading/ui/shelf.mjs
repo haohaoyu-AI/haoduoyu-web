@@ -9,6 +9,8 @@ export function plain(value){
 // 书名去掉括号里的版本说明，再比一次，只用来提示「可能是同一本」。
 export const stem=title=>plain(String(title||'').normalize('NFKC').replace(brackets,'').split(/[:：]|——/u)[0]);
 
+const edition=/版|修订|未删|足本|全本/u;
+const bareName=name=>String(name||'').replace(/\.(?:epub|pdf|txt)$/iu,'').trim();
 // 文件名里常见的写法：书名 - 作者、书名 (作者) (来源备注)、《书名》作者。
 export function parseName(name){
   let text=String(name||'').replace(/\.(?:epub|txt|pdf|mobi|azw3?|kfx|prc|djvu|cb[zr]|docx?|rtf|zip|rar|7z)$/iu,'').normalize('NFC').trim();
@@ -58,7 +60,8 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={}}){
   for(const item of drive){
     const known=meta[item.id],guess=parseName(item.name);
     files.set(item.id,{id:item.id,format:item.format,size:item.size,cloud:true,local:false,
-      title:neat(known?.title,guess.title),titles:[guess.title,known?.title].filter(Boolean),author:known?.author||guess.author});
+      title:neat(known?.title,guess.title),titles:[guess.title,known?.title].filter(Boolean),author:known?.author||guess.author,
+      file:bareName(item.name)});
   }
   for(const item of local){
     const old=files.get(item.id);
@@ -66,14 +69,20 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={}}){
     else{
       const guess=item.name?parseName(item.name):{title:'',author:''};
       files.set(item.id,{id:item.id,format:item.format,cloud:false,local:true,title:guess.title?neat(item.title,guess.title):item.title,
-        titles:[guess.title,item.title].filter(Boolean),author:item.author||guess.author});
+        titles:[guess.title,item.title].filter(Boolean),author:item.author||guess.author,file:bareName(item.name)});
     }
   }
-  // 两个文件里写的书名一样（比如同一卷的两个版本），就都用文件名，免得分不清。
-  const shown=new Map();
-  for(const book of files.values())shown.set(book.title,[...(shown.get(book.title)||[]),book]);
-  for(const same of shown.values())if(same.length>1&&new Set(same.map(b=>b.titles?.[0]||b.title)).size>1)
-    for(const book of same)book.title=book.titles?.[0]||book.title;
+  // 两个文件里写的书名一样（比如同一卷的两个版本），就都用文件名里的书名；那样还一样，或拆书名时丢了「完全版」，就用完整的文件名。
+  const shown=new Map(),short=book=>book.titles?.[0]||book.title;
+  const dropped=book=>edition.test(book.file||'')&&!edition.test(short(book));
+  for(const book of files.values()){
+    const key=plain(book.title.replace(brackets,''))||book.title;
+    shown.set(key,[...(shown.get(key)||[]),book]);
+  }
+  for(const same of shown.values())if(same.length>1&&new Set(same.map(b=>b.file||short(b))).size>1){
+    const clear=new Set(same.map(short)).size===same.length&&!same.some(dropped);
+    for(const book of same)book.title=clear?short(book):book.file||short(book);
+  }
   const reads=weread.filter(r=>r?.id&&r.title),byId=new Map(reads.map(r=>[String(r.id),r]));
   const claims=new Map(),guesses=new Map();
   const claim=(book,id)=>claims.set(id,[...(claims.get(id)||[]),book]);

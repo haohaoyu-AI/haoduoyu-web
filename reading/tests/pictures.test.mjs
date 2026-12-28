@@ -41,6 +41,23 @@ test('文字书和带插图的书不当成漫画；页数太少的也不算',asy
   assert.equal(doc.chapters.length,2);
   assert.equal(doc.pictures,undefined);
 });
+test('有字的绘本仍按文字书开，字和旧笔记都在；只有页码、版权页的漫画照旧按图开',async()=>{
+  const pic=n=>`<img src="../images/${String(n).padStart(4,'0')}.png"/>`,page=words=>n=>`<html><body>${pic(n)}<p>${words(n)}</p></body></html>`;
+  const open=async options=>{const bytes=comicEpub(options),r=remote(bytes);return openRemotePictures(r.range,bytes.length,'x.epub');};
+  const long='后记里说起这本书是怎么画出来的。'.repeat(140);
+  for(const [why,options] of [
+    ['每页一图加三十多字',{pages:20,html:page(n=>`第${n}页。小熊提着灯走过木桥，桥下的水亮晶晶的，它停下来听了一会儿风声。`)}],
+    ['八页，每页十来个字',{pages:8,html:page(n=>`小熊走到第${n}座桥边。`)}],
+    ['八页里只有没抽到的那页有字',{pages:8,html:page(n=>n===2?'小熊出门了。':'')}],
+    ['图多，但后面有很长的后记',{pages:60,html:page(n=>n===58?long:'')}]
+  ]){
+    assert.equal(await open(options),null,why);
+    const doc=await openDocument(new Blob([comicEpub(options)]),{name:'x.epub'});
+    assert.ok(!doc.pictures&&doc.chapters.some(c=>c.paragraphs.join('').length>4),why+'：字还在');
+  }
+  for(const options of [{pages:60,html:page(n=>String(n))},{pages:60,html:page(n=>n===59?'版权所有，翻印必究。'.repeat(20):'')},{pages:8}])
+    assert.equal((await open(options)).pictures,true);
+});
 test('本机导入的图片书也能打开；图片在加密清单里就说明是加密的',async()=>{
   assert.equal((await openDocument(new Blob([comicEpub({pages:12})]),{name:'x.epub'})).chapters.length,12);
   const seal=uri=>strToU8(`<encryption xmlns:enc="e"><enc:EncryptedData><enc:CipherData><enc:CipherReference URI="${uri}"/></enc:CipherData></enc:EncryptedData></encryption>`);

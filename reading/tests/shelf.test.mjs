@@ -63,3 +63,14 @@ test('本机导入的书和云盘里的书名相同时，也用文件名区分�
   const local=[{id:'local-a',name:'小舟来信.epub',title:'潮汐笔记',author:'小舟',format:'epub'},{id:'local-b',title:'旧导入',author:'',format:'txt'}];
   assert.deepEqual(buildShelf({drive:[file(1,'潮汐笔记 - 小舟.txt')],local}).map(b=>b.title),['潮汐笔记','小舟来信','旧导入']);
 });
+
+test('同一卷的两个版本，书里写的书名一样时，书架上仍分得清',()=>{
+  const two=(a,b)=>buildShelf({drive:[a,b].map((name,i)=>({id:'local-'+i,name,format:'epub',size:1})),
+    meta:{'local-0':{title:'海岛漫游 1',author:'小舟'},'local-1':{title:'海岛漫游 1',author:'小舟'}}}).map(b=>b.title).sort();
+  for(const [a,b] of [['海岛漫游 01.epub','海岛漫游 01 - 完全版.epub'],['海岛漫游 01 (旧书摊).epub','海岛漫游 01 (完全版) (旧书摊).epub'],
+    ['《海岛漫游》01.epub','《海岛漫游》完全版 01.epub'],['海岛漫游 01.epub','海岛漫游 01 完全版.epub']]){
+    const titles=two(a,b);
+    assert.equal(new Set(titles).size,2,titles.join(' / '));
+    assert.ok(titles.some(t=>t.includes('完全版')));
+  }
+});

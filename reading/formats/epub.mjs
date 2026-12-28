@@ -302,7 +302,7 @@ export async function openPictures(source, size, fallback, signal) {
   const weight = pages.reduce((n, item) => n + archive.size(item.file), 0) / pages.length
   if (weight > 6000) return null
   signal?.throwIfAborted()
-  // 抽五页核对确实是图，免得把带插图的短文集当成漫画。
+  // 先看几页确实是图、几乎没有字，免得把绘本和带插图的短文集当成漫画，字和旧笔记就没了。
   const known = new Map()
   const parse = (file, bytes) => {
     const page = readPage(bytes, file)
@@ -312,9 +312,20 @@ export async function openPictures(source, size, fallback, signal) {
   const load = async file => known.get(file) || parse(file, await read(file, 512 * 1024))
   if ([...pages].some(item => closed.has(item.file))) throw new Error(encrypted)
   for (const [file, bytes] of await archive.readMany(pages.map(item => item.file), 4)) parse(file, bytes)
-  const sample = [0.1, 0.3, 0.5, 0.7, 0.9].map(at => pages[Math.floor(at * pages.length)])
-  const seen = await Promise.all(sample.map(item => load(item.file)))
-  if (seen.filter(page => page.images.length && page.lines.join('').length < 60).length < 4) return null
+  const sample = new Set([0.1, 0.3, 0.5, 0.7, 0.9].map(at => pages[Math.floor(at * pages.length)]))
+  const looked = await Promise.all([...sample].map(item => load(item.file)))
+  if (looked.filter(page => page.images.length).length < Math.min(4, looked.length)) return null
+  // 判断和按文字打开时一致：平均每张图满 30 字，或不足十页但有字，就按文字书开。
+  // 抽到的几页之外，明显更长的页面也要数，后记、长对白常在那里。
+  const sizes = pages.map(item => archive.size(item.file)).sort((a, b) => a - b)
+  const usual = sizes[Math.floor(sizes.length / 2)] * 1.3 + 90
+  const long = pages.filter(item => !sample.has(item) && (pages.length < 10 || archive.size(item.file) > usual))
+    .sort((a, b) => archive.size(b.file) - archive.size(a.file)).slice(0, 12)
+  for (const [file, bytes] of await archive.readMany(long.filter(item => !known.has(item.file)).map(item => item.file), 4)) parse(file, bytes)
+  const letters = list => list.reduce((n, page) => n + page.lines.join('').length, 0)
+  const extra = letters(await Promise.all(long.map(item => load(item.file))))
+  const total = letters(looked) / looked.length * (pages.length - long.length) + extra
+  if (total >= pages.length * 30 || pages.length < 10 && total > 0) return null
   signal?.throwIfAborted()
 
   let active, displayed, closing = false
