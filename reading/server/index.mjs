@@ -1,5 +1,4 @@
 import {json, missing} from './http.mjs';
-import {handleCover} from './cover.mjs';
 import {handleDrive} from './drive.mjs';
 
 const columns = 'id, saved, chapter, offset, progress, updated_at AS updatedAt, revision';
@@ -82,21 +81,19 @@ export async function handleReading(request, env, context) {
   if (typeof owner !== 'string' || !owner.trim() || owner.includes('\0'))
     return json({error: 'OWNER_REQUIRED'}, 403);
   const {pathname, search} = new URL(request.url);
-  const route = /^\/api\/reading\/(state|drive|weread|cover)(?:\/([A-Za-z0-9_-]{1,300}))?$/.exec(pathname);
+  const route = /^\/api\/reading\/(state|drive)(?:\/([a-z0-9-]{1,90}))?$/.exec(pathname);
   if (!route || search) return missing();
   const [, area, id] = route;
-  if (area === 'cover' ? !id : area === 'weread' ? id : area === 'drive' && id && !/^local-[0-9a-f]{64}$/.test(id)) return missing();
   const method = area === 'state' && id ? 'PUT' : 'GET';
   if (request.method !== method) return json({error: 'METHOD_NOT_ALLOWED'}, 405, {Allow: method});
-  if (area === 'cover') return handleCover(request, id);
-  if (area !== 'state') {
+  if (area === 'drive') {
     try {
-      return await handleDrive(request, env, area, id);
+      return await handleDrive(request, env?.READING_DRIVE, owner, id);
     } catch {
       return json({error: 'DRIVE_UNAVAILABLE'}, 503);
     }
   }
-  if (id && !/^(?=.{1,90}$)(lib|drive|local)-[a-z0-9-]+$/.test(id)) return missing();
+  if (id && !/^(lib|drive|local)-[a-z0-9-]+$/.test(id)) return missing();
   try {
     return await state(request, env?.READING_DB, owner, id);
   } catch {

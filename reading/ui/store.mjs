@@ -26,11 +26,6 @@ export async function openStore(scope){
       const req=key===undefined?store.getAll():store.get(key);
       await done(tx);
       return req.result;
-    },
-    async drop(table,keys){
-      const tx=db.transaction(table,'readwrite');
-      for(const key of keys)tx.objectStore(table).delete(key);
-      await done(tx);
     }
   };
 }
@@ -51,9 +46,6 @@ export function createSync({store,remote,notify,redraw,cloud=true}){
   const read=id=>items.get(id)||empty(id);
   function accept(item){
     if(stopped)return;
-    // 「读到过的最远处」只在本机记，云端回执里没有，换进来时别弄丢。
-    const reach=item.reach||items.get(item.id)?.reach;
-    if(reach)item={...item,reach};
     items.set(item.id,item);
     void store.put([['progress',item.id,item]]).catch(()=>notify('设备空间不足，本机进度未保存'));
   }

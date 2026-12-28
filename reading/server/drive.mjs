@@ -1,166 +1,206 @@
-// 书房只读云盘里的一个固定目录：根目录「好多鱼书房」。身份沿用录音回听的只读账号，没有写权限。
-// 书只按流转给登录后的浏览器，网站不留副本，也不把云盘文件编号、书名写进日志。
-import {audioConfigs,bookDrive} from '../../src/drive-archive-audio.mjs';
 import {json, missing, privateHeaders} from './http.mjs';
 
-export const bookFolder = '好多鱼书房';
-export const wereadFolder = '微信读书';
+const audience = 'https://oauth2.googleapis.com/token';
+const scope = 'https://www.googleapis.com/auth/drive.readonly';
 const files = 'https://www.googleapis.com/drive/v3/files';
 const folderType = 'application/vnd.google-apps.folder';
-const fields = 'id,name,mimeType,parents,trashed,size,version,sha256Checksum,owners(permissionId),capabilities(canDownload)';
+const fields = 'id,name,mimeType,parents,trashed,size,version,capabilities(canDownload)';
 const mime = {txt: 'text/plain', epub: 'application/epub+zip', pdf: 'application/pdf'};
 const driveId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,180}$/.test(value);
-const sha = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const positive = value => typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(value);
+const encode = value => new TextEncoder().encode(value);
 const unavailable = () => new Error('DRIVE_UNAVAILABLE');
-const MiB = 1024 * 1024;
-const wereadLimit = 24 * MiB;
-// 主人可能放进来、但书房打不开的电子书。列出来说明原因，免得以为没有同步到。
-const foreign = /\.(mobi|azw|azw3|kfx|prc|djvu|cbz|cbr|docx?|rtf|zip|rar|7z)$/i;
 
-export const driveReady = env => audioConfigs(env || {}).has('haoduoyu');
-const clean = name => name.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim();
-const fileOf = (file, parents) => driveId(file?.id) && typeof file.name === 'string' && file.trashed === false &&
-  Array.isArray(file.parents) && file.parents.length === 1 && parents.has(file.parents[0]);
-
-// 编号就是文件内容的摘要，和本机导入同一个文件时算出的编号相同。改名、移动、重新上传都不换编号，
-// 进度和笔记不会断；浏览器收完还会再算一遍，对不上就不打开。
-function bookOf(file) {
-  const name = clean(file.name), format = /\.(txt|pdf|epub)$/i.exec(name)?.[1].toLowerCase();
-  const size = Number(file.size);
-  if (!format) return foreign.test(name) ? {name, problem: 'format'} : null;
-  if (!Number.isSafeInteger(size) || size < 1) return {name, problem: 'empty'};
-  if (size > (format === 'txt' ? 16 : 128) * MiB) return {name, problem: 'size'};
-  if (file.capabilities?.canDownload !== true || !sha(file.sha256Checksum) ||
-      ![mime[format], 'application/octet-stream'].includes(file.mimeType)) return {name, problem: 'file'};
-  return {id: 'local-' + file.sha256Checksum, name, format, size};
+// 专用 Secret。绝不借用站内日记、录音或用户登录的凭据。
+function configuration(raw, owner) {
+  if (typeof raw !== 'string' || !raw) return null;
+  let cfg;
+  try { cfg = JSON.parse(raw); } catch { return null; }
+  if (cfg?.owner_id !== owner || !driveId(cfg.folder_id) || cfg.folder_id === 'root' ||
+      cfg.type !== 'service_account' || cfg.sub || cfg.refresh_token || typeof cfg.client_email !== 'string' ||
+      (cfg.private_key_id !== undefined && !driveId(cfg.private_key_id)) ||
+      !/^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(cfg.client_email) ||
+      typeof cfg.private_key !== 'string') return null;
+  // Accept a single PKCS#8 block, never a bundle or trailing material.
+  const block = /^-----BEGIN PRIVATE KEY-----\n([A-Za-z0-9+/\n]+={0,2})\n-----END PRIVATE KEY-----$/.exec(
+    cfg.private_key.trim().replaceAll('\r\n', '\n'));
+  if (!block) return null;
+  return {...cfg, private_key: block[1].replaceAll('\n', '')};
 }
 
-async function listAll(drive, q) {
-  const found = [], seen = new Set();
-  const params = new URLSearchParams({q: 'trashed = false and (' + q + ')', pageSize: '1000', spaces: 'drive',
-    fields: 'nextPageToken,incompleteSearch,files(' + fields + ')'});
+async function discard(response) {
+  await response.body?.cancel().catch(() => {});
+}
+
+async function readJson(response) {
+  if (response.status !== 200) {
+    await discard(response);
+    throw unavailable();
+  }
+  return response.json();
+}
+
+function base64url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+async function authorize(config, signal) {
+  const iat = Math.floor(Date.now() / 1000);
+  const encoded = value => base64url(encode(JSON.stringify(value)));
+  const header = encoded({alg: 'RS256', typ: 'JWT', kid: config.private_key_id});
+  const claims = encoded({iss: config.client_email, scope, aud: audience, iat, exp: iat + 300});
+  const unsigned = header + '.' + claims;
+  const der = Uint8Array.from(atob(config.private_key), c => c.charCodeAt(0));
+  const algorithm = 'RSASSA-PKCS1-v1_5';
+  const key = await crypto.subtle.importKey('pkcs8', der, {name: algorithm, hash: 'SHA-256'}, false, ['sign']);
+  const signature = await crypto.subtle.sign(algorithm, key, encode(unsigned));
+  const body = new URLSearchParams({
+    grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+    assertion: unsigned + '.' + base64url(new Uint8Array(signature))
+  });
+  const token = await readJson(await fetch(audience, {
+    method: 'POST', redirect: 'manual', cache: 'no-store', signal,
+    headers: {'content-type': 'application/x-www-form-urlencoded'}, body: body.toString()
+  }));
+  if (typeof token.access_token !== 'string' || !/^\S+$/.test(token.access_token) ||
+      (token.scope !== undefined && token.scope !== scope)) throw unavailable();
+  return 'Bearer ' + token.access_token;
+}
+
+// 只允许 Google 的媒体下载跳转。离开 Drive API 后永远不再附带授权。
+async function media(url, authorization, signal) {
+  const headers = {authorization, 'Accept-Encoding': 'identity'};
+  for (let hop = 0; hop <= 3; hop++) {
+    const response = await fetch(url, {headers: {...headers}, signal, redirect: 'manual', cache: 'no-store'});
+    if (response.status === 200 && response.body) return response;
+    await discard(response);
+    const location = response.headers.get('location');
+    if (![301, 302, 303, 307, 308].includes(response.status) || !location) throw unavailable();
+    const next = new URL(location, url);
+    if (next.protocol !== 'https:' || next.port || next.username || next.password ||
+        !(next.hostname.endsWith('.googleusercontent.com') || next.hostname === 'drive.usercontent.google.com'))
+      throw unavailable();
+    delete headers.authorization;
+    url = next.href;
+  }
+  throw unavailable();
+}
+
+async function bookOf(file, folder, owner) {
+  if (!driveId(file?.id) || typeof file.name !== 'string' || file.trashed !== false ||
+      !Array.isArray(file.parents) || file.parents.length !== 1 || file.parents[0] !== folder ||
+      !positive(file.version) || !positive(file.size) || file.capabilities?.canDownload !== true)
+    return null;
+  const format = /\.(txt|pdf|epub)$/i.exec(file.name)?.[1].toLowerCase();
+  const size = Number(file.size);
+  if (!format || size > (format === 'txt' ? 16 : 128) * 1024 * 1024 ||
+      ![mime[format], 'application/octet-stream'].includes(file.mimeType)) return null;
+  const label = file.name.slice(0, -format.length - 1).replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!label) return null;
+  const split = label.lastIndexOf(' - ');
+  const title = split > 0 ? label.slice(0, split).trim() : label;
+  const author = split > 0 ? label.slice(split + 3).trim() : '';
+  const version = file.version;
+  const digest = await crypto.subtle.digest('SHA-256', encode(JSON.stringify([owner, folder, file.id, version])));
+  const id = 'drive-' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  return {id, title, author, format, version, size};
+}
+
+// 边读边转发，不把整本书放进内存；上游长度变化或传输中断时让客户端放弃不完整的文件。
+function exactStream(body, size) {
+  const reader = body.getReader();
+  let sent = 0;
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const {value, done} = await reader.read();
+        if (done && sent === size) return controller.close();
+        if (done || sent + value.byteLength > size) throw unavailable();
+        sent += value.byteLength;
+        controller.enqueue(value);
+      } catch {
+        controller.error(unavailable());
+        await reader.cancel().catch(() => {});
+      }
+    },
+    cancel() { return reader.cancel().catch(() => {}); }
+  });
+}
+
+export async function handleDrive(request, raw, owner, id) {
+  if (id && !/^drive-[0-9a-f]{64}$/.test(id)) return missing();
+  const config = configuration(raw, owner);
+  if (!config) return id ? missing() : json({enabled: false, books: []});
+  const folder = config.folder_id;
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(20000)]);
+  const authorization = await authorize(config, signal);
+  const get = async url => readJson(await fetch(url, {
+    headers: {authorization}, signal, cache: 'no-store', redirect: 'manual'
+  }));
+  const canList = async () => {
+    const root = await get(files + '/' + folder + '?fields=id,mimeType,trashed');
+    return root.id === folder && root.trashed === false && root.mimeType === folderType;
+  };
+  if (!await canList()) throw unavailable();
+  const params = new URLSearchParams({
+    q: "'" + folder + "' in parents and trashed = false",
+    fields: 'nextPageToken,incompleteSearch,files(' + fields + ')',
+    pageSize: '500', spaces: 'drive', orderBy: 'name_natural'
+  });
+  const books = new Map(), seen = new Set();
+  let match;
   for (;;) {
-    const page = await drive.json(files + '?' + params);
+    const page = await get(files + '?' + params);
     if (!Array.isArray(page.files) || page.incompleteSearch) throw unavailable();
-    found.push(...page.files);
+    for (const file of page.files) {
+      const book = await bookOf(file, folder, owner);
+      if (!book) continue;
+      if (book.id === id) { match = {file, book}; break; }
+      if (!id) books.set(book.id, book);
+    }
+    if (match || !page.nextPageToken) break;
     const token = page.nextPageToken;
-    if (!token) return found;
-    if (typeof token !== 'string' || seen.has(token) || seen.size >= 5) throw unavailable();
+    if (typeof token !== 'string' || seen.has(token) || seen.size >= 9) throw unavailable();
     seen.add(token);
     params.set('pageToken', token);
   }
-}
+  if (!id) return json({enabled: true, books: [...books.values()]});
+  if (!match) return missing();
 
-// 只认与「好多鱼录音」同一位主人的那个文件夹。别人共享来的同名文件夹不算，有两个时不猜。
-async function findFolder(drive) {
-  const [root, found] = await Promise.all([
-    drive.json(files + '/' + drive.root + '?fields=id,trashed,mimeType,owners(permissionId)'),
-    listAll(drive, "name = '" + bookFolder + "' and mimeType = '" + folderType + "'")
-  ]);
-  const owner = root.owners?.length === 1 && root.owners[0].permissionId;
-  if (root.id !== drive.root || root.trashed !== false || !owner) throw unavailable();
-  const mine = found.filter(f => driveId(f.id) && f.name === bookFolder && f.mimeType === folderType &&
-    f.trashed === false && f.owners?.length === 1 && f.owners[0].permissionId === owner);
-  if (mine.length > 1) throw unavailable();
-  return mine[0]?.id;
-}
-
-// 目录只在内存里留几分钟，用来省掉打开一本书前的重复查询。取书时仍逐次核对文件本身。
-let held = null;
-async function scan(env, drive) {
-  const folder = await findFolder(drive);
-  if (!folder) return {folder: null, parents: new Set(), books: [], problems: [], paths: new Map(), weread: null};
-  const top = await listAll(drive, "'" + folder + "' in parents");
-  const here = new Set([folder]);
-  const folders = top.filter(f => f.mimeType === folderType && fileOf(f, here));
-  const special = folders.filter(f => f.name === wereadFolder);
-  const shelves = folders.filter(f => f.name !== wereadFolder).slice(0, 30);
-  const parents = new Set([folder, ...shelves.map(f => f.id)]);
-  const [nested, notes] = await Promise.all([
-    shelves.length ? listAll(drive, shelves.map(f => "'" + f.id + "' in parents").join(' or ')) : [],
-    special.length === 1 ? listAll(drive, "'" + special[0].id + "' in parents and name = 'books.json'") : []
-  ]);
-  const books = new Map(), problems = [], paths = new Map();
-  for (const file of [...top, ...nested]) {
-    if (file.mimeType === folderType || !fileOf(file, parents)) continue;
-    const book = bookOf(file);
-    if (!book) continue;
-    if (book.problem) { problems.push(book); continue; }
-    if (books.has(book.id)) continue;
-    books.set(book.id, book);
-    paths.set(book.id, file.id);
-  }
-  const record = notes.filter(f => fileOf(f, new Set([special[0].id])) && sha(f.sha256Checksum) &&
-    f.capabilities?.canDownload === true && Number(f.size) > 0 && Number(f.size) <= wereadLimit);
-  const found = {folder, parents, books: [...books.values()], problems, paths,
-    weread: record.length === 1 ? {file: record[0].id, folder: special[0].id,
-      version: record[0].sha256Checksum, size: Number(record[0].size)} : null};
-  held = {raw: env.DRIVE_ARCHIVE_AUDIO, until: Date.now() + 5 * 60000, found};
-  return found;
-}
-
-// 边收边发，长度不符就中断，浏览器会丢掉不完整的文件。Workers 上交给原生流，不占脚本时间。
-function exactStream(body, size) {
-  if (typeof FixedLengthStream === 'function') {
-    const {readable, writable} = new FixedLengthStream(size);
-    void body.pipeTo(writable).catch(() => {});
-    return readable;
-  }
-  let sent = 0;
-  return body.pipeThrough(new TransformStream({
-    transform(chunk, controller) {
-      sent += chunk.byteLength;
-      if (sent > size) controller.error(unavailable());
-      else controller.enqueue(chunk);
-    },
-    flush(controller) { if (sent !== size) controller.error(unavailable()); }
-  }));
-}
-
-async function download(drive, id, parents, expected, type) {
-  const url = files + '/' + id;
-  const info = await drive.json(url + '?fields=' + fields);
-  if (!fileOf(info, parents) || info.sha256Checksum !== expected || info.capabilities?.canDownload !== true) return missing();
-  const size = Number(info.size), response = await drive.media(url + '?alt=media');
-  const length = response.headers.get('content-length');
-  if (!response.body || length !== null && Number(length) !== size) {
-    await response.body?.cancel();
-    throw unavailable();
-  }
-  return new Response(exactStream(response.body, size), {headers: {...privateHeaders, 'Content-Type': type,
-    'X-Reading-Size': String(size)}});
-}
-
-export async function handleDrive(request, env, area, id) {
-  if (!driveReady(env)) return id || area === 'weread' ? missing() : json({enabled: false, books: [], problems: [], weread: null});
-  // 查目录和等响应头限 20 秒，正文另计，慢网下大书也能收完。浏览器取消会一起停。
-  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
-  const body = new AbortController(), cancel = () => body.abort();
-  request.signal.addEventListener('abort', cancel, {once: true});
-  stop.signal.addEventListener('abort', cancel, {once: true});
+  // 只从刚才那份目录中取得真实文件编号。先查单个文件，再在转发第一字节前复核位置、权限和版本。
+  const {file, book} = match;
+  const url = files + '/' + file.id;
+  const current = async () => {
+    const info = await get(url + '?fields=' + fields);
+    const check = await bookOf(info, folder, owner);
+    return check?.id === id && check.format === book.format && check.size === book.size;
+  };
+  if (!await current()) return missing();
+  // 等响应头和复核元数据共用短时限，正文单独留出传输时间。
+  const stop = new AbortController();
+  const abort = () => stop.abort();
+  if (signal.aborted) throw unavailable();
+  signal.addEventListener('abort', abort, {once: true});
+  let download;
   try {
-    const drive = await bookDrive(env, body.signal);
-    if (!id && area === 'drive') {
-      const {folder, books, problems, weread} = await scan(env, drive);
-      return json({enabled: Boolean(folder), books, problems, weread: weread && {version: weread.version, size: weread.size}});
+    download = await media(url + '?alt=media', authorization,
+      AbortSignal.any([request.signal, stop.signal, AbortSignal.timeout(120000)]));
+    const length = download.headers.get('content-length');
+    if (length !== null && Number(length) !== book.size) throw unavailable();
+    const [sameFile, sameFolder] = await Promise.all([current(), canList()]);
+    if (!sameFile || !sameFolder) {
+      await discard(download);
+      return missing();
     }
-    const known = held?.raw === env.DRIVE_ARCHIVE_AUDIO && held.until > Date.now() ? held.found : null;
-    for (const found of [known, null]) {
-      const list = found || await scan(env, drive);
-      if (area === 'weread') {
-        if (list.weread) {
-          const reply = await download(drive, list.weread.file, new Set([list.weread.folder]), list.weread.version,
-            'application/json; charset=utf-8').catch(error => { if (found && error?.status === 404) return missing(); throw error; });
-          if (reply.status === 200) { reply.headers.set('X-Reading-Version', list.weread.version); return reply; }
-        }
-      } else if (list.paths.has(id)) {
-        const book = list.books.find(b => b.id === id);
-        const reply = await download(drive, list.paths.get(id), list.parents, id.slice(6), mime[book.format])
-          .catch(error => { if (found && error?.status === 404) return missing(); throw error; });
-        if (reply.status === 200) return reply;
-      }
-      if (!found) break;
-    }
-    return missing();
-  } finally { clearTimeout(timer); }
+    return new Response(exactStream(download.body, book.size), {headers: {
+      ...privateHeaders,
+      'Content-Type': mime[book.format],
+      'Content-Disposition': 'attachment; filename="book.' + book.format + '"'
+    }});
+  } catch (error) {
+    if (download) await discard(download);
+    throw error;
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
 }

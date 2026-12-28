@@ -1260,7 +1260,7 @@ test('小书童与直连双向隔离，原接单格式、单次回执、离线�
   await s.desk(poll);
   assert.deepEqual((await me.chat('GET','/reader')).data.models,poll.models);
   assert.equal((await ask({...question,history:[]})).status,400);
-  assert.equal((await ask({...question,quote:'文'.repeat(27001)})).status,400);
+  assert.equal((await ask({...question,quote:'文'.repeat(1001)})).status,400);
   const ordinary={id:randomUUID(),turn:randomUUID(),model};
   await me.say(model,'日常聊天',ordinary.id);
   await s.desk({op:'cliTake',...ordinary});

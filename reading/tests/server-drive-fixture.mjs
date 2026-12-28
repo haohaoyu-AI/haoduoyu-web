@@ -1,62 +1,44 @@
-import {createHash,generateKeyPairSync} from 'node:crypto';
+import {generateKeyPairSync} from 'node:crypto';
 
-// 只使用这里生成的账号、临时密钥和虚构文件。所有请求由本地函数接收，不会碰到真实云盘。
-const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
-export const ownerId='synthetic-owner';
-export const config={type:'service_account',client_email:'books@synthetic.iam.gserviceaccount.com',dedao:'fake_dedao',haoduoyu:'fake_recordings',
-  private_key:privateKey.export({format:'pem',type:'pkcs8'}).toString()};
-export const secret=JSON.stringify(config);
+// 只使用这里生成的账号、临时密钥和虚构文件。所有请求由本地函数接收。
+const {privateKey, publicKey} = generateKeyPairSync('rsa', {modulusLength: 2048});
+export const ownerId = 'synthetic-owner';
+export const config = {
+  owner_id: ownerId, folder_id: 'synthetic_folder', type: 'service_account',
+  client_email: 'books@synthetic.iam.gserviceaccount.com',
+  private_key: privateKey.export({format: 'pem', type: 'pkcs8'}).toString()
+};
 export {publicKey};
-export const folderType='application/vnd.google-apps.folder';
-const mimes={epub:'application/epub+zip',pdf:'application/pdf',txt:'text/plain',json:'application/json',mobi:'application/x-mobipocket-ebook',
-  azw3:'application/octet-stream',md:'text/markdown'};
-export const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+export const sample = {
+  id: 'synthetic_File_1', parents: [config.folder_id], name: '样书 - 甲.TXT', version: '8',
+  mimeType: 'text/plain', size: '4', trashed: false, capabilities: {canDownload: true}
+};
 
-export function simulatedDrive(){
-  const drive={
-    calls:[],tokens:[],nodes:new Map(),
-    add(id,patch={}){
-      const node={id,trashed:false,parents:[],owners:[{permissionId:'me'}],version:'1',capabilities:{canDownload:true},...patch};
-      drive.nodes.set(id,node);
-      return node;
-    },
-    folder:(id,name,parent,patch)=>drive.add(id,{name,mimeType:folderType,parents:parent?[parent]:[],...patch}),
-    file(id,name,content,parent='shelf',patch){
-      const body=Buffer.from(content);
-      return drive.add(id,{name,body,mimeType:mimes[name.split('.').at(-1).toLowerCase()]||'application/octet-stream',parents:[parent],
-        size:String(body.length),sha256Checksum:sha(body),...patch});
-    },
-    grant:()=>Response.json({access_token:'fixture-only',expires_in:3600}),
-    media:node=>new Response(node.body,{headers:{'content-length':String(node.body.length)}}),
-    // 只认测试里会用到的几种查询写法，写错了直接 400。
-    match(q){
-      const parents=[...q.matchAll(/'([\w-]+)' in parents/g)].map(m=>m[1]),name=/name = '([^']+)'/.exec(q)?.[1],type=/mimeType = '([^']+)'/.exec(q)?.[1];
-      if(!q.startsWith('trashed = false and (')||!parents.length&&!name)return null;
-      return [...drive.nodes.values()].filter(n=>!n.trashed&&(!parents.length||parents.includes(n.parents[0]))&&(!name||n.name===name)&&(!type||n.mimeType===type));
-    },
-    size:1000,
-    async reply(request){
-      const url=new URL(request.url);
-      drive.calls.push({url,method:request.method,authorization:request.headers.get('authorization')});
-      if(url.href==='https://oauth2.googleapis.com/token'){
+export function simulatedDrive() {
+  const drive = {
+    calls: [], tokens: [], pages: [{files: [sample]}], getFile: () => sample,
+    root: () => ({id: config.folder_id, mimeType: 'application/vnd.google-apps.folder', trashed: false}),
+    download: () => new Response('book'),
+    grant: () => Response.json({access_token: 'fixture-only'}),
+    async reply(request) {
+      const url = new URL(request.url);
+      const call = {url, method: request.method, authorization: request.headers.get('authorization')};
+      drive.calls.push(call);
+      if (url.href === 'https://oauth2.googleapis.com/token') {
         drive.tokens.push(new URLSearchParams(await request.text()));
         return drive.grant();
       }
-      if(url.origin!=='https://www.googleapis.com')return drive.other?drive.other(request):new Response(null,{status:404});
-      const shown=({body,...node})=>node;
-      const last=decodeURIComponent(url.pathname.split('/').at(-1));
-      if(last==='files'){
-        const found=drive.match(url.searchParams.get('q')||'');
-        if(!found)return new Response(null,{status:400});
-        const at=Number(url.searchParams.get('pageToken')||0),page=found.slice(at,at+drive.size);
-        return Response.json({incompleteSearch:false,files:page.map(shown),...(at+drive.size<found.length?{nextPageToken:String(at+drive.size)}:{})});
+      if (url.hostname === 'synthetic.googleusercontent.com') return new Response('book');
+      if (url.origin !== 'https://www.googleapis.com') return new Response(null, {status: 404});
+      const last = url.pathname.split('/').at(-1);
+      if (last === 'files') {
+        const index = Number(url.searchParams.get('pageToken') || 0);
+        return Response.json(drive.pages[index]);
       }
-      const node=drive.nodes.get(last);
-      if(!node)return new Response(null,{status:404});
-      return url.searchParams.get('alt')==='media'?drive.media(node):Response.json(shown(node));
+      if (last === config.folder_id) return Response.json(drive.root());
+      if (url.searchParams.get('alt') === 'media') return drive.download(last);
+      return Response.json(drive.getFile(last));
     }
   };
-  drive.folder('fake_recordings','好多鱼录音');
-  drive.folder('shelf','好多鱼书房');
   return drive;
 }

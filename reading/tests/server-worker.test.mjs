@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
-import {secret, sha, simulatedDrive} from './server-drive-fixture.mjs';
+import {config, simulatedDrive} from './server-drive-fixture.mjs';
 
 // Miniflare 使用仓库根目录已有的开发依赖。单独取出 reading/ 时仍可运行其余 Node 测试。
 let installed = false;
@@ -13,9 +13,8 @@ test('本地 Worker 与 D1 联调，验证真实并发写入、目录与下载�
 }, async t => {
   const {Miniflare} = await import('miniflare');
   const drive = simulatedDrive();
-  drive.file('one', '潮汐笔记 - 小舟.txt', 'book');
   const bundle = await build({
-    bundle: true, write: false, platform: 'browser', format: 'esm', external: ['node:*'],
+    bundle: true, write: false, platform: 'browser', format: 'esm',
     stdin: {
       contents: `import {handleReading} from './index.mjs';
         export default {fetch(request, env) {
@@ -26,9 +25,9 @@ test('本地 Worker 与 D1 联调，验证真实并发写入、目录与下载�
   });
   const mf = new Miniflare({
     modules: true, cf: false, host: '127.0.0.1', port: 0, script: bundle.outputFiles[0].text,
-    compatibilityDate: '2026-07-30', compatibilityFlags: ['nodejs_compat', 'enable_request_signal'],
+    compatibilityDate: '2026-07-30', compatibilityFlags: ['enable_request_signal'],
     d1Databases: ['READING_DB'], d1Persist: false,
-    bindings: {DRIVE_ARCHIVE_AUDIO: secret},
+    bindings: {READING_DRIVE: JSON.stringify(config)},
     outboundService: request => drive.reply(request)
   });
   t.after(() => mf.dispose());
@@ -40,7 +39,7 @@ test('本地 Worker 与 D1 联调，验证真实并发写入、目录与下载�
   const listed = await call('drive');
   assert.equal(listed.status, 200);
   const {books: [{id}]} = await listed.json();
-  assert.equal(id, 'local-' + sha('book'));
+  assert.match(id, /^drive-[0-9a-f]{64}$/);
   const downloaded = await call('drive/' + id);
   assert.equal(downloaded.status, 200);
   assert.equal(await downloaded.text(), 'book');
@@ -55,7 +54,7 @@ test('本地 Worker 与 D1 联调，验证真实并发写入、目录与下载�
   }
 });
 
-test('合成登录、独立书架、撤下的书源和撤销会话通过同一 Worker 入口', {
+test('合成登录、独立书架、镜像失败和撤销会话通过同一 Worker 入口', {
   skip: installed ? false : '需要根目录的 miniflare'
 }, async t => {
   const {Miniflare} = await import('miniflare');
@@ -69,15 +68,15 @@ test('合成登录、独立书架、撤下的书源和撤销会话通过同一 W
     stdin:{contents:"import {handleReadingAPI} from './gateway.mjs';export default {fetch:handleReadingAPI};",
       resolveDir:fileURLToPath(new URL('../',import.meta.url))}
   });
-  const outside=[];
+  const mirrors=[];
   const mf=new Miniflare({
     cf:false,host:'127.0.0.1',port:0,modules:true,script:bundle.outputFiles[0].text,
     compatibilityDate:'2026-07-30',compatibilityFlags:['nodejs_compat','enable_request_signal'],
     d1Databases:['DB','READING_DB'],d1Persist:false,
     bindings:{SITE_ORIGIN:origin,DAILY_NOTES_OWNER_ID:owner,LOGIN_REQUIRED:'1',READING_ENABLED:'1'},
     outboundService(request) {
-      outside.push(request.url);
-      return new Response(null,{status:404});
+      mirrors.push([new URL(request.url).hostname,request.headers.has('cookie'),request.headers.has('x-reading-owner')]);
+      return new Response('无此版本',{status:404});
     }
   });
   t.after(()=>mf.dispose());
@@ -102,8 +101,9 @@ test('合成登录、独立书架、撤下的书源和撤销会话通过同一 W
     body:JSON.stringify({chapter:8,revision:0,offset:0.42,progress:7,saved:true})});
   assert.equal(res.status,200);
   assert.equal((await (await api('state',{headers})).json()).items[0].chapter,8);
-  assert.equal((await api('public/lib-24264',{headers})).status,404);
-  assert.deepEqual(outside,[]);
+  const unavailable=await api('public/lib-24264',{headers});
+  assert.equal(unavailable.status,502);
+  assert.deepEqual(mirrors,[['mirror.cs.odu.edu',false,false],['mirror.csclub.uwaterloo.ca',false,false]]);
   await auth.prepare('DELETE FROM matrix_sessions WHERE token_hash=?').bind(digest(token)).run();
   assert.equal((await api('state',{headers})).status,401);
 });

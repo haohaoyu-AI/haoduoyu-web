@@ -3,7 +3,7 @@ const paths={
   upload:'M12 16V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5',
   back:'M4 12h16M10 5l-7 7 7 7',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',close:'M5 5l14 14M5 19 19 5',
   list:'M3 6h1m4 0h13M3 12h1m4 0h13M3 18h1m4 0h13',shelf:'M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-5-7 5z',
-  add:'M12 4v16M4 12h16',note:'M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h5',cloud:'M7 18a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 10a4 4 0 0 1-.5 8z',check:'M4 12l5 5 11-11',book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14'
+  add:'M12 4v16M4 12h16',check:'M4 12l5 5 11-11',book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14'
 };
 export function icon(key){
   return '<svg viewBox="0 0 24 24" aria-hidden="true" class="icon"><path d="'+paths[key]+'"/></svg>';
@@ -44,9 +44,11 @@ function drawing(n){
     <path fill="none" stroke="${paper}" opacity=".55" d="M14 9h137v206H14z"/>
     <path stroke="${paper}" stroke-width="2" opacity=".65" d="M7 20v184M1 21h12M1 72h12M1 153h12M1 203h12"/></svg>`;
 }
+const fixed=['24264','23950','23962','23863','51828','25192','52323','23839'];
 const artCache=new Map();
 export function jacket(book) {
-  const n=Array.from(book.title).reduce((s,c)=>s+c.codePointAt(0),0)%palettes.length;
+  const key=fixed.indexOf(book.id.slice(4));
+  const n=key>=0?key:Array.from(book.title).reduce((s,c)=>s+c.codePointAt(0),0)%palettes.length;
   if(!artCache.has(n))artCache.set(n,drawing(n));
   const wrap=document.createElement('span');
   wrap.className='jacket';
