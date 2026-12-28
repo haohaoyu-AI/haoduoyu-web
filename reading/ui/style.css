@@ -402,7 +402,7 @@ html[data-reading-tools] #reader#reader[data-bars]>.reader-bar{opacity:1;transfo
  .tutor-grip{display:block;width:100%;height:20px;position:relative;flex:none}
  .tutor-grip::before{content:"";position:absolute;left:50%;top:8px;width:40px;height:4px;margin-left:-20px;border-radius:4px;background:var(--muted);opacity:.4}
  .tutor header{padding:0 8px 2px 18px}
- .tutor-body{padding:0 18px 12px}
+ .tutor-body{padding:0 18px 14px}
  .tutor blockquote{max-height:5.4em;font-size:15px}
  /* 小书童在下半屏时，提示放到上面，不盖住回答和输入框。 */
  .reading-surface[data-tutor] #toast{top:calc(62px + env(safe-area-inset-top));bottom:auto!important}
@@ -493,9 +493,9 @@ html[data-reading-tools] #reader#reader[data-bars]>.reader-bar{opacity:1;transfo
 .answer-rest summary,.answer-more summary,.spots summary,.own-words summary,.tutor-past summary{cursor:pointer;color:var(--green);font-size:14px;line-height:1.6;padding:8px 0;width:max-content;max-width:100%}
 .answer-rest p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.8;margin:0}
 .asked{align-self:flex-end;max-width:88%;margin:0 0 12px;padding:8px 13px;border-radius:14px 14px 4px 14px;background:var(--pale);font-size:16px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
-.answer-live{display:flex;align-items:center;gap:4px 14px;flex-wrap:wrap;min-height:44px;margin-top:4px;animation:tutor-late .16s}
+/* 正在写、没答成的那一行一直露在底下，写得再长也看得见。 */
+.answer-live{position:sticky;bottom:-14px;background:var(--paper);display:flex;align-items:center;gap:4px 14px;flex-wrap:wrap;min-height:44px;margin-top:4px;padding:4px 0;animation:tutor-late .16s}
 .answer[data-writing]>.answer-live{margin-top:auto}
-.answer-live[data-on]{position:sticky;bottom:-14px;background:var(--paper)}
 .answer-live:not([data-on])>.answer-wait{animation:none;opacity:1}
 .answer-live button{min-height:36px;padding:0 14px;border:1px solid var(--line);border-radius:18px;font-size:13px;color:var(--green)}
 @keyframes tutor-late{from,99%{visibility:hidden}to{visibility:visible}}
@@ -520,7 +520,7 @@ html[data-reading-tools] #reader#reader[data-bars]>.reader-bar{opacity:1;transfo
 .tutor-past{margin-top:16px;border-top:1px solid var(--line)}
 .tutor-past>summary{color:var(--muted)}
 .tutor-foot:not(:has(select:not([hidden]))){padding-bottom:4px}
-.tutor-foot select{font-size:12px;min-height:30px;margin-left:-4px}
+.tutor-foot select{font-family:inherit;font-size:12px;min-height:30px;margin-left:-4px}
 /* 目录、书签、划线、笔记放在一个面板里。 */
 #panel[open]:has(.contents-body){display:flex;flex-direction:column;width:min(560px,96vw);height:min(780px,88dvh);max-height:88dvh;padding-bottom:0;overflow:hidden}
 #panel:has(.contents-body) header{flex:none;min-height:58px}
