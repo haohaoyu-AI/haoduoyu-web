@@ -43,7 +43,8 @@ export const readBooks=[
 ];
 export async function fillShelf(drive){
   drive.file('long','潮汐笔记 - 小舟.txt',longText);
-  drive.file('epub','北方来信.epub',sampleEpub());
+  // 书里只写了书名、没写作者，和微信读书那本「增订版」拿不准是不是同一本。
+  drive.file('epub','北方来信.epub',sampleEpub({},'北方来信',''));
   drive.file('pdf','渔港地图册.pdf',samplePdf());
   drive.file('scan','旧相册扫描.pdf',scanned());
   drive.file('mobi','海风 (阿岸) (旧书摊).mobi','x');
