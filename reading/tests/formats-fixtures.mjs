@@ -1,11 +1,11 @@
 // Entirely synthetic books, generated in memory. No downloads or user data.
 import { strToU8, zipSync } from 'fflate'
 
-export function sampleEpub(overrides = {}) {
+export function sampleEpub(overrides = {}, title = '潮汐笔记', author = '小舟') {
   const files = {
     'META-INF/container.xml': '<container><rootfiles><rootfile full-path="书/目录/book.opf"/></rootfiles></container>',
     '书/目录/book.opf': `<package xmlns:dc="http://purl.org/dc/elements/1.1/">
-      <metadata><dc:title>潮汐笔记</dc:title><dc:creator>小舟</dc:creator></metadata>
+      <metadata><dc:title>${title}</dc:title><dc:creator>${author}</dc:creator></metadata>
       <manifest>
         <item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>
         <item id="b" href="../正文/晚.xhtml" media-type="application/xhtml+xml"/>
