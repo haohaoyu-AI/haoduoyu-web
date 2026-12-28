@@ -1,6 +1,4 @@
 // Titles and paragraphs are plain strings. Callers should always use textContent.
-import { titleToc } from './toc.mjs'
-
 export const MiB = 1024 * 1024
 
 export function titleText(value) {
@@ -93,13 +91,6 @@ export async function openText(bytes, fallback, signal) {
   let title = fallback
   let author = ''
   let heading = '正文'
-  // 连着的几行标题会合成一个章名。拆开的那几行另记着，只用来给目录分层。
-  let titles = []
-  const heads = []
-  const chapter = (name, body, lines) => {
-    heads.push({ chapter: chapters.length, titles: lines.length ? lines : [name] })
-    add(name, body)
-  }
   let paragraphs = []
   let offset = 0
   let nextYield = 256 * 1024
@@ -121,27 +112,23 @@ export async function openText(bytes, fallback, signal) {
     }
     if (isHeading(line)) {
       if (paragraphs.length) {
-        chapter(heading, paragraphs, titles)
+        add(heading, paragraphs)
         paragraphs = []
         heading = '正文'
-        titles = []
       }
       const next = titleText(line)
       if (heading !== '正文' && next.length + heading.length < 198) {
         heading += ' · ' + next
-        titles.push(next)
       } else {
-        if (heading !== '正文') chapter('正文', [heading], [])
+        if (heading !== '正文') add('正文', [heading])
         heading = next
-        titles = [next]
       }
       continue
     }
     addText(paragraphs, line)
   }
-  if (paragraphs.length) chapter(heading, paragraphs, titles)
-  else if (heading !== '正文') chapter('正文', [heading], [])
+  if (paragraphs.length) add(heading, paragraphs)
+  else if (heading !== '正文') add('正文', [heading])
   if (!chapters.length) throw new Error('没有找到可以阅读的正文。')
-  const toc = titleToc(heads, chapters)
-  return { title, author, chapters, ...(toc ? { toc } : {}) }
+  return { title, author, chapters }
 }

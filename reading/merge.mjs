@@ -29,7 +29,7 @@ export function joinSeen(...texts){
     return out.length?chapter+':'+out.map(([a,b])=>a===b?a:a+'-'+b).join():'';
   }).filter(Boolean).join(';');
 }
-export const apart=(a,b)=>Math.abs(spot(a)-spot(b))>.02;
+const apart=(a,b)=>Math.abs(spot(a)-spot(b))>.02;
 // 接着改的那台可能还没见过记在旁边的另一处位置（它一直开着书，东京刚合并好）。没见过就替它留着，见过又去掉的才算选过了。
 // 见没见过看 past 里有没有那一处的编号。最远读到哪只会往后，不往回。
 function carry(record,next){
@@ -38,7 +38,7 @@ function carry(record,next){
     seen=joinSeen(rest.seen,record.data.seen);
   return {...rest,...(reach?{reach}:{}),...(seen?{seen}:{}),...(beside?{other:beside}:{})};
 }
-export const furthest=(a,b)=>!a?b:!b?a:spot(a)>=spot(b)?a:b;
+const furthest=(a,b)=>!a?b:!b?a:spot(a)>=spot(b)?a:b;
 
 /** 把一条改动并进现有记录。返回 {record, spare}：spare 是两边同时改过时留下的另一份笔记。 */
 export function fold(record,event){

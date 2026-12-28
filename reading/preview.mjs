@@ -44,11 +44,10 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
     try {
       if (req.headers.host !== new URL(origin).host || req.url.startsWith('//')) return res.writeHead(403).end();
       const path = new URL(req.url,origin).pathname;
-      const asked=/^\/api\/v1\/buddy\/chat\/reader(?:\/(ready|cancel))?$/.exec(path);
-      if (asked) {
+      if (path==='/api/v1/buddy/chat/reader') {
         const chunks=[];
         for await(const chunk of req)chunks.push(chunk);
-        const {status,data}=await tutor.reply(req.method,new URL(req.url,origin).searchParams,chunks.length?JSON.parse(Buffer.concat(chunks)):null,asked[1]);
+        const {status,data}=tutor.reply(req.method,new URL(req.url,origin).searchParams,chunks.length?JSON.parse(Buffer.concat(chunks)):null);
         return res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(data));
       }
       // 假的碎碎念和素材：规则和线上一致的部分在 tests/reading-material.test.mjs 里用真接口测，这里只给页面走查用。

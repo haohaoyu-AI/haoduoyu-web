@@ -1,9 +1,6 @@
 import { SaxesParser } from 'saxes'
 import { encrypted, openArchive, openRemoteArchive, relativePath } from './archive.mjs'
 import { addText, chapterList, MiB, titleText } from './text.mjs'
-import { linkToc, pageToc } from './toc.mjs'
-
-export { container, locked, packagePath, sealed, walk }
 
 function xmlText(bytes) {
   const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
@@ -34,10 +31,7 @@ function walk(bytes, visitor) {
     visitor.open?.(tag, node.attributes, parents.at(-1))
     parents.push(tag)
   })
-  parser.on('closetag', () => {
-    const tag = parents.pop()
-    visitor.close?.(tag)
-  })
+  parser.on('closetag', () => visitor.close?.(parents.pop()))
   if (visitor.text) {
     parser.on('text', visitor.text)
     parser.on('cdata', visitor.text)
@@ -107,32 +101,13 @@ function readPackage(bytes, path) {
   return { title, author: authors.filter(Boolean).join('、'), items, pictures, rtl, nav, ncx: manifest.get(tocId)?.file }
 }
 
-// labels 决定章节怎么切、叫什么，规则一个字都不能改。links 另记一份带层级的目录，只用来显示。
-function readToc(path, bytes, ncx) {
+function labelsFromToc(path, read, ncx) {
   const labels = new Map()
-  const links = []
-  if (!path) return { labels, links }
+  if (!path) return labels
   const stack = []
   let inToc = false
   let label = null
   let target = null
-  // EPUB 3 的目录是一层套一层的列表。卷名常常没有链接，只是一行字。
-  const items = []
-  let depth = 0
-  function plain() {
-    const item = items.at(-1)
-    if (!item || item.done) return
-    item.done = true
-    const title = titleText(item.text)
-    if (title) links.push({ title, level: depth - 1 })
-  }
-  function aim(link, href) {
-    link.file = relativePath(path, href)
-    const hash = String(href).indexOf('#')
-    try {
-      if (hash >= 0) link.id = decodeURIComponent(String(href).slice(hash + 1))
-    } catch { /* 认不出锚点就指向整个文件 */ }
-  }
   function remember(href, text) {
     const file = relativePath(path, href)
     const title = titleText(text)
@@ -147,69 +122,46 @@ function readToc(path, bytes, ncx) {
       // The file-level label is still usable when a fragment is malformed.
     }
   }
-  walk(bytes, {
+  walk(read(path, 2 * MiB), {
     open(tag, attrs) {
       if (ncx) {
-        if (tag === 'navpoint') {
-          links.push({ title: '', level: stack.length })
-          stack.push({ link: links.at(-1) })
-        }
+        if (tag === 'navpoint') stack.push({})
         if (tag === 'navlabel') label = ''
         if (tag === 'content' && stack.length) {
           remember(attrs.src, stack.at(-1).label)
-          aim(stack.at(-1).link, attrs.src)
         }
       } else {
-        if (tag === 'nav') {
-          inToc = attrs['epub:type']?.split(/\s+/u).includes('toc') || attrs.role === 'doc-toc'
-          items.length = depth = 0
-        }
-        if (inToc && (tag === 'ol' || tag === 'ul')) {
-          plain()
-          depth++
-        }
-        if (inToc && tag === 'li') items.push({ text: '', done: false })
+        if (tag === 'nav') inToc = attrs['epub:type']?.split(/\s+/u).includes('toc') || attrs.role === 'doc-toc'
         if (tag === 'a' && inToc) {
           label = ''
           target = attrs.href
-          if (items.length) items.at(-1).done = true
         }
       }
     },
     text(text) {
       if (label !== null && label.length < 512) label += text
-      if (inToc && label === null && items.length && !items.at(-1).done && items.at(-1).text.length < 512) items.at(-1).text += text
     },
     close(tag) {
-      if (inToc && tag === 'li') {
-        plain()
-        items.pop()
-      }
-      if (inToc && (tag === 'ol' || tag === 'ul')) depth--
       if (tag === 'nav') inToc = false
       if (tag === 'navpoint') stack.pop()
       if (tag === 'navlabel' && stack.length) {
         stack.at(-1).label = label
-        stack.at(-1).link.title = titleText(label)
         label = null
       }
       if (tag === 'a' && label !== null && !ncx) {
         remember(target, label)
-        links.push({ title: titleText(label), level: Math.max(0, depth - 1) })
-        aim(links.at(-1), target)
         label = null
       }
     },
   })
-  return { labels, links }
+  return labels
 }
 
 const skip = new Set('script style noscript template iframe object embed svg math canvas audio video form rt rp'.split(' '))
 const blocks = new Set('article aside blockquote br dd div dl dt figcaption figure footer header hr li main ol p pre section table td th tr ul'.split(' '))
 const heading = /^h[1-6]$/u
 
-// spots 记下每个锚点从第几章开始，给目录用。
-function readChapters(bytes, labels, book, pictures, spots) {
+function readChapters(bytes, labels, book, pictures) {
   let paragraphs = []
   let ignored = 0
   let inBody = false
@@ -249,14 +201,10 @@ function readChapters(bytes, labels, book, pictures, spots) {
       if (tag === 'title' && !inBody) inTitle = true
       if (!inBody) return
       // One XHTML spine item can contain several chapters with TOC anchors.
-      const id = attrs.id || attrs['xml:id'] || (tag === 'a' && attrs.name)
-      const anchor = labels?.fragments.get(id)
+      const anchor = labels?.fragments.get(attrs.id || attrs['xml:id'] || (tag === 'a' && attrs.name))
       if (anchor || blocks.has(tag) || heading.test(tag)) flush()
       if (anchor || tag === headingTag) finish()
-      if (anchor) {
-        label = anchor
-        if (!spots.has(id)) spots.set(id, book.chapters.length)
-      }
+      if (anchor) label = anchor
     },
     text(value) {
       if (ignored) return
@@ -285,12 +233,10 @@ export async function openEpub(bytes, fallback, signal) {
   }
   const path = packagePath(read(container, 256 * 1024))
   const { title, author, items, nav, ncx } = readPackage(read(path, 2 * MiB), path)
-  const { labels, links } = readToc(nav || ncx, (nav || ncx) && read(nav || ncx, 2 * MiB), !nav)
+  const labels = labelsFromToc(nav || ncx, read, !nav)
   if (items.length > 10000) throw new Error('EPUB 章节太多，请分卷后再打开。')
   const book = chapterList()
   const pictures = { count: 0 }
-  // 每个文件从第几章开始、到第几章为止。
-  const places = new Map()
   let lastYield = performance.now()
   for (const item of items) {
     if (!item?.file) throw new Error('EPUB 的章节路径无效，无法读取外部文件。')
@@ -300,21 +246,13 @@ export async function openEpub(bytes, fallback, signal) {
       lastYield = performance.now()
     }
     signal?.throwIfAborted()
-    const place = { from: book.chapters.length, spots: new Map() }
-    readChapters(read(item.file), labels.get(item.file), book, pictures, place.spots)
-    place.to = book.chapters.length
-    if (!places.has(item.file)) places.set(item.file, place)
+    readChapters(read(item.file), labels.get(item.file), book, pictures)
   }
   // 图片书说明白，不打开一本空书。
   if (onlyPictures(lettersOf(book), pictures.count)) {
     throw new Error('这本主要是图片（漫画或扫描版），书房只能读文字，暂时打不开。')
   }
-  const toc = linkToc(links.map(({ title, level, file, id }) => {
-    const place = places.get(file)
-    const chapter = place && (place.spots.get(id) ?? place.from)
-    return { title, level, chapter, empty: !place || chapter >= place.to }
-  }), book.chapters)
-  return { title: title || fallback, author, chapters: book.chapters, ...(toc ? { toc } : {}) }
+  return { title: title || fallback, author, chapters: book.chapters }
 }
 
 const pageTypes = ['application/xhtml+xml', 'text/html']
@@ -366,7 +304,7 @@ export async function openPictures(source, size, fallback, signal) {
     return archive.read(path, limit)
   }
   const path = packagePath(await read(container, 256 * 1024))
-  const { title, author, items, pictures, rtl, nav, ncx } = readPackage(await read(path, 2 * MiB), path)
+  const { title, author, items, pictures, rtl, nav } = readPackage(await read(path, 2 * MiB), path)
   const pages = items.filter(item => item?.file && pageTypes.includes(item.type) && item.file !== nav && archive.has(item.file))
   if (pages.length < 5 || pages.length > 10000 || pictures < pages.length * 0.8) return null
   const weight = pages.reduce((n, item) => n + archive.size(item.file), 0) / pages.length
@@ -497,15 +435,6 @@ export async function openPictures(source, size, fallback, signal) {
     if (displayed) displayed.width = displayed.height = 0
   }
   signal?.addEventListener('abort', close, { once: true })
-  // 第几话、第几卷：点开目录才去取，打开书时不多等一次。没有或取不到就按页码。
-  let table
-  const loadToc = () => table ??= (async () => {
-    const file = nav || ncx
-    if (!file || !archive.has(file)) return null
-    const { links } = readToc(file, await read(file, 2 * MiB), !nav)
-    const at = new Map(pages.map((item, i) => [item.file, i]).reverse())
-    return pageToc(links.map(({ title, level, file }) => ({ title, level, chapter: at.get(file), empty: !at.has(file) })), pages.length)
-  })().catch(() => { table = null; return null })
-  return { title: title || fallback, author, pictures: true, scanned: true, rtl, renderPage, loadToc, close,
+  return { title: title || fallback, author, pictures: true, scanned: true, rtl, renderPage, close,
     chapters: pages.map((_, i) => ({ title: '第 ' + (i + 1) + ' 页', paragraphs: [] })) }
 }

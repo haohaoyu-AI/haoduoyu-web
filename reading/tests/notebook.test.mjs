@@ -13,12 +13,3 @@ test('正文里的一键「删划线」只对新版的空划线开放，旧笔�
   for(const kind of ['thought','excerpt'])assert.equal(bare({...legacy,kind}),false);
   assert.equal(bare(undefined),false);
 });
-
-test('书签存成带 spot 的空划线，新版单独认，不混进划线；写了想法的就不再当书签',()=>{
-  const spot={...legacy,kind:'mark',spot:true};
-  assert.equal(kindOf(spot),'bookmark');
-  assert.equal(kindOf({...spot,spot:undefined}),'mark');
-  // 在旧版页面上给它写了想法，字不能藏起来。
-  assert.equal(kindOf({...spot,kind:'thought',thought:'想法'}),'thought');
-  assert.equal(kindOf({...spot,ai:'回答'}),'mark');
-});

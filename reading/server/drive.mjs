@@ -16,8 +16,6 @@ const sha = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const unavailable = () => new Error('DRIVE_UNAVAILABLE');
 const MiB = 1024 * 1024;
 const wereadLimit = 24 * MiB;
-// 东京核对好的封面地址，和微信读书记录放在一起。只有地址，没有图，几十千字节。
-const coversLimit = MiB;
 // 整本取的上限，和按段取时每一段的上限。图片 EPUB 常在一百兆上下，只按段取，不整本搬。
 const wholeLimit = 128 * MiB, partLimit = 24 * MiB;
 const sizeLimit = {txt: 16 * MiB, pdf: wholeLimit, epub: 512 * MiB};
@@ -76,7 +74,7 @@ async function findFolder(drive) {
 let held = null;
 async function scan(env, drive) {
   const folder = await findFolder(drive);
-  if (!folder) return {folder: null, parents: new Set(), books: [], problems: [], paths: new Map(), weread: null, covers: null, records: null};
+  if (!folder) return {folder: null, parents: new Set(), books: [], problems: [], paths: new Map(), weread: null, records: null};
   const top = await listAll(drive, "'" + folder + "' in parents");
   const here = new Set([folder]);
   const folders = top.filter(f => f.mimeType === folderType && fileOf(f, here));
@@ -87,7 +85,7 @@ async function scan(env, drive) {
   const parents = new Set([folder, ...shelves.map(f => f.id)]);
   const [nested, notes, saved] = await Promise.all([
     Promise.all(groups.map(group => listAll(drive, group.map(f => "'" + f.id + "' in parents").join(' or ')))).then(found => found.flat()),
-    special.length === 1 ? listAll(drive, "'" + special[0].id + "' in parents and (name = 'books.json' or name = 'covers.json')") : [],
+    special.length === 1 ? listAll(drive, "'" + special[0].id + "' in parents and name = 'books.json'") : [],
     kept.length === 1 ? listAll(drive, "'" + kept[0].id + "' in parents and name = 'records.json'") : []
   ]);
   const books = new Map(), problems = all.slice(150).map(f => ({name: clean(f.name), problem: 'folders'})), paths = new Map();
@@ -100,16 +98,14 @@ async function scan(env, drive) {
     books.set(book.id, book);
     paths.set(book.id, file.id);
   }
-  const beside = (name, limit) => {
-    const fit = notes.filter(f => f.name === name && fileOf(f, new Set([special[0].id])) && sha(f.sha256Checksum) &&
-      f.capabilities?.canDownload === true && Number(f.size) > 0 && Number(f.size) <= limit);
-    return fit.length === 1 ? {file: fit[0].id, folder: special[0].id, version: fit[0].sha256Checksum, size: Number(fit[0].size)} : null;
-  };
-  if (notes.some(f => f.name === 'books.json' && Number(f.size) > wereadLimit)) problems.push({name: '微信读书记录', problem: 'record'});
+  const record = notes.filter(f => fileOf(f, new Set([special[0].id])) && sha(f.sha256Checksum) &&
+    f.capabilities?.canDownload === true && Number(f.size) > 0 && Number(f.size) <= wereadLimit);
+  if (notes.some(f => Number(f.size) > wereadLimit)) problems.push({name: '微信读书记录', problem: 'record'});
   const own = saved.filter(f => fileOf(f, new Set([kept[0].id])) && sha(f.sha256Checksum) && f.capabilities?.canDownload === true);
   const found = {folder, parents, books: [...books.values()], problems, paths,
     records: own.length === 1 ? {file: own[0].id, folder: kept[0].id} : null,
-    weread: beside('books.json', wereadLimit), covers: beside('covers.json', coversLimit)};
+    weread: record.length === 1 ? {file: record[0].id, folder: special[0].id,
+      version: record[0].sha256Checksum, size: Number(record[0].size)} : null};
   held = {raw: env.DRIVE_ARCHIVE_AUDIO, until: Date.now() + 5 * 60000, found};
   return found;
 }
@@ -198,7 +194,7 @@ async function streamRecords(env, drive) {
 }
 
 export async function handleDrive(request, env, area, id) {
-  if (!driveReady(env)) return id || area === 'weread' || area === 'covers' ? missing() : json({enabled: false, books: [], problems: [], weread: null, covers: null});
+  if (!driveReady(env)) return id || area === 'weread' ? missing() : json({enabled: false, books: [], problems: [], weread: null});
   // 查目录和等响应头限 20 秒，正文另计，慢网下大书也能收完。浏览器取消会一起停。
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
   const body = new AbortController(), cancel = () => body.abort();
@@ -208,19 +204,18 @@ export async function handleDrive(request, env, area, id) {
     const drive = await bookDrive(env, body.signal);
     if (area === 'records') return await streamRecords(env, drive);
     if (!id && area === 'drive') {
-      const {folder, books, problems, weread, covers} = await scan(env, drive), about = f => f && {version: f.version, size: f.size};
-      return json({enabled: Boolean(folder), books, problems, weread: about(weread), covers: about(covers)});
+      const {folder, books, problems, weread} = await scan(env, drive);
+      return json({enabled: Boolean(folder), books, problems, weread: weread && {version: weread.version, size: weread.size}});
     }
     const known = held?.raw === env.DRIVE_ARCHIVE_AUDIO && held.until > Date.now() ? held.found : null;
     for (const found of [known, null]) {
       const list = found || await scan(env, drive);
-      if (area === 'weread' || area === 'covers') {
-        const kept = list[area];
-        if (kept) {
-          const reply = await download(drive, kept.file,
-            {folder: list.folder, parents: new Set([kept.folder])}, kept.version,
+      if (area === 'weread') {
+        if (list.weread) {
+          const reply = await download(drive, list.weread.file,
+            {folder: list.folder, parents: new Set([list.weread.folder])}, list.weread.version,
             'application/json; charset=utf-8').catch(error => { if (found && error?.status === 404) return missing(); throw error; });
-          if (reply.status === 200) { reply.headers.set('X-Reading-Version', kept.version); return reply; }
+          if (reply.status === 200) { reply.headers.set('X-Reading-Version', list.weread.version); return reply; }
         }
       } else if (list.paths.has(id)) {
         const book = list.books.find(b => b.id === id);
