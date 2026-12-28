@@ -331,18 +331,23 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     }
     const done=await go(chapter,offset,true,spot?null:paragraph);
     if(!done||current!==active)return;
-    const line=paragraph===null?null:text.getElementsByTagName('p')[paragraph],room=view.getBoundingClientRect();
+    const line=paragraph===null?null:text.getElementsByTagName('p')[paragraph];
     if(line){
-      // 小按钮占掉一条，书签的位置按没有它的时候算。
-      if(spot)moveTo(offset*Math.max(0,view.scrollHeight-view.clientHeight-strip.offsetHeight));
+      // 小按钮可能占掉一条，书签的位置按没有它的时候算。
+      if(spot){
+        strip.hidden=true;
+        const range=view.scrollHeight-view.clientHeight;
+        strip.hidden=!trip;
+        moveTo(offset*Math.max(0,range));
+      }
       const range=spot||!quote?null:locateQuote(text,{quote,paragraph,start})[0],at=range?.getClientRects()[0]||letter(line,start||0);
-      const down=at.top-room.top;
+      const {top,bottom}=onScreen(),down=at.top-top,room=bottom-top;
       // 书签回到当时那一屏，字号换过就把那一行放到最上面。划线在很长的段落里时，露出那一句。
-      if(spot?down<0||down>room.height*.4:at.bottom>room.bottom-40)moveTo(view.scrollTop+down-(spot?16:room.height*.25));
+      if(spot?down<0||down>room*.4:at.bottom>bottom-40)moveTo(view.scrollTop+down-(spot?16:room*.25));
     }
     if(!trip)return;
     trip.moved=0;
-    if(chapter===from.chapter&&Math.abs(view.scrollTop-from.top)<room.height*.3)settle();
+    if(chapter===from.chapter&&Math.abs(view.scrollTop-from.top)<view.clientHeight*.3)settle();
   }
   async function goBack(){
     if(!trip||!current)return;
@@ -373,7 +378,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const here=(current?.spots||[]).filter(({source})=>source.chapter===current.index);
     if(!here.length||!textual())return here;
     if(!current.ready)return [];
-    const {top,bottom}=view.getBoundingClientRect(),lines=text.getElementsByTagName('p');
+    const {lines,top,bottom}=onScreen();
     return here.filter(({source})=>{
       const line=lines[source.paragraph??0],at=line&&letter(line,source.start||0);
       return !!at&&at.bottom>top+2&&at.top<bottom-2;
