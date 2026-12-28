@@ -7,6 +7,7 @@ import {createChat} from './chat.mjs';
 import {createCompanion} from './companion.mjs';
 import {createNotebook} from './notebook.mjs';
 import {createCloud} from './cloud.mjs';
+import {createFinder} from './finder.mjs';
 import {isNote} from '../merge.mjs';
 import {createPickMenu} from './pick-menu.mjs';
 import {gather,pickOld} from './known.mjs';
@@ -27,7 +28,7 @@ for(const mark of root.querySelectorAll('[data-icon]'))mark.innerHTML=icon(mark.
 const query=$('query');
 const page=$('library');
 const record=$('record'), recordView=$('record-view');
-let session, store, sync, reader, companion, tutor, chat, notebook, covers, cloud, recordMenu, opening, locked=false, settling=false;
+let session, store, sync, reader, companion, tutor, chat, notebook, covers, cloud, finder, recordMenu, opening, locked=false, settling=false;
 let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, shelf=[], reading=null, own=new Map(), ownNotes=[], memory={};
 let lastFocus, oldScroll=0;
 // 从 Obsidian 的摘抄点「回到原文」进来的。
@@ -243,6 +244,8 @@ function draw(){
   if(!result.length)$('note').replaceChildren(...(shelf.length?[el('strong',q?'书架里没有这本':'这里暂时没有书'),button('看全部',()=>{filter='全部';query.value='';draw();},'line')]:
     [el('strong','把想读的书放进来'),el('span','把 EPUB、TXT 或文字版 PDF 放进云盘「好多鱼书房」文件夹，这里会自动出现。')]));
   $('books').replaceChildren(...result.map(card));
+  $('find-more').hidden=!finder||!q;
+  $('find-more').textContent='让小书童去找《'+q.slice(0,30)+'》';
   const list=$('problems');
   list.hidden=!problems.length||!!q||filter!=='全部';
   list.replaceChildren(...(list.hidden?[]:[el('h3','云盘里还有 '+problems.length+' 个文件打不开'),
@@ -642,11 +645,17 @@ async function bootstrap(){
   $('shelf-companion').onclick=()=>companion.open();
   query.oninput=()=>{filter='全部';draw();};
   $('search').onsubmit=event=>{event.preventDefault();query.blur();draw();};
+  if(session.records)finder=createFinder({ui,refresh:()=>void loadDrive(generation,true),call:body=>request('wishes',body?{method:'PUT',body:JSON.stringify(body)}:{},async response=>{
+    if(!response.ok)throw Object.assign(new Error(),{many:response.status===429});
+    return response.json();
+  })});
+  $('find-more').onclick=()=>finder?.open(query.value);
   $('import').onclick=()=>{
     panel('加书',el('p','推荐：把 EPUB、TXT 或文字版 PDF 放进云盘根目录的「好多鱼书房」文件夹。手机和电脑都会自动出现，点开就能读。'),
       session.drive?button('我放好了，刷新书架',()=>{$('panel').close();void loadDrive(generation,true,true);},'primary'):'',
       el('p','也可以只在这台设备上读一个文件，不上传。清理网页数据会移除它。','muted'),
-      button('选本机文件',()=>{$('panel').close();$('file').click();},'line'));
+      button('选本机文件',()=>{$('panel').close();$('file').click();},'line'),
+      finder?el('p','想看的书手头没有？','muted'):'',finder?button('让小书童去找',()=>{$('panel').close();finder.open();},'line'):'');
   };
   $('file').onchange=event=>{
     const file=event.target.files[0];
