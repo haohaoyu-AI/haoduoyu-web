@@ -173,7 +173,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         // 接着取时照当时发出去的原样去认，中间多问过几句也对得上。
         fields=back&&item.sending||{title:here.source.title.slice(0,300),chapterTitle:here.source.chapterTitle.slice(0,300),...made};
         extra=finer||'';
-        if(mine&&!item.text&&!back)store.keep(thread,Object.assign(item,{sending:fields}));
+        if(!item.text&&!back)store.keep(thread,Object.assign(item,{sending:fields}));
         stopped.throwIfAborted();
         let answer=fresh?null:await store.recall(was?[fields,{...fields,question:was}]:[fields]);
         stopped.throwIfAborted();
@@ -424,7 +424,10 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
 
     // 以前在这一处问过的先放回来，不再花额度；没有才讲这一句。
     async function begin(){
-      const held=(now.thread?await store.talk(now.thread):[]).toSorted((a,b)=>a.born-b.born);
+      const held=[];
+      // 不是本人打字问的，写到一半关掉的，还取得回来才摆出来接着取。带的上文后来会变长，重新问就成了另一问。
+      for(const item of (now.thread?await store.talk(now.thread):[]).toSorted((a,b)=>a.born-b.born))
+        if(item.text||item.mine||item.sending&&await store.pending(item.sending))held.push(item);
       if(signal.aborted)return;
       const back=(item,into)=>{
         const base=item.of&&now.cards.get(item.of),name=item.id==='first'?'first':item.kind;
@@ -433,7 +436,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         card({...spec,id:item.id,kind:item.kind,of:item.of,label:item.label,title:item.title,mine:item.mine,shape:item.shape},{held:item,near:base?.node,into});
       };
       if(!whole){
-        if(!held.some(i=>i.id==='first'&&i.text))card(make.first());
+        if(!held.some(i=>i.id==='first'))card(make.first());
         for(const item of held)back(item);
         return;
       }

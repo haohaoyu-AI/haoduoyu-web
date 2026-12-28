@@ -314,20 +314,20 @@ test('停下：写出来的留着、注明没写完，不能存也不进缓存�
   assert.equal((await asked())[1].state,'open','只停这一句');
   assert.deepEqual(await page.evaluate(()=>halted),[0]);
   assert.equal(await button('存笔记').count()+await button('复制').count(),0);
-  assert.deepEqual(await saved(),[],'缓存里没有半截的');
+  assert.ok((await saved()).every(r=>r.items.every(i=>!i.text&&!i.part)),'缓存里没有半截的');
   // 停在半截时接着问，带上已经看到的那截，写明没有写完；存下来的只有问句。
   await box.getByLabel('接着问').fill('开阔在哪？');
   await box.getByLabel('接着问').press('Enter');
   await nth(2);
   assert.match((await asked())[2].quote,/答（没有写完）：潮水涨满，两岸$/);
-  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>[i.label,i.text,i.part])),[['开阔在哪？','',undefined]]);
+  assert.deepEqual((await saved()).flatMap(r=>r.items.filter(i=>i.mine).map(i=>[i.label,i.text,i.part])),[['开阔在哪？','',undefined]]);
   await page.evaluate(()=>{asked[2].done('在水面。');});
   await box.getByText('在水面。').waitFor();
   await button('重来').click();
   await grow('这回',3);
   await done(model,3);
   await button('存笔记').nth(1).waitFor();
-  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)),[model,'在水面。']);
+  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)).filter(Boolean),[model,'在水面。']);
   // 重新回答时停下，原来那份还能看回来，也没有被盖掉。
   await button('更多').first().click();
   await button('重新回答').click();
@@ -343,7 +343,7 @@ test('停下：写出来的留着、注明没写完，不能存也不进缓存�
   await box.getByText('已停下').waitFor();
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();
   assert.ok(await button('存笔记').first().isVisible(),'一个字没写就停下，直接回到原来的');
-  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)),[model,'在水面。']);
+  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)).filter(Boolean),[model,'在水面。']);
 });
 test('写到一半断了，写出来的留着，说明没写完，能再试',async t=>{
   const {box,open,button,grow,fail,done}=await writing(t);
@@ -357,6 +357,49 @@ test('写到一半断了，写出来的留着，说明没写完，能再试',asy
   await done(model,1);
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();
   assert.equal(await box.locator('.answer-wait').isVisible(),false);
+});
+test('刚翻到就问，写到一半关掉；再打开时上文变长了，也接着取同一问',async t=>{
+  const results=[{state:'taken'},{state:'taken'}],s=service(results),{page,box,load}=await setup(t,s);
+  const shut=()=>box.getByRole('button',{name:'关闭小书童'}).click();
+  const open=(context,quote=source.quote)=>page.evaluate(([source,context])=>tutor.open({source,context}),[{...source,quote},context]);
+  const sent=async n=>{for(let i=0;s.sent.length<n&&i<200;i++)await page.waitForTimeout(30);assert.equal(s.sent.length,n);};
+  const story=box.getByRole('button',{name:'人物典故'}),forget=()=>page.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('hdy-reading-ask-'))localStorage.removeItem(k);});
+  await open('潮平两岸阔，风正一帆悬。');
+  await sent(1);await page.waitForTimeout(200);
+  await shut();
+  await open('客路青山外，行舟绿水前。潮平两岸阔，风正一帆悬。');
+  await box.getByText('正在想…').waitFor();
+  results[0]=done('船走得很稳');
+  await box.getByText('船走得很稳').waitFor();
+  assert.equal(s.sent.length,1);
+  // 点出来的那几样也一样，刷新以后也认得。
+  await story.click();
+  await sent(2);await page.waitForTimeout(200);
+  await shut();await load();
+  await open('海日生残夜，江春入旧年。客路青山外，行舟绿水前。潮平两岸阔，风正一帆悬。');
+  await box.getByText('正在想…').waitFor();
+  results[1]=done('写的是北固山');
+  await box.getByText('写的是北固山').waitFor();
+  await box.getByText('船走得很稳').waitFor();
+  assert.equal(s.sent.length,2);
+  await shut();
+  // 回执没有了：一打开就讲的那句照常再问，点出来的不自己重问，按钮还能点。
+  results.push({state:'taken'},{state:'taken'},{state:'taken'});
+  await open('海日生残夜，江春入旧年。','海日生残夜');
+  await sent(3);await page.waitForTimeout(200);
+  await shut();await forget();
+  await open('海日生残夜，江春入旧年。','海日生残夜');
+  await sent(4);
+  results[3]=done('天亮了');
+  await box.getByText('天亮了').waitFor();
+  await story.click();
+  await sent(5);await page.waitForTimeout(200);
+  await shut();await forget();
+  await open('海日生残夜，江春入旧年。','海日生残夜');
+  await box.getByText('天亮了').waitFor();
+  await page.waitForTimeout(400);
+  assert.equal(s.sent.length,5);
+  assert.ok(await story.isEnabled());
 });
 test('追问写到一半关掉、刷新，再打开自己接着取，不多问；取不到了才由本人决定',async t=>{
   const results=[done('第一句的意思'),{state:'taken'}],s=service(results),{page,box,open,load,button}=await setup(t,s);
