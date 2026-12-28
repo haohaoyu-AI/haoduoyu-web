@@ -1,6 +1,6 @@
 // 日记正文、得到录音原文、站内录音转写的「按处替换」错词修正（不开放整篇改写）。
 // 每次替换都在持久回执表留一版（actor = diary-input:<owner>，key = orig-rev:...），改前原文每一版都能精确找回：
-// 每条原文第一版存整篇，之后只存改动处，读的时候从整篇起逐版推出来，每版用 previous_hash 核对。
+// 回退包：新写的每一版都存整篇；已经写下的「只存改动处」的版本照样读，从整篇起逐版推出来并用 previous_hash 核对。
 // 随现有 v22/v23 私人备份导出恢复，不新增表、不泄露进 /api/v1/audit。
 // 同时记录 Drive 归档条目的替换清单（orig-edits:...），同步重导或备份恢复后仍可保住错词修正。
 import {bodyFor,digest,fail,now} from './security.mjs';
@@ -241,20 +241,16 @@ export async function textReplace(db,request,env,grant) {
     const {updated,index}=applySingleReplacement(before,input,kind==='diary');
     const afterHash=originalTextHash(kind,row.id,input.date,updated);
     const prefix=revPrefix(kind,row.id);
-    const last=await store.get(`SELECT key,request_hash,json_extract(response_json,'$.drive_state') AS drive_state
-      FROM idempotency WHERE actor=? AND key>=? AND key<? ORDER BY key DESC LIMIT 1`,
+    const last=await store.get('SELECT key FROM idempotency WHERE actor=? AND key>=? AND key<? ORDER BY key DESC LIMIT 1',
       who,prefix,prefix+'~');
     const rev=last?Number(last.key.slice(prefix.length))+1:1;
     if(!Number.isSafeInteger(rev)||rev>MAX_EDITS_PER_ITEM)
       throw fail(409,'EDIT_LIMIT','该条目错词修正已达上限，请直接编辑原件');
-    // 接着上一版改的只存改动处。第一版、中间经别的途径变过（哈希接不上，含改了归属日期）的，重新存整篇。
-    // 归档后第一次改词也存整篇：archivedTranscript 直接取这一版，不必推。
-    const chained=last?.request_hash===beforeHash&&!(kind==='recording'&&row.drive_state==='done'&&last.drive_state!=='done');
     const stamp=now();
     const snapshot={
       kind,id:row.id,date:input.date,rev,
       previous_hash:beforeHash,new_hash:afterHash,
-      ...(chained?{previous_text_from:rev-1}:{previous_text:before}),
+      previous_text:before,
       old_text:input.oldText,new_text:input.newText,
       context_before:input.contextBefore,context_after:input.contextAfter,
       ...(kind==='recording'?{drive_state:row.drive_state||'none',audio_store:row.audio_store||'none'}:{}),

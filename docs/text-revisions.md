@@ -1,5 +1,7 @@
 # 改词历史怎么存
 
+> 回退包：新写的每一版又存整篇，下面「现在的格式」只说已经写下的那些；读法照旧保留。
+
 按处改错词（`/assistant/text-replace`，代码在 `src/text-replace.mjs`）每改一次，就在回执表 `idempotency` 留一版，
 `actor = diary-input:<主人>`，`key = orig-rev:<类型>:<编号>:<六位版本号>`。
 
