@@ -1,163 +1,205 @@
+// node tests/walk.mjs [截图目录]  按普通人的用法走一遍：书架、云盘里的书、选字、查词、问书童、摘抄、回原文。
+// 云盘、书、划线和回答都是现编的，不连真实账号。
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
-import {catalog} from '../library/index.mjs';
-import {sampleEpub,samplePdf} from './formats-fixtures.mjs';
+import {sampleEpub} from './formats-fixtures.mjs';
 
+const dir=process.argv[2]||'artifacts/walk';
+await mkdir(dir,{recursive:true});
 const browser=await chromium.launch();
-const {origin,close}=await startPreview();
-const errors=[];
-const live=process.argv.includes('--public');
-const writes=[];
-const requests=[];
-const book='lib-24264';
-const sample=Array.from({length:120},(_,i)=>'第'+(i+1)+'回 第'+(i+1)+'段合成场景\n'+
-  '公版书籍离线走查，第一行。\n'.repeat(45)+'本章末句。').join('\n');
-const shot=(p,name)=>p.screenshot({path:'artifacts/'+name+'.png',animations:'disabled'});
-async function windowAt(width,height){
-  const p=await browser.newPage({viewport:{width,height},hasTouch:width<500,deviceScaleFactor:1});
-  p.setDefaultTimeout(26000);
-  p.on('pageerror',e=>errors.push(e.message));
-  p.on('request',r=>{
-    assert.equal(new URL(r.url()).origin,origin);
-    requests.push(new URL(r.url()).pathname);
-    if(r.method()==='PUT')writes.push(JSON.parse(r.postData()));
+const pick=(page,word,at=0)=>page.evaluate(({word,at})=>{
+  const node=[...document.querySelectorAll('#text p')].map(p=>p.firstChild).filter(n=>n?.data?.includes(word))[at];
+  const range=document.createRange(),from=node.data.indexOf(word);
+  range.setStart(node,from);range.setEnd(node,from+word.length);
+  node.parentElement.scrollIntoView({block:'center'});
+  getSelection().removeAllRanges();getSelection().addRange(range);
+},{word,at});
+async function walk(width,height,mobile){
+  const {origin,drive,tutor,close}=await startPreview();
+  const context=await browser.newContext({viewport:{width,height},isMobile:mobile,hasTouch:mobile,deviceScaleFactor:mobile?2:1});
+  const page=await context.newPage(),errors=[];
+  page.setDefaultTimeout(9000);
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(m.type()==='error'&&/Content Security|Uncaught/.test(m.text()))errors.push(m.text());});
+  page.on('request',r=>{if(!r.url().startsWith(origin)&&!r.url().startsWith('data:')&&!r.url().startsWith('blob:'))errors.push('站外请求 '+r.url());});
+  let n=0;
+  const shot=async name=>{
+    await page.waitForTimeout(180);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'横向溢出 '+name);
+    await page.screenshot({path:dir+'/'+width+'-'+String(++n).padStart(2,'0')+'-'+name+'.png'});
+  };
+  const act=name=>page.locator('.pick-menu:not([hidden]) [data-act='+name+']').click();
+  const first=()=>page.locator('.pick-menu:not([hidden]) button').first().innerText();
+  const tutorBox=page.locator('.tutor:not([hidden])');
+  const read=name=>page.locator('#books').getByRole('button',{name:'阅读《'+name+'》',exact:true}).click();
+  const toast=text=>page.locator('#toast').getByText(text).waitFor();
+
+  await page.goto(origin+'/reading/');
+  await page.getByText('海风 (阿岸) (旧书摊).mobi').waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll('.jacket img').length>=3);
+  assert.equal(await page.locator('.book').count(),6);
+  await shot('书架');
+  const downloads=()=>drive.calls.filter(c=>c.url.searchParams.get('alt')==='media').length,quiet=downloads();
+  await page.fill('#query','没有这本');
+  await page.getByText('书架里没有这本').waitFor();
+  await page.fill('#query','小舟');
+  assert.equal(await page.locator('.book').count(),1);
+  await page.fill('#query','');
+  assert.equal(downloads(),quiet,'找书不下载正文');
+
+  await read('潮汐笔记');
+  await page.getByText('接着上次读？').waitFor();
+  await page.getByRole('button',{name:'从头看'}).click();
+  await page.waitForFunction(()=>CSS.highlights.size>0);
+  await pick(page,'霁');
+  await page.locator('.pick-menu:not([hidden])').waitFor();
+  assert.equal(await first(),'查词');
+  await shot('选一个字');
+  await act('word');
+  await tutorBox.getByRole('button',{name:'存进摘抄'}).waitFor();
+  await shot('查词');
+  await tutorBox.getByRole('button',{name:'关闭小书童'}).click();
+  await pick(page,'潮平两岸阔，风正一帆悬');
+  await page.locator('.pick-menu:not([hidden])').waitFor();
+  assert.equal(await first(),'问书童');
+  await shot('选一句');
+  await act('ask');
+  await tutorBox.getByRole('button',{name:'存进摘抄'}).waitFor();
+  assert.equal(tutor.asked.length,2);
+  await shot('问书童');
+  await tutorBox.getByRole('button',{name:'本章概括'}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.answer-tools button').length>=6);
+  assert.match(tutor.asked[2].body.quote,/老周把船拴好/);
+  await tutorBox.getByRole('button',{name:'存进摘抄'}).first().click();
+  await tutorBox.getByText('已存，标明是 AI 写的').waitFor();
+  await tutorBox.getByRole('button',{name:'关闭小书童'}).click();
+  await pick(page,'The sea does not reward those who are too anxious.');
+  await act('keep');await toast('已摘抄');
+  await pick(page,'最适合把旧网拿出来补一补');
+  await act('mark');await toast('已划线');
+  await pick(page,'他自己先笑了');
+  await act('think');
+  await page.getByLabel('我的想法').fill('这里写得真好。');
+  await page.getByRole('button',{name:'保存',exact:true}).click();
+  await toast('已记下');
+  await shot('划线和想法');
+  await page.click('#next');
+  await page.getByRole('heading',{name:'第二章 灯塔'}).waitFor();
+  await page.click('#reader-notes');
+  await page.locator('.companion article:not(.record-item)').nth(3).waitFor();
+  assert.equal(await page.locator('.companion article:not(.record-item)').count(),4);
+  await page.getByText('微信读书里的划线和想法').waitFor();
+  await shot('这本书的笔记');
+  await page.locator('.companion article',{hasText:'The sea does not'}).locator('.companion-source').click();
+  await page.getByRole('heading',{name:'第一章 退潮'}).waitFor();
+  await page.locator('[data-located]').getByText(/The sea does not/).waitFor();
+  await shot('回到原文');
+  await page.getByRole('button',{name:'从这里继续读'}).click();
+
+  // 换页、关掉再开，从原处接着读；断网也能读刚才那本。
+  await page.click('#next');
+  await page.getByRole('heading',{name:'第二章 灯塔'}).waitFor();
+  await page.waitForTimeout(950);
+  await page.click('#back');
+  await page.locator('#library').waitFor();
+  await page.reload();
+  await page.locator('#resume').getByText('潮汐笔记').waitFor();
+  await page.route('**/api/reading/drive**',route=>route.abort());
+  await page.locator('#resume button').click();
+  await page.getByRole('heading',{name:'第二章 灯塔'}).waitFor();
+  await page.unroute('**/api/reading/drive**');
+  await page.click('#tune');
+  await page.getByRole('button',{name:'夜间',exact:true}).click();
+  await page.click('#close');
+  await shot('夜间');
+  await page.click('#back');
+
+  // 只在微信读书里的书：先看划线，再去微信读书接着读。
+  await page.getByRole('button',{name:'看《山居四季》的划线'}).click();
+  await page.getByText('想起老家的院子。').waitFor();
+  assert.equal(await page.getByRole('link',{name:/继续读/}).getAttribute('href'),'https://weread.qq.com/web/reader/fake2');
+  await shot('没有正文的书');
+  await page.getByText('人不必急着给每一天都找到用处。').click();
+  await act('ask');
+  await tutorBox.getByText(/只根据你的划线回答/).waitFor();
+  await tutorBox.getByRole('button',{name:'存进摘抄'}).waitFor();
+  assert.equal(await tutorBox.getByRole('button',{name:'本章概括'}).count(),0);
+  await shot('划线问书童');
+  await tutorBox.getByRole('button',{name:'关闭小书童'}).click();
+  await page.click('#record-back');
+
+  // 拿不准的问一下，选过就合并。
+  await page.getByRole('button',{name:'和微信读书里的是同一本？'}).click();
+  await shot('是不是同一本');
+  await page.getByRole('button',{name:/^是《北方来信/}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.book').length===5);
+
+  // PDF 能选字；扫描版先说明白。
+  await read('渔港地图册');
+  await page.waitForFunction(()=>document.querySelector('.textLayer span')?.textContent);
+  await page.evaluate(()=>{
+    const node=[...document.querySelectorAll('.textLayer span')].map(s=>s.firstChild).find(n=>n?.data?.length>=6),range=document.createRange();
+    range.setStart(node,0);range.setEnd(node,6);
+    getSelection().removeAllRanges();getSelection().addRange(range);
   });
-  p.on('console',msg=>{if(msg.type()==='error'&&msg.text().includes('Content Security Policy'))errors.push(msg.text());});
-  if(!live)await p.route('**/api/reading/public/'+book,r=>r.fulfill({contentType:'text/plain; charset=utf-8',body:sample}));
-  await p.goto(origin+'/reading/');
-  await p.locator('.open').first().waitFor();
-  return p;
-}
-const back=async p=>{
-  await p.click('#back');
-  await p.waitForSelector('#library:visible');
-};
-async function add(p,name,bytes){
-  await p.click('#import');
-  const chooser=p.waitForEvent('filechooser');
-  await p.click('#panel-body button');
-  await (await chooser).setFiles({name,mimeType:'application/octet-stream',buffer:Buffer.from(bytes)});
-}
-async function select(p,pattern){
-  await p.waitForSelector('#reader:visible');
-  await p.waitForFunction(re=>new RegExp(re).test(document.querySelector('#text')?.textContent),pattern);
-}
-async function seek(p,number){
-  await p.click('#toc');
-  const input=p.locator('dialog input');
-  await input.fill(String(number));
-  await input.press('Enter');
-}
-try{
-  await mkdir('artifacts',{recursive:true});
-  const p=await windowAt(1360,930);
-  assert.equal(await p.locator('.book').count(),catalog.length);
-  for (const width of [1360,1024,820,768,620,430,390,360,320]){
-    await p.setViewportSize({width,height:width>700?930:844});
-    const ok=await p.evaluate(()=>{
-      const title=document.querySelector('h1').getBoundingClientRect();
-      const search=document.querySelector('#search').getBoundingClientRect();
-      return document.documentElement.scrollWidth===innerWidth&&title.bottom<search.top&&search.right<=innerWidth&&
-        [...document.querySelectorAll('.jacket>span')].every(n=>n.scrollWidth<=n.clientWidth+2&&n.scrollHeight<=n.clientHeight+2);
-    });
-    assert.ok(ok,'书房布局 '+width);
-    if([1360,390,320].includes(width))await shot(p,'home-'+width);
-  }
-  const noText=()=>requests.every(x=>!x.includes('/public/')&&!x.includes('/drive/')&&!x.includes('/pdfjs/'));
-  await p.getByRole('button',{name:'诗词',exact:true}).click();
-  assert.ok(await p.locator('.open').count()<catalog.length);
-  await p.fill('#query','无结果12345');
-  assert.equal(await p.locator('.open').count(),0);
-  await p.fill('#query','石頭記');
-  await p.click('#search button');
-  assert.equal(await p.locator('.open').count(),1);
-  assert.ok(noText());
-  await p.click('.star');
-  await p.click('#shelf');
-  assert.equal(await p.locator('.book').count(),1);
-  await p.setViewportSize({width:390,height:844});
-  await p.click('.open');
-  await select(p,'1 / 120');
-  await p.click('#tune');
-  await p.getByRole('button',{name:'简体',exact:true}).click();
-  if(live)await p.waitForFunction(()=>document.querySelector('#text h1')?.textContent.includes('甄士隐'));
-  await p.click('#close');
-  await shot(p,'reading-phone');
-  await p.click('#toc');
-  await shot(p,'directory-phone');
-  await p.click('#close');
-  await seek(p,120);
-  await select(p,'120 / 120');
-  await p.click('#prev');
-  await select(p,'119 / 120');
-  await p.click('#next');
-  await select(p,'120 / 120');
-  await seek(p,9);
-  await select(p,'9 / 120');
-  await p.waitForTimeout(100);
-  await p.locator('#viewport').evaluate(n=>{n.scrollTop=(n.scrollHeight-n.clientHeight)*.42;});
-  await p.waitForTimeout(100);
-  await back(p);
-  await p.waitForTimeout(250);
-  assert.equal(requests.filter(x=>x.includes('/public/')).length,1);
-  const last=writes.at(-1);
-  assert.equal(last.chapter,8);
-  assert.ok(Math.abs(last.offset-.42)<.01);
-  assert.equal(last.saved,true);
-  const desktop=await windowAt(1360,920);
-  await desktop.click('.resume');
-  await select(desktop,'9 / 120');
-  await desktop.waitForTimeout(200);
-  const offset=await desktop.locator('#viewport').evaluate(n=>n.scrollTop/(n.scrollHeight-n.clientHeight));
-  assert.ok(Math.abs(offset-.42)<.01,'不同宽度从相同章节和相对位置续读');
-  await shot(desktop,'reading-desktop');
-  await desktop.close();
-  console.log('✓ 9 种宽度，书源筛选、别名搜书、空结果、无预取、书架、目录、首末章和两端续读');
-  const txt='书名：本机测试\n作者：测试作者\n第一章 潮声\n'+'没有上传原文。\n'.repeat(100)+'第二章 夜航\n星海 <img src="x">。';
-  await add(p,'潮声.txt',txt);
-  await select(p,'没有上传原文');
-  await p.click('#tune');
-  await p.getByRole('button',{name:'夜间',exact:true}).click();
-  await p.getByRole('button',{name:'24',exact:true}).click();
-  await p.click('#close');
-  assert.equal(await p.locator('#text').evaluate(n=>getComputedStyle(n).fontSize),'24px');
-  await p.click('#next');
-  await select(p,'星海');
-  assert.equal(await p.locator('#text img').count(),0);
-  await p.click('.end');
-  await back(p);
-  await p.reload();
-  await p.waitForSelector('.open');
-  await p.fill('#query','测试作者');
-  await p.click('.open');
-  await select(p,'星海');
-  assert.equal(await p.locator('body').getAttribute('data-theme'),'night');
-  await back(p);
-  await add(p,'小舟.epub',sampleEpub());
-  await select(p,'清晨');
-  await p.click('#next');
-  await select(p,'2 / 2');
-  await back(p);
-  await add(p,'小舟.pdf',samplePdf());
-  await p.waitForSelector('canvas');
-  await p.waitForFunction(()=>document.querySelector('canvas')?.height>200);
-  await p.click('#next');
-  await select(p,'2 / 2');
-  await p.click('#tune');
-  await p.getByRole('button',{name:'150%'}).click();
-  await p.click('#close');
-  await p.waitForFunction(()=>document.querySelector('canvas')?.clientWidth>innerWidth);
-  await back(p);
-  await add(p,'损坏.epub','this is not an ebook');
-  await p.waitForSelector('#panel[open]');
-  await p.click('#close');
-  assert.ok(writes.every(w=>Object.keys(w).sort().join(',')==='chapter,offset,progress,revision,saved'));
+  await page.locator('.pick-menu:not([hidden])').waitFor();
+  await shot('PDF选字');
+  await act('copy');
+  await page.click('#back');
+  await read('旧相册扫描');
+  await page.getByText('这本是扫描版').waitFor();
+  await shot('扫描版');
+  await page.getByRole('button',{name:'只看图'}).click();
+  await page.waitForFunction(()=>document.querySelector('canvas')?.height>200);
+  await page.click('#back');
+
+  // 导入本机文件，重开还在。撤下的站内经典上的旧笔记也还能看。
+  await page.click('#import');
+  await shot('加书');
+  const chooser=page.waitForEvent('filechooser');
+  await page.getByRole('button',{name:'选本机文件'}).click();
+  await (await chooser).setFiles({name:'小舟来信.epub',mimeType:'application/epub+zip',
+    buffer:Buffer.from(sampleEpub({'书/正文/晚.xhtml':'<html><body><p>本机导入的一章。</p></body></html>'}))});
+  await page.locator('#text').getByText('天刚亮').waitFor();
+  await page.click('#back');
+  await page.reload();
+  await page.locator('.book').nth(5).waitFor();
+  await page.evaluate(async()=>{
+    const {name}=(await indexedDB.databases()).find(d=>d.name.startsWith('hdy-companion-'));
+    const db=await new Promise(r=>{indexedDB.open(name,1).onsuccess=e=>r(e.target.result);});
+    const old={id:crypto.randomUUID(),revision:1,updated:1,created:1,thought:'从前写的',ai:'',
+      source:{bookId:'lib-24264',title:'旧经典',author:'某人',chapter:0,chapterTitle:'第一回',offset:0,paragraph:1,quote:'从前选的'}};
+    await new Promise(r=>{const tx=db.transaction('notes','readwrite');tx.objectStore('notes').put(old);tx.oncomplete=r;});
+    db.close();
+  });
+  await page.click('#shelf-companion');
+  await page.getByText('从前写的').waitFor();
+  await page.locator('.companion article',{hasText:'旧经典'}).locator('.companion-source').click();
+  await toast('这本站内经典已经撤下，笔记还在');
+
+  // 切到后台再回来，登录还在就照常；登录没了就清屏。
+  await page.locator('#library').waitFor();
+  await read('潮汐笔记');
+  await page.getByRole('heading',{name:'第二章 灯塔'}).waitFor();
+  await page.route('**/api/reading/session',route=>route.abort());
+  const wake=()=>page.evaluate(()=>{window.dispatchEvent(new Event('pagehide'));document.dispatchEvent(new Event('visibilitychange'));});
+  await wake();
+  await toast('网络不通');
+  assert.ok(await page.locator('#text').isVisible());
+  await page.unroute('**/api/reading/session');
+  await page.route('**/api/reading/session',route=>route.fulfill({status:401}));
+  await wake();
+  await page.locator('#library.locked').waitFor();
+  assert.equal(await page.locator('#text').textContent(),'');
+  assert.ok(!(await page.content()).includes('潮汐笔记'));
   assert.deepEqual(errors,[]);
-  assert.equal(p.context().pages().length,1);
-  console.log('✓ TXT / EPUB / PDF，本机导入、重开、纸张与字号、缩放、错误提示、无跳转、同步不带书名和正文');
-} finally {
-  await browser.close();
+  assert.ok(drive.tokens.every(t=>JSON.parse(Buffer.from(t.get('assertion').split('.')[1],'base64url')).scope.endsWith('drive.readonly')));
+  await context.close();
   close();
+  console.log('✓ '+width+' × '+height+' 全程走通，'+n+' 张截图');
 }
+try{for(const size of [[1360,900,false],[390,844,true],[320,560,true]])if(!process.env.ONLY||process.env.ONLY===String(size[0]))await walk(...size);}
+finally{await browser.close();}
+process.exit(0);

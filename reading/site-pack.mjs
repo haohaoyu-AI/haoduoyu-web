@@ -26,7 +26,7 @@ const bundle=await build({
   splitting:true,charset:'utf8',minify:true,legalComments:'eof',chunkNames:'[name]-[hash]',write:false
 });
 for(const output of bundle.outputFiles)add(output.path.split('/').pop(),Buffer.from(output.contents));
-for(const file of ['index.html','fish.svg','landscape.svg','style.css'])add(file,await readFile(join(root,'ui',file)));
+for(const file of ['index.html','fish.svg','style.css'])add(file,await readFile(join(root,'ui',file)));
 add('pdfjs/pdf.worker.min.mjs',await readFile(join(pdfDir,'legacy/build/pdf.worker.min.mjs')));
 add('pdfjs/LICENSE',await readFile(join(pdfDir,'LICENSE')));
 for (const dir of ['cmaps','iccs','standard_fonts','wasm']) {

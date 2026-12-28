@@ -1,5 +1,5 @@
 import { SaxesParser } from 'saxes'
-import { openArchive, relativePath } from './archive.mjs'
+import { encrypted, openArchive, relativePath } from './archive.mjs'
 import { addText, chapterList, MiB, titleText } from './text.mjs'
 
 function xmlText(bytes) {
@@ -37,6 +37,18 @@ function walk(bytes, visitor) {
     parser.on('cdata', visitor.text)
   }
   parser.write(xmlText(bytes)).close()
+}
+
+// 很多书只混淆了内嵌字体，正文照样能读。只有目录或正文本身在加密清单里才算打不开。
+function locked(read) {
+  const files = new Set()
+  if (!read.has('META-INF/encryption.xml')) return files
+  walk(read('META-INF/encryption.xml', 2 * MiB), {
+    open(tag, attrs) {
+      if (tag === 'cipherreference') files.add(relativePath('', attrs.URI))
+    },
+  })
+  return files
 }
 
 function readPackage(read) {
@@ -143,7 +155,7 @@ const skip = new Set('script style noscript template iframe object embed svg mat
 const blocks = new Set('article aside blockquote br dd div dl dt figcaption figure footer header hr li main ol p pre section table td th tr ul'.split(' '))
 const heading = /^h[1-6]$/u
 
-function readChapters(bytes, labels, book) {
+function readChapters(bytes, labels, book, pictures) {
   let paragraphs = []
   let ignored = 0
   let inBody = false
@@ -174,6 +186,7 @@ function readChapters(bytes, labels, book) {
   }
   walk(bytes, {
     open(tag, attrs) {
+      if (tag === 'img' || tag === 'image') pictures.count++
       if (ignored || skip.has(tag) || attrs.hidden !== undefined || attrs['aria-hidden'] === 'true') {
         ignored++
         return
@@ -206,11 +219,17 @@ function readChapters(bytes, labels, book) {
 }
 
 export async function openEpub(bytes, fallback, signal) {
-  const read = openArchive(bytes)
+  const archive = openArchive(bytes)
+  const closed = locked(archive)
+  const read = (path, limit) => {
+    if (closed.has(path)) throw new Error(encrypted)
+    return archive(path, limit)
+  }
   const { title, author, items, nav, ncx } = readPackage(read)
   const labels = labelsFromToc(nav || ncx, read, !nav)
   if (items.length > 10000) throw new Error('EPUB 章节太多，请分卷后再打开。')
   const book = chapterList()
+  const pictures = { count: 0 }
   let lastYield = performance.now()
   for (const item of items) {
     if (!item?.file) throw new Error('EPUB 的章节路径无效，无法读取外部文件。')
@@ -220,8 +239,12 @@ export async function openEpub(bytes, fallback, signal) {
       lastYield = performance.now()
     }
     signal?.throwIfAborted()
-    readChapters(read(item.file), labels.get(item.file), book)
+    readChapters(read(item.file), labels.get(item.file), book, pictures)
   }
-  if (!book.chapters.length) throw new Error('没有找到可阅读的文字，暂不支持纯图片 EPUB。')
+  // 漫画和扫描版常带几行版权页文字。平均每张图不到 30 字，就当作图片书说明白，不打开一本空书。
+  const letters = book.chapters.reduce((n, ch) => n + ch.paragraphs.reduce((m, p) => m + p.length, 0), 0)
+  if (!book.chapters.length || (pictures.count >= 10 && letters < pictures.count * 30)) {
+    throw new Error('这本主要是图片（漫画或扫描版），书房只能读文字，暂时打不开。')
+  }
   return { title: title || fallback, author, chapters: book.chapters }
 }

@@ -187,7 +187,7 @@ async function older(db,owner,url) {
     ORDER BY created_at DESC,rowid DESC LIMIT ?`).bind(owner,who,before,CHAT_LIMITS.older+1).all()).results,now=Date.now();
   return reply({who,more:rows.length>CHAT_LIMITS.older,messages:rows.slice(0,CHAT_LIMITS.older).reverse().map(row=>shown(row,now))});
 }
-function sayInput(input) {
+function sayInput(input,limit=CHAT_LIMITS.text) {
   const keys=Object.keys(input).sort().join();
   if(!['id,text','id,stop','epoch,id,text','epoch,id,stop'].includes(keys)||('epoch' in input&&(!Number.isInteger(input.epoch)||input.epoch<0))||typeof input.id!=='string'||!UUID.test(input.id))throw fail(400,'VALIDATION_ERROR','这句话的格式不对');
   if('stop' in input) {
@@ -196,7 +196,7 @@ function sayInput(input) {
   }
   const text=typeof input.text==='string'?input.text.replace(/\r\n?/g,'\n').trim():'';
   if(!text)throw fail(400,'VALIDATION_ERROR','先写点什么');
-  if(text.length>CHAT_LIMITS.text)throw fail(413,'CHAT_TOO_LONG','太长了，一句最多 '+CHAT_LIMITS.text+' 个字');
+  if(text.length>limit)throw fail(413,'CHAT_TOO_LONG','太长了，一句最多 '+limit+' 个字');
   if(!clean(text))throw fail(400,'VALIDATION_ERROR','里面有显示不出来的隐藏字符，删掉再发');
   return {epoch:input.epoch??0,id:input.id,kind:'say',text};
 }

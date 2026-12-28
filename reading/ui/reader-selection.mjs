@@ -14,39 +14,128 @@ export function chapterRange(text){
   }
   if(!range.collapsed&&text.contains(range.startContainer)&&text.contains(range.endContainer))return range;
 }
+export function clearRange(text){
+  (text.getRootNode().getSelection?.()||window.getSelection())?.removeAllRanges();
+}
+export const quoteLimit=1000;
+const size=value=>Array.from(value).length;
 
-// 只带选中的字所在的句子。长句围绕选区裁切，不能切断 Unicode 字符。
+// 只选了一个词：四个字以内的中文，或一个外文单词。
+export function isWord(value){
+  const word=value.trim();
+  return /^[\p{Script=Han}〇々]{1,4}$/u.test(word)||/^[\p{L}\p{M}'’-]{1,40}$/u.test(word)&&!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{5}/u.test(word);
+}
+// 选中的字所在的句子。长句围绕选区裁切，不能切断 Unicode 字符。
 export function sentenceAt(value,start,end){
   const selected=Array.from(value.slice(start,end));
-  if(!selected.length||selected.length>4)return '';
+  if(!selected.length||selected.length>40)return '';
   const before=Array.from(value.slice(0,start).split(/[。！？!?…\n.]/u).at(-1).trimStart());
   const after=Array.from(value.slice(end).match(/^[^。！？!?…\n.]*(?:[。！？!?….]+[”’」』）]*)?/u)[0].trimEnd());
-  const space=100-selected.length;
+  const space=Math.max(0,100-selected.length);
   const left=Math.min(before.length,Math.max(Math.floor(space/2),space-after.length));
   return before.slice(before.length-left).join('')+selected.join('')+after.slice(0,space-left).join('');
+}
+const slice=(node,range)=>node.data.slice(node===range.startContainer?range.startOffset:0,
+  node===range.endContainer?range.endOffset:undefined).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g,'');
+
+// PDF 的文字按行摆放，换行只是排版。中文直接接上，外文补一个空格。
+export function joinLines(value){
+  return value.replace(/[ \t]*\n[ \t]*/g,(gap,at,all)=>/[A-Za-z0-9,.;:!?]/.test(all[at-1]||'')&&/[A-Za-z0-9(]/.test(all[at+gap.length]||'')?' ':'')
+    .replace(/\s+/g,' ');
+}
+function pageExcerpt(layer,range){
+  const walker=document.createTreeWalker(layer,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT);
+  let quote='',page='',at=-1;
+  while(walker.nextNode()){
+    const node=walker.currentNode;
+    if(node.nodeType===1){
+      if(node.localName==='br'){page+='\n';if(quote)quote+='\n';}
+      continue;
+    }
+    if(range.intersectsNode(node)){
+      const part=slice(node,range);
+      if(part&&at<0)at=page.length+(node===range.startContainer?range.startOffset:0);
+      quote+=part;
+    }
+    page+=node.data;
+    if(quote.length>quoteLimit*3)return {tooLong:true};
+  }
+  const text=joinLines(quote).trim();
+  if(!text)return;
+  if(size(text)>quoteLimit)return {tooLong:true};
+  // 行末的换行不算句子边界，去掉后再找所在句子。
+  const before=joinLines(page.slice(0,at)),flat=before+joinLines(page.slice(at));
+  return {quote:text,paragraph:null,start:null,sentence:sentenceAt(flat,before.length,before.length+text.length),context:''};
 }
 
 // 只取实际显示的章名和正文。按文字节点裁切，兼容反选、整段和末端正好落在下一段开头。
 export function excerpt(text,range){
   if(!range)return;
-  let quote='',paragraph=null,index=-1,sentence='';
+  const layer=text.querySelector('.textLayer');
+  if(layer)return pageExcerpt(layer,range);
+  let quote='',paragraph=null,start=null,index=-1,sentence='',context='';
   for(const line of text.querySelectorAll('h1,p')){
     if(line.tagName==='P')index++;
     const node=line.firstChild;
     if(!node||!range.intersectsNode(node))continue;
-    const part=node.data.slice(node===range.startContainer?range.startOffset:0,
-      node===range.endContainer?range.endOffset:undefined).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g,'');
+    const part=slice(node,range);
     if(!part)continue;
-    if(!quote&&index>=0)paragraph=index;
+    const from=node===range.startContainer?range.startOffset:0;
+    if(!quote&&index>=0){paragraph=index;start=from;}
     if(quote){
       sentence='';
       quote+='\n';
-    }else if(part.length<=8){
-      const start=node===range.startContainer?range.startOffset:0;
-      sentence=sentenceAt(node.data,start,start+part.length);
-    }
+    }else sentence=sentenceAt(node.data,from,from+part.length);
+    if(index>=0)context+=(context?'\n':'')+node.data;
     quote+=part;
-    if(quote.length>1000&&Array.from(quote).length>1000)return {tooLong:true};
+    if(quote.length>quoteLimit&&size(quote)>quoteLimit)return {tooLong:true};
   }
-  if(quote.trim())return {quote,paragraph,sentence};
+  if(quote.trim())return {quote,paragraph,start,sentence,context};
+}
+
+// 把一条笔记的原文找回到正在显示的这一章。先看记下的位置，对不上再在附近找，仍找不到就不画。
+export function locateQuote(text,source){
+  const lines=Array.from(text.querySelectorAll('p')).filter(p=>p.firstChild?.nodeType===3);
+  const parts=String(source.quote||'').split('\n').filter(Boolean);
+  if(!parts.length||!lines.length)return [];
+  const fits=(at,from)=>parts.every((part,i)=>{
+    const value=lines[at+i]?.textContent;
+    return value!==undefined&&(parts.length===1?value.startsWith(part,from):i===0?value.endsWith(part):i===parts.length-1?value.startsWith(part):value===part);
+  });
+  let at=-1,from=0;
+  const near=Number.isInteger(source.paragraph)?source.paragraph:-1;
+  const spots=near>=0?[near]:[];
+  for(let i=0;i<lines.length;i++)if(i!==near)spots.push(i);
+  for(const spot of spots){
+    const value=lines[spot]?.textContent;
+    if(value===undefined)continue;
+    const guess=spot===near&&Number.isInteger(source.start)?source.start:-1;
+    const starts=parts.length>1?[value.length-parts[0].length]:guess>=0&&value.startsWith(parts[0],guess)?[guess]:[value.indexOf(parts[0])];
+    if(starts[0]>=0&&fits(spot,starts[0])){at=spot;from=starts[0];break;}
+  }
+  if(at<0)return [];
+  return parts.map((part,i)=>{
+    const node=lines[at+i].firstChild,begin=i?0:from,range=document.createRange();
+    range.setStart(node,begin);
+    range.setEnd(node,Math.min(node.length,begin+part.length));
+    return range;
+  });
+}
+// 从整本书的正文里找一句划线在哪一章哪一段。去掉空白和标点再比，微信读书和手头版本的排版常有小差别。
+const bare=value=>value.replace(/[\p{P}\p{S}\s]/gu,'');
+export function findInBook(chapters,quote,hint=''){
+  const target=bare(quote).slice(0,60);
+  if(target.length<4)return null;
+  const title=bare(hint);
+  const order=chapters.map((_,i)=>i);
+  if(title)order.sort((a,b)=>Number(bare(chapters[b].title).includes(title))-Number(bare(chapters[a].title).includes(title)));
+  for(const chapter of order){
+    const list=chapters[chapter].paragraphs;
+    for(let i=0;i<list.length;i++){
+      if(bare(list[i]).includes(target))return {chapter,paragraph:i};
+      // 划线跨了两段时，只拿前半句再认一次。
+      if(target.length>24&&bare(list[i]).endsWith(target.slice(0,Math.min(target.length,24)))) return {chapter,paragraph:i};
+    }
+  }
+  return null;
 }

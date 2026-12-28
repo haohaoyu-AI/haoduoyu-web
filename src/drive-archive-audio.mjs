@@ -99,6 +99,22 @@ async function readToken(env,config,send,probe,strict=false) {
   return value;
 }
 
+// 书房只沿用回听的只读身份，不接受调用方指定账号。目录、主人和文件由书房自己核对。
+export async function bookDrive(env,signal,send=fetch) {
+  const config=audioConfigs(env).get('haoduoyu');
+  if(!config)throw unavailable();
+  const authorization=await readToken(env,config,send);
+  const get=async(url,media=false)=>{
+    const response=await googleRequest(send,url,{headers:{authorization,...(media?{'Accept-Encoding':'identity'}:{})},signal},media);
+    if(response.status===200)return response;
+    await response.body?.cancel();
+    if(response.status===401)held=null;
+    if(response.status===404)throw missing();
+    throw unavailable();
+  };
+  return {root:config.haoduoyu,json:async url=>(await get(url)).json(),media:url=>get(url,true)};
+}
+
 // 历史录音阅读只沿用回听的只读身份。调用方负责核实目录、主人、文件名和版本。
 export async function historyDriveReader(env,signal,send=fetch) {
   const config=audioConfigs(env).get('haoduoyu');

@@ -2,185 +2,138 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {verify} from 'node:crypto';
 import {handleReading} from '../server/index.mjs';
-import {ownerId, config, publicKey, sample, simulatedDrive} from './server-drive-fixture.mjs';
+import {coverUrl} from '../server/cover.mjs';
+import {folderType,ownerId,publicKey,secret,sha,simulatedDrive} from './server-drive-fixture.mjs';
 
-const base = 'https://fixture.invalid/api/reading/drive';
-const secret = JSON.stringify(config);
-const invented = 'drive-' + '0'.repeat(64);
-
-function fixture(t) {
-  const drive = simulatedDrive();
-  t.mock.method(globalThis, 'fetch', (url, init) => {
-    drive.transport.push({cache: init.cache, redirect: init.redirect, signal: init.signal});
-    return drive.reply(new Request(url, init));
-  });
-  drive.transport = [];
-  drive.call = async (id = '', env = {READING_DRIVE: secret}, owner = ownerId) => {
-    const response = await handleReading(new Request(base + (id ? '/' + id : '')), env, {ownerId: owner});
-    assert.equal(response.headers.get('cache-control'), 'private, no-store');
-    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
-    assert.equal(response.headers.has('access-control-allow-origin'), false);
+let turn=0;
+function fixture(t){
+  const drive=simulatedDrive();
+  // 每个用例换一份等价的密钥文本，避免沿用上个用例留在内存里的令牌和目录。
+  const env={DRIVE_ARCHIVE_AUDIO:secret+' '.repeat(++turn)};
+  t.mock.method(globalThis,'fetch',(url,init)=>drive.reply(new Request(url,init)));
+  drive.call=async(path='drive',extra=env,owner=ownerId)=>{
+    const response=await handleReading(new Request('https://fixture.invalid/api/reading/'+path),extra,{ownerId:owner});
+    assert.equal(response.headers.get('cache-control'),'private, no-store');
+    assert.equal(response.headers.has('access-control-allow-origin'),false);
     return response;
   };
-  drive.book = async () => (await (await drive.call()).json()).books[0];
+  drive.list=async()=>(await drive.call()).json();
   return drive;
 }
 
-test('独立配置缺失、主人不匹配或指定了根目录时关闭，绝不借用现有凭据', async t => {
-  const api = fixture(t);
-  for (const READING_DRIVE of [
-    undefined, '', '{', secret.replace(ownerId, 'wrong-owner'), JSON.stringify({...config, type: 'oauth'}),
-    JSON.stringify({...config, sub: 'other'}), JSON.stringify({...config, folder_id: 'root'}),
-    JSON.stringify({...config, folder_id: 'bad/folder'}),
-    JSON.stringify({...config, private_key: config.private_key.repeat(2)}),
-    JSON.stringify({...config, private_key: config.private_key + 'extra'})
-  ]) {
-    const env = {DRIVE_ARCHIVE_AUDIO: secret, READING_DRIVE};
-    assert.deepEqual(await (await api.call('', env)).json(), {enabled: false, books: []});
-    assert.equal((await api.call(invented, env)).status, 404);
-  }
-  assert.deepEqual(await (await api.call('', {READING_DRIVE: secret}, 'someone')).json(), {enabled: false, books: []});
-  assert.equal((await api.call(sample.id)).status, 404);
-  assert.equal((await api.call('?fileId=' + sample.id)).status, 404);
-  assert.equal(api.calls.length, 0);
+test('没有只读账号或文件夹还没共享时，书架照常打开，只是没有云盘的书',async t=>{
+  const drive=fixture(t);
+  assert.deepEqual(await (await drive.call('drive',{})).json(),{enabled:false,books:[],problems:[],weread:null});
+  assert.equal((await drive.call('weread',{})).status,404);
+  assert.equal(drive.calls.length,0);
+  drive.nodes.delete('shelf');
+  assert.deepEqual(await drive.list(),{enabled:false,books:[],problems:[],weread:null});
+  assert.equal((await drive.call('drive/local-'+'0'.repeat(64))).status,404);
+  assert.equal((await drive.call('weread')).status,404);
 });
 
-test('只读签名、固定目录分页、三种格式和大小边界，过滤子目录、快捷方式与不允许下载的文件', async t => {
-  const api = fixture(t);
-  const max = 128 * 1024 * 1024;
-  const epub = {...sample, name: '乙.epub', mimeType: 'application/epub+zip', id: 'E', size: String(max)};
-  const pdf = {...sample, name: '丙.pdf', mimeType: 'application/pdf', id: 'P', size: String(max)};
-  const txt = {...sample, name: '丁.txt', mimeType: 'application/octet-stream', id: 'T', size: String(max / 8)};
-  const blocked = [
-    {parents: ['other']}, {parents: [...sample.parents, 'other']}, {trashed: true},
-    {capabilities: {canDownload: false}}, {capabilities: {}}, {size: '0'}, {size: String(max / 8 + 1)},
-    {mimeType: 'application/vnd.google-apps.shortcut'}, {mimeType: 'text/html'}, {name: 'wrong.html'},
-    {name: 'wrong.pdf'}, {version: null}, {...pdf, size: String(max + 1)}, {...epub, size: String(max + 1)}
-  ].map((patch, i) => ({...sample, ...patch, id: 'blocked' + i}));
-  api.pages = [{files: [sample, ...blocked], nextPageToken: '1'}, {files: [sample, epub, pdf, txt]}];
-  const result = await (await api.call()).json();
-  assert.equal(result.enabled, true);
-  assert.equal(result.books.length, 4);
-  assert.deepEqual(result.books.map(b => b.format), ['txt', 'epub', 'pdf', 'txt']);
-  const {id} = result.books[0];
-  assert.match(id, /^drive-[a-f0-9]{64}$/);
-  assert.deepEqual(result.books[0], {id, title: '样书', author: '甲', format: 'txt', size: 4, version: '8'});
-  assert.equal(result.books[1].author, '');
-  for (const hidden of [sample.id, config.folder_id, ownerId, config.client_email])
-    assert.ok(!JSON.stringify(result).includes(hidden));
-  assert.equal(api.tokens.length, 1);
-  const grant = api.tokens[0];
-  assert.equal(grant.get('grant_type'), 'urn:ietf:params:oauth:grant-type:jwt-bearer');
-  const [head, payload, signature] = grant.get('assertion').split('.');
-  assert.ok(verify('RSA-SHA256', Buffer.from(head + '.' + payload), publicKey, Buffer.from(signature, 'base64url')));
-  const claims = JSON.parse(Buffer.from(payload, 'base64url'));
-  assert.equal(claims.iss, config.client_email);
-  assert.equal(claims.scope, 'https://www.googleapis.com/auth/drive.readonly');
-  assert.equal(claims.aud, 'https://oauth2.googleapis.com/token');
-  assert.equal(claims.exp - claims.iat, 300);
-  assert.ok(!('sub' in claims));
-  assert.equal(api.calls[0].method, 'POST');
-  for (const {url, method, authorization} of api.calls.slice(1)) {
-    assert.equal(method, 'GET');
-    assert.equal(authorization, 'Bearer fixture-only');
-    assert.equal(url.origin, 'https://www.googleapis.com');
-    if (url.pathname.endsWith('/files'))
-      assert.equal(url.searchParams.get('q'), "'" + config.folder_id + "' in parents and trashed = false");
-  }
-  for (const link of api.transport) {
-    assert.equal(link.cache, 'no-store');
-    assert.equal(link.redirect, 'manual');
-    assert.ok(link.signal instanceof AbortSignal);
-  }
+test('只认主人自己的那个文件夹：别人共享来的同名文件夹不算，有两个时不猜',async t=>{
+  const drive=fixture(t);
+  drive.folder('trap','好多鱼书房','',{owners:[{permissionId:'stranger'}]});
+  drive.file('bad','外人的书.txt','坏','trap');
+  drive.file('good','样书.txt','好');
+  assert.deepEqual((await drive.list()).books.map(b=>b.name),['样书.txt']);
+  drive.folder('second','好多鱼书房');
+  assert.equal((await drive.call()).status,503);
 });
 
-test('打开时只认现有目录中的版本，移动、换版或撤权不下发旧文件', async t => {
-  const api = fixture(t);
-  const {id} = await api.book();
-  assert.equal((await api.book()).id, id);
-  assert.equal((await api.call(invented)).status, 404);
-  assert.ok(api.calls.every(c => !c.url.pathname.endsWith(sample.id)));
-  api.pages = [{files: [{...sample, version: '9'}]}];
-  assert.notEqual((await api.book()).id, id);
-  assert.equal((await api.call(id)).status, 404);
-  api.pages = [{files: [sample]}];
-  for (const changed of [{parents: ['elsewhere']}, {trashed: true}, {version: '9'}, {id: 'other'},
-    {capabilities: {canDownload: false}}, {mimeType: 'application/vnd.google-apps.shortcut'}]) {
-    api.getFile = () => ({...sample, ...changed});
-    assert.equal((await api.call(id)).status, 404);
-  }
-  assert.ok(api.calls.every(c => !c.url.searchParams.has('alt')));
-  let inspected = 0;
-  api.getFile = () => ++inspected === 1 ? sample : {...sample, parents: ['moved']};
-  assert.equal((await api.call(id)).status, 404);
-  assert.equal(inspected, 2);
-  api.getFile = () => sample;
-  const root = api.root;
-  let checked = 0;
-  api.root = () => ({...root(), trashed: ++checked === 2});
-  assert.equal((await api.call(id)).status, 404);
-  assert.equal(checked, 2);
+test('列出三种能读的格式，一层子文件夹也算；打不开的说明原因；微信读书那个文件夹里的文字不是书',async t=>{
+  const drive=fixture(t);
+  drive.size=5; // 顺带验证分页
+  drive.file('E','甲 - 作者.epub','epub');
+  drive.file('P','乙.PDF','%PDF','shelf',{mimeType:'application/pdf'});
+  drive.file('T','丙.txt','文');
+  drive.file('X','改过名的丙.txt','文');
+  drive.folder('sub','小说','shelf');
+  drive.file('S','丁.txt','子目录里的书','sub');
+  drive.folder('deep','更深','sub');
+  drive.file('D','戊.txt','再下一层','deep');
+  drive.file('M','己.mobi','x');drive.file('A','庚.azw3','x');
+  drive.file('Z','辛.txt','','shelf');
+  drive.file('B','壬.epub','x','shelf',{size:String(129*1024*1024)});
+  drive.file('N','癸.pdf','x','shelf',{capabilities:{canDownload:false}});
+  drive.file('I','截图.png','x');
+  drive.add('G',{name:'快捷方式.epub',mimeType:'application/vnd.google-apps.shortcut',parents:['shelf'],size:'3'});
+  drive.folder('away','微信读书','shelf');
+  drive.file('W','books.json','[]','away');
+  drive.file('note','某本书.txt','划线不是书','away');
+  const data=await drive.list();
+  assert.equal(data.enabled,true);
+  assert.deepEqual(data.books.map(b=>b.name).sort(),['丁.txt','丙.txt','乙.PDF','甲 - 作者.epub'].sort());
+  assert.deepEqual(data.books.find(b=>b.name==='丁.txt'),{id:'local-'+sha('子目录里的书'),name:'丁.txt',format:'txt',size:18});
+  assert.deepEqual(Object.fromEntries(data.problems.map(p=>[p.name,p.problem])),
+    {'己.mobi':'format','庚.azw3':'format','辛.txt':'empty','壬.epub':'size','癸.pdf':'file','快捷方式.epub':'file'});
+  assert.deepEqual(data.weread,{version:sha('[]'),size:2});
+  assert.ok(!JSON.stringify(data).includes('"W"')&&!JSON.stringify(data).includes('"away"'),'不把云盘编号给页面');
+  assert.equal(await (await drive.call('weread')).text(),'[]');
 });
 
-test('流式读取原书，下载跳转不带令牌，屏蔽上游文件名和响应头', async t => {
-  const api = fixture(t);
-  const {id} = await api.book();
-  api.download = () => new Response('book', {headers: {
-    'Content-Length': '4', 'Set-Cookie': 'ignored=test', 'Content-Type': 'text/html',
-    'Content-Disposition': 'inline; filename="private.txt"'
-  }});
-  const response = await api.call(id);
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get('content-type'), 'text/plain');
-  assert.equal(response.headers.get('content-disposition'), 'attachment; filename="book.txt"');
-  assert.equal(response.headers.get('set-cookie'), null);
-  assert.equal(await response.text(), 'book');
-  api.download = () => Response.redirect('https://synthetic.googleusercontent.com/dl');
-  assert.equal(await (await api.call(id)).text(), 'book');
-  const redirected = api.calls.find(c => c.url.hostname === 'synthetic.googleusercontent.com');
-  assert.equal(redirected.authorization, null);
-  api.download = () => Response.redirect('https://refused.invalid/dl');
-  assert.equal((await api.call(id)).status, 503);
-  assert.ok(!api.calls.some(c => c.url.hostname === 'refused.invalid'));
+test('只用只读权限签名，取书前再核对一次，原样流给浏览器',async t=>{
+  const drive=fixture(t);
+  drive.file('one','样书.txt','整本正文');
+  const {books:[book]}=await drive.list();
+  const [header,claims,signature]=drive.tokens[0].get('assertion').split('.');
+  assert.ok(verify('sha256',Buffer.from(header+'.'+claims),publicKey,Buffer.from(signature,'base64url')));
+  assert.equal(JSON.parse(Buffer.from(claims,'base64url')).scope,'https://www.googleapis.com/auth/drive.readonly');
+  const before=drive.calls.length,response=await drive.call('drive/'+book.id);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('x-reading-size'),'12');
+  assert.equal(await response.text(),'整本正文');
+  assert.deepEqual(drive.calls.slice(before).map(c=>c.url.searchParams.get('alt')||'info'),['info','media'],'刚看过书架时不重复列目录');
+  assert.ok(drive.calls.every(c=>c.method==='GET'||c.url.hostname==='oauth2.googleapis.com'),'从不写云盘');
 });
 
-test('下载长度不匹配、分页不完整、凭据和网络错误安全失败', async t => {
-  const api = fixture(t);
-  const {id} = await api.book();
-  for (const bytes of ['bad', 'wrong']) {
-    api.download = () => new Response(bytes);
-    await assert.rejects((await api.call(id)).arrayBuffer(), /DRIVE_UNAVAILABLE/);
-  }
-  api.download = () => new Response('bad', {headers: {'Content-Length': '3'}});
-  assert.equal((await api.call(id)).status, 503);
-  api.pages = [{files: [sample], incompleteSearch: true}];
-  assert.equal((await api.call()).status, 503);
-  api.pages = [{files: [], nextPageToken: '1'}, {files: [], nextPageToken: '1'}];
-  assert.equal((await api.call()).status, 503);
-  for (const failure of [
-    () => { throw new Error('synthetic private information'); },
-    () => new Response('synthetic private information', {status: 401}),
-    () => Response.json({access_token: 'synthetic', scope: 'unexpected'})
-  ]) {
-    api.grant = failure;
-    const failed = await api.call();
-    assert.equal(failed.status, 503);
-    assert.deepEqual(await failed.json(), {error: 'DRIVE_UNAVAILABLE'});
-  }
+test('改名、移动、重新上传同一个文件，编号不变；内容换了、移出或删掉就取不到旧的',async t=>{
+  const drive=fixture(t);
+  const node=drive.file('one','样书.txt','原文');
+  const {books:[{id}]}=await drive.list();
+  Object.assign(node,{name:'换个名字.txt',version:'9'});
+  assert.equal((await drive.list()).books[0].id,id);
+  assert.equal((await drive.call('drive/'+id)).status,200);
+  drive.nodes.delete('one');
+  drive.file('again','样书.txt','原文');
+  assert.equal(await (await drive.call('drive/'+id)).text(),'原文','旧目录还留在内存里也能找到新位置');
+  drive.nodes.get('again').parents=['elsewhere'];
+  assert.equal((await drive.call('drive/'+id)).status,404);
+  drive.file('again','样书.txt','改过的原文');
+  assert.equal((await drive.call('drive/'+id)).status,404);
 });
 
-test('取书不预读完整文件，用户取消后关闭上游读取', {timeout: 3000}, async t => {
-  const api = fixture(t);
-  const {id} = await api.book();
-  let cancelled = false;
-  api.download = () => new Response(new ReadableStream({
-    start(controller) { controller.enqueue(new TextEncoder().encode('bo')); },
-    cancel() { cancelled = true; }
-  }));
-  const response = await api.call(id);
-  assert.equal(response.status, 200);
-  const reader = response.body.getReader();
-  assert.equal(new TextDecoder().decode((await reader.read()).value), 'bo');
-  await reader.cancel();
-  assert.equal(cancelled, true);
+test('半截文件会中断，云盘出错回 503，地址参数和别的编号一律不认',async t=>{
+  const drive=fixture(t);
+  drive.file('one','样书.txt','一二三四');
+  const {books:[{id}]}=await drive.list();
+  drive.media=()=>new Response('一二');
+  await assert.rejects((await drive.call('drive/'+id)).text());
+  drive.media=()=>new Response('一二三四五');
+  await assert.rejects((await drive.call('drive/'+id)).text());
+  drive.media=()=>new Response(null,{status:500});
+  assert.equal((await drive.call('drive/'+id)).status,503);
+  for(const path of ['drive/one','drive/local-abc','drive/'+id+'?alt=1','drive?q=1','weread/x','cover'])assert.equal((await drive.call(path)).status,404,path);
+  assert.equal((await handleReading(new Request('https://fixture.invalid/api/reading/drive',{method:'PUT',body:'{}'}),{},{ownerId})).status,405);
+  assert.equal((await drive.call('drive',{},'')).status,403);
+});
+
+test('封面只转微信读书的图片，不带身份，不认别的地址',async t=>{
+  const drive=fixture(t),key=url=>Buffer.from(url).toString('base64url');
+  const asked=[];
+  const jpeg=Buffer.from([255,216,255,224,1,2,3]);
+  drive.other=request=>{asked.push([request.url,request.headers.get('authorization'),request.headers.get('cookie')]);
+    return new Response(request.url.includes('html')?'<html>':jpeg,{headers:{'content-type':'application/octet-stream'}});};
+  const good='https://cdn.weread.qq.com/weread/cover/1/x.jpg';
+  const response=await drive.call('cover/'+key(good));
+  assert.equal(response.headers.get('content-type'),'image/jpeg');
+  assert.deepEqual(asked,[[good,null,null]]);
+  assert.equal((await drive.call('cover/'+key('https://cdn.weread.qq.com/html'))).status,502);
+  for(const url of ['https://example.com/a.jpg','https://weread.qq.com.example.com/a.jpg','https://bucket-1.cos.myqcloud.com/a.jpg','file:///etc/passwd',
+    'https://cdn.weread.qq.com:8443/a.jpg','https://a:b@cdn.weread.qq.com/a.jpg','不是地址']){
+    assert.equal(coverUrl(key(url)),null,url);
+    assert.equal((await drive.call('cover/'+key(url))).status,404);
+  }
+  assert.equal(asked.length,2);
 });

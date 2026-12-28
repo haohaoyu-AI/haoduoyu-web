@@ -1,7 +1,7 @@
 import { Inflate } from 'fflate'
 import { MiB } from './text.mjs'
 
-const encrypted = '暂不支持加密的 EPUB，请使用可直接阅读的版本。'
+export const encrypted = '暂不支持加密的 EPUB，请使用可直接阅读的版本。'
 const damaged = 'EPUB 压缩包已损坏，或使用了不支持的压缩格式。'
 function check(valid) {
   if (!valid) throw new Error(damaged)
@@ -76,7 +76,6 @@ export function openArchive(bytes) {
     const name = filename(position + 46, length)
     check(length === u16(local + 26) && name === filename(local + 30, length))
     check(!/[\x00-\x1f\\:]/u.test(name) && !name.startsWith('/') && !name.split('/').includes('..'))
-    if (/^META-INF\/(?:encryption|rights)\.xml$/iu.test(name)) throw new Error(encrypted)
     check(!entries.has(name))
     const start = local + 30 + length + u16(local + 28)
     const packed = u32(position + 20)
@@ -88,7 +87,9 @@ export function openArchive(bytes) {
   check(position === end)
   let expanded = 0
   let packed = 0
-  return function read(path, limit = 8 * MiB) {
+  read.has = path => entries.has(path)
+  return read
+  function read(path, limit = 8 * MiB) {
     const entry = entries.get(path)
     if (!entry) throw new Error('EPUB 缺少目录或正文文件。')
     expanded += entry.size

@@ -1,6 +1,6 @@
 # 书房服务端接入
 
-此目录只含独立 Worker 模块和建表脚本。没有修改工作台入口、迁移清单、线上绑定、账号或共享设置。本地预览默认关闭 Drive，书架和进度只保存在内存里，重启后清空。
+此目录只含独立 Worker 模块和建表脚本。没有修改工作台入口、迁移清单、线上绑定、账号或共享设置。
 
 ## 调用边界
 
@@ -12,14 +12,16 @@
 
 ## 独立存储
 
-`READING_DB` 是独立 D1 绑定。[schema.sql](./schema.sql) 含单条创建 `reading_state` 表的 SQL，未加入主站迁移。没有该绑定或表时，同步接口返回 503，Drive 接口仍可独立使用。
+`READING_DB` 是独立 D1 绑定。[schema.sql](./schema.sql) 含单条创建 `reading_state` 表的 SQL，未加入主站迁移。没有该绑定时进度只留在本机，云盘接口仍可独立使用。
 
 | 路径 | 返回内容 |
 | --- | --- |
 | `GET /api/reading/state` | `{items}`，包含已从书架撤下的书，按最近更新排序 |
 | `PUT /api/reading/state/:id` | 成功返回 `{item}`。版本冲突返回 409 和 `{item}`，其中为服务器当前记录 |
-| `GET /api/reading/drive` | `{enabled,books}`。每本书含 `id, title, author, format, version, size`，大小以字节计 |
-| `GET /api/reading/drive/:id` | 原文件流。找不到旧版本时返回 404，Drive 暂时不能读取时返回 503 |
+| `GET /api/reading/drive` | `{enabled,books,problems,weread}`。`books` 每项含 `id, name, format, size`；`problems` 每项含 `name, problem`；`weread` 含 `version, size` 或为 `null` |
+| `GET /api/reading/drive/:id` | 原文件流，`X-Reading-Size` 是总字节数。文件变了、移走或删掉返回 404，Drive 暂时不能读取时返回 503 |
+| `GET /api/reading/weread` | 微信读书记录 `微信读书/books.json` 的内容 |
+| `GET /api/reading/cover/:地址` | 代取微信读书封面。地址用 base64url 编码，只认微信读书的图片域名 |
 
 状态编号以 `lib-`、`drive-` 或 `local-` 开头，后面至少一个字符。全长不超过 90 个字符，只用小写字母、数字和连字符。使用书库返回的编号或文件摘要，避免将私人书名拼进编号。
 
@@ -33,33 +35,23 @@ PUT 只接收 `application/json`，最多 4096 字节，等待请求体最多 8 
 
 初次写入传 `revision=0`，随后用服务端上次返回的版本。每次成功版本加 1。撤下时传 `saved=false`，保留进度和版本，以防旧设备把书加回来。冲突时先显示服务端进度，等用户确认或重新打开再编辑。若服务端尚无该书，冲突响应给出版本 0 的空记录。
 
-## 只读 Drive 目录
+## 云盘
 
-`READING_DRIVE` 是独立的 JSON 字符串 Secret。仅在专用服务账号**已有**指定图书目录的读取权限时使用。保持未配置即可关闭，无须新建共享。模块不读取工作台其他 Drive 配置。
+沿用录音回听已有的只读服务账号（Secret `DRIVE_ARCHIVE_AUDIO`），只申请 `drive.readonly`，不加新密钥。启用前要把「好多鱼书房」文件夹以「查看者」共享给这个账号。没有配置或还没共享时，`GET drive` 返回 `enabled:false`，书架照常打开。
 
-| 字段 | 要求 |
-| --- | --- |
-| `owner_id` | 与上游传入的主人账号编号完全相同 |
-| `folder_id` | 专用图书目录的真实 ID，拒绝根目录别名 `root` |
-| `type` | 固定为 `service_account` |
-| `client_email` | 专用服务账号邮箱 |
-| `private_key` | PKCS#8 PEM 私钥，限 Secret 保存 |
-| `private_key_id` | 可选的私钥编号 |
-
-未配置或账号不匹配时，目录接口返回 `{"enabled":false,"books":[]}`，取书接口返回 404。登录令牌只在本次请求中使用。模块仅申请 `drive.readonly`，不使用账号委托。该权限范围由 Google 定义，具体目录边界由模块核验。可参考 Google 的[服务账号授权](https://developers.google.com/identity/protocols/oauth2/service-account)、[目录分页](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list)和[读取文件](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/get)说明。
-
-只收录目录直属、可下载、未移入回收站的非空文件。TXT 上限 16 MiB，EPUB 和 PDF 上限 128 MiB。扩展名和文件类型须匹配，也接受通用二进制类型。文件名可用 `书名 - 作者.epub`，没有分隔符时作者留空。子目录和快捷方式不会被展开。每页请求 500 个条目，最多读取 10 页。目录不完整时返回 503，避免把半份书单当成完整结果。
-
-书籍编号由账号、目录、文件及 Drive 版本共同生成。Drive 版本变化会生成新编号，旧进度不会自动转移。取书时重新查目录，下载前后都核对文件位置、权限和版本，在开始转发前再查目录。元数据和等待下载响应头共用 20 秒时限，文件传输最多 120 秒，客户端可提前取消。原书按流传输，超过声明大小或中途截断会终止，客户端须丢弃不完整的文件。
+- 按名字找文件夹，并核对它和录音文件夹属于同一个主人。别人共享来的同名文件夹不算；找到两个时返回 503，不猜。
+- 列根目录和一层子文件夹。`微信读书` 子文件夹只取 `books.json`，里面的 Markdown 不当成书。
+- TXT 上限 16 MiB，EPUB 和 PDF 上限 128 MiB。其他格式和有问题的文件列进 `problems`。
+- 书的编号是 `local-` 加 Drive 给出的 SHA-256，与本机导入同一个文件得到的编号相同。
+- 清单在内存里留五分钟。取书前重新核对文件的位置、大小和摘要，内容变了就不给旧的。半截文件会中断，浏览器收完还会再核对一次摘要。
+- 日志里不写书名、文件编号和密钥。
 
 ## 本地验证
 
-在仓库根目录使用 Node 24 执行以下命令。仅使用合成账号、临时密钥和模拟文件，测试不会访问真实 Google Drive。
+在仓库根目录使用 Node 24 执行。仅使用合成账号、临时密钥和模拟文件，不会访问真实 Google Drive。
 
 ```sh
 node --test reading/tests/server*.test.mjs
 ```
 
-[server-db.mjs](../tests/server-db.mjs) 的 `openReadingDB()` 创建独立 SQLite 内存库并自动加载建表脚本，结束时调用 `close()`。预览代码可将它作为 `env.READING_DB` 传入。该适配器仅用于本地，不应打包进 Worker。
-
-[Worker 联调测试](../tests/server-worker.test.mjs) 使用仓库根目录已有的 Miniflare，设置 `d1Persist: false`，在本地 D1 上通过 `prepare(sql).run()` 初始化整条 SQL，所有出站请求由模拟服务接收。单独取出书房且未安装 Miniflare 时，该项会明确标记为跳过。
+Worker 联调使用仓库根目录的 Miniflare，没有安装时会标明跳过。
