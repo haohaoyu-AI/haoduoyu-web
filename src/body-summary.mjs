@@ -5,6 +5,7 @@ import {beijingDay,shift} from './lib/time.mjs';
 import {noteEditor,limitNoteWrites} from './public-note-access.mjs';
 import {labelsFor,labelsForView} from './note-entries.mjs';
 import {askOpenAi,reviewAiChoice,runReviewAi} from './review-ai.mjs';
+import {automaticRoute} from './ai-auto-route.mjs';
 
 // A weekly summary of the bowel and bladder notes. Results and the owner's background text live in the audit
 // log under fixed ids, like the other AI output: no schema change, included in backups, never edits a note.
@@ -27,9 +28,11 @@ async function latest(db,owner,id) {
   if (!row) return null;
   try { return {...JSON.parse(row.detail_json),saved_at:row.created_at}; } catch { return null; }
 }
-async function record(db,owner,action,id,detail) {
-  await statement(db,'INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)',
-    randomUUID(),actorId(owner),'body-summary.'+action,id,JSON.stringify(detail),new Date().toISOString()).run();
+async function record(db,owner,action,id,detail,guard) {
+  const result=await statement(db,`INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at)
+    SELECT ?,?,?,?,?,? WHERE ${guard?.where??'1'}`,
+    randomUUID(),actorId(owner),'body-summary.'+action,id,JSON.stringify(detail),new Date().toISOString(),...guard?.args??[]).run();
+  if(guard&&result.meta?.changes!==1)guard.changed();
 }
 /** Monday-based Beijing weeks: the last complete one, and the current one up to today. */
 export function bodySummaryWeeks(now = Date.now()) {
@@ -78,7 +81,7 @@ function parse(output) {
     alerts:(Array.isArray(data?.alerts) ? data.alerts : []).slice(0,4).map(item => text(item,120)).filter(Boolean)};
 }
 
-async function generate(db,owner,env,week,context) {
+async function generate(db,owner,env,week,context,actor,onGuard) {
   const from = shift(week.start,-7 * LOOKBACK_WEEKS);
   const [rows,before] = await consistentRead(db,async store => [await entriesFor(store,owner,from,week.end),
     await store.get(`SELECT 1 AS found FROM matrix_note_entries WHERE user_id=? AND category IN ('life','work') AND deleted_at IS NULL
@@ -97,9 +100,8 @@ async function generate(db,owner,env,week,context) {
     comparable ? `前 ${LOOKBACK_WEEKS} 周记录（${from} 起，只用于比较；其中完整记录的周：${recorded.map(start => start + ' 起').join('、')}，` +
       `previous 只按这 ${recorded.length} 周平均）：` : `更早的记录还不满 ${MIN_COMPARE_WEEKS} 个整周，不够比较：previous 必须为 null，不要写“和之前比”这一节。` +
       `下面的更早记录只用来判断哪些情况是第一次出现：`,...(earlier.length ? earlier.map(line) : ['（没有）'])].join('\n');
-  const result = await runReviewAi(db,owner,env,'body',{},choice => askOpenAi({env,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,
-    effort:choice.effort,
-    system:SYSTEM,user,maxTokens:choice.effort ? 8000 : 2500}));
+  const result = await runReviewAi(db,owner,env,'body',{},choice => askOpenAi({env,...choice,
+    system:SYSTEM,user,maxTokens:choice.effort ? 8000 : 2500}),{actor,onGuard});
   const summary = parse(result.text);
   if (!comparable) { summary.previous = null; summary.sections = summary.sections.filter(section => !/之前/.test(section.title)); }
   return {...base,...summary,previous_weeks:comparable ? recorded.length : 0,format:SUMMARY_FORMAT,model:result.model};
@@ -112,14 +114,21 @@ export async function handleBodySummary(db,request,route,owner,env,origin) {
   const method = request.method, url = new URL(request.url), store = storeFor(db);
   if (url.search) invalid('小结接口不接受查询参数');
   if (method === 'GET' && route === BODY_SUMMARY_ROUTES[0]) {
-    if (!await noteEditor(store,request,owner,env,'notes',origin)) throw fail(403,'FORBIDDEN','当前身份无权查看小结');
+    const actor=await noteEditor(store,request,owner,env,'notes',origin);
+    if (!actor) throw fail(403,'FORBIDDEN','当前身份无权查看小结');
     const weeks = bodySummaryWeeks(), [last,current,context] = await Promise.all([latest(db,owner,entity.week(weeks.last.start)),
       latest(db,owner,entity.week(weeks.current.start)),latest(db,owner,entity.context())]);
     const choice = await reviewAiChoice(db,owner,env,'body');
-    return json({weeks,last:fresh(last),current:fresh(current),context:context?.text || '',configured:Boolean(choice.key && choice.model)});
+    let paused='';
+    if(choice.automatic) {
+      try {await automaticRoute(db,owner,env,'body',choice,{actor});}
+      catch(error) {paused=error.code==='AI_AUTO_PAUSED'?error.message:'暂时无法核实 AI 使用条件，已暂停生成';}
+    }
+    const configured=!paused&&choice.model!=='off'&&Boolean(choice.automatic||choice.key&&choice.model);
+    return json({weeks,last:fresh(last),current:fresh(current),context:context?.text || '',configured,...(paused?{paused}:{})});
   }
   if (!['POST','PUT'].includes(method)) throw fail(404,'NOT_FOUND','小结接口不存在');
-  await noteEditor(store,request,owner,env,'notes',origin,{write:true});
+  const actor=await noteEditor(store,request,owner,env,'notes',origin,{write:true});
   limitNoteWrites(owner,'notes');
   const input = await bodyFor(request);
   if (!input || typeof input !== 'object' || Array.isArray(input)) invalid('请求内容无效');
@@ -138,7 +147,9 @@ export async function handleBodySummary(db,request,route,owner,env,origin) {
   // Opening the page on two devices at once should not pay twice; only an explicit redo replaces a summary.
   if (fresh(saved) && !input.redo && (week.complete || saved.week_end === week.end)) return json(saved);
   const context = (await latest(db,owner,entity.context()))?.text || '';
-  const summary = await generate(db,owner,env,week,context);
-  await record(db,owner,'saved',id,summary);
+  let guard;
+  const summary = await generate(db,owner,env,week,context,actor,value=>{guard=value;});
+  await record(db,owner,'saved',id,summary,guard);
+  await guard?.check();
   return json({...summary,saved_at:summary.generated_at});
 }

@@ -39,7 +39,7 @@ export async function backfillCandidates(store,owner,label,today) {
 export async function handleLabelBackfill(db,request,owner,env,origin) {
   if(request.method!=='POST')throw fail(404,'NOT_FOUND','接口不存在');
   noteEntryQuery(new URL(request.url).searchParams,[]);
-  await noteEditor(storeFor(db),request,owner,env,'notes',origin,{write:true});
+  const actor=await noteEditor(storeFor(db),request,owner,env,'notes',origin,{write:true});
   const input=await bodyFor(request);
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).join(',')!=='label')invalid('请提供标签');
   const label=noteLabel(input.label);
@@ -53,7 +53,7 @@ export async function handleLabelBackfill(db,request,owner,env,origin) {
   const {off}=await modelOff(db,env);
   if(off)return Response.json({data:{needs_model:false,off:true,label,items:[],scanned:rows.length}});
   const list=rows.map((row,index)=>`${index+1}|${row.date}|${row.text.replace(/\s+/g,' ').trim().slice(0,SNIPPET)}`).join('\n');
-  const result=await ask(db,owner,env,SYSTEM,`标签：${label}\n碎碎念：\n${list}`,600);
+  const result=await ask(db,owner,env,SYSTEM,`标签：${label}\n碎碎念：\n${list}`,600,{actor});
   const picked=[...new Set(reply(result.text).map(Number))].filter(n=>Number.isInteger(n)&&n>=1&&n<=rows.length);
   const items=picked.slice(0,BACKFILL_MATCHES).map(n=>rows[n-1]).sort((a,b)=>b.date.localeCompare(a.date)||b.created_at.localeCompare(a.created_at))
     .map(({id,category,date,text,version})=>({id,category,date,text,version}));

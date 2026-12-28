@@ -55,7 +55,8 @@ async function apiTransport(path, opts, alive, rejectAuthHeaders) {
     throw Object.assign(new Error("当前请求未获授权。"), {status: response.status, code: "AUTH_DENIED"});
   }
   // 全局搜索用 POST 只是不想把字放进地址，什么都没改，手上读好的照旧用。
-  if (response.ok && path !== "/search" && path !== "/note-entries/search" && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
+  if (response.ok && path !== "/search" && path !== "/note-entries/search" && !/^\/buddy\/chat\/(aya|erha)\/home$/.test(path) &&
+      !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
     if (["/auth/login", "/auth/logout", "/auth/password", "/auth/setup", "/auth/sign-out", "/auth/sign-out-everywhere"].includes(path))
       resetSessionIndexes();
     else clearArticleIndexes();

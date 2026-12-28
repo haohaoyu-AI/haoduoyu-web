@@ -32,6 +32,9 @@ function seal(list,env) {
 }
 async function read(store,env,record=recordId) {
   const row=await store.get('SELECT detail_json FROM audit WHERE id=?',record);
+  return decodeKeys(row,env);
+}
+function decodeKeys(row,env) {
   if(!row)return [];
   const key=encryptionKey(env);
   try {
@@ -43,6 +46,16 @@ async function read(store,env,record=recordId) {
 function defaultEntries(env) {
   return ['openai','gemini'].map(type=>({type,key:env[type==='openai'?'OPENAI_API_KEY':'GEMINI_API_KEY']?.trim()}))
     .filter(r=>r.key&&/^[\x21-\x7e]{20,512}$/.test(r.key)).map(r=>({...r,id:'env-'+createHash('sha256').update(r.key).digest('hex')}));
+}
+// 首家等待期间可能删除或替换备用钥匙。与登录和设置取同一份数据库快照，再按当前列表判断内置钥匙是否启用。
+export async function checkSendingKey(db,env,entry,guard) {
+  const claude=entry.type==='claude';
+  const row=await storeFor(db).get(`SELECT (SELECT detail_json FROM audit WHERE id=?) AS detail_json
+    WHERE ${guard.where}`,claude?claudeRecordId:recordId,...guard.args);
+  if(!row)guard.changed();
+  const list=decodeKeys(row.detail_json===null?null:row,env);
+  const active=claude||list.length?list:defaultEntries(env);
+  if(!active.some(k=>k.id===entry.id&&k.type===entry.type&&k.key===entry.key&&k.baseUrl===entry.baseUrl))guard.changed();
 }
 // 只返回实际启用的内置服务名，密钥、散列和地址均不进入响应。
 const snapshot=(keys,env,troubles)=>({keys:keys.map(({id,type,note,key})=>({id,type,note,last4:key.slice(-4),...keyState(troubles.get(id))})),
@@ -204,6 +217,16 @@ async function rest(db,id,failure) {
   await db.prepare(`INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id)
     DO UPDATE SET detail_json=excluded.detail_json,created_at=excluded.created_at WHERE excluded.created_at>=matrix_audit.created_at`)
     .bind(TROUBLE+id,'ai-settings','ai-keys.cooldown',TROUBLE+id,JSON.stringify({reason:failure.reason}),at).run();
+}
+// 失效的模型只在这个来源上暂缓，不能连累同一把钥匙的其他模型或原来的手动选择。
+export const autoModelId=({kind,provider,sourceId,entry,model})=>'model:'+createHash('sha256')
+  .update(JSON.stringify([kind,provider,sourceId,entry?.id,model])).digest('hex');
+export async function restAfterAutoFailure(db,feature,row,error) {
+  if(error?.reason==='model'||error?.status===404)return rest(db,autoModelId(row),{reason:'model',cool:SHORT_REST_MAX_MS});
+  const {entry}=row;
+  if(!entry||ONE_OFF.includes(error?.reason))return;
+  if(error?.aiRetry)await rest(db,entry.id,{reason:error.reason||'busy',cool:error.cool});
+  else if(error?.aiNext)await rest(db,lostId(feature,entry),{reason:'lost'});
 }
 // 等待时间到此为止，下次就再试；为什么歇着还留着，等真的用成了才算好。
 const wakeUp=(db,id)=>db.prepare('UPDATE matrix_audit SET created_at=? WHERE id=?').bind(new Date(Date.now()-REST_MS).toISOString(),TROUBLE+id).run();

@@ -105,7 +105,7 @@ export function accountView(id,saved,rows,now=Date.now()) {
   const untouched=unpriced>0&&left!==null&&left>0&&left===Math.max(0,(adjusted?calibration.balance_usd:quota)*1e6);
   const percent=left===null||untouched?null:total?Math.round(left/total/1e4):0;
   const group=name=>[...new Set(current.map(row=>row[name]))].map(value=>({[name]:value,...totals(current.filter(row=>row[name]===value))}));
-  return {id,quota_usd:quota,reset_day:settings.reset_day,cap_usd:settings.cap_usd,
+  return {id,gift_usd:settings.gift_usd??null,quota_usd:quota,reset_day:settings.reset_day,cap_usd:settings.cap_usd,
     calibration:calibration?{balance_usd:calibration.balance_usd,at:calibration.at,in_use:Boolean(adjusted)}:null,
     period,usage:{...totals(current),models:group('model')},key_usage:group('key'),
     remaining_usd:left===null?null:dollars(left),remaining_excludes:left===null?0:unpriced,remaining_percent:percent,low:percent!==null&&percent<20,

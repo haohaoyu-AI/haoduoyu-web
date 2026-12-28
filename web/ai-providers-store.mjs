@@ -28,17 +28,21 @@ export async function loadProviders() {
 export async function sendProviders(name,path,body,method='POST') {
   const mine=providerBox();
   if(mine.busy)throw Object.assign(new Error('上一步还没做完，稍等一下再点'),{waiting:true});
+  const current=()=>{if(mine!==providerBox())throw Object.assign(new Error('登录已切换'),{stale:true});};
   mine.busy=name;emitProviders();
   try {
     const data=await apiNetwork('/ai-providers'+path,{method,body});
+    current();
     providerTurn++; // 正在路上的旧读取作废
     if(data.providers){mine.view=data;mine.loading=false;mine.error='';}
     else if(data.notices&&mine.view)mine.view={...mine.view,notices:mine.view.notices.map(item=>
       data.notices.some(left=>left.id===item.id)?item:{...item,seen:true})};
     return data;
   }catch(error) {
+    current();
     if(error.status===409&&['VERSION_CONFLICT','KEY_CHANGED'].includes(error.code)) {
       const view=await apiNetwork('/ai-providers').catch(()=>null);
+      current();
       if(view){providerTurn++;mine.view=view;mine.loading=false;}
       throw Object.assign(new Error('别处刚改过，已读到最新的。核对后再点一次。'),{conflict:true});
     }

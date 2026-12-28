@@ -167,3 +167,17 @@ test('录音里自己点的「找出待办」不自动收起',async t=>{
   await suggest.findTodosIn('recording:a',{text:'明天下午买绿植',scope:'看了全文'});
   t.mock.timers.tick(suggest.SUGGEST_STAY_MS*4);assert.match(shown({id:'recording:a',labels:[]}).textContent,/买绿植/);
 });
+
+test('自动选用暂停时立即说明原因，不重发；本地识别照样要确认，原文入口还在',async()=>{
+  let calls=0;
+  globalThis.__suggestApi=async()=>{calls++;throw failure(409,'AI_AUTO_PAUSED','没有核实扣费限制');};
+  const item=note();await suggest.suggestForNote(item,[]);
+  assert.match(shown(item).textContent,/没有核实扣费限制/);
+  assert.doesNotMatch(shown(item).textContent,/重试/);
+  await suggest.suggestForNote(item,[]);assert.equal(calls,1);
+  const day={date:'2026-12-22'},form=Object.assign(new Node('form'),{id:'todo-form'}),root=new Node('div');root.append(form);
+  globalThis.__suggestApi=async()=>({needs_model:true,kind:'once',when:'day',date:'2026-12-23',text:'买绿植',local:true,notice:'余额待核实'});
+  await smart.startSmartTodo(day,'明天买绿植',{repaint:()=>smart.paintSmartTodo(root,day)});
+  assert.match(root.textContent,/余额待核实.*本地规则识别.*买绿植.*确认.*按原文添加/);
+  smart.clearSmartTodo();
+});

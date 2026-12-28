@@ -1033,3 +1033,218 @@ test('固定助手：只有签名能力上线才能发送；换模型保留本�
   assert.equal((await me.web('POST','/auth/buddy-chat-devices/revoke',{id:devices.data.devices[0].id})).status,200);
   assert.equal((await chat('Finish',{model:erha,id:last,answer:'撤权后'})).status,409);
 });
+
+const catalog=(who='aya',version='1',revision='a')=>({provider:'codex',model:'home-'+who,effort:'persistent',
+  busy:false,history:true,version:version.repeat(64),revision:revision.repeat(64),destination:(who==='aya'?'e':'f').repeat(64)});
+const deskHeaders={'X-Buddy-Accept-Viewing':'1','X-Buddy-Accept-Home':'1'};
+const viewPull=(s,home,opts={})=>s.desk({op:'pull',slots:{aya:[0],erha:[0]},on:ON,home,...opts},{headers:deskHeaders});
+const random64=length=>randomBytes(length).toString('base64');
+const requestView=(record,id=randomUUID())=>({id,key:random64(65),version:record.version,revision:record.revision,op:'start'});
+const readView=({id,version,revision})=>({id,version,revision,op:'read'});
+const viewAnswer=(who,{id,version,revision})=>({op:'homeReply',id,version,revision,who,box:{key:random64(65),iv:random64(12),data:random64(1024)}});
+
+test('主聊天独立展示本人模型和忙碌状态，旧版接单台兼容，改变或失效会唤醒页面',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true});
+  await s.pull();
+  const old=(await me.chat('GET')).data;
+  assert.ok(!old.home);
+  const info=catalog(),home={aya:info,erha:catalog('erha','2')};
+  assert.equal((await viewPull(s,{...home,erha:{...home.erha,workspace:'不应展示'}})).status,400);
+  assert.equal((await viewPull(s,home,{on:{...ON,aya:'off'}})).status,400);
+  const first=await viewPull(s,home);
+  assert.equal(first.status,200,first.text);
+  assert.deepEqual(first.data.requests,[]);
+  assert.equal(first.data.homeProtocol,1);
+  const now=(await me.chat('GET')).data;
+  const {destination,...display}=info;
+  const {route,...visible}=now.home.aya;
+  assert.match(route,/^[0-9a-f]{32}$/);
+  assert.deepEqual(visible,{...display,options:[]});
+  assert.equal(JSON.stringify(now).includes(destination),false);
+  assert.equal(now.home.erha.model,'home-erha');
+  assert.notEqual(old.tag,now.tag);
+  const seen=tag=>me.web('GET','/buddy/chat',undefined,{'X-Buddy-Seen':tag});
+  assert.equal((await seen(now.tag)).data.same,true);
+  await viewPull(s,{aya:{...info,busy:true,revision:'b'.repeat(64)}});
+  const latest=(await seen(now.tag)).data;
+  assert.equal(latest.home.aya.busy,true);
+  assert.equal(latest.home.erha,undefined);
+  await s.pull();
+  assert.equal((await seen(latest.tag)).data.home,undefined);
+  assert.equal((await me.chat('POST','/aya/home',requestView(info))).code,'HOME_CHANGED');
+  assert.deepEqual(await s.rows(),[]);
+});
+test('主聊天临时密封结果分设备、助手和代次隔离，取走即清。普通会话和投递队列不含取阅请求',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true}),second=await s.device({chat:true}),other=await s.device();
+  const home={aya:catalog(),erha:catalog('erha','2')};
+  await viewPull(s,home);
+  const request=requestView(home.aya),answer=viewAnswer('aya',request),read=readView(request);
+  const post=(act,person=me,path='/aya/home')=>person.chat('POST',path,act);
+  const rev=await s.revision();
+  assert.equal((await post(request,other)).status,403);
+  assert.equal((await me.chat('POST','/aya/home',request,'other')).code,'CHAT_GRANT');
+  assert.equal((await post(request,me,'/agent-aya/home')).status,404);
+  assert.equal((await post(request,me,'/erha/home')).code,'HOME_CHANGED');
+  assert.equal((await post({...request,text:'不应进入聊天'})).status,400);
+  const start=await post(request);
+  assert.equal(start.status,200,start.text);assert.equal(start.data.pending,true);
+  assert.equal((await post(read)).data.pending,true);
+  const pull=await viewPull(s,home);
+  assert.deepEqual(pull.data.items,[]);
+  assert.deepEqual(pull.data.requests,[{id:request.id,key:request.key,who:'aya',version:request.version,revision:request.revision}]);
+  assert.equal((await s.desk({...answer,text:'没有正文'})).status,400);
+  assert.equal((await s.desk({...answer,who:'erha'})).data.saved,false);
+  const done=await s.desk(answer);
+  assert.equal(done.status,200,done.text);assert.equal(done.data.saved,true);
+  assert.deepEqual((await viewPull(s,home)).data.homeReady,['aya']);
+  assert.equal((await s.desk(answer)).data.saved,false);
+  assert.equal((await post(read,second)).code,'HOME_EXPIRED');
+  assert.equal((await post(read,me,'/erha/home')).code,'HOME_CHANGED');
+  assert.equal((await me.chat('GET')).text.includes(answer.box.data),false);
+  const result=await post(read);
+  assert.equal(result.headers.get('cache-control'),'private, no-store');
+  assert.deepEqual(result.data,{id:request.id,pending:false,box:answer.box});
+  assert.deepEqual((await viewPull(s,home)).data.homeReady,[]);
+  assert.equal((await post(read)).code,'HOME_EXPIRED');
+  assert.deepEqual(await s.rows(),[]);
+  assert.equal(await s.revision(),rev);
+});
+test('主聊天已切换、设备撤权或页面超时，未取的密文和迟到响应都作废',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true}),home={erha:catalog('erha','3')};
+  const post=body=>me.chat('POST','/erha/home',body);
+  const count=async()=>Number((await s.app.db.prepare("SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE state IN ('home-wait','home-ready')").first()).n);
+  await viewPull(s,home);
+  const a=requestView(home.erha);
+  assert.equal((await post(a)).status,200);
+  await viewPull(s,{erha:catalog('erha','4')});
+  assert.equal((await post(readView(a))).code,'HOME_CHANGED');
+  assert.equal((await s.desk(viewAnswer('erha',a))).data.saved,false);
+  assert.equal(await count(),0);
+  await viewPull(s,home);
+  const sealed=requestView(home.erha);
+  await post(sealed);
+  assert.equal((await s.desk(viewAnswer('erha',sealed))).data.saved,true);
+  // 同一次主聊天中撤回整轮。切换前密封好的结果也不能再取。
+  home.erha.revision='f'.repeat(64);
+  await viewPull(s,home);
+  assert.equal((await post(readView(sealed))).code,'HOME_CHANGED');
+  assert.equal((await post({...readView(sealed),revision:home.erha.revision})).code,'HOME_EXPIRED');
+  assert.equal(await count(),0);
+  const abandoned=requestView(home.erha);
+  await post(abandoned);
+  await s.app.db.prepare("UPDATE matrix_buddy_chat SET created_at=? WHERE state='home-wait'").bind(new Date(Date.now()-46000).toISOString()).run();
+  assert.deepEqual((await viewPull(s,home)).data.requests,[]);
+  assert.equal(await count(),0);
+  const b=requestView(home.erha),c=requestView(home.erha);
+  await post(b);await post(c);
+  assert.equal((await s.desk(viewAnswer('erha',b))).data.saved,true);
+  assert.equal(await count(),2);
+  const base='/auth/buddy-chat-devices',devices=(await me.web('GET',base)).data.devices;
+  assert.equal((await me.web('POST',base+'/revoke',{id:devices[0].id})).data.revoked,true);
+  assert.equal((await post(readView(b))).status,403);
+  assert.equal((await s.desk(viewAnswer('erha',c))).data.saved,false);
+  assert.deepEqual((await viewPull(s,home)).data.requests,[]);
+  assert.equal(await count(),0);
+});
+
+test('AI 资源只显示有效的直聊目录，报到不能授予文本任务、额度或自动扣费能力',async t=>{
+  const {reportedCli}=await import('../src/ai-cli-status.mjs');
+  const s=await chatSite(t),{app,owner,env}=s;
+  const bridge=reportedCli(app.db,owner,env),list=()=>bridge.list({owner});
+  assert.deepEqual(await list(),[]);
+  assert.equal((await s.desk({op:'cliPull',models:['cli-astra','cli-sonnet','cli-carbon']})).status,200);
+  const rows=await list();
+  assert.deepEqual(rows.map(r=>r.provider),['openai','claude','gemini']);
+  for(const row of rows){
+    assert.equal(row.reported,true);
+    for(const field of ['verified','authorized','noExtraCharge','hardLimit'])assert.equal(row[field],false);
+    assert.deepEqual(row.features,[]);
+    assert.equal(row.remainingUnits,undefined);
+  }
+  assert.equal(bridge.run,undefined);
+  assert.deepEqual(await bridge.list({owner:randomUUID()}),[]);
+  assert.deepEqual(await reportedCli(app.db,owner,{...env,BUDDY_CHAT_DESK_PUBLIC:pair().pub}).list({owner}),[]);
+  await app.db.prepare("UPDATE matrix_buddy_chat SET updated_at=? WHERE state='cli-live'").bind(new Date(Date.now()-96000).toISOString()).run();
+  assert.deepEqual(await list(),[]);
+});
+
+test('队列按原主聊天投递，切模型可继续，同位置换号后不再认领、预检或提交旧话',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true});
+  const before=catalog(),home={aya:before,erha:catalog('erha','2')};
+  const after={...before,destination:'0'.repeat(64),version:'7'.repeat(64)};
+  await viewPull(s,home);
+  const queue=async text=>{
+    const route=(await me.chat('GET')).data.home.aya.route;
+    const r=await me.web('POST','/buddy/chat/aya',{id:randomUUID(),text},{'X-Buddy-Chat':'1','X-Buddy-Grant':me.grant,'X-Buddy-Route':route});
+    assert.equal(r.status,201,r.text);assert.equal(r.text.includes(before.destination),false);
+    return {id:r.data.message.id,turn:randomUUID()};
+  };
+  const a=await queue('留在旧主聊天'),b=await queue('准备认领'),c=await queue('等待预检'),d=await queue('等待提交');
+  const change=await viewPull(s,{...home,aya:{...before,model:'next',effort:'medium',version:'2'.repeat(64)}});
+  assert.equal(change.data.items.length,4);
+  for(const item of [b,c,d]){
+    const result=await s.desk({op:'claim',...item});assert.equal(result.data.destination,before.destination);
+  }
+  assert.equal((await s.desk({op:'permit',...d,sent:false})).data.prepared,true);
+  assert.equal((await viewPull(s,{...home,aya:after})).data.items.some(x=>x.id===a.id),false);
+  assert.equal((await s.desk({op:'claim',...a})).code,'CHAT_GONE');
+  assert.equal((await s.desk({op:'claim',...b})).code,'CHAT_GONE');
+  assert.equal((await s.desk({op:'permit',...c,sent:false})).code,'CHAT_GONE');
+  assert.equal((await s.desk({op:'commit',...d,request:randomUUID()})).code,'CHAT_GONE');
+  const snap=(await me.chat('GET')).data.chats.aya.messages;
+  assert.equal(snap.length,4);
+  for(const x of snap) {assert.equal(x.state,'failed');assert.equal(x.why,'unverified');}
+  const e=await queue('改绑后另发');
+  assert.equal((await s.desk({op:'claim',...e})).data.destination,after.destination);
+});
+
+test('回到旧接单台，即使设备还在，未领的临时结果也撤下',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true});
+  const home={aya:catalog()};
+  await viewPull(s,home);
+  const request=requestView(home.aya);
+  assert.equal((await me.chat('POST','/aya/home',request)).data.pending,true);
+  assert.equal((await s.desk(viewAnswer('aya',request))).data.saved,true);
+  const previous=await s.pull();
+  assert.equal(previous.data.requests,undefined);
+  const count=await s.app.db.prepare("SELECT count(*) AS n FROM matrix_buddy_chat WHERE state LIKE 'home-%'").first();
+  assert.equal(count.n,0);
+  await viewPull(s,home);
+  assert.equal((await me.chat('POST','/aya/home',readView(request))).code,'HOME_EXPIRED');
+});
+
+test('主聊天协商时不领旧话也不接新话，旧接单台的无标记话不能跟投新登记',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true});
+  await s.pull();
+  const old=await me.say('aya','原登记');
+  assert.equal(old.status,201,old.text);
+  const pulse=await s.desk({op:'pull',on:ON,slots:{aya:[0],erha:[0]}},{headers:deskHeaders});
+  assert.equal(pulse.data.homeProtocol,1);
+  assert.deepEqual(pulse.data.items,[]);
+  for(const who of ['aya','erha'])assert.equal((await me.say(who,'重启未就绪')).code,'CHAT_UNAVAILABLE');
+  const next=await viewPull(s,{aya:catalog(),erha:catalog('erha','2')});
+  assert.deepEqual(next.data.items,[]);
+  assert.equal((await s.desk({op:'claim',id:old.data.message.id,turn:randomUUID()})).code,'CHAT_GONE');
+});
+test('主聊天按点击时的目标入队，换模型不影响，慢网、漏标记和重试不能跟投新对话',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true}),another=await s.device({chat:true});
+  const info=catalog();
+  await viewPull(s,{aya:info});
+  const tag=async device=>(await device.chat('GET')).data.home.aya.route;
+  const first=await tag(me),elsewhere=await tag(another);
+  const send=(route,id=randomUUID())=>me.web('POST','/buddy/chat/aya',{id,text:'点击时发给旧主聊天'},
+    {'X-Buddy-Chat':'1','X-Buddy-Grant':me.grant,'X-Buddy-Route':route});
+  assert.notEqual(first,elsewhere);
+  assert.equal((await send(elsewhere)).code,'CHAT_CHANGED');
+  assert.equal((await me.say('aya','旧页面发话')).code,'CHAT_CHANGED');
+  await viewPull(s,{aya:{...info,model:'next',version:'c'.repeat(64)}});
+  assert.equal(await tag(me),first);
+  const id=randomUUID();
+  assert.equal((await send(first,id)).status,201);
+  await viewPull(s,{aya:{...info,version:'c'.repeat(64),destination:'f'.repeat(64)}});
+  const after=await tag(me);
+  assert.notEqual(after,first);
+  assert.equal((await send(first)).code,'CHAT_CHANGED');
+  assert.equal((await send(first,id)).data.replayed,true);
+  assert.equal((await send(after)).status,201);
+});

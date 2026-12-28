@@ -7,7 +7,7 @@ const {response} = require('./browser-pwa-outbox.cjs');
 
 async function check(browser,width,height) {
   const origin='http://127.0.0.1:50124',page=await browser.newPage({viewport:{width,height},serviceWorkers:'block'});
-  let pending=null;
+  let pending=null,home;
   const errors=[],writes=[],aya='agent-aya',erha='agent-erha';
   const agents={[aya]:{'cli-astra':['medium','high'],'cli-opus':['high']},[erha]:{'cli-neon':['high'],'cli-carbon':['high']}};
   const msg=(text,model='cli-astra',effort='medium')=>({id:text,role:'buddy',text,at:new Date().toISOString(),model,effort});
@@ -37,7 +37,7 @@ async function check(browser,width,height) {
     if(path.endsWith('/buddy'))return ok({chat:true,tasks:[],now:new Date().toISOString(),signal:{
       at:new Date().toISOString(),desk:'ok',aya:{on:true,busy:false},erha:{on:true,busy:false}}});
     if(path.endsWith('/auth/buddy-chat-devices'))return ok({state:'allowed',grant:'synthetic',devices:[]});
-    if(path.endsWith('/buddy/chat'))return ok({...base,desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''},
+    if(path.endsWith('/buddy/chat'))return ok({...base,home,desk:{on:{aya:'all',erha:'all'}},can:{aya:'',erha:''},
       chats:{aya:{epoch:0,messages:[msg('原来的阿雅对话')]},erha:{epoch:0,messages:[]}}});
     if(name===aya&&pending){
       const active=pending;pending=null;agentActivity[aya]='taken';
@@ -129,6 +129,36 @@ async function check(browser,width,height) {
     await page.getByText('收到第 3 句话。').waitFor();
     assert.equal(await select.inputValue(),'cli-carbon:high');
     assert.equal(writes.length,3);
+
+    // 主聊天上线后，头像回到本人，原固定助手仍能从菜单找回。只读设置不占第二排顶栏。
+    const info={provider:'合成服务',version:'local',busy:false,history:false,options:[],model:'蓝山 · 长名称模型预览版',effort:'max'};
+    home={aya:info,erha:{...info,version:'other',model:'湖畔',effort:'persistent'}};
+    const openHistory=async who=>{
+      await page.locator('#buddy-chat-more').click();
+      await page.locator('#buddy-history-select').selectOption(who);
+    };
+    await openHistory('aya');
+    const summary=page.locator('.buddy-home-info summary'),card=page.locator('.buddy-home-card');
+    await summary.waitFor();
+    assert.equal(await input.inputValue(),'Orca 的原草稿');
+    assert.equal(await page.locator('#buddy-home-select,#buddy-model-select').count(),0);
+    await summary.click();await card.waitFor();
+    assert.match(await card.textContent(),/阿雅.*蓝山.*最高.*Orca.*阿雅/);
+    const box=await card.boundingBox(),button=await summary.boundingBox(),send=await page.locator('.buddy-chat-send').boundingBox();
+    assert.ok(box.x>=0&&box.x+box.width<=width&&box.y>=0&&box.y+box.height<=button.y);
+    assert.ok(button.x+button.width<=send.x&&Math.abs(button.y-send.y)<4);
+    await page.keyboard.press('Escape');await card.waitFor({state:'hidden'});
+    await page.locator('#buddy-chat-tab-erha[data-who=erha]').click();
+    await summary.filter({hasText:'湖畔'}).waitFor();
+    assert.match(await summary.textContent(),/持续/);
+    assert.equal(await input.inputValue(),'');
+    await openHistory(aya);await select.waitFor();
+    assert.equal(await input.inputValue(),'阿雅的草稿');
+    await page.locator('#buddy-chat-tab-aya[data-who=aya]').click();await summary.waitFor();
+    assert.equal(await input.inputValue(),'Orca 的原草稿');
+    assert.equal(await direct.locator('option[value^=cli-]').count(),6);
+    assert.equal(writes.length,3);
+    assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }
 (async()=>{

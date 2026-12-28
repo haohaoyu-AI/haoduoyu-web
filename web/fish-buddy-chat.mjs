@@ -7,6 +7,8 @@ export const BUDDY_CLI = Object.freeze({
 });
 export const BUDDY_AGENTS = Object.freeze({"agent-aya": "aya", "agent-erha": "erha"});
 export const BUDDY_EFFORT = Object.freeze({low: "低", medium: "中", high: "高", xhigh: "极高"});
+// 主聊天由 Orca 报出实际组合，和固定助手可选的档位分开。
+export const BUDDY_HOME_EFFORT = Object.freeze({...BUDDY_EFFORT, max: "最高", persistent: "持续"});
 export const buddyAgent = who => Object.hasOwn(BUDDY_AGENTS, who);
 export const buddyDirect = who => buddyAgent(who) || Object.hasOwn(BUDDY_CLI, who);
 export const buddyChatSelection = (model, effort) => typeof model === "string" && typeof effort === "string" &&
@@ -124,6 +126,46 @@ export const buddyChatSettled = (messages, outbox) => {
   return (outbox || []).filter(row => !known.has(row.id));
 };
 
+/** 只有本人对话的完整快照能启用主聊天。直连的 desk 只描述它自己。 */
+function buddyHomeSnapshot(data, previous) {
+  const home = {};
+  for (const who of BUDDY_CHAT_WHO) {
+    const info = data.home?.[who];
+    if (!data.chats[who] || data.paused || data.can?.[who] !== "" || data.desk?.on?.[who] !== "all" ||
+        typeof info?.version !== "string" || !info.version) continue;
+    const options = [];
+    for (const pair of Array.isArray(info.options) ? info.options : []) {
+      const {model, effort} = pair || {};
+      if (typeof model !== "string" || !model.trim() || typeof effort !== "string" ||
+          (effort && !Object.hasOwn(BUDDY_HOME_EFFORT, effort))) continue;
+      if (!options.some(item => item.model === model && item.effort === effort)) options.push({model, effort});
+    }
+    const old = previous?.[who], epoch = data.chats[who].epoch || 0;
+    const route = typeof info.route === "string" && /^[0-9a-f]{32}$/.test(info.route) ? info.route : undefined;
+    home[who] = {epoch, ...(route ? {route} : {}), version: info.version, revision: info.revision, history: info.history === true,
+      busy: typeof info.busy === "boolean" ? info.busy : null, options,
+      provider: typeof info.provider === "string" ? info.provider : "", model: typeof info.model === "string" ? info.model : "",
+      effort: typeof info.effort === "string" && Object.hasOwn(BUDDY_HOME_EFFORT, info.effort) ? info.effort : "",
+      // 同一主聊天也可能撤回原话。新修订一到先收起旧文，等这一版的读取确认。
+      recent: info.history === true && old?.history && old.route === route && old.version === info.version &&
+        old.epoch === epoch && old.revision === info.revision ? old.recent : null};
+  }
+  return home;
+}
+
+/** 只合并到显示列表，不参与网站的翻页、待发核对和转交。相同编号以网站为准。 */
+export function buddyHomeTimeline(rows, recent) {
+  if (!recent?.messages?.length) return rows;
+  const ids = new Set(rows.map(row => row.id)), extra = [];
+  for (const row of recent.messages) {
+    if (typeof row?.id !== "string" || !row.id || ids.has(row.id) || row.epoch !== 0 || row.state !== "done" ||
+        !["me", "buddy"].includes(row.role) || typeof row.text !== "string" || !Number.isFinite(Date.parse(row.at))) continue;
+    ids.add(row.id);
+    extra.push({id: row.id, at: row.at, role: row.role, text: row.text, state: "done", tag: row.tag, fromHome: true});
+  }
+  return buddyChatMerge(rows, extra);
+}
+
 /**
  * 读回来的一份该不该用：只用比手上那份更晚发出去的请求的回话。
  * 慢的旧回话晚到（比如切到后台前发的），不会把新的盖回去。返回 true 表示用了。
@@ -135,6 +177,7 @@ export function buddyChatApply(view, data, seq) {
   view.offset = Number.isFinite(now) ? now - Date.now() : view.offset;
   view.desk = data.desk || null; view.paused = data.paused === true;
   view.tag = typeof data.tag === "string" ? data.tag : "";
+  if (!buddyDirect(data.model)) view.home = buddyHomeSnapshot(data, view.home);
   if (!Object.hasOwn(BUDDY_CLI, data.model)) view.agents = data.agents || {};
   view.agentActivity = buddyAgent(data.model) ? data.agentActivity || {} : {};
   for (const who of buddyDirect(data.model) ? [data.model] : BUDDY_CHAT_WHO) {

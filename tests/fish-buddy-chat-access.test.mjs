@@ -1,5 +1,6 @@
 // 只跑前端。每例一份页面状态，所有返回值和先后顺序都由内存夹具控制。
 import test from 'node:test';
+import {registerHooks} from 'node:module';
 import assert from 'node:assert/strict';
 import {state,runtime} from '../web/core/state.mjs';
 import {apiNetwork} from '../web/core/api.mjs';
@@ -11,7 +12,7 @@ const row=(id,text,state='queued')=>({id,text,state,role:'me',kind:'say',at:new 
 let instance=0;
 async function page(t) {
   const chat=await import('../web/pages/fish-buddy-chat.mjs?memory='+ ++instance);
-  const events={},stored=new Map(),calls=[],timers=[],tracks=[];
+  const events={},stored=new Map(),calls=[],timers=[],tracks=[],notices=[];
   const field={classList:{contains:()=>true},value:'',style:{},matches:()=>false,setAttribute(){},focus(){}};
   const mic={classList:{toggle(){}}},send={},form={dataset:{},querySelector:q=>nodes[q]};
   const part=()=>({querySelector:()=>null,setAttribute(){}});
@@ -31,7 +32,7 @@ async function page(t) {
   });
   t.after(()=>{chat.buddyChatVoiceCancel();timers.forEach(clearTimeout);});
   install('document',{hidden:false,createElement:()=>({setAttribute(){},remove(){}}),getElementById:()=>null,
-    querySelector:q=>q==='#buddy-chat'?root:q==='#toasts'?{append(){},children:[]}:null,addEventListener:(k,f)=>{events[k]=f;}});
+    querySelector:q=>q==='#buddy-chat'?root:q==='#toasts'?{append:node=>notices.push(node.textContent),children:[]}:null,addEventListener:(k,f)=>{events[k]=f;}});
   install('localStorage',{getItem:k=>stored.get(k),setItem:(k,v)=>stored.set(k,v)});
   install('confirm',()=>true);
   install('navigator',{mediaDevices:{getUserMedia:async()=>{
@@ -55,7 +56,7 @@ async function page(t) {
   const hold=path=>{const gate=Promise.withResolvers();once(path,gate.promise);return gate;};
   install('fetch',async(url,opts)=>{
     const path=url.includes('?who=')?'history':url.split('/').at(-1);
-    calls.push({path,opts});
+    calls.push({path,opts,url});
     if(next.has(path)){const result=next.get(path);next.delete(path);return result;}
     if(path==='buddy-chat-devices')return list();
     if(path==='chat')return snapshot();
@@ -77,7 +78,7 @@ async function page(t) {
   };
   // 最后排的那次「过一会儿再看」：看它等多久，或者马上让它到点。
   const next5=()=>waits.filter(w=>w.ms>=3000&&w.ms<=20000).at(-1);
-  return {model:nodes['#buddy-model'],tabs:nodes['#buddy-chat-tabs'],stored,send,timer:ms=>waits.filter(w=>w.ms===ms).at(-1),next5,waits,events,voice,banner,foot:nodes['#buddy-chat-foot'],chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,menu,calls,once,hold,open,locked,type,tracks};
+  return {notices,model:nodes['#buddy-model'],tabs:nodes['#buddy-chat-tabs'],stored,send,timer:ms=>waits.filter(w=>w.ms===ms).at(-1),next5,waits,events,voice,banner,foot:nodes['#buddy-chat-foot'],chat,form,field,problem:nodes["#buddy-chat-problem"],data,snapshot,list,log,menu,calls,once,hold,open,locked,type,tracks};
 }
 
 test('未开通先返回，后发的读取仍在途或断网，都不能保留旧记录和开麦',async t=>{
@@ -786,4 +787,266 @@ test('手动选 Orca 后切后台再回仍留在原会话，缓存模型选项�
     assert.equal(JSON.parse([...p.stored.values()][0]).pinned,true);
   }
   assert.equal(p.calls.filter(c=>c.path===agentWho).length,1);
+});
+
+// 只替换本例页面的链接层，网站快照和发送仍走原有的内存 fetch 夹具。
+async function homePage(t) {
+  const link={reads:[],changes:[],clears:0,read:()=>null,change:()=>({pending:true})};
+  globalThis.__testBuddyHome={
+    readBuddyHome:async args=>{
+      link.reads.push(args);
+      const data=await link.read(args);
+      return data?{revision:args.revision,...data}:data;
+    },
+    changeBuddyHome:async args=>{link.changes.push(args);return link.change(args);},
+    clearBuddyHome:()=>{link.clears++;},
+  };
+  t.after(()=>{delete globalThis.__testBuddyHome;});
+  const hook=registerHooks({resolve(specifier,ctx,next){
+    if(specifier!=='../buddy-home-link.mjs')return next(specifier,ctx);
+    const source='export const {readBuddyHome,changeBuddyHome,clearBuddyHome}=globalThis.__testBuddyHome';
+    return {url:'data:text/javascript,'+encodeURIComponent(source)+'#'+instance,shortCircuit:true};
+  }});
+  let p;
+  try{p=await page(t);}finally{hook.deregister();}
+  p.type('');
+  p.chat.renderBuddyChat({enter:true});
+  const base=(await p.snapshot().json()).data;
+  const info={version:'opaque-a',revision:'first',provider:'合成服务',model:'蓝山',effort:'max',busy:false,history:true,options:[]};
+  base.home={aya:info,erha:{...info,model:'湖畔',version:'opaque-b',busy:null,effort:'persistent'}};
+  base.agents=agentCaps;
+  base.tag='website';
+  base.chats.aya={epoch:0,more:true,messages:[{...row('web','站内原话','done'),at:'2026-01-01T12:00:00Z'}]};
+  const full=()=>p.once('chat',ok(base));
+  const poll=async()=>{full();await p.chat.loadBuddyChat();await tick();};
+  const pick=(value='1',who='aya')=>{
+    const target={id:'buddy-home-select',dataset:{who},value};
+    p.events.change({target});return target.value;
+  };
+  const same=async()=>{
+    p.once('chat',ok({same:true,tag:base.tag,device:'allowed',grant:base.grant}));
+    await p.chat.loadBuddyChat();await tick();
+  };
+  return {...p,link,base,info,full,poll,same,pick};
+}
+const remote=(id,text,more={})=>({id,role:'buddy',epoch:0,state:'done',text,at:'2026-01-01T11:00:00Z',...more});
+const historyResult=(messages,version='opaque-a')=>({messages,version,more:true,busy:false});
+const realPairs=[{model:'蓝山',effort:'max'},{model:'碧潭',effort:'medium'}];
+
+test('主聊天优先，按编号合并，网站分页游标独立，没变时照常同步，版本和历史权限随快照收回',async t=>{
+  const p=await homePage(t);
+  const result=historyResult([remote('r1','相同的两句话'),remote('r2','相同的两句话'),remote('r1','多出的副本'),
+    remote('web','覆盖站内的副本'),remote('last','<合成回信>',{at:'2026-01-01T13:00:00Z',tag:'need'})]);
+  p.link.read=()=>result;
+  await p.poll();
+  assert.equal(p.form.dataset.who,'aya');
+  assert.match(p.tabs.innerHTML,/data-who="aya".*data-who="erha"/);
+  assert.match(p.menu.innerHTML,/value="agent-aya"/);
+  assert.doesNotMatch(p.menu.innerHTML,/开新对话/);
+  assert.match(p.model.innerHTML,/蓝山.*最高.*Orca.*阿雅/);
+  assert.doesNotMatch(p.model.innerHTML,/select/);
+  assert.deepEqual({...p.link.reads[0],signal:null},{who:'aya',grant:'one',version:'opaque-a',revision:'first',signal:null,refresh:true});
+  assert.match(p.log.innerHTML,/看更早的.*只同步最近.*相同的两句话.*相同的两句话.*站内原话.*&lt;合成回信&gt;/);
+  assert.doesNotMatch(p.log.innerHTML,/副本|buddy-chat-quick/);
+  await p.chat.buddyChatOlder();
+  assert.equal(new URL(p.calls.at(-1).url,'https://example.invalid').searchParams.get('before'),p.base.chats.aya.messages[0].at);
+  p.link.read=()=>null;
+  await p.same();
+  assert.equal(p.link.reads.length,2);
+  assert.match(p.log.innerHTML,/合成回信/);
+  assert.doesNotMatch([...p.stored.values()].join(''),/合成回信|站内原话|相同的两句话|蓝山|opaque-a/);
+  p.info.version='updated';await p.poll();assert.doesNotMatch(p.log.innerHTML,/合成回信/);
+  p.link.read=()=>result;await p.same();assert.doesNotMatch(p.log.innerHTML,/合成回信/);
+  p.link.read=()=>({...result,version:'updated'});await p.same();assert.match(p.log.innerHTML,/合成回信/);
+  p.info.history=false;const n=p.link.reads.length;await p.poll();
+  assert.doesNotMatch(p.log.innerHTML,/合成回信/);assert.equal(p.link.reads.length,n);
+  p.base.can.aya='off';await p.poll();assert.match(p.tabs.innerHTML,/data-who="agent-aya".*data-who="erha"/);
+  assert.equal(p.form.dataset.who,'aya');assert.equal(p.send.disabled,true);
+});
+
+test('切换与回切隔离两人的迟到同步、临时草稿和写入，轮询不重叠',async t=>{
+  const p=await homePage(t),late=Promise.withResolvers();
+  p.link.read=()=>late.promise;
+  await p.poll();await p.same();assert.equal(p.link.reads.length,1);
+  await p.chat.draftBuddyExcerpt('aya','书房合成摘录',()=>true);
+  p.type('改过的书房合成摘录');
+  await assert.rejects(p.chat.draftBuddyExcerpt('aya','另一份',()=>true),/原稿已保留/);
+  p.link.read=({who,version})=>historyResult([remote('r',who==='aya'?'新的蓝山记录':'湖畔记录')],version);
+  p.full();await p.chat.draftBuddyExcerpt('erha','碎碎念合成摘录',()=>true);await tick();
+  assert.ok(p.link.reads[0].signal.aborted);
+  assert.match(p.model.innerHTML,/湖畔.*持续/);assert.match(p.log.innerHTML,/湖畔记录/);
+  assert.equal(p.field.value,'碎碎念合成摘录');assert.equal(p.calls.filter(c=>c.opts.method==='POST').length,0);
+  p.full();p.chat.buddyChatChoose('aya');await tick();
+  late.resolve(historyResult([remote('late','过期原文')]));await tick();
+  assert.equal(p.field.value,'改过的书房合成摘录');assert.match(p.log.innerHTML,/新的蓝山记录/);
+  assert.doesNotMatch(p.log.innerHTML,/湖畔记录|过期原文/);
+  const held=p.hold('aya'),sending=p.chat.submitBuddyChat({form:p.form});await tick();
+  const body=JSON.parse(p.calls.at(-1).opts.body);
+  assert.deepEqual(body,{id:body.id,text:'改过的书房合成摘录',epoch:0});
+  p.type('自己新写的一条');p.full();
+  held.resolve(Response.json({error:{code:'CHAT_BUSY'}},{status:409}));await sending;await tick();
+  assert.equal(p.field.value,'自己新写的一条');
+  p.chat.buddyChatDrop(body.id);assert.equal(p.field.value,body.text);
+  assert.doesNotMatch([...p.stored.values()].join(''),/合成摘录|蓝山记录|湖畔记录/);
+  p.chat.renderBuddyChat({enter:true});await p.poll();assert.equal(p.field.value,body.text);
+  p.base.grant=p.data.grant='two';await p.poll();assert.equal(p.field.value,'');
+});
+
+test('主聊天只接受实际选项，提交一次等回读，忙碌、状态未知和网站在办都不能改',async t=>{
+  const p=await homePage(t);
+  p.info.options=[...realPairs,realPairs[1],{model:'无效',effort:'invalid'}];
+  await p.poll();
+  assert.equal(p.model.innerHTML.match(/<option /g).length,2);
+  assert.doesNotMatch(p.model.innerHTML,/无效|cli-/);
+  for(const busy of [true,null]){
+    p.info.busy=busy;await p.poll();assert.match(p.model.innerHTML,/select[^>]+disabled/);p.pick();
+  }
+  p.info.busy=false;p.base.chats.aya.messages.push(row('active','在办','taken'));await p.poll();p.pick();
+  p.base.chats.aya.messages.pop();await p.poll();
+  p.pick('0');p.pick('8');p.pick('1','erha');assert.equal(p.link.changes.length,0);
+  const change=Promise.withResolvers();p.link.change=()=>change.promise;
+  p.type('不动这份草稿');
+  assert.equal(p.pick(),'0');p.pick();
+  assert.equal(p.link.changes.length,1);
+  assert.deepEqual({...p.link.changes[0],signal:null},{who:'aya',grant:'one',version:'opaque-a',...realPairs[1],signal:null});
+  p.full();change.resolve({pending:true});await tick();await tick();
+  assert.match(p.model.innerHTML,/value="0" selected/);
+  assert.ok(p.send.disabled);assert.deepEqual(p.notices,[]);
+  Object.assign(p.info,realPairs[1]);await p.poll();
+  assert.match(p.model.innerHTML,/value="1" selected/);assert.equal(p.send.disabled,false);
+  assert.equal(p.field.value,'不动这份草稿');assert.match(p.notices.at(-1),/已核实/);
+  p.link.change=()=>({pending:false});p.full();p.pick('0');await tick();await tick();
+  p.timer(20000).fn();await tick();
+  assert.match(p.notices.at(-1),/未能确认/);assert.match(p.model.innerHTML,/value="1" selected/);
+  assert.equal(p.link.changes.length,2);assert.equal(p.calls.filter(c=>c.opts.method==='POST').length,0);
+});
+
+for(const reason of [{status:401},{status:403},{code:'CHAT_DEVICE'},{code:'CHAT_GRANT'}]){
+  test('主聊天链接层撤权清屏，旧同步不能补画 '+(reason.code||reason.status),async t=>{
+    const p=await homePage(t),late=Promise.withResolvers();
+    p.info.options=realPairs;
+    p.link.read=()=>historyResult([remote('s','受保护的记录')]);await p.poll();
+    assert.match(p.log.innerHTML,/受保护的记录/);
+    const before=p.link.clears;
+    if(reason.code){
+      p.link.read=()=>late.promise;await p.same();
+      p.link.change=()=>{throw reason;};p.pick();
+    }else{
+      p.link.change=()=>late.promise;p.pick();
+      p.link.read=()=>{throw reason;};await p.same();
+    }
+    await tick();assert.ok(p.link.clears>before);assert.ok(p.form.hidden);
+    assert.doesNotMatch(p.log.innerHTML,/受保护的记录|站内原话/);
+    late.resolve(historyResult([remote('late','旧内容')]));await tick();
+    assert.doesNotMatch(p.log.innerHTML,/旧内容/);assert.equal(p.model.innerHTML,'');
+  });
+}
+
+test('旧线路默认固定助手，有草稿或在办时保留，空闲后下次进入才选本人的主聊天',async t=>{
+  const p=await homePage(t);
+  delete p.base.home.aya;
+  p.once(agentWho,agentView(p));await p.poll();
+  assert.equal(p.form.dataset.who,agentWho);
+  assert.match(p.tabs.innerHTML,/data-who="agent-aya".*data-who="erha"/);
+  p.base.home.aya=p.info;
+  p.type('固定助手的旧稿');
+  p.chat.renderBuddyChat({enter:true});p.once(agentWho,agentView(p));await p.poll();
+  assert.equal(p.form.dataset.who,agentWho);assert.equal(p.field.value,'固定助手的旧稿');
+  assert.match(p.tabs.innerHTML,/data-who="aya"/);
+  p.type('');
+  p.chat.renderBuddyChat({enter:true});
+  p.once(agentWho,agentView(p,agentCaps,[row('working','原来在做的事','taken')]));await p.poll();
+  assert.equal(p.form.dataset.who,agentWho);assert.match(p.log.innerHTML,/原来在做的事/);
+  p.once(agentWho,agentView(p));await p.chat.loadBuddyChat();
+  assert.equal(p.form.dataset.who,agentWho);
+  p.chat.renderBuddyChat({enter:true});
+  const first=p.hold('chat'),reading=p.chat.loadBuddyChat();await tick();
+  p.once(agentWho,agentView(p));p.full();first.resolve(ok(p.base));
+  await reading;await tick();
+  assert.equal(p.form.dataset.who,'aya');assert.match(p.log.innerHTML,/站内原话/);
+  assert.equal(p.calls.filter(c=>c.opts.method==='POST').length,0);
+});
+
+test('切人、换登录或换授权后，旧设置回执和迟到原文均不能修改当前页面',async t=>{
+  const p=await homePage(t);
+  const change=Promise.withResolvers(),late=Promise.withResolvers();
+  p.info.options=realPairs;
+  p.link.read=()=>late.promise;p.link.change=()=>change.promise;
+  await p.poll();p.pick();
+  const read=p.link.reads.at(-1),write=p.link.changes.at(-1);
+  p.full();p.chat.buddyChatChoose('erha');await tick();
+  assert.ok(write.signal.aborted&&read.signal.aborted);
+  const n=p.calls.length;change.reject({code:'CHAT_GRANT'});await tick();
+  assert.equal(p.calls.length,n);assert.equal(p.form.hidden,false);assert.match(p.model.innerHTML,/湖畔/);
+  await p.chat.draftBuddyExcerpt('erha','只给当前身份的合成原文',()=>true);
+  const clears=p.link.clears;
+  p.link.read=()=>null;
+  state.me={...state.me,recordingScope:'B'};
+  p.base.grant=p.data.grant='new';await p.poll();assert.ok(p.link.clears>clears);
+  assert.equal(p.field.value,'');assert.equal(p.link.reads.at(-1).grant,'new');
+  late.resolve(historyResult([remote('z','迟到的旧同步')]));await tick();
+  assert.doesNotMatch(p.log.innerHTML,/迟到的旧同步/);
+  assert.doesNotMatch([...p.stored.values()].join(''),/只给当前身份/);
+});
+
+test('带原文跳转时若已经手动切换，既不抢回选择也不写错草稿',async t=>{
+  const p=await homePage(t);await p.poll();
+  const gate=p.hold('chat'),loading=p.chat.loadBuddyChat();await tick();
+  const draft=p.chat.draftBuddyExcerpt('aya','稍后才到的摘录',()=>true);
+  p.full();p.chat.buddyChatChoose('erha');await tick();
+  p.type('当前正在写的稿子');
+  gate.resolve(ok(p.base));await loading;
+  await assert.rejects(draft,/未放入草稿/);
+  assert.equal(p.form.dataset.who,'erha');assert.equal(p.field.value,'当前正在写的稿子');
+  assert.equal(p.calls.filter(c=>c.opts.method==='POST').length,0);
+});
+
+test('新修订到达时旧读取作废，暂时读不到时保留同版记录，换授权时立即收起',async t=>{
+  const p=await homePage(t),late=Promise.withResolvers();
+  p.link.read=()=>late.promise;await p.poll();
+  p.info.revision='second';
+  p.link.read=()=>historyResult([remote('latest','新修订内容')]);await p.poll();
+  assert.equal(p.link.reads.at(-1).revision,'second');
+  assert.ok(p.link.reads[0].signal.aborted);
+  late.resolve(historyResult([remote('stale','旧修订内容')]));await tick();
+  p.link.read=()=>{throw Error('不可暴露的合成错误');};await p.same();
+  assert.match(p.log.innerHTML,/新修订内容/);assert.doesNotMatch(p.log.innerHTML,/旧修订内容/);
+  assert.match(p.notices.at(-1),/暂时没读到/);assert.doesNotMatch(p.notices.join(''),/不可暴露/);
+  const held=p.hold('chat'),reading=p.chat.loadBuddyChat();await tick();
+  const check=p.hold('chat');
+  held.resolve(ok({same:true,tag:p.base.tag,device:'allowed',grant:'new'}));
+  await reading;await tick();
+  assert.ok(p.form.hidden);assert.doesNotMatch(p.log.innerHTML,/新修订内容/);
+  check.resolve(p.snapshot());await tick();
+});
+
+test('同一主聊天换修订先撤下旧原文，空回包和旧回包都不能恢复',async t=>{
+  const p=await homePage(t),late=Promise.withResolvers();
+  p.link.read=()=>historyResult([remote('r','待撤回的旧原文')]);await p.poll();
+  assert.match(p.log.innerHTML,/待撤回的旧原文/);
+  p.link.read=()=>late.promise;await p.same();
+  p.info.revision='revision-after-withdrawal';
+  p.link.read=()=>null;await p.poll();
+  assert.doesNotMatch(p.log.innerHTML,/旧原文/);
+  late.resolve(historyResult([remote('r','迟到的旧原文')]));await tick();
+  assert.doesNotMatch(p.log.innerHTML,/旧原文/);assert.match(p.log.innerHTML,/站内原话/);
+  p.link.read=()=>({...historyResult([remote('r','错误修订的旧原文')]),revision:'first'});await p.same();
+  assert.doesNotMatch(p.log.innerHTML,/旧原文/);assert.equal(p.link.reads.at(-1).refresh,true);
+  p.link.read=()=>historyResult([remote('s','新的授权记录')]);await p.same();
+  assert.match(p.log.innerHTML,/新的授权记录/);
+  await p.same();assert.equal(p.link.reads.at(-1).refresh,false);
+});
+
+for(const code of ['HOME_CHANGED','HOME_EXPIRED'])test(code+' 收起失效的近况，等下次完整快照再读',async t=>{
+  const p=await homePage(t);
+  p.link.read=()=>historyResult([remote('r','已失效的同步记录')]);await p.poll();
+  assert.match(p.log.innerHTML,/已失效的同步记录/);
+  p.link.read=()=>{throw {code};};await p.same();
+  assert.doesNotMatch(p.log.innerHTML,/已失效的同步记录/);
+  assert.match(p.log.innerHTML,/站内原话/);assert.equal(p.form.hidden,false);
+  assert.deepEqual(p.notices,[]);assert.equal(p.link.reads.length,2);
+  p.link.read=()=>null;await p.poll();
+  const request=p.calls.filter(c=>c.path==='chat').at(-1);
+  assert.equal(new Headers(request.opts.headers).has('X-Buddy-Seen'),false);
+  assert.doesNotMatch(p.log.innerHTML,/已失效的同步记录/);
 });

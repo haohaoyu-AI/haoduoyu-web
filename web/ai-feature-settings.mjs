@@ -8,23 +8,30 @@ let featureUi=freshFeatureUi(),featureEpoch;
 const featurePanel=()=>document.querySelector('#ai-feature-settings');
 const featureOf=id=>providerBox().view?.features.find(item=>item.id===id);
 /** 现在的选择。没有钥匙的那家照样列着，免得一改就把它丢了；一家都没有时先空着。 */
-const featureDraft=feature=>({providers:feature.providers.map(({provider,model})=>({provider,model})),effort:feature.effort,off:Boolean(feature.off)});
+const featureDraft=feature=>({providers:feature.providers.map(({provider,model})=>({provider,model})),
+  effort:feature.effort,off:Boolean(feature.off),automatic:Boolean(feature.automatic?.enabled)});
 const sameJson=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const routeOf=({providers,effort})=>({providers,effort});
 const featureDirty=id=>{const feature=featureOf(id);return Boolean(feature&&featureUi.drafts[id]&&!sameJson(featureUi.drafts[id],featureDraft(feature)));};
-const featureContents=()=>renderFeatureRows(providerBox(),{...featureUi,dirty:featureDirty});
+function featureContents() {
+  const box=providerBox();
+  if(featureEpoch!==box.epoch){featureUi=freshFeatureUi();featureEpoch=box.epoch;}
+  return renderFeatureRows(box,{...featureUi,dirty:featureDirty});
+}
 /** 主人存过的选择。没排过顺序的，顺序跟着钥匙走，加删钥匙不算别处改过。 */
-const savedChoice=feature=>JSON.stringify([feature.custom?routeOf(featureDraft(feature)):feature.effort,Boolean(feature.off)]);
+const savedChoice=feature=>JSON.stringify([feature.custom?routeOf(featureDraft(feature)):feature.effort,Boolean(feature.off),
+  Boolean(feature.automatic?.enabled)]);
 const rebaseFeature=id=>{featureUi.bases={...featureUi.bases,[id]:savedChoice(featureOf(id))};};
 export function paintFeatures(){const node=featurePanel();if(node)repaintBox(node,featureContents());}
 export function aiFeaturePanel() {
-  const box=providerBox();
-  if(featureEpoch!==box.epoch){featureUi=freshFeatureUi();featureEpoch=box.epoch;}
-  else if(!featurePanel())featureUi={...featureUi,messages:{}};
+  if(!featurePanel())featureUi={...featureUi,messages:{}};
   return `<section class="card panel ai-settings" id="ai-feature-settings">${featureContents()}</section>`;
 }
 function sayFeature(id,text,error=false){featureUi.messages={...featureUi.messages,[id]:text?{text,error}:null};paintFeatures();}
-const readModels=draft=>{for(const item of draft?.providers||[])if(item.provider!=='compatible')void loadProviderModels(item.provider);};
+function readModels(draft) {
+  if(draft?.automatic)return;
+  for(const item of draft?.providers||[])if(item.provider!=='compatible')void loadProviderModels(item.provider);
+}
 function openFeature(id) {
   const feature=featureOf(id);
   if(!feature)return;
@@ -48,6 +55,7 @@ function pickFeature(target) {
   if(kind==='provider')next.providers=pickProvider(draft.providers,Number(index),target.value);
   else if(kind==='model')next.providers=draft.providers.map((item,at)=>at===Number(index)?{...item,model:target.value}:item);
   else if(kind==='effort')next.effort=target.value;
+  else if(kind==='mode')next.automatic=target.value==='auto';
   else next.off=target.checked;
   featureUi.drafts={...featureUi.drafts,[id]:next};
   sayFeature(id,'');readModels(next);
@@ -57,7 +65,7 @@ function featureClash(id) {
   const feature=featureOf(id);
   if(featureUi.bases[id]===savedChoice(feature))return '';
   rebaseFeature(id);
-  const now=feature.off?'全部关闭':feature.providers.map(item=>item.name).join('、再用 ')||'还没选';
+  const now=feature.off?'全部关闭':feature.automatic?.enabled?'自动选用':feature.providers.map(item=>item.name).join('、再用 ')||'还没选';
   return `别处刚改过，现在是：${now}。要用你选的就再点一次保存。`;
 }
 async function sendFeature(id,name,body,done) {
@@ -68,6 +76,7 @@ async function sendFeature(id,name,body,done) {
     if(featureUi.drafts[id]===draft){featureUi.drafts={...featureUi.drafts};delete featureUi.drafts[id];}
     sayFeature(id,done);
   }catch(error){
+    if(error.stale)return;
     if(error.conflict&&featureOf(id)&&featureUi.drafts[id])return sayFeature(id,featureClash(id)||error.message,true);
     sayFeature(id,error.message||'没有保存，请重试',true);
   }
@@ -79,7 +88,8 @@ function saveFeature(id) {
   if(clash)return sayFeature(id,clash,true);
   const was=featureDraft(feature),moved=!sameJson(routeOf(draft),routeOf(was));
   if(moved&&!draft.providers.length)return sayFeature(id,'请先选一家',true);
-  return sendFeature(id,'save-feature::'+id,{...(moved?{routes:{[id]:routeOf(draft)}}:{}),...(draft.off===was.off?{}:{todo_off:draft.off})},'已保存');
+  return sendFeature(id,'save-feature::'+id,{...(moved?{routes:{[id]:routeOf(draft)}}:{}),...(draft.off===was.off?{}:{todo_off:draft.off}),
+    ...(draft.automatic===was.automatic?{}:{automatic:{[id]:draft.automatic}})},'已保存');
 }
 /** 正在录的那一段马上照新的来（cloud-captions.mjs）。 */
 const captionsChanged=name=>{if(name.startsWith('cloud_captions'))window.dispatchEvent(new Event('haoduoyu:cloud-captions'));};
@@ -92,6 +102,7 @@ async function saveHours(target) {
     await sendProviders('hours::'+name,'/settings',{expected_version:providerBox().view.version,[name]:hours},'PUT');
     sayFeature(id,'已保存');captionsChanged(name);
   }catch(error){
+    if(error.stale)return;
     if(node)node.__painted='';
     sayFeature(id,error.message||'没有保存，请重试',true);
   }
@@ -105,6 +116,7 @@ async function flipSwitch(target) {
     sayFeature(id,on?'已打开':'已关掉');
     captionsChanged(name);
   }catch(error){
+    if(error.stale)return;
     const node=featurePanel();
     if(node)node.__painted='';
     sayFeature(id,error.message||'没有保存，请重试',true);
@@ -113,19 +125,20 @@ async function flipSwitch(target) {
 export function registerFeatureSettings() {
   document.addEventListener('click',event=>{
     const target=event.target.closest?.('#ai-feature-settings [data-ai-do]');
-    if(!target)return;
+    if(!target||featureEpoch!==providerBox().epoch)return;
     const {aiDo:action,id}=target.dataset;
     if(action==='edit-feature')openFeature(id);
     else if(action==='cancel-feature'){featureUi.drafts={...featureUi.drafts};delete featureUi.drafts[id];sayFeature(id,'');}
     else if(action==='reset-feature')void sendFeature(id,'reset-feature::'+id,{routes:{[id]:null}},'已恢复原来的顺序');
   });
   document.addEventListener('change',event=>{
+    if(featureEpoch!==providerBox().epoch)return;
     if(event.target.closest?.('#ai-feature-settings [data-ai-pick]'))pickFeature(event.target);
     else if(event.target.closest?.('#ai-feature-settings [data-ai-switch]'))void flipSwitch(event.target);
     else if(event.target.closest?.('#ai-feature-settings [data-ai-hours]'))void saveHours(event.target);
   });
   document.addEventListener('submit',event=>{
     if(!event.target.closest?.('#ai-feature-settings'))return;
-    event.preventDefault();void saveFeature(event.target.dataset.feature);
+    event.preventDefault();if(featureEpoch===providerBox().epoch)void saveFeature(event.target.dataset.feature);
   });
 }

@@ -42,6 +42,7 @@ function firstLimitToday() {
 }
 /** "" 不出声；"limit" 今天的次数用完；"retry" 过一会儿可能就好。 */
 function failureKind(error) {
+  if (error?.code?.startsWith("AI_AUTO_")) return "paused";
   // 上限设成 0 等于主人关掉了，不算用完。
   if (error?.code === "REVIEW_AI_LIMIT") return /（0 次）/.test(error.message) ? "" : "limit";
   if (error?.name === "AbortError" || SILENT.has(error?.code) || [400, 401, 403, 404, 410, 413].includes(error?.status)) return "";
@@ -118,7 +119,8 @@ async function readNote(item, key, body, tries) {
   } catch (error) {
     if (readings.get(item.id) !== reading) return;
     const kind = failureKind(error);
-    if (kind === "retry") Object.assign(reading, { status: "failed", message: tries ? error?.message || "" : "",
+    if (kind === "paused") Object.assign(reading, { status: "failed", message: error.message });
+    else if (kind === "retry") Object.assign(reading, { status: "failed", message: tries ? error?.message || "" : "",
       retry: () => readNote(item, key, body, tries + 1) });
     // 留一条看不见的记号：同一版碎碎念不会自己再去问一遍。
     else if (kind === "limit") Object.assign(reading, firstLimitToday() ? { status: "limit", message: LIMIT_TEXT } : { status: "quiet" });
