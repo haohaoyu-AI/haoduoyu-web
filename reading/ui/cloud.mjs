@@ -54,7 +54,7 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
   async function local(){
     const items=new Map();
     for(const note of await notes(scope,signal))items.set('n:'+note.id,{note,at:note.updated||note.created||1,data:packNote(note)});
-    for(const row of places.all())if(row.updatedAt>0)items.set('p:'+row.id,{at:row.updatedAt,data:packPlace(row)});
+    for(const row of await places.latest())if(row.updatedAt>0)items.set('p:'+row.id,{at:row.updatedAt,data:packPlace(row)});
     return items;
   }
   async function pass(){
@@ -133,7 +133,7 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
         if(busy(id)){put++;continue;}
         if(!isNote(id)){
           const beside=record.data.other?.stamp,fresh=!!beside&&!row?.past?.includes(beside);   // 选掉过的那一处不再塞回来
-          if(!places.adopt(id.slice(2),{...record.data,updatedAt:record.at},fresh)){
+          if(!places.adopt(id.slice(2),{...record.data,updatedAt:record.at,from:record.stamp},fresh)){
             put++;
             if(fresh){
               const kept=await work(db,'rows','readonly',s=>s.get(id))||{id,stamp:'',at:0,mark:''};

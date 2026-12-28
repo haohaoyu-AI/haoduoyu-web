@@ -95,3 +95,17 @@ test('不合样子的改动不收',()=>{
     {...good,past:Array(81).fill('stamp-aa')},{...good,data:[]},{...good,data:'字'},{...good,extra:1},{...place('stamp-aa',[],5,1,0),data:null}])
     assert.equal(validEvent(bad),false,JSON.stringify(bad)?.slice(0,80));
 });
+
+test('书签：两台各加各的都在；一台取消、另一台在旧版页面上给它写了字，写的字留下',()=>{
+  const spot=(id,stamp,past,at,more)=>({id:'n:'+id,stamp,past,at,data:more===null?null:{kind:'mark',spot:true,thought:'',ai:'',created:1,source:{quote:'潮平'},...more}});
+  const both=table(spot('spot-000a','stamp-0a',[],1),spot('spot-000b','stamp-0b',[],2));
+  assert.equal(both.size,2);
+  for(const event of both.values())assert.ok(validEvent({id:event.id,stamp:event.stamp,past:event.past,at:event.at,data:event.data}));
+  const base=spot('spot-000a','stamp-0a',[],1),gone=spot('spot-000a','stamp-1a',['stamp-0a'],5,null),wrote=spot('spot-000a','stamp-1b',['stamp-0a'],3,{kind:'thought',thought:'旧版写的'});
+  for(const order of [[base,gone,wrote],[base,wrote,gone]]){
+    const map=table(...order);
+    assert.deepEqual([map.size,map.get('n:spot-000a').data.thought,map.get('n:spot-000a').data.spot],[1,'旧版写的',true]);
+  }
+  // 两台都取消：没有了，不会冒出来。
+  assert.equal(table(base,gone,spot('spot-000a','stamp-1c',['stamp-0a'],6,null)).get('n:spot-000a').data,null);
+});

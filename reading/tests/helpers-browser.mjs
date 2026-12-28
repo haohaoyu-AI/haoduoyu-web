@@ -28,7 +28,7 @@ async function walk(width,height,mobile){
     getSelection().removeAllRanges();getSelection().addRange(range);
   },{word,at});
   const act=name=>page.locator('.pick-menu:not([hidden]) [data-act='+name+']').click();
-  const answered=()=>box.getByRole('button',{name:'存进摘抄'}).last().waitFor();
+  const answered=()=>box.getByRole('button',{name:'存笔记'}).last().waitFor();
 
   // 旧划线：打开就有一条，不问 AI；能换、能关、能再打开，重开页面还记得。
   await page.goto(origin+'/reading/');
@@ -67,7 +67,7 @@ async function walk(width,height,mobile){
   await answered();
   await box.getByRole('button',{name:'这是谁 / 哪里'}).click();
   await box.locator('.spot').first().waitFor();
-  await page.waitForFunction(()=>document.querySelectorAll('.tutor .answer-tools button').length>=6);
+  await page.waitForFunction(()=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存笔记').length>=2);
   const who=tutor.asked.at(-1).body;
   assert.match(who.question,/「老周」/);
   assert.match(who.question,/不剧透/);
@@ -217,6 +217,7 @@ async function walk(width,height,mobile){
   await act('ask');
   await answered();
   let count=tutor.asked.length;
+  await box.getByRole('button',{name:'更多话题'}).click();
   await box.getByRole('button',{name:'别处划过的'}).click();
   await box.getByText('没有找到相近的划线。').waitFor();
   assert.equal(tutor.asked.length,count,'本机找，不问 AI');
@@ -233,6 +234,7 @@ async function walk(width,height,mobile){
   await act('ask');
   await answered();
   count=tutor.asked.length;
+  await box.getByRole('button',{name:'更多话题'}).click();
   await box.getByRole('button',{name:'别处划过的'}).click();
   await box.locator('.spot').getByText(/《山居四季》/).waitFor();
   assert.equal(tutor.asked.length,count);
