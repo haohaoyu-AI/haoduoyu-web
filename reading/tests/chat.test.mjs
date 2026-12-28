@@ -73,6 +73,49 @@ test('新网站：先报到，一点点写出来，写完以最终内容为准�
   assert.ok(!JSON.stringify([...store]).includes('春風'));
 });
 
+test('书架只叫醒，书一开马上报；半分钟内不重复，藏起来、断网、没开通、老网站都不乱报',async t=>{
+  const r=rig(t),chat=r.open(),said=()=>[r.tutor.woken.length,r.tutor.warmed.length],real=Date.now;
+  t.after(()=>{Date.now=real;});
+  let skip=0;
+  Date.now=()=>real()+skip;
+  const shelf=async()=>{await chat.warm({shelf:true});return said();},book=async()=>{await chat.warm();return said();};
+  document.hidden=true;
+  assert.deepEqual([await shelf(),r.calls.length],[[0,0],0],'页面藏着，一个请求都不发');
+  document.hidden=false;
+  assert.deepEqual(await shelf(),[1,0]);
+  assert.deepEqual(await shelf(),[1,0]);
+  assert.deepEqual(await book(),[1,1],'书一打开不等半分钟');
+  assert.deepEqual(await book(),[1,1]);assert.deepEqual(await shelf(),[1,1]);
+  skip+=29000;assert.deepEqual(await book(),[1,2]);
+  skip+=29000;assert.deepEqual(await shelf(),[2,2],'回到书架，到时候了才说');
+  assert.deepEqual(await book(),[2,3]);
+  assert.equal(r.calls.filter(c=>c.action==='ready'&&JSON.stringify(c.body).length>25).length,0,'只有模型名或「在书架」，没有书名');
+  assert.equal(r.tutor.asked.length,0,'报到不是提问');
+  // 核对授权的工夫就把书点开了：只说开着书。
+  const quick=r.open();
+  await Promise.all([quick.warm({shelf:true}),quick.warm()]);
+  assert.deepEqual(said(),[2,4]);
+  // 断了网，过一会儿再试，不连着试。
+  let n=r.calls.length;
+  r.cut(()=>true);skip+=29000;await shelf();await shelf();
+  assert.equal(r.calls.length-n,1);
+  r.cut(()=>false);skip+=16000;assert.deepEqual(await shelf(),[3,4]);
+  // 没开通、登录过期、网站退回老版：十分钟里一个请求都不发，打开书也一样。
+  const reply=r.tutor.reply;
+  for(const refuse of [()=>({status:403,data:{error:{code:'CHAT_DEVICE'}}}),()=>({status:401,data:{error:{code:'UNAUTHENTICATED'}}}),(method,query,body,action)=>action?{status:404,data:{error:{code:'NOT_FOUND'}}}:{status:200,data:{data:{grant:'g1',models:['cli-sonnet']}}}]){
+    const page=r.open();r.tutor.reply=async(...args)=>refuse(...args);
+    await page.warm({shelf:true});n=r.calls.length;assert.ok(n);
+    skip+=300000;await page.warm({shelf:true});await page.warm();
+    assert.equal(r.calls.length,n);
+    skip+=301000;await page.warm();assert.ok(r.calls.length>n);
+    r.tutor.reply=reply;
+  }
+  // 模型都不在线，没有谁可叫醒，过几秒再看。
+  r.tutor.offline=true;const away=r.open(),before=said();
+  await away.warm({shelf:true});assert.deepEqual(said(),before);
+  r.tutor.offline=false;skip+=9000;await away.warm({shelf:true});assert.deepEqual(said(),[before[0]+1,before[1]]);
+});
+
 test('老网站：不带 pace 和 seen，不报到，没有停下，照原来的办法答完',async t=>{
   const r=rig(t,{stream:false}),chat=r.open(),seen=[];
   await chat.load();await chat.warm();

@@ -56,7 +56,7 @@ export async function fillShelf(drive){
 // 问出 first 毫秒后开始一点点写出来，到 wait 毫秒写完，走查时能看到边写边出。stream 改成 false 就是还没有这些新口的老网站。
 export function simulatedTutor(answer=text=>'（试读用的假回答）\n'+text.split('\n问题：').at(-1).slice(0,60)){
   const sleep=ms=>new Promise(done=>setTimeout(done,ms));
-  const tutor={asked:[],warmed:[],stopped:[],wait:900,first:250,offline:false,why:null,stream:true,models:['cli-sonnet','cli-sol'],
+  const tutor={asked:[],warmed:[],woken:[],stopped:[],wait:900,first:250,offline:false,why:null,stream:true,models:['cli-sonnet','cli-sol'],
     async reply(method,query,body,action=''){
       const ok=data=>({status:200,data:{data}}),bad=(status,code)=>({status,data:{error:{code}}});
       const state=one=>one.stopped?'failed':Date.now()-one.at<tutor.wait?'taken':one.why?'failed':'done';
@@ -67,7 +67,12 @@ export function simulatedTutor(answer=text=>'（试读用的假回答）\n'+text
       };
       const desk=()=>ok({grant:'g1',models:tutor.offline?[]:tutor.models,...(tutor.stream?{stream:true}:{})});
       if(action&&!tutor.stream)return bad(404,'NOT_FOUND');
-      if(action==='ready'){tutor.warmed.push({at:Date.now(),model:body.model});return desk();}
+      if(action==='ready'){
+        if(Object.keys(body).join()==='shelf'&&body.shelf===true)tutor.woken.push({at:Date.now()});
+        else if(tutor.models.includes(body.model))tutor.warmed.push({at:Date.now(),model:body.model});
+        else return bad(400,'VALIDATION_ERROR');
+        return desk();
+      }
       if(action==='cancel'){
         const found=tutor.asked.find(a=>a.body.id===body.id),cancelled=!!found&&state(found)==='taken';
         if(cancelled){found.stopped=true;tutor.stopped.push(body.id);}

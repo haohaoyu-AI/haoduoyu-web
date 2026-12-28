@@ -1320,7 +1320,7 @@ test('书房边写边出：开着书才长等待，半截按序号交、只给�
   // 报到只认开通过的设备、固定的模型名，别的对话没有这个口。
   assert.equal((await (await s.device()).chat('POST','/reader/ready',{model})).status,403);
   assert.equal((await me.chat('POST','/reader/ready',{model},'0'.repeat(64))).status,409);
-  for(const body of [{},{model:'cli-other'},{model,id:randomUUID()}])assert.equal((await me.chat('POST','/reader/ready',body)).status,400);
+  for(const body of [{},{model:'cli-other'},{model,id:randomUUID()},{shelf:false},{shelf:1},{shelf:true,model}])assert.equal((await me.chat('POST','/reader/ready',body)).status,400);
   for(const path of ['/aya/ready','/'+model+'/ready','/reader/reset','/reader/home'])assert.equal((await me.chat('POST',path,{model})).status,404);
   assert.deepEqual((await me.chat('POST','/reader/ready',{model})).data,{grant:me.grant,models,stream:true});
   assert.equal((await poll()).data.warm,undefined);
@@ -1405,4 +1405,63 @@ test('书房边写边出：开着书才长等待，半截按序号交、只给�
   assert.equal((await s.desk({op:'cliPart',...fourth,seq:2,text:'更多'})).status,409);
   assert.doesNotMatch((await row(fourth.id)).meta_json,/partial/);
   assert.equal((await read(fourth.id,0)).status,403);
+});
+
+test('书房叫醒东京：没人时等得久、看得慢，进书房、打开书、换模型都马上回，看书架不盖掉别处开着的书',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true}),other=await s.device({chat:true}),model='cli-sonnet',models=['cli-sol',model];
+  const poll=(know,wait=20)=>s.desk({op:'cliPull',models,wait,...(know===undefined?{}:{know})});
+  const ready=(body,user=me)=>user.chat('POST','/reader/ready',body);
+  const nap=ms=>new Promise(done=>setTimeout(done,ms)),timed=async work=>{const from=Date.now(),{data}=await work;return [data,Date.now()-from];};
+  /** 东京正等着的时候发生一件事：回了什么、事后多久回的。 */
+  const during=async(know,happen,after=300)=>{const waiting=poll(know);await nap(after);await happen();const from=Date.now();return [(await waiting).data,Date.now()-from];};
+  await s.desk({op:'cliPull',models});
+  for(const bad of ['cli-other',null,1])assert.equal((await poll(bad)).status,400);
+  assert.equal((await s.desk({op:'cliPull',models,know:''})).status,400,'不带 wait 的老格式不变');
+  // 没人时真的在等，不是马上回。
+  const [idle,rest]=await timed(poll('',5));
+  assert.deepEqual(idle,{items:[],warm:null});assert.ok(rest>=3800&&rest<6500,rest+'ms');
+  // 进了书房：正等着的那一次马上回，只说有人在，不说模型。
+  const [woke,late]=await during('',()=>ready({shelf:true}));
+  assert.deepEqual(woke,{items:[],warm:{model:null}});assert.ok(late<2600,late+'ms');
+  // 看书架时打开书，也马上回。
+  const [opened,soon]=await during('shelf',()=>ready({model}));
+  assert.deepEqual(opened,{items:[],warm:{model}});assert.ok(soon<1600,soon+'ms');
+  // 两次取话之间变的不会漏：它知道的和现在不一样，马上回。
+  const [missed,quick]=await timed(poll('shelf'));
+  assert.deepEqual(missed.warm,{model});assert.ok(quick<900,quick+'ms');
+  const [changed,swap]=await during(model,()=>ready({model:'cli-sol'}));
+  assert.deepEqual(changed.warm,{model:'cli-sol'});assert.ok(swap<1300,swap+'ms');
+  // 另一台设备在看书架，不把这台开着的书盖掉；书合上久了，书架的才接上。
+  assert.equal((await ready({shelf:true},other)).status,200);
+  assert.deepEqual((await poll('')).data.warm,{model:'cli-sol'});
+  await s.app.db.prepare("UPDATE matrix_buddy_chat SET updated_at=? WHERE state='cli-warm'").bind(new Date(Date.now()-66000).toISOString()).run();
+  assert.equal((await poll('shelf')).data.warm,null);
+  await ready({shelf:true},other);
+  assert.deepEqual((await poll('')).data.warm,{model:null});
+  // 看书架时，没说自己知道什么的东京程序照旧马上回，看不到模型。
+  const [plain,fast]=await timed(poll(undefined));
+  assert.deepEqual(plain,{items:[],warm:{model:null}});assert.ok(fast<900,fast+'ms');
+  assert.deepEqual((await s.desk({op:'cliPull',models})).data,{items:[]});
+  // 没人在书房时来了直聊的话，也不用等满。
+  await s.app.db.prepare("DELETE FROM matrix_buddy_chat WHERE state='cli-warm'").run();
+  const chat=randomUUID(),[found,took]=await during('',()=>me.say(model,'日常聊天',chat));
+  assert.deepEqual(found.items,[{id:chat,model}]);assert.ok(took<2600,took+'ms');
+  // 撤权的设备报不了到，标记也不动。
+  const mine=(await me.web('GET','/auth/buddy-chat-devices')).data.devices.find(d=>d.current);
+  await me.web('POST','/auth/buddy-chat-devices/revoke',{id:mine.id});
+  assert.equal((await ready({shelf:true})).status,403);
+  assert.equal(await s.app.db.prepare("SELECT id FROM matrix_buddy_chat WHERE state='cli-warm'").first(),null);
+});
+
+test('等二十秒一次也不会被当成不在线：中间漏一次，页面仍看得到模型',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true}),model='cli-sonnet',row=()=>s.app.db.prepare("SELECT updated_at FROM matrix_buddy_chat WHERE state='cli-live'").first();
+  const age=ms=>s.app.db.prepare("UPDATE matrix_buddy_chat SET updated_at=? WHERE state='cli-live'").bind(new Date(Date.now()-ms).toISOString()).run();
+  const pull=more=>s.desk({op:'cliPull',models:[model],...more});
+  await pull();
+  // 三十秒以上就续，最久一次是二十秒加二十秒，再断一次也没到九十五秒。
+  await age(31000);let was=(await row()).updated_at;
+  await pull();assert.equal((await row()).updated_at,was,'老格式照旧四十秒续一次');
+  await pull({wait:1,know:''});assert.ok((await row()).updated_at>was);
+  await age(80000);
+  assert.deepEqual((await me.chat('GET','/reader')).data.models,[model]);
 });
