@@ -135,7 +135,7 @@ test('书名后面的宣传语不显示，分得清版本的话留着',()=>{
     ['潮汐笔记（完全版，读者盛赞的赶海故事）','潮汐笔记（完全版）'],
     ['潮汐笔记（单行本）','潮汐笔记（单行本）'],['潮汐笔记（第8版）','潮汐笔记（第8版）'],
     ['潮汐笔记 卷03','潮汐笔记 卷03'],['海岛完全版 - 卷09','海岛完全版 - 卷09'],['潮汐笔记（卷三：远行）','潮汐笔记（卷三：远行）'],
-    ['潮汐笔记：远行','潮汐笔记：远行'],['潮汐笔记','潮汐笔记'],['1984','1984'],['[某组][海岛(完全版)]卷01','[某组][海岛(完全版)]卷01'],['（无题）','（无题）'],['','']])
+    ['潮汐笔记：远行','潮汐笔记：远行'],['潮汐笔记','潮汐笔记'],['1984','1984'],['[某组][海岛(完全版)]卷01','海岛(完全版) 卷01'],['[某组] [海岛][03]','海岛 03'],['[海岛][01]','[海岛][01]'],['[海岛][完全版]卷01','[海岛][完全版]卷01'],['[海岛]卷01','[海岛]卷01'],['（无题）','（无题）'],['','']])
     assert.equal(shortTitle(title),short,title);
 });
 test('短书名只管显示：书名、编号、能不能合上都不变；两本变得一样时照原来的显示',()=>{
@@ -143,6 +143,9 @@ test('短书名只管显示：书名、编号、能不能合上都不变；两�
   const [one]=buildShelf({drive:[book],meta});
   assert.deepEqual([one.title,one.short,one.id],[long,'潮汐笔记',book.id]);
   assert.equal(match({title:long,author:'小舟'},read('7',long,'小舟')),'same');
+  // 同一卷有两个组做的，组名才显示出来。
+  const twins=buildShelf({drive:[file(1,'[甲组][海岛]卷01.epub'),file(2,'[乙组][海岛]卷01.epub'),file(3,'[甲组][海岛]卷02.epub')]});
+  assert.deepEqual(twins.map(b=>b.short),['[甲组][海岛]卷01','[乙组][海岛]卷01','海岛 卷02']);
   const other='潮汐笔记（口碑力荐，附赠手绘地图）';
   const both=buildShelf({drive:[file(1,long+'.epub'),file(2,other+'.epub')]});
   assert.deepEqual(both.map(b=>b.short),[long,other]);
@@ -198,6 +201,22 @@ test('正式出版的书照旧按书名作者合；看着是另一版的不合�
   const [own]=buildShelf({drive:[book],weread:[read('CB_7','潮汐笔记','小舟')],checked:verdicts(table({[book.id]:{skip:'CB_7',only:'cover'}}))});
   assert.deepEqual([own.read,own.maybe[0].id,askNote(own,own.maybe[0],verdicts(table({[book.id]:{skip:'CB_7',only:'cover'}})))],[undefined,'CB_7','']);
 });
+test('微信读书里两条同名，只核对过其中一条：核对过的并到那一条，没核对过的那本只问，也不挡着它',()=>{
+  const weread=[mine('p01','海岛 - 卷01',{progress:30}),mine('f01','海岛 - 卷01',{progress:60}),mine('p01b','海岛 - 卷01')],two=[idOf.单01,idOf.完01];
+  const go=(books,more={})=>{
+    const shelf=buildShelf({drive:comics.filter(c=>two.includes(c.id)),weread,meta:opened,checked:verdicts(table(books)),...more});
+    return two.map(id=>{const b=shelf.find(x=>x.id===id);return b.read?'并 '+b.read.id.slice(3):b.maybe.length?'问 '+b.maybe.map(r=>r.id.slice(3)).join():'分';});
+  };
+  assert.deepEqual(go({}),['问 p01,f01,p01b','问 p01,f01,p01b']);
+  // 已经并给那一本的，不再拿来问另一本。
+  assert.deepEqual(go({[idOf.单01]:{read:'CB_p01'}}),['并 p01','问 f01,p01b']);
+  assert.deepEqual(go({[idOf.完01]:{read:'CB_f01'}}),['问 p01,p01b','并 f01']);
+  assert.deepEqual(go({[idOf.单01]:{read:'CB_p01'},[idOf.完01]:{read:'CB_f01'}}),['并 p01','并 f01']);
+  // 两本都说是同一条，不替本人选；看着是另一版的不并；本人选过的照旧最先。
+  assert.deepEqual(go({[idOf.单01]:{read:'CB_p01'},[idOf.完01]:{read:'CB_p01'}}).filter(x=>x.startsWith('并')),[]);
+  assert.equal(go({[idOf.单01]:{skip:'CB_p01'}})[0].startsWith('问'),true);
+  assert.deepEqual(go({[idOf.单01]:{read:'CB_p01'}},{links:{[idOf.单01]:'CB_p01b'}})[0],'并 p01b');
+});
 test('核对过是同一版的，一边漏写了版次也合；书名、作者、卷号有一样对不上就不合',()=>{
   const go=(name,inner,title,{author='小舟',by='小舟',read:proved='CB_1'}={})=>{
     const f=file('a',name+'.epub'),checked=verdicts(table({[f.id]:{read:proved}}));
@@ -252,6 +271,20 @@ test('文件名和书里写的书名完全不沾边时，正式出版的书也�
   const go=name=>{const f=file('a',name+'.epub');return buildShelf({drive:[f],weread:[read('7','潮汐笔记','小舟')],meta:{[f.id]:{title:'潮汐笔记',author:'小舟'}}}).find(b=>b.id===f.id);};
   assert.deepEqual([go('海岛来信-小舟').read,go('海岛来信-小舟').maybe[0].id],[undefined,'7']);
   for(const name of ['chaoxi','Tide Notes - 小舟','小舟 - 潮汐笔记','[小舟]潮汐笔记'])assert.equal(go(name).read?.id,'7',name);
+});
+test('文件名写的是另一本、书里却和某条记录一样：两个文件都问，不让另一个悄悄占去；核对过的、本人选过的不受影响',()=>{
+  const good=file('a','潮汐笔记 - 小舟.txt'),odd=file('b','北方来信.epub'),meta={[odd.id]:{title:'潮汐笔记',author:'小舟'}};
+  const go=(id,{links={},checked=new Map(),seen=meta}={})=>{
+    const shelf=buildShelf({drive:[good,odd],weread:[read(id,'潮汐笔记','小舟')],meta:seen,links,checked});
+    return [good,odd].map(f=>{const b=shelf.find(x=>x.id===f.id);return b.read?'并':b.maybe.length?'问':'分';}).join('');
+  };
+  assert.equal(go('7',{seen:{}}),'并分','没打开过，还不知道书里写的是什么');
+  assert.equal(go('7'),'问问');
+  assert.equal(go('7',{links:{[odd.id]:''}}),'并分');
+  assert.equal(go('7',{links:{[odd.id]:'7'}}),'分并');
+  assert.equal(go('7',{checked:verdicts(table({[odd.id]:{skip:'7'}}))}),'并分');
+  assert.equal(go('CB_7'),'问问');
+  assert.equal(go('CB_7',{checked:verdicts(table({[good.id]:{read:'CB_7'}}))}),'并分');
 });
 test('版次说明：微信读书可能漏写时提醒一句，看着是另一版的注明；另一版的排在后面',()=>{
   const shelf=buildShelf({drive:comics,weread:uploads,meta:opened}),by=key=>shelf.find(b=>b.id===idOf[key]);

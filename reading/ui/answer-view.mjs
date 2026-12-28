@@ -79,6 +79,7 @@ export function createView(shape,{open=false}={}){
   rest.hidden=true;
   rest.open=open;
   node.append(rest);
+  // 回：是不是已经写到收起来的那部分了。
   function paint(text){
     const found=readAnswer(text,shape);
     for(const [i,[kind,words,term='']] of found.blocks.entries()){
@@ -98,6 +99,7 @@ export function createView(shape,{open=false}={}){
     write(label.firstChild,found.label);
     write(more.firstChild,found.rest);
     rest.hidden=!found.rest;
+    return !!found.rest&&!rest.open;
   }
   return {node,paint};
 }

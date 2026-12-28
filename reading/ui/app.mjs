@@ -29,10 +29,13 @@ const query=$('query');
 const page=$('library');
 const record=$('record'), recordView=$('record-view');
 let session, store, sync, reader, companion, tutor, chat, notebook, covers, cloud, finder, recordMenu, opening, locked=false, settling=false;
+// 在书房里就向网站报到。登录、开通和多久说一次，都由下面 bootstrap 里那一段和 chat.warm 管。
+let report=()=>{};
 let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, checked=new Map(), shelf=[], reading=null, own=new Map(), ownNotes=[], memory={};
 let lastFocus, oldScroll=0;
 // 从 Obsidian 的摘抄点「回到原文」进来的。
 const wanted=!onBack&&/^#note=([\w-]{8,80})$/.exec(location.hash)?.[1];
+let arriving=!!wanted;
 
 function destroy(){
   if(locked)return;
@@ -231,12 +234,17 @@ function askSame(book){
   panel('是同一本书吗？',el('p','云盘或本机里的《'+book.title+'》'+(book.author?'，'+book.author:'')+'。合并后在这里读正文，微信读书的划线和想法都保留。'),
     ...book.maybe.slice(0,4).flatMap(read=>{
       const note=askNote(book,read,checked);
-      return [button('是《'+read.title+'》'+(read.author?' · '+read.author:''),()=>save(String(read.id)),'primary'),...(note?[el('p',note,'muted same-note')]:[])];
+      // 两条同名的，按钮上再写各读到多少，才分得清点哪个。
+      const twin=book.maybe.filter(one=>one.title===read.title).length>1?' · 读到 '+(read.progress||0)+'%':'';
+      return [button('是《'+read.title+'》'+(read.author?' · '+read.author:'')+twin,()=>save(String(read.id)),'primary'),...(note?[el('p',note,'muted same-note')]:[])];
     }),
     button('不是同一本',()=>save(''),'line'));
 }
 function draw(){
   if(locked||!sync||page.hidden)return;
+  // 整个书架会重画。键盘正停在哪本书、哪个按钮上，画完还停在那里。
+  const held=root.activeElement,area=held&&['resume','memory','filters','books'].map($).find(box=>box.contains(held));
+  const nth=area&&Array.from(area.querySelectorAll('button')).indexOf(held),kept=held?.dataset?.book;
   arrange();
   const result=collect(),q=query.value.trim();
   $('heading').replaceChildren(q?'搜索结果':'书架',el('small',result.length+' 本'));
@@ -261,6 +269,10 @@ function draw(){
   list.hidden=!problems.length||!!q||filter!=='全部';
   list.replaceChildren(...(list.hidden?[]:[el('h3','云盘里还有 '+problems.length+' 个文件打不开'),
     ...problems.map(item=>{const line=el('p',item.name);line.append(el('small',reasons[item.problem]||reasons.file));return line;})]));
+  if(area&&!held.isConnected){
+    const all=Array.from(area.querySelectorAll('button'));
+    (kept?all.find(b=>b.dataset.book===kept):all[nth])?.focus({preventScroll:true});
+  }
 }
 async function countOwn(){
   try{
@@ -470,9 +482,11 @@ async function open(book,file,source){
   const controller=new AbortController(), {signal}=controller;
   $('toast').hidden=true;
   opening=controller;
+  // 书一点开就说，取书、排版的工夫小书童那边先备好。
+  report();
   $('busy-label').textContent=file?'正在导入本机…':'正在打开《'+book.short+'》';
   $('busy').hidden=false;
-  const background=!switching?page:record.hidden?$('reader'):record;
+  const background=!switching?page:record.hidden?$('reader'):record,from=root.activeElement;
   background.inert=true;
   $('cancel').focus();
   function finishOpening(){
@@ -480,6 +494,8 @@ async function open(book,file,source){
     opening=null;
     background.inert=false;
     $('busy').hidden=true;
+    // 没打开成，或者按了取消，键盘还在刚才那本书上。
+    if(!background.hidden)from?.focus?.({preventScroll:true});
   }
   let doc;
   try{
@@ -554,6 +570,7 @@ async function open(book,file,source){
   }catch(err){
     doc?.close?.();
     if(!signal.aborted&&!locked){
+      finishOpening();
       const reason=err.name==='QuotaExceededError'?'本机空间不足，无法导入':err.name==='TimeoutError'?'读取超时，请稍后重试':
         err instanceof TypeError?'暂时无法读取，请检查网络或文件格式':err.message;
       if(source){
@@ -637,11 +654,19 @@ async function bootstrap(){
       const title=titles.slice(0,titles.indexOf(node.parentElement)).filter(n=>n.localName==='h3').at(-1)?.textContent||'';
       return {quote:line.textContent,item:{text:node.textContent},chapter:{title,index:0,items:[{text:node.textContent}]}};
     }});
-  // 书开着、看得见、十分钟内动过，就告诉网站可能要问，小书童那边先备好。多久说一次由 chat.warm 管。
+  // 看得见、十分钟内动过才报到。看书架时东京只是醒着等，书开着、正在打开或从链接直接去一本书，就先把选中的模型备好。
   let touched=Date.now();
-  for(const name of ['pointerdown','keydown','wheel','touchmove'])window.addEventListener(name,()=>{touched=Date.now();},{signal:ui.signal,passive:true,capture:true});
-  const near=setInterval(()=>{if(!locked&&reader.active()&&Date.now()-touched<600000)void chat.warm();},3000);
+  report=()=>{
+    if(!locked&&!app.dataset.checking&&Date.now()-touched<600000)void chat.warm({shelf:!reader.active()&&!opening&&!arriving});
+  };
+  for(const name of ['pointerdown','keydown','wheel','touchmove'])window.addEventListener(name,()=>{
+    const rested=Date.now()-touched>=600000;
+    touched=Date.now();
+    if(rested)report();
+  },{signal:ui.signal,passive:true,capture:true});
+  const near=setInterval(report,3000);
   ui.signal.addEventListener('abort',()=>clearInterval(near),{once:true});
+  report();
   const back=onBack||(()=>history.back());
   $('record-back').onclick=back;
   $('record-tutor').onclick=askRecord;
@@ -752,6 +777,7 @@ async function bootstrap(){
       if(session.scope!==current.scope)return lock();
       session=current;
       delete app.dataset.checking;
+      report();
       void cloud?.look();
       covers.retry();
       await Promise.all([loadDrive(ticket),sync.refresh().catch(()=>notify('暂时无法更新进度'))]);
@@ -770,7 +796,7 @@ async function bootstrap(){
   window.addEventListener('online',recheck,options);
   draw();
   await loadDrive(generation,true);
-  if(wanted)await openNote(wanted,synced);
+  if(wanted)await openNote(wanted,synced).finally(()=>{arriving=false;});
 }
 async function openNote(id,synced){
   const find=async()=>(await notebook.all()).find(note=>note.id===id);

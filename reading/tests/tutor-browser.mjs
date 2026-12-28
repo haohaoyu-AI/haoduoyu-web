@@ -168,7 +168,7 @@ test('发出时断线只查原编号，不重投；关掉再打开也接着取�
   assert.ok(s.asked.every(id=>id===s.sent[0].id));
   assert.equal(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('hdy-reading-ask-')).length),0);
 });
-test('失败原因说人话：额度用完可换模型再问；超过四分钟查无回执才放行，收到过的不放行',async t=>{
+test('失败原因说人话：额度用完可换模型再问；没送到的半分钟后由本人再点，收到过的满四分钟才放行',async t=>{
   const s=service([{state:'failed',why:'cli-quota'},done('换了模型')]);
   const {box,open,button}=await setup(t,s);
   await open();
@@ -181,7 +181,8 @@ test('失败原因说人话：额度用完可换模型再问；超过四分钟�
     const s=service([],{post}),{page,box,open,button,later}=await setup(t,s);
     await open();
     await box.getByText(/不会重发|正在想/).first().waitFor();
-    await later(241000);
+    await later(again?31000:200000);
+    if(!again){await page.waitForTimeout(3000);assert.equal(await button('重新问一次').count(),0,'收到过的还得等');await later(41000);}
     await box.getByText(again?/没有送到，请再点一次/:/查不到原来的回答，不会自动重发/).waitFor();
     assert.equal(await button('再试一次').count(),again);
     assert.equal(await button('重新问一次').count(),1-again);
@@ -227,8 +228,16 @@ test('连点两个按钮会排队，一次只发一句；换账号后旧面板�
   await box.getByText('排队中…').first().waitFor();
   await page.waitForTimeout(400);
   assert.equal(s.sent.length,1);
+  // 排着队时点停下，马上就停，不等前面那句。
+  const last=box.locator('.answer').last();
+  await last.getByRole('button',{name:'停下'}).click();
+  await last.getByText('已停下').waitFor({timeout:1000});
+  assert.ok(await box.locator('.answer').first().getByText('正在想…').isVisible(),'前面那句照常');
   results.splice(0,1,done('一'),done('二'),done('三'));
-  for(const text of ['一','二','三'])await box.getByText(text,{exact:true}).waitFor();
+  for(const text of ['一','二'])await box.getByText(text,{exact:true}).waitFor();
+  assert.equal(s.sent.length,2,'停下的没有发出去');
+  await last.getByRole('button',{name:'重来'}).click();
+  await box.getByText('三',{exact:true}).waitFor();
   assert.equal(s.sent.length,3);
   await page.evaluate(()=>mount('other'));
   assert.equal(await box.count(),0);
@@ -306,39 +315,105 @@ test('停下：写出来的留着、注明没写完，不能存也不进缓存�
   assert.deepEqual(await page.evaluate(()=>halted),[0]);
   assert.equal(await button('存笔记').count()+await button('复制').count(),0);
   assert.deepEqual(await saved(),[],'缓存里没有半截的');
+  // 停在半截时接着问，带上已经看到的那截，写明没有写完；存下来的只有问句。
+  await box.getByLabel('接着问').fill('开阔在哪？');
+  await box.getByLabel('接着问').press('Enter');
+  await nth(2);
+  assert.match((await asked())[2].quote,/答（没有写完）：潮水涨满，两岸$/);
+  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>[i.label,i.text,i.part])),[['开阔在哪？','',undefined]]);
+  await page.evaluate(()=>{asked[2].done('在水面。');});
+  await box.getByText('在水面。').waitFor();
   await button('重来').click();
-  await grow('这回',2);
-  await done(model,2);
-  await button('存笔记').waitFor();
-  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)),[model]);
+  await grow('这回',3);
+  await done(model,3);
+  await button('存笔记').nth(1).waitFor();
+  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)),[model,'在水面。']);
   // 重新回答时停下，原来那份还能看回来，也没有被盖掉。
-  await button('更多').click();
+  await button('更多').first().click();
   await button('重新回答').click();
-  await grow('换一种',3);
-  assert.equal((await asked())[3].fresh,true);
+  await grow('换一种',4);
+  assert.equal((await asked())[4].fresh,true);
   await halt();
   await button('看原来的回答').click();
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();
-  await button('更多').click();
+  await button('更多').first().click();
   await button('重新回答').click();
-  await nth(4);
+  await nth(5);
   await halt();
   await box.getByText('已停下').waitFor();
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();
-  assert.ok(await button('存笔记').isVisible(),'一个字没写就停下，直接回到原来的');
-  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)),[model]);
+  assert.ok(await button('存笔记').first().isVisible(),'一个字没写就停下，直接回到原来的');
+  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)),[model,'在水面。']);
 });
 test('写到一半断了，写出来的留着，说明没写完，能再试',async t=>{
   const {box,open,button,grow,fail,done}=await writing(t);
   await open();
-  await grow('潮水涨满');
+  await grow('潮水涨满，两岸更开阔。'.repeat(60));
   await fail('这次没有答成，可以再问一次');
-  await box.getByText('这次没有答成，可以再问一次。上面是已经写出来的，没有写完').waitFor();
+  await box.getByText('这次没有答成，可以再问一次。上面没有写完').waitFor();
   assert.equal(await button('存笔记').count(),0);
+  assert.ok(await box.evaluate(b=>b.querySelector('.answer-live button').getBoundingClientRect().bottom<=b.querySelector('.tutor-body').getBoundingClientRect().bottom),'写得再长，原因和再试一次也露在外面');
   await button('再试一次').click();
   await done(model,1);
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();
   assert.equal(await box.locator('.answer-wait').isVisible(),false);
+});
+test('追问写到一半关掉、刷新，再打开自己接着取，不多问；取不到了才由本人决定',async t=>{
+  const results=[done('第一句的意思'),{state:'taken'}],s=service(results),{page,box,open,load,button}=await setup(t,s);
+  const shut=()=>box.getByRole('button',{name:'关闭小书童'}).click();
+  const whole=()=>page.evaluate(source=>tutor.open({kind:'book',source:{...source,quote:'',paragraph:null},tools:[],background:async()=>'读过的部分'}),source);
+  const ask=async text=>{await box.getByLabel('接着问').fill(text);await box.getByLabel('接着问').press('Enter');};
+  await open();
+  await box.getByText('第一句的意思').waitFor();
+  await ask('后来呢？');
+  await page.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith('hdy-reading-ask-')));
+  await shut();await open();
+  await box.getByText('正在想…').waitFor();
+  await load();await open();
+  await box.getByText('正在想…').waitFor();
+  assert.equal(await box.getByText('上次没有等到回答').count(),0);
+  results[1]=done('后来天亮了');
+  await box.getByText('后来天亮了').waitFor();
+  assert.equal(s.sent.length,2);
+  await shut();
+  // 对着整本书问的：前面还有别的问答，也认得出是同一问，直接摆在外面。
+  results.push(done('一本讲潮水的书'),{state:'taken'});
+  await whole();
+  await ask('讲什么？');await box.getByText('一本讲潮水的书').waitFor();
+  await ask('接着讲？');
+  while(s.sent.length<4)await page.waitForTimeout(30);
+  assert.match(s.sent[3].quote,/一本讲潮水的书/);
+  await shut();await whole();
+  await box.getByText('正在想…').waitFor();
+  await box.getByText('以前问过的 1 条').waitFor();
+  results[3]=done('讲完了');
+  await box.getByText('讲完了').waitFor();
+  assert.equal(s.sent.length,4);
+  await shut();
+  // 回执没有了的，不自己重问。
+  results.push({state:'taken'});
+  await open();
+  await ask('还有吗？');
+  while(s.sent.length<5)await page.waitForTimeout(30);
+  await shut();
+  await page.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('hdy-reading-ask-'))localStorage.removeItem(k);});
+  await open();
+  await box.getByText('上次没有等到回答').waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(s.sent.length,5);
+  assert.ok(await button('再试一次').isVisible());
+});
+test('重点写完、收着的那部分还在写时说一声；选模型那一行一打开就在，不会再跳一下',async t=>{
+  const {page,box,open,grow,done}=await writing(t);
+  await open();
+  assert.ok(await box.getByLabel('用哪个模型回答').isVisible());
+  await grow('潮水涨满，两岸更开阔。\n· 「潮平」是水面和岸齐平');
+  await box.getByText('正在写…').waitFor();
+  await grow(model.slice(0,-3));
+  await box.getByText('展开的部分还在写…').waitFor();
+  await done(model);
+  assert.equal(await box.locator('.answer-wait').isVisible(),false);
+  assert.equal(await page.evaluate(()=>asked.length),1);
 });
 test('没按格式写的整段照常显示',async t=>{
   const {box,open,done}=await writing(t);

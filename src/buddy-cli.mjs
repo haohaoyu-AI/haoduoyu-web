@@ -24,23 +24,27 @@ const epochSql="COALESCE((SELECT epoch FROM matrix_buddy_chat WHERE "+thread+" A
 const openSql="EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE "+thread+" AND created_at>? AND state IN ('cli-queued','cli-taken','agent-queued','agent-taken'))";
 const stampSql="INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)";
 const live=(row,now)=>row&&now-Date.parse(row.updated_at)<95000;
-// 书房边写边出。主人开着书时留一行有时效的标记，东京见到它才用长等待，并先备好命令行。
+// 书房边写边出。主人在书房时留一行有时效的标记：看书架只记「有人在」，东京醒着等；开着书还记下选中的模型，东京先备好命令行。
 const paces=['quick','deep'],warmId=owner=>'cli:warm:'+owner;
 export const READER_LIVE=Object.freeze({
-  warm:65000,  // 标记多久没续就算合上了书。页面每 30 秒续一次，漏一次不算
-  look:450,    // 长等待时隔多久看一次库
+  warm:65000,  // 标记多久没续就算离开了。页面每 30 秒续一次，漏一次不算
   desk:20,     // 东京一次最多能要几秒
-  // 免费额度里每次请求只有 10 毫秒计算时间，看一次库约花 0.4 毫秒，所以实际一次只等五秒左右，等满了由对方接着来。
-  hold:5500,page:4500,
+  // 免费额度里每次请求只有 10 毫秒计算时间，看一次库约花 0.4 毫秒，所以一次请求最多看十来次，等满了由对方接着来。
+  // look 是隔多久看一次，hold 是一次最多等多久。没人在书房时看得慢、等得久，请求比九秒来一次还少，刚打开书房两秒内也能知道。
+  look:450,hold:5500,page:4500,
+  shelf:{look:1000,hold:10000},idle:{look:2000,hold:20000},
 });
 const sleep=ms=>new Promise(done=>setTimeout(done,ms));
 // 写到一半的字只在回答途中留着，结束、停下、撤权时一起去掉。
 const settled="json_remove(meta_json,'$.partial','$.seq')";
 const hidden=/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/;
 const written=text=>typeof text==='string'&&!!text.trim()&&text.length<=24000&&text.isWellFormed()&&!hidden.test(text);
+// 没给 engine 就是在看书架。另一台设备正开着书时，它的标记不动。
 const markWarm=(db,owner,engine,device,at)=>db.prepare(stampSql+" SELECT ?,?,'-',0,'state','cli-warm','',?,?,? WHERE "+chatGrantGuard+
-  ' ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json')
-  .bind(warmId(owner),owner,JSON.stringify({engine,generation:device.generation}),at,at,...chatGrantArgs(device,owner));
+  ' ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json'+
+  (engine?'':" WHERE json_extract(meta_json,'$.engine') IS NULL OR updated_at<?"))
+  .bind(warmId(owner),owner,JSON.stringify({engine,generation:device.generation}),at,at,...chatGrantArgs(device,owner),
+    ...(engine?[]:[iso(Date.parse(at)-READER_LIVE.warm)]));
 const recent=(now)=>iso(now-ttl);
 const modelReady=(row,model,device,now)=>live(row,now)&&rowMeta(row).generation===device.generation&&rowMeta(row).models.includes(model);
 function visible(row,now) {
@@ -120,9 +124,10 @@ async function readerPage(db,owner,request,device){
   return reply({id,found:true,model:message.model,state:message.state,why:message.why,
     ...(partial&&writing(row)?{partial}:{}),...(answer?{answer:answer.text,at:answer.at}:{})});
 }
-// 主人开着书、可能要问。只留一行标记，顺便带回现在能用的模型。
+// 主人在书房：shelf 是看着书架，model 是开着书、可能要问。只留一行标记，顺便带回现在能用的模型。
 async function readerReady(db,owner,body,device,at){
-  if(Object.keys(body).join()!=='model'||!models.includes(body.model))throw bad();
+  const key=Object.keys(body).join();
+  if(key==='shelf'?body.shelf!==true:key!=='model'||!models.includes(body.model))throw bad();
   const [,desk]=await db.batch([markWarm(db,owner,body.model,device,at),
     db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner))]);
   return reply(readerDesk(desk.results[0],device,Date.now()));
@@ -204,12 +209,14 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
 }
 
 // 复用已校验签名的接单通道。轮询只给出编号，原文只在原子认领成功后返回一次。
-// 带 wait 的是新东京程序：主人开着书时在这一次请求里等，有新问题马上回；没人看书时立刻回，由它自己隔一阵再来。
+// 带 wait 的是新东京程序：在这一次请求里等，有新问题马上回。know 是它上次听到的情形：空的是没人在书房，shelf 是在看书架，其余是开着书选中的模型。
+// 和现在的情形对不上也马上回，两次取话之间变的不会漏。没带 know 的，只在开着书时才等。
 async function cliPull(db,owner,input,env,stamp) {
-  const waits='wait' in input;
-  if(Object.keys(input).sort().join()!==(waits?'models,op,wait':'models,op')||!Array.isArray(input.models)||input.models.length>models.length||
-    input.models.some(m=>!models.includes(m))||(waits&&(!Number.isInteger(input.wait)||input.wait<1||input.wait>READER_LIVE.desk)))throw bad();
-  const at=iso(stamp),generation=chatGeneration(env),info=JSON.stringify({models:input.models,generation}),end=Date.now()+Math.min((input.wait||0)*1000,READER_LIVE.hold);
+  const waits='wait' in input,{know}=input;
+  if(Object.keys(input).sort().join()!==(waits?know===undefined?'models,op,wait':'know,models,op,wait':'models,op')||!Array.isArray(input.models)||input.models.length>models.length||
+    input.models.some(m=>!models.includes(m))||(waits&&(!Number.isInteger(input.wait)||input.wait<1||input.wait>READER_LIVE.desk))||
+    (know!==undefined&&!['','shelf',...models].includes(know)))throw bad();
+  const at=iso(stamp),generation=chatGeneration(env),info=JSON.stringify({models:input.models,generation}),from=Date.now();
   const look=()=>db.prepare(`SELECT * FROM (SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND created_at>?
     AND state='cli-queued' ORDER BY created_at LIMIT 8) UNION ALL SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE id=?`)
     .bind(owner,recent(Date.now()),warmId(owner));
@@ -218,7 +225,7 @@ async function cliPull(db,owner,input,env,stamp) {
     let warm=null;
     for(const row of results){
       const m=rowMeta(row),reader=m.model==='reader',model=reader?m.engine:m.model;
-      if(row.state==='cli-warm'){if(m.generation===generation&&now-Date.parse(row.updated_at)<READER_LIVE.warm)warm={model:m.engine};}
+      if(row.state==='cli-warm'){if(m.generation===generation&&now-Date.parse(row.updated_at)<READER_LIVE.warm)warm={model:m.engine||null};}
       else if(input.models.includes(model))items.push({id:row.id.slice(4),model,...(waits&&reader?{reader,...(m.pace?{pace:m.pace}:{})}:{})});
     }
     return {items,warm};
@@ -226,13 +233,16 @@ async function cliPull(db,owner,input,env,stamp) {
   const [,first]=await db.batch([
     db.prepare(stampSql+" VALUES(?,?,'-',0,'state','cli-live','',?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json "+
       'WHERE updated_at<excluded.updated_at AND (updated_at<? OR meta_json<>excluded.meta_json)')
-      .bind(deskId(owner),owner,info,at,at,iso(stamp-40000)),look()]);
+      // 一次等二十秒的来得稀，早一点续，免得漏一次就被当成不在线。
+      .bind(deskId(owner),owner,info,at,at,iso(stamp-(waits?30000:40000))),look()]);
   let found=sort(first);
   if(!waits)return reply({items:found.items});
-  // 主人换了模型也早点回，好把备着的换掉。
-  const model=found.warm?.model;
-  while(model&&!found.items.length&&found.warm?.model===model&&Date.now()+READER_LIVE.look<end){
-    await sleep(READER_LIVE.look);
+  const state=()=>found.warm?found.warm.model||'shelf':'',now=state(),known=know??now;
+  const pace=!now?READER_LIVE.idle:now==='shelf'?READER_LIVE.shelf:READER_LIVE,end=from+Math.min(input.wait*1000,pace.hold);
+  if(know===undefined&&!found.warm?.model)return reply(found);
+  // 主人进了书房、打开了书、换了模型，都早点回，好让东京跟着换。
+  while(!found.items.length&&state()===known&&Date.now()+pace.look<end){
+    await sleep(pace.look);
     found=sort(await look().all());
   }
   return reply(found);
