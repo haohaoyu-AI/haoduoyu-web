@@ -155,6 +155,14 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     bars.fit();
     if(line)view.scrollTop+=spot().top-before;
   }
+  // 开着小书童时正文变窄，字重新换行，照着屏幕最上面那段来回挪会差出几行。记下打开前停在哪，没再翻动就关上的，照原样放回去。
+  let parked=null;
+  function beside(open){
+    const kept=parked&&parked.index===current.index&&view.scrollTop===parked.still;
+    const spot=kept?parked:{index:current.index,width:view.clientWidth,top:view.scrollTop};
+    open();
+    parked=Object.assign(spot,{still:view.scrollTop});
+  }
   // 一段的头几行滚出去了，露在外面的从第几个字开始。
   function shownFrom(line,edge){
     let from=0,to=Math.max(0,line.textContent.length-1);
@@ -597,12 +605,14 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
         opening:async()=>textual()?chapters.slice(0,3).flatMap(c=>c.paragraphs).join('\n').slice(0,1500):doc.pageText?doc.pageText(0):''})];
     // 还没读过什么的书，另外几样都说不出来，导读放最前面。
     if(textual()&&!known().length)tools.unshift(tools.pop());
-    hold(()=>tutor.open({kind:'book',source,start,tools,background:()=>recent(3000)}));
+    beside(()=>hold(()=>tutor.open({kind:'book',source,start,tools,background:()=>recent(3000)}),true));
     still=view.scrollTop;
   }
   // 打开侧栏会改变排版宽度。以选中的这句为准，前后停在同一处，手机上露在面板上方。
   function consult(pick,kind){
-    if(!current?.ready||signal.aborted)return;
+    if(current?.ready&&!signal.aborted)beside(()=>aside(pick,kind));
+  }
+  function aside(pick,kind){
     const range=chapterRange(text)?.cloneRange()||pick.ranges?.[0];
     const before=range?.getBoundingClientRect().top;
     const done=readSeen(sync.read(current.book.id).seen).get(current.index)||[],lines=Array.from(text.querySelectorAll('p'),p=>p.textContent);
@@ -756,8 +766,11 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     else if(current?.ready){meter();arm();}
   },{signal});
   return {open,exit,prepare,locate,go,dress,undress,active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
-    // 小书童关上时排版宽度会变。盯住屏幕最上面那一段，变完停回原处，再去掉临时标出的那句。
+    // 小书童关上时排版宽度会变。盯住屏幕最上面那个字，变完停回原处，再去掉临时标出的那句。
     around(change){
-      hold(()=>{change();erase('pick');});
+      const back=current&&parked?.index===current.index&&view.scrollTop===parked.still&&view.clientWidth!==parked.width?parked:null;
+      parked=null;
+      hold(()=>{change();erase('pick');},true);
+      if(back&&view.clientWidth===back.width)view.scrollTop=back.top;
     },destroy:()=>exit(false)};
 }
