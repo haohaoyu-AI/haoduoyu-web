@@ -20,6 +20,28 @@ export function readSoFar(chapters,seen,stop){
   }
   return out;
 }
+/** 第 at 个字所在的那句话到哪结束。已经选到句末的，不再带上后一句。没有标点的长段最多再带 120 字。 */
+export function sentenceEnd(line,at){
+  const done=/[。！？!?…][”’」』）"]*$/u.test(line.slice(0,at)),rest=line.slice(at);
+  if(done)return at+/^[”’」』）"]*/u.exec(rest)[0].length;
+  const end=/[。！？!?…]+[”’」』）"]*|\.(?=\s|$)/u.exec(rest);
+  return Math.min(end?at+end.index+end[0].length:line.length,at+120);
+}
+/**
+ * 选中一句时，带上它前后的话。整段都读过才给整段；没读完的只到这句话为止，后面的不带。
+ * lines 是页面上的各段，from 是从哪段第几个字选起，read(段) 说这段读完没有，begun(段) 说这段是不是从头看下来的。
+ */
+export function contextOf(lines,{paragraph,start,quote},read,begun){
+  if(!Number.isInteger(paragraph)||!Number.isInteger(start)||!lines[paragraph])return '';
+  const parts=quote.split('\n'),last=paragraph+parts.length-1,out=[];
+  for(let i=paragraph;i<=last;i++){
+    const line=lines[i]||'';
+    if(read(i)){out.push(line);continue;}
+    const from=i>paragraph||begun(i)?0:line.slice(0,start).search(/[^。！？!?…]*$/u);
+    out.push(line.slice(from,i<last?undefined:sentenceEnd(line,(i>paragraph?0:start)+parts.at(-1).length)));
+  }
+  return out.join('\n');
+}
 /** 读过的最后一段文字，最多 max 个字，按原文顺序，带章名。 */
 export function lastPart(read,max=6000){
   const parts=[];

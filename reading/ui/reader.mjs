@@ -3,9 +3,9 @@ import {chapterRange,clearRange,excerpt,locateQuote} from './reader-selection.mj
 import {createPickMenu} from './pick-menu.mjs';
 import {erase,paint} from './highlight.mjs';
 import {bare,kindOf} from './notebook.mjs';
-import {lastPart,mentions,readSoFar} from './known.mjs';
+import {contextOf,lastPart,mentions,readSoFar,sentenceEnd} from './known.mjs';
 import {guideTool,pageTool,recapTool,talkTool} from './book-tools.mjs';
-import {joinSeen} from '../merge.mjs';
+import {joinSeen,readSeen} from '../merge.mjs';
 const clamp=(n,max=1)=>Math.max(0,Math.min(n,max));
 const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 
@@ -383,8 +383,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       const plain=text.querySelectorAll('p')[paragraph]?.textContent||'',from=Math.max(0,Number.isInteger(pick.start)?pick.start:plain.indexOf(name));
       const original=line.slice(from,from+name.length);
       // 选着字的这一段不一定看完了，只取到这句话为止。
-      const after=from+name.length,rest=/[。！？!?…；;]|\.(?=\s|$)/u.exec(line.slice(after));
-      const upto={chapter:index,paragraph,end:rest?after+rest.index+1:line.length};
+      const upto={chapter:index,paragraph,end:sentenceEnd(line,from+name.length)};
       const same=original&&show(original)===name?original:name;
       return mentions(read(upto),same);
     },jump:spot=>{
@@ -416,7 +415,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(!current?.ready||signal.aborted)return;
     const range=chapterRange(text)?.cloneRange()||pick.ranges?.[0];
     const before=range?.getBoundingClientRect().top;
-    tutor.open({source:place(pick),kind,sentence:pick.sentence,context:pick.context||'',chapter:chapterText(),who:who(pick)});
+    const done=readSeen(sync.read(current.book.id).seen).get(current.index)||[],lines=Array.from(text.querySelectorAll('p'),p=>p.textContent);
+    const context=pick.context&&contextOf(lines,pick,i=>done.some(([from,to])=>from<=i&&i<=to),i=>current.begun.has(i));
+    tutor.open({source:place(pick),kind,sentence:pick.sentence,context:context||'',chapter:chapterText(),who:who(pick)});
     clearRange(text);
     if(!range)return;
     paint({pick:pick.ranges||[range]});
