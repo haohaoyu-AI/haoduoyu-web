@@ -89,14 +89,16 @@ async function walk(width,height,mobile){
   const bar=page.locator('.pick-menu:not([hidden])');
   for(const side of mobile?['左边','右边']:['左边','右边','下面']){
     await page.mouse.move(width/2,height/3);
+    // 刚跳过来时进度条亮几秒，自己收了才露出最下面那行。
+    if(side==='下面')await page.waitForFunction(()=>getComputedStyle(document.querySelector('.pager')).opacity==='0');
     const spot=await page.evaluate(side=>{
-      const float=document.querySelector('.contents-return').getBoundingClientRect(),view=document.querySelector('#viewport'),range=document.createRange();
+      const wide=innerWidth<360?24:40,float=document.querySelector('.contents-return').getBoundingClientRect(),view=document.querySelector('#viewport'),range=document.createRange();
       const lines=()=>[...document.querySelectorAll('#text p')].flatMap(p=>{range.selectNodeContents(p);return [...range.getClientRects()].filter(r=>r.width>p.clientWidth*.9);});
       // 让一行字的正中间落在要试的那个高度上。
       const y=side==='下面'?float.bottom+24:float.top+float.height/2,near=lines().map(r=>r.top+r.height/2-y).filter(d=>d>=0).sort((a,b)=>a-b)[0];
       view.scrollTop+=near;
-      const line=lines().find(r=>Math.abs(r.top+r.height/2-y)<3),x=side==='右边'?line.right-46:side==='左边'?line.left+4:float.left+30;
-      return {x,y,to:x+40,shown:y<view.getBoundingClientRect().bottom,clear:side==='下面'||x+40<float.left||x>float.right};
+      const line=lines().find(r=>Math.abs(r.top+r.height/2-y)<3),x=side==='右边'?line.right-wide-6:side==='左边'?line.left+4:float.left+30;
+      return {x,y,to:x+wide,shown:y<view.getBoundingClientRect().bottom,clear:side==='下面'||x+wide<float.left||x>float.right};
     },side);
     assert.ok(spot.shown&&spot.clear,side+JSON.stringify(spot));
     if(mobile)await page.evaluate(({x,y,to})=>{const [a,b]=[x,to].map(x=>document.caretRangeFromPoint(x,y));getSelection().setBaseAndExtent(a.startContainer,a.startOffset,b.startContainer,b.startOffset);},spot);
@@ -145,7 +147,7 @@ async function walk(width,height,mobile){
   await panel.getByText('没有找到相符的章节').waitFor();
   await search.fill('4');
   await search.press('Enter');
-  await title('第四章 補網');
+  await title('第四章 大霧');
   // 跳走以后接着读上几屏，按钮自己收起，眼前的字不挪。
   assert.ok(await back.isVisible());
   await toc();await row('第三卷 舊網').click();await title('第三卷 舊網');

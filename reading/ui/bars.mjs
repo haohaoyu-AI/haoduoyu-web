@@ -78,7 +78,8 @@ export function createBars({$,root,view,signal,changed}){
     if(event.pointerType!=='mouse'||event.buttons)return;
     // 只算正文这一栏的底部。去点右边最下面那个圆按钮，不叫出进度条。
     const box=view.getBoundingClientRect(),{left,right}=foot.getBoundingClientRect(),low=box.bottom-event.clientY,inside=event.clientX>=left&&event.clientX<=right;
-    const now=inside&&(small()?low<44||event.clientY-box.top<44:low<90);
+    // 电脑上贴着底边才叫出来，不然想选最下面一两行字，鼠标刚过去就被它盖住。已经亮着的，鼠标在它上面就不收。
+    const now=inside&&(small()?low<44||event.clientY-box.top<44:low<(lit()?90:36));
     if(now===near)return;
     near=now;
     if(small()){if(near)set(true);}
