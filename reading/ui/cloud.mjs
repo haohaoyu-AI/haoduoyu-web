@@ -70,7 +70,10 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
       const rows=new Map((await work(db,'rows','readonly',s=>s.getAll())).map(r=>[r.id,r]));
       // 上次存的那份可能比本机知道的还旧。旧的不拿来比，也不拿来盖，等云盘恢复再说。
       if(!drive)for(const [id,row] of rows)if(table.has(id)&&table.get(id).stamp!==row.stamp)table.delete(id);
-      foldAll(table,events.filter(validEvent));
+      const fresh=events.filter(validEvent);
+      // 网站上的改动不是接着上次存的那版改的，中间差了几版，先别当成两边同时改。
+      if(!drive)for(const e of fresh){const r=table.get(e.id);if(r&&r.stamp!==e.stamp&&!e.past.includes(r.stamp))table.delete(e.id);}
+      foldAll(table,fresh);
       const items=await local(),removed=gone(scope),outgoing=[],left=new Set();
       let long=0;
       for(const id of removed)if(!items.has('n:'+id))items.set('n:'+id,{at:Date.now(),data:null});
