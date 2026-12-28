@@ -34,7 +34,7 @@ export function syntheticEnvironment(origin) {
 // 假云盘、假问答都只活在这个进程里。书、划线和回答全是现编的。
 export async function startPreview(port=0,{cloud=true,answer}={}) {
   let origin, test;
-  const drive=simulatedDrive(),tutor=simulatedTutor(answer);
+  const drive=simulatedDrive(),tutor=simulatedTutor(answer),speech={heard:[],fail:0};
   if(cloud){
     await fillShelf(drive);
     const real=globalThis.fetch;
@@ -49,6 +49,14 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
         for await(const chunk of req)chunks.push(chunk);
         const {status,data}=tutor.reply(req.method,new URL(req.url,origin).searchParams,chunks.length?JSON.parse(Buffer.concat(chunks)):null);
         return res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(data));
+      }
+      // 假转写：只记下收到什么，回一句现编的话。
+      if (path==='/api/v1/speech/transcribe') {
+        let size=0;
+        for await(const chunk of req)size+=chunk.length;
+        speech.heard.push({size,type:req.headers['content-type'],length:Number(req.headers['x-audio-duration-ms']),csrf:!!req.headers['x-csrf-token']});
+        const failed=speech.fail>0&&speech.fail--;
+        return res.writeHead(failed?502:200,{'Content-Type':'application/json'}).end(JSON.stringify(failed?{error:{message:'转写服务暂时忙'}}:{data:{text:'这是嘴上说的一句。'}}));
       }
       if (path.startsWith('/api/reading/')) {
         const abort = new AbortController();
@@ -75,7 +83,7 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
   test=syntheticEnvironment(origin);
   if(cloud)Object.assign(test.env,{DRIVE_ARCHIVE_AUDIO:secret,DRIVE_ARCHIVE_SYNC_TOKEN:'synthetic-only-'.repeat(3)});
   delete test.env.READING_DB;
-  return {origin,drive,tutor,env:test.env,cookie:test.cookie,close(){server.closeAllConnections();server.close();test.close();}};
+  return {origin,drive,tutor,speech,env:test.env,cookie:test.cookie,close(){server.closeAllConnections();server.close();test.close();}};
 }
 if (import.meta.url === pathToFileURL(process.argv[1]||'').href) {
   const {origin} = await startPreview(Number(process.env.PORT||8797));

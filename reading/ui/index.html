@@ -24,6 +24,7 @@
     </div></header>
     <main class="wrap library-main">
       <section id="resume" hidden></section>
+      <section id="memory" aria-label="旧划线" hidden></section>
       <div class="rail">
         <h2 id="heading">书架</h2>
         <div id="filters" aria-label="筛选"></div>
@@ -33,6 +34,7 @@
       <p id="note" role="status">正在打开书房…</p>
       <div class="grid" id="books"></div>
       <section id="problems" hidden></section>
+      <button id="memory-on" class="text-button" hidden>每天看一条旧划线</button>
     </main>
   </div>
   <section id="record" hidden aria-label="这本书的记录">
@@ -49,6 +51,7 @@
       <div id="current"></div>
       <div class="controls">
         <button id="reader-notes" class="control" aria-haspopup="dialog" aria-label="这本书的笔记"><i data-icon="note"></i></button>
+        <button id="reader-tutor" class="control" aria-label="小书童"><i data-icon="tutor"></i></button>
         <button id="tune" class="control" aria-label="阅读设置" aria-haspopup="dialog"><b>Aa</b></button>
       </div>
     </header>
@@ -56,6 +59,7 @@
       <button id="return-position">回到刚才读到的地方</button>
       <button id="continue-here">从这里继续读</button>
     </div>
+    <button id="recall" hidden>上次读到哪了？</button>
     <div id="viewport" tabindex="0"><article id="text"></article></div>
     <footer class="reader-bar pager">
       <button id="toc" class="control" aria-haspopup="dialog"><i data-icon="list"></i>目录</button>

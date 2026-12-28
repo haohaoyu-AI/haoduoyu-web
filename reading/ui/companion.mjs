@@ -1,3 +1,4 @@
+import {canSpeak,speakButton} from './voice.mjs';
 import {el,button} from './common.mjs';
 import {keepVisible} from './keep-visible.mjs';
 import {related} from './companion-links.mjs';
@@ -271,6 +272,13 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
       tab(mine(saved)?'本书笔记':'全部笔记');
       tell('已保存');
     }),'primary');
+    // 嘴上说的原样接在「我的想法」后面，不经 AI 改写。
+    if(canSpeak())thought.group.append(speakButton({signal,check,csrf:()=>ui.readingCsrf(),onText:said=>{
+      const input=thought.input;
+      input.value=(input.value.trim()?input.value.trimEnd()+'\n':'')+said;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.scrollTop=input.scrollHeight;
+    }}));
     editor.append(thought.group,answer,save);
     keepVisible(thought.input,save,signal);
     const update=suggestions(note,quote.input,thought.input);
