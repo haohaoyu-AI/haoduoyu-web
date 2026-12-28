@@ -210,10 +210,17 @@ const volumeOnly=new RegExp('^(?:(?:套装|全套|全|共)*第?\\s*'+figure+'(?:
 const versionOnly=text=>text.length<=10&&!praise.test(text)&&/(?:版|版本|单行本|全本|足本|译本|注本|评本|绘本|未删节?|精装|平装|修订|增订|套装)$/u.test(text);
 const kept=text=>text.split(/[，,、。；;：:·・|｜/！!？?\s]+/u).filter(piece=>volumeOnly.test(piece)||versionOnly(piece));
 const open='（(【[〔',shut='）)】]〕';
+// 「[组名][书名]卷01」：组名不是书名，书名外面的方括号也不画。整串照放的话，手机上两行只露得出前半截，十几卷长得一样。
+// 「[书名][01]」「[书名][完全版]卷01」这种，第二个括号里不是书名，不动。
+function unwrapped(whole){
+  const [,name,tail]=/^\[[^\[\]]+\]\s*\[([^\[\]]+)\]\s*(.*)$/su.exec(whole)||[];
+  if(!name||!/[^\d卷第册部集话vol]/iu.test(plain(name))||versionOnly(name)||volumeOnly.test(name))return whole;
+  return (name.trim()+' '+tail.replace(/[\[\]]+/gu,' ')).replace(/\s+/gu,' ').trim();
+}
 export function shortTitle(title){
   const whole=String(title||'').trim();
-  // 开头就是括号的，是「[组名][书名]卷01」那种文件名，不动。
-  if(!whole||open.includes(whole[0]))return whole;
+  if(!whole)return whole;
+  if(open.includes(whole[0]))return unwrapped(whole);
   let out='',plainText='',done=false;
   const spare=[];
   // 括号外面的字：冒号后面太长或是宣传语的不要；逗号、空格后面的，是宣传语才不要。

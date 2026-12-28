@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { nestedEpub, sampleEpub } from './formats-fixtures.mjs'
 import { comicEpub } from './pictures-fixtures.mjs'
 import { layByTitle, pageToc } from '../formats/toc.mjs'
-import { above, numberIn, rowAt, rowsOf, searchRows, unfolded } from '../ui/contents.mjs'
+import { above, chapterFor, numberIn, rowAt, rowsOf, searchRows, unfolded } from '../ui/contents.mjs'
 
 const read = (value, name, signal) => openDocument(new Blob([value]), { name, signal })
 const epub = changes => read(sampleEpub(changes), '样例.epub')
@@ -248,5 +248,9 @@ test('The contents list folds volumes, finds the current chapter and searches ti
   const simple = text => text.replace('燈', '灯').replace('歸', '归'), find = words => searchRows(rows, chapters, words, simple).map(r => r.i + (r.nth ? '节' : ''))
   assert.deepEqual([find('灯塔'), find('燈塔'), find('第二卷归港'), find('12'), find('4'), find(' '), find('没有')], [['1'], ['1'], ['3'], ['7'], ['6节'], [], []])
   assert.deepEqual(['第十二章', '第一百零三回', '第２０章', '第二十卷', '第一二三章', '序章', '第一千二百章'].map(numberIn), [12, 103, 20, 20, 123, null, 1200])
+  // 打数字回车：先认章号，没有这个章号才当第几节；第二卷和第二章都有时去第二章；几卷都有第一章时按第几节。
+  assert.deepEqual([1, 2, 12, 4, 5, 99].map(n => chapterFor(rows, chapters, n)), [0, 1, 4, 3, 4, undefined])
+  const again = ['第一章 甲', '第二章 乙', '第一章 丙', '第二章 丁'].map((title, chapter) => ({ title, chapter, level: 0 }))
+  assert.deepEqual([1, 2, 3].map(n => chapterFor(rowsOf(again, again), again, n)), [0, 1, 2])
   assert.deepEqual(rowsOf([{ title: '甲' }, { title: '乙' }]).map(r => [r.title, r.level, r.kids]), [['甲', 0, false], ['乙', 0, false]])
 })
