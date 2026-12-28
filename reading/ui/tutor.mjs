@@ -47,11 +47,11 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
     const {quote,context}=now;
     return context&&context!==quote&&context.length<=2000?'选中的话：'+quote+'\n所在段落：'+context:quote;
   };
-  // 接着问时带上前面最近两次问答。以前打开时概括过整章的那条不带，对着整本书时只带这次问的。
+  // 接着问时带上前面最近两次问答。以前打开时概括过整章的那条不带，对着整本书时只带这次问的。前一句还没写完就接着问的，带上已经看到的那截。
   const past=id=>{
     const at=now.items.findIndex(i=>i.id===id);
-    return now.items.slice(0,at<0?undefined:at).filter(i=>i.text&&!(i.old&&(now.whole||i.kind==='chapter'))).slice(-2)
-      .map(i=>'问：'+i.label+'\n答：'+i.text.slice(0,1200)).join('\n');
+    return now.items.slice(0,at<0?undefined:at).filter(i=>(i.text||i.part)&&!(i.old&&(now.whole||i.kind==='chapter'))).slice(-2)
+      .map(i=>'问：'+i.label+'\n答'+(i.text?'：'+i.text.slice(0,1200):'（没有写完）：'+i.part.slice(0,1200))).join('\n');
   };
   // 刚点出来的那张卡露全。只在本人点了以后动一次，写字的过程中不滚。
   function reveal(node){
@@ -98,7 +98,9 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
       live.hidden=true;
       view.paint(answer.text);
       Object.assign(item,answer);
-      if(save)store.keep(thread,item);
+      delete item.sending;
+      delete item.part;
+      if(save){item.old=false;store.keep(thread,item);}
       const wrote=chat.name(answer.model)+' · '+stamp(answer.at);
       let keep=button('存笔记',async()=>{
         keep.disabled=true;
@@ -151,21 +153,28 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
       calm();
       once();
     }
-    async function run(fresh=false){
+    // back：再打开时，上次问出去还没写完的接着取。已经没有了就由本人决定，不自己重问。
+    async function run(fresh=false,back=false){
       if(busy)return;
       busy=true;
       const own=new AbortController(),quit=()=>own.abort(),stopped=own.signal;
-      let sent=false,shown='';
+      let sent=false,shown='',folded=false;
+      // 眼前的已经写全、还在写收起来的那部分时，说一声，不用干等。
+      const writing=()=>!shown?'正在想…':folded?'展开的部分还在写…':'正在写…';
       signal.addEventListener('abort',quit,{once:true});
       // 先不看了，再请网站把正在写的这一句停掉。还在排队的没有发出去，停下就不发。
       stop=()=>{quit();if(sent)void Promise.resolve(chat.halt?.()).catch(()=>{});};
       node.setAttribute('aria-busy','true');
       try{
         const {was,deep:finer,...made}=await build();
-        fields={title:here.source.title.slice(0,300),chapterTitle:here.source.chapterTitle.slice(0,300),...made};
+        // 接着取时照当时发出去的原样去认，中间多问过几句也对得上。
+        fields=back&&item.sending||{title:here.source.title.slice(0,300),chapterTitle:here.source.chapterTitle.slice(0,300),...made};
         extra=finer||'';
+        if(mine&&!item.text&&!back)store.keep(thread,Object.assign(item,{sending:fields}));
         stopped.throwIfAborted();
         let answer=fresh?null:await store.recall(was?[fields,{...fields,question:was}]:[fields]);
+        stopped.throwIfAborted();
+        if(!answer&&back&&!await store.pending(fields))return rest('上次没有等到回答',button('再试一次',()=>void run()));
         stopped.throwIfAborted();
         if(!answer){
           node.dataset.writing='';
@@ -180,15 +189,15 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
             tell:message=>{
               if(stopped.aborted)return;
               sent||=!message.startsWith('排队');
-              say(routine.test(message)?(shown?'正在写…':'正在想…'):message);
+              say(routine.test(message)?writing():message);
             },
             grow:text=>{
               const next=halfway(text);
               if(stopped.aborted||!next||shown.startsWith(next))return;
               sent=true;
               delete view.node.dataset.stale;
-              view.paint(shown=next);
-              say('正在写…');
+              folded=view.paint(shown=item.part=next);
+              say(writing());
             }});
         }
         if(signal.aborted)return;
@@ -198,20 +207,20 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         once();
       }catch(error){
         if(signal.aborted)return;
-        const part=shown?'。上面是已经写出来的，没有写完':'';
+        const part=shown?'。上面没有写完':'';
         if(stopped.aborted||error?.why==='stopped')return rest(shown?'停在这里，没有写完':'已停下',button('重来',()=>void run(fresh)),shown);
         // 过了四分钟还查不到，由本人决定要不要重新问，页面自己不重发。
         rest((error?.friendly?error.message:'网络不稳，没有取到回答，请再试一次')+part,
           !error?.lost?button('再试一次',()=>void run(fresh)):error.forget?button('重新问一次',()=>{error.forget();void run(fresh);}):null,shown);
-        showModels();
       }finally{
         busy=false;
         signal.removeEventListener('abort',quit);
+        if(!signal.aborted)showModels();
       }
     }
     here.cards.set(id,{node,spec});
     if(held?.text)finish(held,false);
-    else if(held)rest('上次没有等到回答',button('再试一次',()=>void run()));
+    else if(held)void run(false,true);
     else{
       // 本人写的问题先记下，答到一半关掉，再打开还在。
       if(mine)store.keep(thread,item);
@@ -266,7 +275,8 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
   function showModels(){
     if(!picker||!now)return;
     const models=chat.models();
-    picker.replaceChildren(...models.map(key=>new Option(chat.name(key),key)));
+    // 没变就不动，正拉开着挑的时候不会合上。
+    if(Array.from(picker.options,o=>o.value).join()!==models.join())picker.replaceChildren(...models.map(key=>new Option(chat.name(key),key)));
     picker.value=chat.model();
     picker.hidden=models.length<1;
   }
@@ -405,6 +415,8 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
     lift();
     if(place&&(input.value=store.draft.read(place)))fit();
     void begin();
+    // 开着书时多半已经核对过，先照上次的摆好，免得一打开底下又跳一下。
+    showModels();
     chat.load().then(showModels,()=>{});
 
     // 以前在这一处问过的先放回来，不再花额度；没有才讲这一句。
@@ -422,11 +434,15 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         for(const item of held)back(item);
         return;
       }
-      if(!held.length)return;
-      const old=el('details',null,'tutor-past'),asked=held.filter(i=>i.mine).length;
-      old.append(el('summary','以前问过的 '+asked+' 条'));
-      old.addEventListener('toggle',()=>{for(const item of held)back(item,old);reveal(old);},{once:true});
-      body.append(old);
+      // 刚问出去就关掉的那句直接摆出来接着取，其余收在下面。
+      const last=held.at(-1),waiting=last&&!last.text&&Date.now()-last.born<600000,done=waiting?held.slice(0,-1):held;
+      if(done.length){
+        const old=el('details',null,'tutor-past'),asked=done.filter(i=>i.mine).length;
+        old.append(el('summary','以前问过的 '+asked+' 条'));
+        old.addEventListener('toggle',()=>{for(const item of done)back(item,old);reveal(old);},{once:true});
+        body.append(old);
+      }
+      if(waiting)back(last);
     }
   }
   // 有的手机键盘是盖在页面上的，不会让页面变矮。把面板垫高到键盘上方。

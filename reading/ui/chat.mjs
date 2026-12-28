@@ -74,8 +74,11 @@ export async function hash(text){
 // 书里偶尔夹着看不见的控制符和方向符，服务端不收。发送前去掉，看得见的字一个不动。
 export const plain=text=>text.toWellFormed().replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,'');
 
+// 问出去、还没取回来的，按人和问题各记一条。answer-store.mjs 也用它认哪句还在写。
+export const receiptsOf=scope=>'hdy-reading-ask-'+scope+'-';
+
 export function createChat({scope,check,signal}){
-  const preference='hdy-companion-model-'+scope,receipts='hdy-reading-ask-'+scope+'-';
+  const preference='hdy-companion-model-'+scope,receipts=receiptsOf(scope);
   let grant='',models=[],preferred='',queue=Promise.resolve(),loading;
   // live：网站认得边写边出的那几样。老网站不认，就照原来的办法问。loaded、warmed 是上次核对和上次报到的时间。
   let live=false,loaded=0,warmed=0;
@@ -189,9 +192,12 @@ export function createChat({scope,check,signal}){
       const age=Date.now()-entry.start;
       if(result){
         if(result.id!==entry.id)throw fault('没有对上原来的回答，请稍后再看');
+        // 从来没被收到过的，发送早就断开了，网站也说没有，不用陪着等满四分钟。仍由本人再点，不自动重发。
+        if(result.found===false&&age>=30000&&entry.grant===grant&&!entry.received){
+          receipt.drop(key);
+          throw fault('没有送到，请再点一次',{again:true});
+        }
         if(result.found===false&&age>=240000){
-          // 从来没被收到过，才允许本人再问一次。
-          if(entry.grant===grant&&!entry.received){receipt.drop(key);throw fault('没有送到，请再点一次',{again:true});}
           throw fault('查不到原来的回答，不会自动重发',{lost:true,forget:()=>receipt.drop(key)});
         }
         if(result.found){
@@ -235,7 +241,7 @@ export function createChat({scope,check,signal}){
         const [allowed]=await Promise.all([check(stop),recent?null:load(),clear()]);
         const engine=model();
         if(!engine)throw fault('模型直连都不在线，稍后再问',{again:true});
-        if(!allowed||stop.aborted)throw fault('暂时无法确认登录，这次没有发送',{again:true});
+        if(!allowed||stop.aborted)throw fault(navigator.onLine===false?'没有连上网，这次没有发送':'暂时无法确认登录，这次没有发送',{again:true});
         entry={id:crypto.randomUUID(),model:engine,start:Date.now(),grant};
         try{receipt.write(key,entry);}catch{throw fault('本机存储不可用，没有发送');}
         watch();
@@ -277,7 +283,11 @@ export function createChat({scope,check,signal}){
     const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,pace:pace==='deep'?'deep':'quick'});});
     if(!receipt.read(key))tell('排队中…');
     queue=turn;
-    return turn;
+    // 排着队时停下，马上就算停，不等前面那句写完。
+    return Promise.race([turn,new Promise((_,stopped)=>{
+      const quit=()=>stopped(new DOMException('已停止','AbortError'));
+      if(stop.aborted)quit();else stop.addEventListener('abort',quit,{once:true});
+    })]);
   }
   // 旧版留在笔记和草稿里的未取回的回答，只按原编号查。
   async function recover(old,{stop=signal,tell=()=>{},grow=()=>{}}={}){
