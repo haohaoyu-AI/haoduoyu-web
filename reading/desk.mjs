@@ -14,7 +14,7 @@ export function mergeRecords(old,items){
   if(table.size!==file.records.length)throw new Error('云盘里的记录有重复编号，没有动它');
   // 销账只销真的合并进去的。不合样子的留在网站上，等人看。
   const good=items.filter(({event})=>validEvent(event)),changed=foldAll(table,good.map(i=>i.event));
-  return {file:{...file,records:[...table.values()]},changed:changed.size,keys:good.map(i=>i.key),bad:items.length-good.length};
+  return {was:file,file:{...file,records:[...table.values()]},changed:changed.size,keys:good.map(i=>i.key),bad:items.length-good.length};
 }
 export const recordsText=file=>JSON.stringify(file);
 
@@ -43,18 +43,20 @@ function nameFor(source,files,taken){
   taken.add(files[key]=name+'.md');
   return files[key];
 }
-// 只动自己写过、而且没人改过的那一段。
-function place(text,{id,body},last,source){
+// 只动自己写过、而且没人改过的那一段。known 是自己写过的样子：上次写好的，和上次准备写、不知道写成没有的。
+function place(text,{id,body},{hash:last,next=[]},source){
+  const known=[last,...next];
   const from=text?.indexOf(open(id))??-1,to=text?.indexOf(shut(id))??-1;
   const now=from>=0&&to>from?text.slice(from+open(id).length,to).trim():null;
-  if(now!==null)return hash(now)!==last?text:body?text.slice(0,from)+open(id)+'\n'+body+'\n'+text.slice(to):
+  if(now!==null)return !known.includes(hash(now))?text:body?text.slice(0,from)+open(id)+'\n'+body+'\n'+text.slice(to):
     text.slice(0,from).trimEnd()+'\n\n'+text.slice(to+shut(id).length).trimStart();
-  if(!body||last!==null)return text;
+  if(!body||last!==null&&!next.includes('gone'))return text;
   return (text??head(source)).trimEnd()+'\n\n'+open(id)+'\n'+body+'\n'+shut(id)+'\n';
 }
 /**
  * 每本书一篇。read(文件名) 给出现有内容或 null。主人在 Obsidian 里改过的留着不动，删掉的不再补回来。
- * 返回要写的文件和更新后的 file。
+ * 返回要写的文件、更新后的 file，和动手前先存的 plan：里面记着准备写成什么样。
+ * 写到一半断了，下次凭 plan 认得出是自己写的，不会当成主人改过的。
  */
 export async function excerpts(file,read,site){
   const books=new Map(),wrote={...file.wrote},files={...file.files},taken=new Set(Object.values(files));
@@ -71,19 +73,21 @@ export async function excerpts(file,read,site){
       const name=wrote[note]?.file||nameFor(data.source,files,taken);
       wrote[note]??={file:name,hash:null};
       add(name,data.source,{id:note,created:data.created||0,body:block(data,note,site)});
-    }else if(wrote[note]?.hash)add(wrote[note].file,null,{id:note,created:0,body:null});   // 在书房里删掉了，或不再是摘抄
+    }else if(wrote[note]?.hash||wrote[note]?.next)add(wrote[note].file,null,{id:note,created:0,body:null});   // 在书房里删掉了，或不再是摘抄
   }
-  const out=new Map();
+  const out=new Map(),plan={};
   for(const [name,{source,notes}] of books){
-    const todo=notes.filter(n=>wrote[n.id].hash!==(n.body?hash(n.body):'gone')).sort((a,b)=>a.created-b.created);
+    const todo=notes.filter(n=>wrote[n.id].next||wrote[n.id].hash!==(n.body?hash(n.body):'gone')).sort((a,b)=>a.created-b.created);
     if(!todo.length)continue;
     const before=await read(name);
     let text=before;
     for(const entry of todo){
-      text=place(text,entry,wrote[entry.id].hash,source);
-      wrote[entry.id]={...wrote[entry.id],hash:entry.body?hash(entry.body):'gone'};
+      const {file,hash:last,next}=wrote[entry.id],to=entry.body?hash(entry.body):'gone';
+      text=place(text,entry,wrote[entry.id],source);
+      plan[entry.id]={file,hash:last,next:[...new Set([...(next||[]),to])].slice(-20)};
+      wrote[entry.id]={file,hash:to};
     }
     if(text!==null&&text!==before)out.set(name,{before,text});
   }
-  return {out,file:{...file,files,wrote}};
+  return {out,plan:{files,wrote:{...file.wrote,...plan}},file:{...file,files,wrote}};
 }

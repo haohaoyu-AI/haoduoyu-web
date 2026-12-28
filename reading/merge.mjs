@@ -8,6 +8,36 @@ const spot=p=>p.chapter+(p.offset||0);
 const said=data=>data&&JSON.stringify([data.source?.quote,data.thought,data.ai,data.question,data.kind,data.delivery||'']);
 
 export const isNote=id=>id.startsWith('n:');
+// 真正在屏幕上停留过的段落，写成一行字：「第几章:从哪段-到哪段,…;…」。两台读过的合起来算。
+export function readSeen(text){
+  const map=new Map();
+  for(const part of typeof text==='string'?text.split(';'):[]){
+    const [chapter,list='']=part.split(':'),spans=list.split(',').map(s=>/^(\d{1,6})(?:-(\d{1,6}))?$/.exec(s)).filter(Boolean).map(m=>[+m[1],+(m[2]??m[1])]);
+    if(/^\d{1,6}$/.test(chapter)&&spans.length)map.set(+chapter,[...(map.get(+chapter)||[]),...spans]);
+  }
+  return map;
+}
+export function joinSeen(...texts){
+  const all=new Map();
+  for(const text of texts)for(const [chapter,spans] of readSeen(text))all.set(chapter,[...(all.get(chapter)||[]),...spans]);
+  return [...all].sort((a,b)=>a[0]-b[0]).map(([chapter,spans])=>{
+    const out=[];
+    for(const [from,to] of spans.filter(([a,b])=>a<=b).sort((a,b)=>a[0]-b[0])){
+      const last=out.at(-1);
+      if(last&&from<=last[1]+1)last[1]=Math.max(last[1],to);else out.push([from,to]);
+    }
+    return out.length?chapter+':'+out.map(([a,b])=>a===b?a:a+'-'+b).join():'';
+  }).filter(Boolean).join(';');
+}
+const apart=(a,b)=>Math.abs(spot(a)-spot(b))>.02;
+// 接着改的那台可能还没见过记在旁边的另一处位置（它一直开着书，东京刚合并好）。没见过就替它留着，见过又去掉的才算选过了。
+// 见没见过看 past 里有没有那一处的编号。最远读到哪只会往后，不往回。
+function carry(record,next){
+  const {other,...rest}=next.data,kept=record.data.other,unseen=kept?.stamp&&!next.past.includes(kept.stamp)&&apart(kept,rest)?kept:null;
+  const beside=[other,unseen].filter(Boolean).sort((a,b)=>b.at-a.at)[0],reach=furthest(rest.reach,record.data.reach),
+    seen=joinSeen(rest.seen,record.data.seen);
+  return {...rest,...(reach?{reach}:{}),...(seen?{seen}:{}),...(beside?{other:beside}:{})};
+}
 const furthest=(a,b)=>!a?b:!b?a:spot(a)>=spot(b)?a:b;
 
 /** 把一条改动并进现有记录。返回 {record, spare}：spare 是两边同时改过时留下的另一份笔记。 */
@@ -15,24 +45,22 @@ export function fold(record,event){
   const next={id:event.id,stamp:event.stamp,past:both(event.past),at:event.at,data:event.data};
   if(!record)return {record:next};
   if(event.stamp===record.stamp||record.past.includes(event.stamp))return {record};
-  if(next.past.includes(record.stamp))return {record:{...next,past:both(record.past,next.past)}};
+  if(next.past.includes(record.stamp))return {record:{...next,past:both(record.past,next.past),...(isNote(event.id)?{}:{data:carry(record,next)})}};
   // 从这里起，两边谁也不知道对方改过。
   const [older,newer]=later(record,next)<0?[record,next]:[next,record];
   const past=both(older.past,newer.past,older.stamp);
   if(!isNote(event.id)){
     // 进度只能有一个：用后动过的那台的，另一台的位置记在旁边，打开时由本人选。
-    const {other:_,...rest}=newer.data||older.data,left=older.data;
-    const apart=left&&newer.data&&Math.abs(spot(left)-spot(newer.data))>.02;
-    const reach=furthest(newer.data?.reach,older.data?.reach);
-    return {record:{...newer,past,data:{...rest,...(reach?{reach}:{}),
-      ...(apart?{other:{chapter:left.chapter,offset:left.offset,progress:left.progress,at:older.at}}:{})}}};
+    const {data}=older,left={chapter:data.chapter,offset:data.offset,progress:data.progress,at:older.at,stamp:older.stamp};
+    return {record:{...newer,past,data:carry({...older,data:{...data,other:apart(left,newer.data)?left:data.other}},newer)}};
   }
   // 一边删了一边还在改：改过的留下，不替本人决定丢掉。
   if(!older.data||!newer.data)return {record:{...(newer.data?newer:older),past:both(past,newer.stamp)}};
-  if(said(older.data)===said(newer.data))return {record:{...newer,past}};
-  const {delivery:_,...copy}=older.data;
+  if(said(older.data)===said(newer.data))return {record:{...newer,past,data:{...older.data,...newer.data}}};
+  // 送过素材这件事跟着原来那条走，两边同时改也不能忘，不然会再送一次。多留的那份是新的一条，没有送过。
+  const {delivery:_,material,...copy}=older.data,data=material&&!newer.data.material?{...newer.data,material}:newer.data;
   // 编号由那次改动的编号来，谁来合并都得到同一份，不会越并越多。
-  return {record:{...newer,past},spare:{id:'n:'+older.stamp,stamp:'copy-'+older.stamp,past:[],at:older.at,data:{...copy,twin:event.id.slice(2)}}};
+  return {record:{...newer,past,data},spare:{id:'n:'+older.stamp,stamp:'copy-'+older.stamp,past:[],at:older.at,data:{...copy,twin:event.id.slice(2)}}};
 }
 // 按时间先后，但一条改动提到过的版本一定排在它前面。设备的钟不准时，也不会因此漏留另一份。
 function ordered(events){

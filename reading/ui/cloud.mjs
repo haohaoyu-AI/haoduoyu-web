@@ -5,12 +5,14 @@ import {gone,notes} from './companion-store.mjs';
 
 const uuid=()=>crypto.randomUUID();
 const trim=text=>typeof text==='string'?text:'';
-// 只传笔记本身。未取回的回答只在提问的那台设备上有用，不传。
-const packNote=({source,thought,ai,question,kind,created,updated,delivery,twin})=>({source,thought:trim(thought),ai:trim(ai),
-  ...(question?{question}:{}),...(kind?{kind}:{}),...(delivery?{delivery}:{}),...(twin?{twin}:{}),created,updated});
+// 只有本机的编号、版本和没取回的回答不传，其余原样带上。以后笔记多了新字段，还没更新的那台设备也不会把它弄丢。
+// 网站 334 及以前写的笔记没有建立时间，用修改时间顶上，不然别的设备不认。
+const packNote=({id:_,revision:_r,pendingChat:_p,...note})=>({
+  ...Object.fromEntries(Object.entries(note).filter(([,value])=>value!==undefined&&value!==null&&value!==''&&value!==false)),
+  thought:trim(note.thought),ai:trim(note.ai),created:note.created||note.updated||1,updated:note.updated||note.created||1});
 const round=n=>Math.round((Number(n)||0)*1e4)/1e4;
 const packPlace=row=>({chapter:row.chapter||0,offset:round(row.offset),progress:round(row.progress),
-  ...(row.reach?{reach:{chapter:row.reach.chapter,offset:round(row.reach.offset)}}:{}),...(row.other?{other:row.other}:{})});
+  ...(row.seen?{seen:row.seen}:{}),...(row.reach?{reach:{chapter:row.reach.chapter,offset:round(row.reach.offset)}}:{}),...(row.other?{other:row.other}:{})});
 async function mark(data){
   if(!data)return 'gone';
   const {updated:_,...rest}=data;
@@ -36,7 +38,7 @@ const work=(db,name,mode,use)=>new Promise((resolve,reject)=>{
 });
 
 export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=>{}}){
-  let timer,due=0,running=null,again=false,last=0;
+  let timer,due=0,running=null,again=false,last=0,failed=0;
   const state={waiting:0,held:null,at:0,problem:''};
   // 正本在云盘。版本没变就用本机存着的那份，不重复下载。
   async function records(db,file,drive){
@@ -63,7 +65,7 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
       for(const r of await records(db,file,drive))if(r&&typeof r.id==='string')table.set(r.id,r);
       foldAll(table,events.filter(validEvent));
       const rows=new Map((await work(db,'rows','readonly',s=>s.getAll())).map(r=>[r.id,r]));
-      const items=await local(),removed=gone(scope),outgoing=[];
+      const items=await local(),removed=gone(scope),outgoing=[],left=new Set();
       for(const id of removed)if(!items.has('n:'+id))items.set('n:'+id,{at:Date.now(),data:null});
       for(const [id,item] of items){
         item.mark=await mark(item.data);
@@ -74,14 +76,17 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
         // 没送到的那次先记着，下次原样重送；又改了就接在它后面，不会和自己打架。
         const same=row?.sent&&row.sent.mark===item.mark?row.sent.event:null;
         const kept=!same&&drive&&!record&&row?.mark===item.mark&&!row.sent;          // 云盘那份不见了，把原来那版补回去
-        const event=same||{id,stamp:kept?row.stamp:uuid(),past:kept?[]:[...new Set([...(row?.sent?[...row.sent.event.past,row.sent.event.stamp]:[]),
-          ...(row?[row.stamp]:[])])].slice(-80),at:kept?row.at||item.at:Math.max(item.at||1,(row?.at||0)+1),data:item.data};
-        if(JSON.stringify(event).length>200000||!validEvent(event))continue;
+        const event=same||{id,stamp:kept?row.stamp:uuid(),past:kept?[]:[...new Set([...(row?[...(row.past||[]),row.stamp]:[]),
+          ...(row?.sent?[...row.sent.event.past,row.sent.event.stamp]:[])].filter(Boolean))].slice(-80),at:kept?row.at||item.at:Math.max(item.at||1,(row?.at||0)+1),data:item.data};
+        if(JSON.stringify(event).length>200000||!validEvent(event)){left.add(id);continue;}   // 传不了的留在本机，也不拿旧的盖它
         rows.set(id,{...(row||{id,stamp:event.stamp,at:0,mark:''}),sent:{event,mark:item.mark}});
         if(!same)await work(db,'rows','readwrite',s=>s.put(rows.get(id)));
         outgoing.push(event);
       }
-      for(let i=0;i<outgoing.length;){
+      // 有一批没传上去时，先把别的设备的改动收下来，没传上去的那几条不动，稍后再传。
+      const sent=[];
+      let problem=null;
+      for(let i=0;i<outgoing.length&&!problem;){
         const batch=[];
         for(let size=0;i<outgoing.length&&batch.length<100;i++){
           size+=new TextEncoder().encode(JSON.stringify(outgoing[i])).length;
@@ -89,26 +94,41 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
           batch.push(outgoing[i]);
         }
         state.waiting=outgoing.length-i+batch.length;
-        await call('sync',{events:batch});
+        try{await call('sync',{events:batch});sent.push(...batch);}catch(error){problem=error;}
       }
+      if(signal.aborted)return;
+      foldAll(table,sent);
+      for(const event of outgoing.slice(sent.length))left.add(event.id);
+      const moved=await adopt(db,table,rows,items,removed,left);
+      if(problem){if(moved)changed();throw problem;}
       state.waiting=0;
-      foldAll(table,outgoing);
-      const moved=await adopt(db,table,rows,items);
       Object.assign(state,{held:events.length+outgoing.length?since||new Date().toISOString():null,at:Date.now(),problem:drive===false?'drive':''});
       if(moved)changed();
     }finally{db.close();}
   }
   // 合并好的写回本机。正在编辑或正在读的那一条先不动，等放下了再换。
-  async function adopt(db,table,rows,items){
+  async function adopt(db,table,rows,items,removed,left){
     let moved=0,put=0;
     for(const [id,record] of table){
+      if(left.has(id))continue;
       const item=items.get(id),row=rows.get(id),target=await mark(record.data);
-      const settle=()=>work(db,'rows','readwrite',s=>s.put({id,stamp:record.stamp,at:record.at,mark:target}));
-      if(row?.stamp===record.stamp&&!row.sent&&(item?item.mark:'gone')===target)continue;
+      // 进度要连来历一起记：网站会清掉被接着改的旧进度，下一次改动得自己说清楚是从哪几版来的，不然会被当成各读各的。
+      // 记在旁边的另一处位置也在来历里，本机收下以后就算见过，之后选掉它才作数。
+      const past=isNote(id)?null:record.past;
+      const settle=()=>work(db,'rows','readwrite',s=>s.put({id,stamp:record.stamp,at:record.at,mark:target,...(past?{past}:{})}));
+      if(row?.stamp===record.stamp&&!row.sent&&(item?item.mark:'gone')===target&&(!past||past.every(stamp=>row.past?.includes(stamp))))continue;
       if((item?item.mark:'gone')!==target){
         if(busy(id)){put++;continue;}
         if(!isNote(id)){
-          if(!places.adopt(id.slice(2),{...record.data,updatedAt:record.at})){put++;continue;}
+          const beside=record.data.other?.stamp,fresh=!!beside&&!row?.past?.includes(beside);   // 选掉过的那一处不再塞回来
+          if(!places.adopt(id.slice(2),{...record.data,updatedAt:record.at},fresh)){
+            put++;
+            if(fresh){
+              const kept=await work(db,'rows','readonly',s=>s.get(id))||{id,stamp:'',at:0,mark:''};
+              await work(db,'rows','readwrite',s=>s.put({...kept,past:[...(kept.past||[]),beside]}));
+            }
+            continue;
+          }
         }else{
           const now=item?.note;
           if(record.data&&!usable(record.data))continue;
@@ -120,7 +140,8 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
         }
         moved++;
       }
-      if(isNote(id))gone(scope,[id.slice(2)]);
+      // 只划掉这一轮已经报上去的。上传途中刚删的留着，下一轮再报。
+      if(isNote(id)&&removed.includes(id.slice(2)))gone(scope,[id.slice(2)]);
       await settle();
     }
     if(put)soon(40000);
@@ -129,7 +150,15 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
   async function run(){
     if(running){again=true;return running;}
     clearTimeout(timer);due=0;last=Date.now();
-    const once=async()=>{try{await pass();}catch(error){if(signal.aborted)return;state.problem=error?.full?'full':'offline';}};
+    const once=async()=>{
+      try{await pass();failed=0;}
+      catch(error){
+        if(signal.aborted)return;
+        state.problem=error?.full?'full':'offline';
+        // 没成就过一会儿自己再试，越隔越久，最长十分钟。
+        soon(Math.min(600000,20000*2**failed++));
+      }
+    };
     // 同一个浏览器开了两个窗口时只让一个跑。
     running=(navigator.locks?navigator.locks.request('hdy-sync-'+scope,{ifAvailable:true},lock=>lock?once():null):once()).finally(()=>{
       running=null;
