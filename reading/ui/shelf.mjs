@@ -324,14 +324,11 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={},checked
     const chosen=links[book.id];
     if(chosen!==undefined){if(byId.has(chosen)){claim(book,chosen);sure.add(book);}continue;}
     const found=compare(book,weread),{read:proved,skip}=checked.get(book.id)||{};
-    const same=found.filter(({how})=>how==='same'),near=found.find(({how,id})=>how==='near'&&id===proved);
+    const same=found.filter(({how})=>how==='same'),seen=found.find(({how,id})=>how!=='maybe'&&id===proved);
     // 看图核对过是同一版的，一边漏写了版次也算。看着是另一版的绝不合。
-    const id=same.length===1?same[0].id:!same.length&&near?near.id:'';
-    if(id&&id!==skip){
-      claim(book,id);
-      // 自己传进微信读书的，书名靠不住，核对过才合。
-      if(id===proved||!imported(id))sure.add(book);
-    }
+    const id=seen?seen.id:same.length===1?same[0].id:'';
+    // 自己传进微信读书的，书名靠不住，核对过才合；没核对过的也不去挡核对过的那本。
+    if(id&&id!==skip&&(id===proved||!imported(id))){claim(book,id);sure.add(book);}
     const all=found.filter(({ask,id})=>ask||id===proved),exact=all.filter(({exact,id})=>exact&&id!==skip||id===proved);
     // 有一字不差的，就只问那一本。看着是另一版的排在后面。
     const maybe=(exact.length?exact:all).map(one=>one.id);

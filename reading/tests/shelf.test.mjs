@@ -201,6 +201,22 @@ test('正式出版的书照旧按书名作者合；看着是另一版的不合�
   const [own]=buildShelf({drive:[book],weread:[read('CB_7','潮汐笔记','小舟')],checked:verdicts(table({[book.id]:{skip:'CB_7',only:'cover'}}))});
   assert.deepEqual([own.read,own.maybe[0].id,askNote(own,own.maybe[0],verdicts(table({[book.id]:{skip:'CB_7',only:'cover'}})))],[undefined,'CB_7','']);
 });
+test('微信读书里两条同名，只核对过其中一条：核对过的并到那一条，没核对过的那本只问，也不挡着它',()=>{
+  const weread=[mine('p01','海岛 - 卷01',{progress:30}),mine('f01','海岛 - 卷01',{progress:60}),mine('p01b','海岛 - 卷01')],two=[idOf.单01,idOf.完01];
+  const go=(books,more={})=>{
+    const shelf=buildShelf({drive:comics.filter(c=>two.includes(c.id)),weread,meta:opened,checked:verdicts(table(books)),...more});
+    return two.map(id=>{const b=shelf.find(x=>x.id===id);return b.read?'并 '+b.read.id.slice(3):b.maybe.length?'问 '+b.maybe.map(r=>r.id.slice(3)).join():'分';});
+  };
+  assert.deepEqual(go({}),['问 p01,f01,p01b','问 p01,f01,p01b']);
+  // 已经并给那一本的，不再拿来问另一本。
+  assert.deepEqual(go({[idOf.单01]:{read:'CB_p01'}}),['并 p01','问 f01,p01b']);
+  assert.deepEqual(go({[idOf.完01]:{read:'CB_f01'}}),['问 p01,p01b','并 f01']);
+  assert.deepEqual(go({[idOf.单01]:{read:'CB_p01'},[idOf.完01]:{read:'CB_f01'}}),['并 p01','并 f01']);
+  // 两本都说是同一条，不替本人选；看着是另一版的不并；本人选过的照旧最先。
+  assert.deepEqual(go({[idOf.单01]:{read:'CB_p01'},[idOf.完01]:{read:'CB_p01'}}).filter(x=>x.startsWith('并')),[]);
+  assert.equal(go({[idOf.单01]:{skip:'CB_p01'}})[0].startsWith('问'),true);
+  assert.deepEqual(go({[idOf.单01]:{read:'CB_p01'}},{links:{[idOf.单01]:'CB_p01b'}})[0],'并 p01b');
+});
 test('核对过是同一版的，一边漏写了版次也合；书名、作者、卷号有一样对不上就不合',()=>{
   const go=(name,inner,title,{author='小舟',by='小舟',read:proved='CB_1'}={})=>{
     const f=file('a',name+'.epub'),checked=verdicts(table({[f.id]:{read:proved}}));

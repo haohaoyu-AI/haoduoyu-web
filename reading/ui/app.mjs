@@ -234,7 +234,9 @@ function askSame(book){
   panel('是同一本书吗？',el('p','云盘或本机里的《'+book.title+'》'+(book.author?'，'+book.author:'')+'。合并后在这里读正文，微信读书的划线和想法都保留。'),
     ...book.maybe.slice(0,4).flatMap(read=>{
       const note=askNote(book,read,checked);
-      return [button('是《'+read.title+'》'+(read.author?' · '+read.author:''),()=>save(String(read.id)),'primary'),...(note?[el('p',note,'muted same-note')]:[])];
+      // 两条同名的，按钮上再写各读到多少，才分得清点哪个。
+      const twin=book.maybe.filter(one=>one.title===read.title).length>1?' · 读到 '+(read.progress||0)+'%':'';
+      return [button('是《'+read.title+'》'+(read.author?' · '+read.author:'')+twin,()=>save(String(read.id)),'primary'),...(note?[el('p',note,'muted same-note')]:[])];
     }),
     button('不是同一本',()=>save(''),'line'));
 }
