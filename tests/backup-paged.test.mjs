@@ -43,7 +43,7 @@ async function setup(t) {
 test('a table larger than one D1 result still exports in full, with the same digest and rows',async t=>{
   const app=await setup(t),other=randomUUID();
   // 大行；单行就比一页大；跨过一页行数上限的许多小行；换行、引号、表情和控制符。
-  await app.fill('big-',110,30000);
+  await app.fill('big-',280,30000);
   await app.fill('huge-',1,600000);
   await app.fill('small-',4300,1);
   await app.add([
@@ -55,7 +55,7 @@ test('a table larger than one D1 result still exports in full, with the same dig
   assert.equal(response.status,200);
   assert.equal(response.headers.get('content-type'),'application/json');
   const text=await response.text(),{data:backup}=JSON.parse(text);
-  assert.ok(Buffer.byteLength(text)>LIMIT*1.5,'the synthetic backup must exceed one allowed result');
+  assert.ok(Buffer.byteLength(text)>25_000_000,'large enough to be sent while it is still being read');
   assert.equal(backup.sha256,digest(JSON.stringify(stable(backup.data))));
   const rows=backup.data.tables.idempotency,expected=await app.db.prepare('SELECT count(*) AS n FROM matrix_idempotency').first();
   assert.equal(rows.length,expected.n-3);
@@ -67,7 +67,7 @@ test('a table larger than one D1 result still exports in full, with the same dig
   assert.ok(db.seen.calls<=50,'D1 calls '+db.seen.calls);
 });
 
-test('a change before the reply is retried; a change halfway breaks the download instead of passing as a good backup',async t=>{
+test('a change is retried while the backup can still be reread; a later one breaks the download instead of passing as a good backup',async t=>{
   const app=await setup(t);
   await app.fill('big-',110,30000);
   const bump=()=>app.db.prepare('UPDATE matrix_control SET revision=revision+1 WHERE id=1').run();
@@ -78,12 +78,15 @@ test('a change before the reply is retried; a change halfway breaks the download
   const good=JSON.parse(await retried.text()).data;
   assert.equal(good.sha256,digest(JSON.stringify(stable(good.data))));
   assert.equal(good.data.source_revision,(await app.db.prepare('SELECT revision FROM matrix_control').first()).revision);
-  // 回话前只读到各表第一页，后面的页读到一半时改一次。
-  const logged=t.mock.method(console,'error',()=>{});let pages=0;
-  const broken=await app.download(limitedDb(app.db,{before:async sql=>{if(/backup_size/.test(sql)&&++pages===2)await bump();}}));
+  // 大到要边读边发的，回话以后才变就来不及重读了。
+  await app.fill('more-',180,30000);
+  const logged=t.mock.method(console,'error',()=>{});
+  const broken=await app.download(limitedDb(app.db));
+  assert.equal(broken.status,200);
+  await bump();
   let received='';
   await assert.rejects(async()=>{for await(const chunk of broken.body)received+=Buffer.from(chunk).toString();});
-  assert.ok(pages>=2&&received.length>0);
+  assert.ok(received.length>0);
   assert.throws(()=>JSON.parse(received));
   assert.ok(!received.includes('sha256'));
   assert.equal(logged.mock.callCount(),1);

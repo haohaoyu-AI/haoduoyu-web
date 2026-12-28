@@ -537,8 +537,8 @@ async function reading(step,read) {
 function readFailure(error) {
   if(error?.status)return error;
   const reason=readFailures.find(([,pattern])=>pattern.test(String(error?.message)))?.[0]??'其他';
-  try {fail(500,'BACKUP_READ_FAILED','备份读取失败：'+(error?.backupStep??'其他步骤')+'，'+reason);}
-  catch(named) {return named;}
+  try {fail(500,'BACKUP_READ_FAILED','备份读取失败');}
+  catch(named) {named.message+='：'+(error?.backupStep??'其他步骤')+'，'+reason;return named;}
 }
 function pageQuery(name,fields,[where,...args],after,bytes) {
   const size=fields.map(field=>`coalesce(octet_length(${field}),0)`).join('+');
@@ -610,34 +610,43 @@ export async function exportBackupFromRead(store,sourceRevision,options={}) {
   const data={...head,tables};
   return {data,sha256:digest(JSON.stringify(stable(data)))};
 }
-// 给下载用：内容和上面那份一样，直接写成算校验和的那段文字（键按名字排），读一页发一页，整份再大也不占内存。
-// 第一批读成功才开始回话，之前出错照常回错误。校验和在最后，发出前核对全程没有别的改动。
+// 给下载用：内容和上面那份一样，直接写成算校验和的那段文字（键按名字排），读一页编码一页，不留整份对象。
+// 先攒到 READY_BYTES 再回话：在这之前读完的，由外面的一致性核对兜着，数据变了会自动重读，出错照常回错误。
+// 更大的边读边发，内存不随总量涨。校验和放最后，发出前用 unchanged 核对全程没有别的改动；
 // 中途出错或数据变了就断开，对方收到的是不完整的 JSON，过不了校验，不会当成好备份存下。
+const READY_BYTES=24_000_000;
 export async function backupStream(store,sourceRevision,options,unchanged) {
-  const {set,head}=await reading('plan',()=>backupPlan(store,sourceRevision,options)).catch(error=>{throw readFailure(error);});
-  const pages=backupPages(store,set,options),encoder=new TextEncoder(),hash=createHash('sha256');
+  const encoder=new TextEncoder(),hash=createHash('sha256');
   const hashed=text=>{const bytes=encoder.encode(text);hash.update(bytes);return bytes;};
-  let current=null,filled=false,next=await pages.next().catch(error=>{throw readFailure(error);});
   async function* parts() {
+    const {set,head}=await reading('plan',()=>backupPlan(store,sourceRevision,options));
     yield encoder.encode('{"data":{"data":');
     yield hashed(JSON.stringify(head).slice(0,-1)+',"tables":{');
-    while(!next.done) {
-      const [name,rows]=next.value;let text='';
+    let current=null,filled=false;
+    for await(const [name,rows] of backupPages(store,set,options)) {
+      let text='';
       if(name!==current){text=(current===null?'':'],')+JSON.stringify(name)+':[';current=name;filled=false;}
       if(rows.length){text+=(filled?',':'')+JSON.stringify(rows).slice(1,-1);filled=true;}
-      next=null;
       if(text)yield hashed(text);
-      next=await pages.next();
     }
     yield hashed(']}}');
-    if(!await unchanged())throw fail(503,'BUSY','备份期间数据有更新，请重新备份');
-    yield encoder.encode(',"sha256":"'+hash.digest('hex')+'"}}');
   }
-  const body=parts();
+  const body=parts(),ready=[];let size=0,finished=false;
+  const next=async()=>{
+    const {done,value}=await body.next().catch(error=>{throw readFailure(error);});
+    finished=done;
+    return done?encoder.encode(',"sha256":"'+hash.digest('hex')+'"}}'):value;
+  };
+  while(!finished&&size<READY_BYTES){const bytes=await next();size+=bytes.length;ready.push(bytes);}
   return new ReadableStream({
     async pull(controller) {
-      try {const {done,value}=await body.next();if(done)controller.close();else controller.enqueue(value);}
-      catch(error) {
+      try {
+        if(ready.length)return controller.enqueue(ready.shift());
+        if(finished)return controller.close();
+        const bytes=await next();
+        if(finished&&!await unchanged())throw fail(503,'BUSY','备份期间数据有更新，请重新备份');
+        controller.enqueue(bytes);
+      } catch(error) {
         const failure=readFailure(error);
         console.error(JSON.stringify({backup:failure.message}));
         controller.error(failure);

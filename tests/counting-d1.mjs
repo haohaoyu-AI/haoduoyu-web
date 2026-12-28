@@ -40,11 +40,15 @@ export function countingDb(db, {before, after} = {}) {
         metadata: /^\s*UPDATE matrix_api_keys SET last_used_at\b/i.test(statement.sql),
         control: /\bmatrix_control\b/.test(statement.sql)}));
       entries.push(...rows);batched += rows.length - 1;
+      // Reads grouped in a batch get the same hooks as single reads.
+      const reads = rows.every(row => !row.write);
+      if (reads) for (const row of rows) await before?.(row.sql);
       const results = await db.batch(statements.map(statement => statement[native]));
       results.forEach((result, i) => {
         assert.equal(typeof result.meta?.rows_written, 'number');
         Object.assign(rows[i], {changes: rows[i].write ? result.meta.changes : 0, rows_written: result.meta.rows_written, rows_read: result.meta.rows_read});
       });
+      if (reads) for (const [i, row] of rows.entries()) await after?.(row.sql, results[i]);
       return results;
     },
     totals() {return {sql: entries.length, control: entries.filter(row => row.control).length,
