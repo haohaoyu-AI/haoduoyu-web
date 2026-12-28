@@ -27,7 +27,12 @@ export function simulatedDrive(){
         size:String(body.length),sha256Checksum:sha(body),...patch});
     },
     grant:()=>Response.json({access_token:'fixture-only',expires_in:3600}),
-    media:node=>new Response(node.body,{headers:{'content-length':String(node.body.length)}}),
+    media(node,range){
+      const [,from,to]=/^bytes=(\d+)-(\d+)$/.exec(range||'')||[];
+      if(from===undefined)return new Response(node.body,{headers:{'content-length':String(node.body.length)}});
+      const part=node.body.subarray(+from,+to+1);
+      return new Response(part,{status:206,headers:{'content-length':String(part.length),'content-range':'bytes '+from+'-'+to+'/'+node.body.length}});
+    },
     // 只认测试里会用到的几种查询写法，写错了直接 400。
     match(q){
       const parents=[...q.matchAll(/'([\w-]+)' in parents/g)].map(m=>m[1]),name=/name = '([^']+)'/.exec(q)?.[1],type=/mimeType = '([^']+)'/.exec(q)?.[1];
@@ -37,7 +42,7 @@ export function simulatedDrive(){
     size:1000,
     async reply(request){
       const url=new URL(request.url);
-      drive.calls.push({url,method:request.method,authorization:request.headers.get('authorization')});
+      drive.calls.push({url,method:request.method,range:request.headers.get('range'),authorization:request.headers.get('authorization')});
       if(url.href==='https://oauth2.googleapis.com/token'){
         drive.tokens.push(new URLSearchParams(await request.text()));
         return drive.grant();
@@ -53,7 +58,7 @@ export function simulatedDrive(){
       }
       const node=drive.nodes.get(last);
       if(!node)return new Response(null,{status:404});
-      return url.searchParams.get('alt')==='media'?drive.media(node):Response.json(shown(node));
+      return url.searchParams.get('alt')==='media'?drive.media(node,request.headers.get('range')):Response.json(shown(node));
     }
   };
   drive.folder('fake_recordings','好多鱼录音');

@@ -14,6 +14,9 @@ const sha = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const unavailable = () => new Error('DRIVE_UNAVAILABLE');
 const MiB = 1024 * 1024;
 const wereadLimit = 24 * MiB;
+// 整本取的上限，和按段取时每一段的上限。图片 EPUB 常在一百兆上下，只按段取，不整本搬。
+const wholeLimit = 128 * MiB, partLimit = 24 * MiB;
+const sizeLimit = {txt: 16 * MiB, pdf: wholeLimit, epub: 512 * MiB};
 // 主人可能放进来、但书房打不开的电子书。列出来说明原因，免得以为没有同步到。
 const foreign = /\.(mobi|azw|azw3|kfx|prc|djvu|cbz|cbr|docx?|rtf|zip|rar|7z)$/i;
 
@@ -29,7 +32,7 @@ function bookOf(file) {
   const size = Number(file.size);
   if (!format) return foreign.test(name) ? {name, problem: 'format'} : null;
   if (!Number.isSafeInteger(size) || size < 1) return {name, problem: 'empty'};
-  if (size > (format === 'txt' ? 16 : 128) * MiB) return {name, problem: 'size'};
+  if (size > sizeLimit[format]) return {name, problem: 'size'};
   if (file.capabilities?.canDownload !== true || !sha(file.sha256Checksum) ||
       ![mime[format], 'application/octet-stream'].includes(file.mimeType)) return {name, problem: 'file'};
   return {id: 'local-' + file.sha256Checksum, name, format, size};
@@ -117,18 +120,40 @@ function exactStream(body, size) {
   }));
 }
 
-async function download(drive, id, parents, expected, type) {
-  const url = files + '/' + id;
-  const info = await drive.json(url + '?fields=' + fields);
-  if (!fileOf(info, parents) || info.sha256Checksum !== expected || info.capabilities?.canDownload !== true) return missing();
-  const size = Number(info.size), response = await drive.media(url + '?alt=media');
-  const length = response.headers.get('content-length');
-  if (!response.body || length !== null && Number(length) !== size) {
+// 只认「从哪到哪」都写明的一段。写错或超出就拒绝，不改成整本下载。
+function partOf(header, size) {
+  if (!header) return null;
+  const match = /^bytes=(\d{1,12})-(\d{1,12})$/.exec(header);
+  const from = Number(match?.[1]), to = Number(match?.[2]);
+  return match && from <= to && to < size && to - from < partLimit ? {from, to, length: to - from + 1} : 'bad';
+}
+
+// 翻漫画时一页要取两三段。同一个文件一分钟内核对过就不再问，每段的内容浏览器还会各自校验。
+const checked = new Map();
+async function confirm(drive, id, parents, expected, brief) {
+  const key = id + expected, old = checked.get(key);
+  if (brief && old?.parents === parents && old.until > Date.now()) return old.size;
+  const info = await drive.json(files + '/' + id + '?fields=' + fields);
+  if (!fileOf(info, parents) || info.sha256Checksum !== expected || info.capabilities?.canDownload !== true) return null;
+  if (checked.size > 50) checked.clear();
+  checked.set(key, {parents, size: Number(info.size), until: Date.now() + 60000});
+  return Number(info.size);
+}
+
+async function download(drive, id, parents, expected, type, range) {
+  const url = files + '/' + id, size = await confirm(drive, id, parents, expected, Boolean(range));
+  if (size === null) return missing();
+  const part = partOf(range, size);
+  if (part === 'bad' || !part && size > wholeLimit) return json({error: '请分段读取'}, 416);
+  const response = await drive.media(url + '?alt=media', part && 'bytes=' + part.from + '-' + part.to);
+  const length = response.headers.get('content-length'), expect = part ? part.length : size;
+  const span = part && 'bytes ' + part.from + '-' + part.to + '/' + size;
+  if (!response.body || length !== null && Number(length) !== expect || part && response.headers.get('content-range') !== span) {
     await response.body?.cancel();
     throw unavailable();
   }
-  return new Response(exactStream(response.body, size), {headers: {...privateHeaders, 'Content-Type': type,
-    'X-Reading-Size': String(size)}});
+  return new Response(exactStream(response.body, expect), {status: part ? 206 : 200, headers: {...privateHeaders, 'Content-Type': type,
+    'X-Reading-Size': String(size), ...(part ? {'Content-Range': span} : {})}});
 }
 
 export async function handleDrive(request, env, area, id) {
@@ -155,9 +180,10 @@ export async function handleDrive(request, env, area, id) {
         }
       } else if (list.paths.has(id)) {
         const book = list.books.find(b => b.id === id);
-        const reply = await download(drive, list.paths.get(id), list.parents, id.slice(6), mime[book.format])
+        const reply = await download(drive, list.paths.get(id), list.parents, id.slice(6), mime[book.format],
+          book.format === 'epub' ? request.headers.get('range') : null)
           .catch(error => { if (found && error?.status === 404) return missing(); throw error; });
-        if (reply.status === 200) return reply;
+        if (reply.status !== 404) return reply;
       }
       if (!found) break;
     }

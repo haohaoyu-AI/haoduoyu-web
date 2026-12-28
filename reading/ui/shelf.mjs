@@ -47,7 +47,9 @@ export function match(book,read){
   return titles.some(t=>stem(t)&&stem(t)===stem(read.title)||extended(t,read.title))?'maybe':'';
 }
 // 书里的书名只是在文件名后面加了宣传语时，书架上用短的那个。
-const neat=(inner,file)=>!inner||/^未命名|^unknown$/iu.test(inner)?file:extended(inner,file)&&file.length<inner.length?file:inner;
+// 分卷书的文件名写了第几卷、书里没写时，也用文件名。
+const volume=text=>/\d+|[上中下](?:[册卷部]|$)|第[一二三四五六七八九十百]+[册卷部集话話]/u.exec(String(text).normalize('NFKC'))?.[0]||'';
+const neat=(inner,file)=>!inner||/^未命名|^unknown$/iu.test(inner)||volume(file)&&!inner.normalize('NFKC').includes(volume(file))?file:extended(inner,file)&&file.length<inner.length?file:inner;
 
 // local：本机导入的书。drive：云盘清单。weread：微信读书记录。meta：打开过一次后知道的真实书名作者。
 // links：本人确认过的结果，{书编号:微信读书编号或 ''（不是同一本）}。

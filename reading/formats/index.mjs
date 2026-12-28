@@ -1,5 +1,5 @@
 import { MiB, openText, titleText } from './text.mjs'
-import { openEpub } from './epub.mjs'
+import { openEpub, openPictures } from './epub.mjs'
 import { openPdf } from './pdf.mjs'
 
 const formats = new Map([
@@ -20,6 +20,12 @@ export async function openDocument(blob, { name = blob?.name || '', signal } = {
   }
   if (format === 'txt' && blob.size > 16 * MiB) throw new Error('TXT 最大支持 16 MiB。')
 
+  if (format === 'epub') {
+    const slice = async (from, to) => new Uint8Array(await blob.slice(from, to + 1).arrayBuffer())
+    // 目录读不出来时不在这里下结论，交给下面按整本检查，给出确切原因。
+    const comic = await openPictures(slice, blob.size, title, signal).catch(error => { signal?.throwIfAborted(); void error; return null })
+    if (comic) return comic
+  }
   const bytes = new Uint8Array(await blob.arrayBuffer())
   signal?.throwIfAborted()
   const header = new TextDecoder().decode(bytes.subarray(0, 1024))
@@ -32,4 +38,10 @@ export async function openDocument(blob, { name = blob?.name || '', signal } = {
   }
   if (bytes.length > 16 * MiB) throw new Error('TXT 最大支持 16 MiB。')
   return openText(bytes, title, signal)
+}
+
+// 云盘里的图片书不整本下载。range(from, to) 只取一段；返回 null 说明不是图片书，要整本取回来再打开。
+export async function openRemotePictures(range, size, name, signal) {
+  const title = titleText(name.replace(/\.epub$/iu, '')) || '未命名书籍'
+  return openPictures(range, size, title, signal)
 }

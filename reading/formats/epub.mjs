@@ -1,5 +1,5 @@
 import { SaxesParser } from 'saxes'
-import { encrypted, openArchive, relativePath } from './archive.mjs'
+import { encrypted, openArchive, openRemoteArchive, relativePath } from './archive.mjs'
 import { addText, chapterList, MiB, titleText } from './text.mjs'
 
 function xmlText(bytes) {
@@ -39,11 +39,11 @@ function walk(bytes, visitor) {
   parser.write(xmlText(bytes)).close()
 }
 
+const sealed = 'META-INF/encryption.xml'
 // 很多书只混淆了内嵌字体，正文照样能读。只有目录或正文本身在加密清单里才算打不开。
-function locked(read) {
+function locked(bytes) {
   const files = new Set()
-  if (!read.has('META-INF/encryption.xml')) return files
-  walk(read('META-INF/encryption.xml', 2 * MiB), {
+  if (bytes) walk(bytes, {
     open(tag, attrs) {
       if (tag === 'cipherreference') files.add(relativePath('', attrs.URI))
     },
@@ -51,20 +51,24 @@ function locked(read) {
   return files
 }
 
-function readPackage(read) {
+const container = 'META-INF/container.xml'
+function packagePath(bytes) {
   let path
-  walk(read('META-INF/container.xml', 256 * 1024), {
+  walk(bytes, {
     open(tag, attrs) {
       if (tag === 'rootfile' && !path) path = relativePath('', attrs['full-path'])
     },
   })
   if (!path) throw new Error('找不到 EPUB 的书籍目录。')
+  return path
+}
 
+function readPackage(bytes, path) {
   const manifest = new Map()
   const authors = []
   const spine = []
-  let tocId, nav, title, field, value
-  walk(read(path, 2 * MiB), {
+  let tocId, nav, title, field, value, rtl = false
+  walk(bytes, {
     open(tag, attrs, parent) {
       if (parent === 'metadata' && (tag === 'title' || tag === 'creator')) {
         field = tag
@@ -76,6 +80,7 @@ function readPackage(read) {
         if (attrs.properties?.split(/\s+/u).includes('nav')) nav = file
       } else if (tag === 'spine') {
         tocId = attrs.toc
+        rtl = attrs['page-progression-direction'] === 'rtl'
       } else if (tag === 'itemref' && parent === 'spine' && attrs.idref) {
         spine.push({ id: attrs.idref, linear: attrs.linear !== 'no' })
       }
@@ -92,7 +97,8 @@ function readPackage(read) {
   })
   const linear = spine.filter(item => item.linear)
   const items = (linear.length ? linear : spine).map(item => manifest.get(item.id))
-  return { title, author: authors.filter(Boolean).join('、'), items, nav, ncx: manifest.get(tocId)?.file }
+  const pictures = [...manifest.values()].filter(item => item.type?.startsWith('image/')).length
+  return { title, author: authors.filter(Boolean).join('、'), items, pictures, rtl, nav, ncx: manifest.get(tocId)?.file }
 }
 
 function labelsFromToc(path, read, ncx) {
@@ -220,12 +226,13 @@ function readChapters(bytes, labels, book, pictures) {
 
 export async function openEpub(bytes, fallback, signal) {
   const archive = openArchive(bytes)
-  const closed = locked(archive)
+  const closed = locked(archive.has(sealed) && archive(sealed, 2 * MiB))
   const read = (path, limit) => {
     if (closed.has(path)) throw new Error(encrypted)
     return archive(path, limit)
   }
-  const { title, author, items, nav, ncx } = readPackage(read)
+  const path = packagePath(read(container, 256 * 1024))
+  const { title, author, items, nav, ncx } = readPackage(read(path, 2 * MiB), path)
   const labels = labelsFromToc(nav || ncx, read, !nav)
   if (items.length > 10000) throw new Error('EPUB 章节太多，请分卷后再打开。')
   const book = chapterList()
@@ -247,4 +254,157 @@ export async function openEpub(bytes, fallback, signal) {
     throw new Error('这本主要是图片（漫画或扫描版），书房只能读文字，暂时打不开。')
   }
   return { title: title || fallback, author, chapters: book.chapters }
+}
+
+const pageTypes = ['application/xhtml+xml', 'text/html']
+const imageTypes = [[/^\xff\xd8\xff/, 'image/jpeg'], [/^\x89PNG\r\n\x1a\n/, 'image/png'], [/^GIF8[79]a/, 'image/gif'], [/^RIFF[^]{4}WEBP/, 'image/webp']]
+const imageLimit = 20 * MiB
+// 一页里的图片地址和文字。只认包内的相对路径，外部地址一律不取。
+function readPage(bytes, file) {
+  const images = [], lines = []
+  let inBody = false, text = ''
+  walk(bytes, {
+    open(tag, attrs) {
+      if (tag === 'body') inBody = true
+      if (!inBody || (tag !== 'img' && tag !== 'image')) return
+      const path = relativePath(file, tag === 'img' ? attrs.src : attrs['xlink:href'] || attrs.href)
+      if (path && images.length < 8) images.push(path)
+    },
+    text(value) { if (inBody && text.length < 4000) text += value },
+    close(tag) {
+      if (inBody && blocks.has(tag) || heading.test(tag) || tag === 'body') {
+        const line = text.replace(/\s+/gu, ' ').trim()
+        text = ''
+        if (line) lines.push(line)
+      }
+    },
+  })
+  return { images, lines }
+}
+
+// 漫画和扫描版：每页一张图。只读目录，翻到哪页取哪页，不把整本放进内存。不是图片书时返回 null，按文字书打开。
+export async function openPictures(source, size, fallback, signal) {
+  // 书籍目录一般在文件最前面，和压缩包结尾的清单同时取，少等一个来回。
+  const first = Math.min(size, 96 * 1024)
+  const head = source(0, first - 1)
+  head.catch(() => {})
+  const range = async (from, to) => to < first ? (await head).subarray(from, to + 1) : source(from, to)
+  const archive = await openRemoteArchive(range, size)
+  const closed = locked(archive.has(sealed) && await archive.read(sealed, 2 * MiB))
+  const read = async (path, limit) => {
+    if (closed.has(path)) throw new Error(encrypted)
+    return archive.read(path, limit)
+  }
+  const path = packagePath(await read(container, 256 * 1024))
+  const { title, author, items, pictures, rtl, nav } = readPackage(await read(path, 2 * MiB), path)
+  const pages = items.filter(item => item?.file && pageTypes.includes(item.type) && item.file !== nav && archive.has(item.file))
+  if (pages.length < 5 || pages.length > 10000 || pictures < pages.length * 0.8) return null
+  const weight = pages.reduce((n, item) => n + archive.size(item.file), 0) / pages.length
+  if (weight > 6000) return null
+  signal?.throwIfAborted()
+  // 抽五页核对确实是图，免得把带插图的短文集当成漫画。
+  const known = new Map()
+  const parse = (file, bytes) => {
+    const page = readPage(bytes, file)
+    known.set(file, page)
+    return page
+  }
+  const load = async file => known.get(file) || parse(file, await read(file, 512 * 1024))
+  if ([...pages].some(item => closed.has(item.file))) throw new Error(encrypted)
+  for (const [file, bytes] of await archive.readMany(pages.map(item => item.file), 4)) parse(file, bytes)
+  const sample = [0.1, 0.3, 0.5, 0.7, 0.9].map(at => pages[Math.floor(at * pages.length)])
+  const seen = await Promise.all(sample.map(item => load(item.file)))
+  if (seen.filter(page => page.images.length && page.lines.join('').length < 60).length < 4) return null
+  signal?.throwIfAborted()
+
+  let active, displayed, closing = false
+  // 内存里只留前后几页的原图，解码后的大图画完就放掉。
+  const kept = new Map()
+  function images(index) {
+    const old = kept.get(index)
+    if (old) return old
+    const job = (async () => {
+      const page = await load(pages[index].file)
+      const files = page.images.filter(file => archive.has(file))
+      const parts = await Promise.all(files.map(async file => {
+        const bytes = await read(file, imageLimit)
+        const head = String.fromCharCode(...bytes.subarray(0, 16))
+        const type = imageTypes.find(([sign]) => sign.test(head))?.[1]
+        if (!type) throw new Error('这一页的图片格式不支持。')
+        return new Blob([bytes], { type })
+      }))
+      return { parts, lines: page.lines }
+    })()
+    kept.set(index, job)
+    job.catch(() => kept.delete(index))
+    return job
+  }
+  function trim(index) {
+    for (const key of kept.keys()) if (key < index - 1 || key > index + 2) kept.delete(key)
+  }
+  async function renderPage(index, canvas, cssWidth, renderSignal, layer, fit) {
+    if (closing) throw new DOMException('已取消阅读。', 'AbortError')
+    active?.abort()
+    const turn = active = new AbortController()
+    const stop = () => turn.abort()
+    renderSignal?.addEventListener('abort', stop, { once: true })
+    const bitmaps = []
+    try {
+      trim(index)
+      const { parts, lines } = await images(index)
+      turn.signal.throwIfAborted()
+      if (!parts.length) {
+        canvas.hidden = true
+        layer?.classList.add('page-words')
+        layer?.append(...(lines.length ? lines : ['这一页没有图片']).map(line => {
+          const p = layer.ownerDocument.createElement('p')
+          p.textContent = line
+          return p
+        }))
+      } else {
+        for (const part of parts) {
+          bitmaps.push(await createImageBitmap(part))
+          turn.signal.throwIfAborted()
+        }
+        const wide = Math.max(...bitmaps.map(b => b.width))
+        const high = bitmaps.reduce((n, b) => n + b.height * wide / b.width, 0)
+        if (!(wide > 0 && high > 0)) throw new Error('这一页的图片无法显示。')
+        // 标准大小时整页放进屏幕，放大后再按宽度滚动。
+        const width = fit ? Math.min(cssWidth, fit * wide / high) : cssWidth
+        const height = width * high / wide
+        const ratio = Math.min(globalThis.devicePixelRatio || 1, 3, 8192 / Math.max(width, height), Math.sqrt(8_000_000 / (width * height)))
+        if (displayed && displayed !== canvas) displayed.width = displayed.height = 0
+        displayed = canvas
+        canvas.width = Math.max(1, Math.round(width * ratio))
+        canvas.height = Math.max(1, Math.round(height * ratio))
+        canvas.style.width = width + 'px'
+        canvas.style.height = height + 'px'
+        const pen = canvas.getContext('2d')
+        pen.imageSmoothingQuality = 'high'
+        let top = 0
+        for (const bitmap of bitmaps) {
+          const tall = bitmap.height * canvas.width / bitmap.width
+          pen.drawImage(bitmap, 0, top, canvas.width, tall)
+          top += tall
+        }
+      }
+      // 看着这页时把下一页备好。
+      if (index + 1 < pages.length) void images(index + 1).catch(() => {})
+    } finally {
+      for (const bitmap of bitmaps) bitmap.close()
+      renderSignal?.removeEventListener('abort', stop)
+      if (active === turn) active = null
+    }
+  }
+  function close() {
+    if (closing) return
+    closing = true
+    signal?.removeEventListener('abort', close)
+    active?.abort()
+    kept.clear()
+    if (displayed) displayed.width = displayed.height = 0
+  }
+  signal?.addEventListener('abort', close, { once: true })
+  return { title: title || fallback, author, pictures: true, scanned: true, rtl, renderPage, close,
+    chapters: pages.map((_, i) => ({ title: '第 ' + (i + 1) + ' 页', paragraphs: [] })) }
 }
