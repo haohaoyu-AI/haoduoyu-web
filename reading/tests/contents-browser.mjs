@@ -122,7 +122,7 @@ async function walk(width,height,mobile){
   await panel.getByText('没有找到相符的章节').waitFor();
   await search.fill('4');
   await search.press('Enter');
-  await title('第四章 補網');
+  await title('第四章 大霧');
   // 跳走以后接着读上几屏，按钮自己收起，眼前的字不挪。
   assert.ok(await back.isVisible());
   await toc();await row('第三卷 舊網').click();await title('第三卷 舊網');
