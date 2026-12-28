@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
+import {readThrough} from './known-browser.mjs';
 
 const dir=process.argv[2]||'artifacts/helpers';
 await mkdir(dir,{recursive:true});
@@ -54,6 +55,10 @@ async function walk(width,height,mobile){
   await page.getByRole('button',{name:'从这里继续读'}).click();
 
   // 人物和地名：只列读过的部分，能点回去；读过的部分没有就直说。
+  await page.click('#toc');
+  await page.locator('#panel').getByText('第一章 退潮').click();
+  await page.getByRole('heading',{name:'第一章 退潮'}).waitFor();
+  await readThrough(page);
   await page.click('#toc');
   await page.locator('#panel').getByText('第三章 旧网').click();
   await page.getByRole('heading',{name:'第三章 旧网'}).waitFor();

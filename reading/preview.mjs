@@ -34,7 +34,7 @@ export function syntheticEnvironment(origin) {
 // 假云盘、假问答都只活在这个进程里。书、划线和回答全是现编的。
 export async function startPreview(port=0,{cloud=true,answer}={}) {
   let origin, test;
-  const drive=simulatedDrive(),tutor=simulatedTutor(answer),speech={heard:[],fail:0};
+  const drive=simulatedDrive(),tutor=simulatedTutor(answer),speech={heard:[],fail:0,wait:0};
   if(cloud){
     await fillShelf(drive);
     const real=globalThis.fetch;
@@ -56,6 +56,7 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
         for await(const chunk of req)size+=chunk.length;
         speech.heard.push({size,type:req.headers['content-type'],length:Number(req.headers['x-audio-duration-ms']),csrf:!!req.headers['x-csrf-token']});
         const failed=speech.fail>0&&speech.fail--;
+        if(speech.wait)await new Promise(done=>setTimeout(done,speech.wait));
         return res.writeHead(failed?502:200,{'Content-Type':'application/json'}).end(JSON.stringify(failed?{error:{message:'转写服务暂时忙'}}:{data:{text:'这是嘴上说的一句。'}}));
       }
       if (path.startsWith('/api/reading/')) {
