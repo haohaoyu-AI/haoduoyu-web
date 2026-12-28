@@ -4,7 +4,7 @@ import {createPickMenu} from './pick-menu.mjs';
 import {erase,paint} from './highlight.mjs';
 import {bare,kindOf} from './notebook.mjs';
 import {lastPart,mentions,readSoFar} from './known.mjs';
-import {prompts} from './tutor.mjs';
+import {guideTool,pageTool,recapTool,talkTool} from './book-tools.mjs';
 const clamp=(n,max=1)=>Math.max(0,Math.min(n,max));
 const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 
@@ -14,7 +14,7 @@ export function canLocate(doc,{chapter,paragraph,offset}){
     (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
 }
 
-export function createReader({ui,sync,settings,leave,back,saveSettings,companion,returnTo,jumpTo,tutor,notebook,bookIds,openNotes}){
+export function createReader({ui,sync,settings,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const prefs={size:20,zoom:100,theme:'paper',line:1.95,script:'original',...settings};
@@ -195,7 +195,10 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     $('current').textContent=book.title;
     theme();
     // 隔了两天以上再打开，上面放一行小字。不弹窗，翻一下就收起。
-    $('recall').hidden=!!source||doc.pictures||!(state.updatedAt>0&&Date.now()-state.updatedAt>2*86400000&&(state.chapter>0||state.offset>.1));
+const fresh=!(state.chapter>0||state.offset>.02),away=state.updatedAt>0&&Date.now()-state.updatedAt>2*86400000;
+    $('recall').textContent=fresh?'先看看这本书讲什么':'上次读到哪了？';
+    $('recall').dataset.start=fresh?'开书导读':'上次读到哪';
+    $('recall').hidden=!!source||doc.pictures&&!fresh||!fresh&&!away;
     if(source)return locate(source,previous||{bookId:book.id,paragraph:null,
       chapter:clamp(state.chapter,doc.chapters.length-1),offset:state.offset});
     view.focus({preventScroll:true});
@@ -337,14 +340,16 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   function openBook(start=''){
     if(!current?.ready)return;
     $('recall').hidden=true;
-    const {book,index,doc}=current,recap=async()=>{
-      const quote=textual()?lastPart(read()):doc.pageText?await doc.pageText(index):'';
-      if(!quote.trim())throw Object.assign(new Error('还没有读过的文字可以说'),{friendly:true,lost:true});
-      return {quote,question:prompts.recap};
-    };
-    tutor.open({kind:'book',source:{...place({quote:''}),paragraph:null,start:null},start,
-      background:async()=>textual()?lastPart(read(),3000):doc.pageText?doc.pageText(index):'',
-      tools:doc.pictures?[]:[{label:'上次读到哪',build:recap}]});
+    const {book,index,doc}=current,chapters=doc.chapters,source={...place({quote:''}),paragraph:null,start:null};
+    const recent=async max=>textual()?lastPart(read(),max):doc.pageText?doc.pageText(index):'';
+    const tools=[
+      ...(doc.pictures?[]:[recapTool(()=>recent(6000))]),
+      ...(textual()?[talkTool(async()=>(read().find(c=>c.chapter===index)?.lines||[]).join('\n'),
+        question=>{tutor.close();companion.open({view:'write',source,note:{id:crypto.randomUUID(),revision:0,source,thought:'',ai:'',kind:'thought',review:true,question,created:Date.now()}});})]:[]),
+      pageTool(()=>gathered(book)),
+      guideTool({author:book.author,titles:textual()?chapters.map(c=>c.title):[],
+        opening:async()=>textual()?chapters.slice(0,3).flatMap(c=>c.paragraphs).join('\n').slice(0,1500):doc.pageText?doc.pageText(0):''})];
+    tutor.open({kind:'book',source,start,tools,background:()=>recent(3000)});
   }
   // 打开侧栏会改变排版宽度。以选中的这句为准，前后停在同一处，手机上露在面板上方。
   function consult(pick,kind){
@@ -417,7 +422,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   };
   $('back').onclick=back;
   $('reader-tutor').onclick=()=>{if(!tutor.close())openBook();};
-  $('recall').onclick=()=>openBook('上次读到哪');
+  $('recall').onclick=()=>openBook($('recall').dataset.start);
   $('reader-notes').onclick=()=>current&&openNotes(current.book);
   $('tune').onclick=configure;
   $('toc').onclick=toc;

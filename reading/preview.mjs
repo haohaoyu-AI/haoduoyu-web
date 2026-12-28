@@ -34,7 +34,7 @@ export function syntheticEnvironment(origin) {
 // 假云盘、假问答都只活在这个进程里。书、划线和回答全是现编的。
 export async function startPreview(port=0,{cloud=true,answer}={}) {
   let origin, test;
-  const drive=simulatedDrive(),tutor=simulatedTutor(answer),speech={heard:[],fail:0};
+  const drive=simulatedDrive(),tutor=simulatedTutor(answer),speech={heard:[],fail:0},entries={saved:new Map(),refs:[]};
   if(cloud){
     await fillShelf(drive);
     const real=globalThis.fetch;
@@ -49,6 +49,17 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
         for await(const chunk of req)chunks.push(chunk);
         const {status,data}=tutor.reply(req.method,new URL(req.url,origin).searchParams,chunks.length?JSON.parse(Buffer.concat(chunks)):null);
         return res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(data));
+      }
+      // 假的碎碎念和素材：规则和线上一致的部分在 tests/reading-material.test.mjs 里用真接口测，这里只给页面走查用。
+      if (path.startsWith('/api/v1/note-entries/')||path==='/api/v1/ideas/organize') {
+        const chunks=[];
+        for await(const chunk of req)chunks.push(chunk);
+        const body=chunks.length?JSON.parse(Buffer.concat(chunks)):null,id=path.split('/').at(-1);
+        const ok=data=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({data}));
+        if(path.endsWith('organize')){entries.refs.push(body);return ok({refs:['r'+entries.refs.length],skipped:0});}
+        if(req.method==='PUT')entries.saved.set(id,{id,version:1,text:body.text});
+        const row=entries.saved.get(id);
+        return path.includes('/operations/')?ok(row?{found:true,...row}:{found:false}):row?ok(row):res.writeHead(404).end();
       }
       // 假转写：只记下收到什么，回一句现编的话。
       if (path==='/api/v1/speech/transcribe') {
@@ -83,7 +94,7 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
   test=syntheticEnvironment(origin);
   if(cloud)Object.assign(test.env,{DRIVE_ARCHIVE_AUDIO:secret,DRIVE_ARCHIVE_SYNC_TOKEN:'synthetic-only-'.repeat(3)});
   delete test.env.READING_DB;
-  return {origin,drive,tutor,speech,env:test.env,cookie:test.cookie,close(){server.closeAllConnections();server.close();test.close();}};
+  return {origin,drive,tutor,speech,entries,env:test.env,cookie:test.cookie,close(){server.closeAllConnections();server.close();test.close();}};
 }
 if (import.meta.url === pathToFileURL(process.argv[1]||'').href) {
   const {origin} = await startPreview(Number(process.env.PORT||8797));

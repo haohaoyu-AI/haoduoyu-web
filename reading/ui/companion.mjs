@@ -6,6 +6,7 @@ import {entryText,publish} from './companion-publish.mjs';
 import {draftStore} from './companion-draft.mjs';
 import {kindOf,kinds} from './notebook.mjs';
 import {notes} from './companion-store.mjs';
+import {material,refusals,toMaterial} from './material.mjs';
 
 const citation=s=>'《'+s.title+'》'+(s.author?' · '+s.author:'')+(s.chapterTitle?' · '+s.chapterTitle:'');
 const row=(...items)=>{
@@ -13,6 +14,7 @@ const row=(...items)=>{
   box.append(...items);
   return box;
 };
+const asked=note=>(note.review?'小书童问 · ':'我的问题 · ')+note.question;
 function field(label,value,placeholder,limit){
   const group=el('label',label);
   const input=el('textarea');
@@ -30,11 +32,11 @@ const syncLine=s=>!s?'':s.problem==='full'?'云盘还没取走之前的改动，
   s.held&&Date.now()-Date.parse(s.held)>3600000?'改动已存在网站，等着写进云盘。':
   s.at?'手机和电脑已同步。':'';
 // 笔记面板：写想法、看这本书的笔记、看全部笔记。问书童在 tutor.mjs，不在这里。
-export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
+export function createCompanion({ui,scope,locate,check,chat,notebook,synced,review}){
   const dialog=el('dialog',null,'companion');
   dialog.setAttribute('aria-label','笔记');
   ui.app.append(dialog);
-  let draft,warning,work,session,source,ids,extra,all,editor,listing,status,tabs,prompt,dirty,busy;
+  let draft,warning,work,session,source,ids,extra,all,editor,listing,status,tabs,prompt,dirty,busy,picking;
   const drafts=draftStore(scope,()=>{
     if(!warning)return;
     warning.textContent='本机草稿存储不可用，可能无法恢复。请先复制文字。';
@@ -49,6 +51,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
     session?.abort();
     draft=warning=work=session=source=ids=extra=all=editor=listing=status=tabs=prompt=null;
     dirty=busy=false;
+    picking=null;
     dialog.close();
     dialog.replaceChildren();
   }
@@ -106,7 +109,9 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
     for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===which));
     if(!writing){
       const whole=which==='全部笔记';
-      listing.replaceChildren(...all.filter(n=>whole||mine(n)).map(card));
+      const shown=all.filter(n=>whole||mine(n)),bar=materials(which,shown);
+      listing.replaceChildren(...(bar?[bar]:[]),...shown.map(card));
+      if(picking){dialog.scrollTop=0;return;}
       for(const saved of drafts.list()){
         if(!whole&&!mine(saved.note))continue;
         listing.prepend(button('继续草稿 · '+citation(saved.note.source),()=>write(saved.note,saved),'control'));
@@ -170,6 +175,58 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
     if(note.delivery==='pending')return button('核对入库结果',()=>send(note,true),'line');
     return button('存进碎碎念',()=>send(note,false),'control');
   }
+  // 送进素材：本人勾选的才送。走站内已有的两步：先存成一条碎碎念，再引用进「我的素材 · 写作」。AI 写的部分不引用。
+  const fit=note=>!!(note.source.quote||note.thought)&&note.material!=='saved';
+  function materials(which,shown){
+    const bar=el('div',null,'material-bar');
+    if(!picking){
+      if(!shown.some(fit))return null;
+      bar.append(button('选几条送进素材',()=>{picking=new Set();tab(which);},'text-button'));
+      return bar;
+    }
+    const go=button('送进素材',()=>confirmAction('把选中的 '+picking.size+' 条送进工作台「我的素材 · '+material+'」？会带上书名和章节，同时各存成一条生活碎碎念。','送去',()=>carry(which)),'primary');
+    picking.show=()=>{go.textContent=picking.size?'送进素材（'+picking.size+'）':'勾选要送的';go.disabled=!picking.size;};
+    picking.show();
+    bar.append(go,button('不送了',()=>{picking=null;tab(which);},'line'));
+    return bar;
+  }
+  function tick(note){
+    const label=el('label',null,'material-tick'),box=el('input');
+    box.type='checkbox';
+    box.checked=picking.has(note.id);
+    box.onchange=()=>{
+      if(box.checked&&picking.size>=10){box.checked=false;return tell('一次最多送 10 条');}
+      picking[box.checked?'add':'delete'](note.id);
+      picking.show();
+    };
+    label.append(box,'送这条');
+    return label;
+  }
+  function carry(which){
+    const chosen=all.filter(n=>picking.has(n.id)).reverse();
+    run(async signal=>{
+      let done=0,why='';
+      for(const first of chosen){
+        tell('正在送第 '+(done+1)+' 条，共 '+chosen.length+' 条…');
+        if(!await check(signal)){why='无法确认当前登录';break;}
+        let note=first;
+        const keep=async change=>{
+          note=await notes(scope,signal,{note:{...note,...change}});
+          all=all.map(n=>n.id===note.id?note:n);
+        };
+        const result=await toMaterial({note,text:entryText(note,citation(note.source)),csrf:ui.readingCsrf(),signal,keep});
+        if(signal.aborted)return;
+        if(result!=='saved'){why=refusals[result]||refusals.pending;break;}
+        await keep({material:'saved'});
+        picking.delete(note.id);
+        done++;
+      }
+      notebook.changed();
+      if(!why)picking=null;
+      tab(which);
+      tell((done?'已送进素材 '+done+' 条。':'')+(why?why+'，剩下的还勾着，可以再点一次，不会重复。':''));
+    });
+  }
   function card(note){
     const item=el('article');
     const jump=button(citation(note.source),()=>guard(()=>{close();void locate(note.source); }),'companion-source');
@@ -177,8 +234,9 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
     item.append(el('small',kinds[kindOf(note)]+(note.source.simplified?' · 简体显示':''),'companion-kind'),jump);
     if(note.source.quote)item.append(el('blockquote',note.source.quote));
     if(note.thought)item.append(el('p','我的想法 · '+note.thought));
-    if(note.question)item.append(el('p','我的问题 · '+note.question));
+    if(note.question)item.append(el('p',asked(note)));
     if(note.ai)item.append(el('p','AI 写的 · '+note.ai));
+    if(note.material==='saved')item.append(el('small','已送进素材','muted'));
     if(note.twin)item.append(el('p','两台设备同时改过同一条，这是另一份。留哪份由你定。','muted'));
     if(note.pendingChat)item.append(el('p','有一个回答还没取回，点「编辑」自动取回。','muted'));
     const edit=button('编辑',()=>guard(()=>write(note)),'line');
@@ -191,6 +249,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
       tell('已删除');
     })),'line');
     if(note.delivery==='pending')edit.disabled=remove.disabled=true;
+    if(picking){if(fit(note))item.append(tick(note));return item;}
     const tools=row(edit,remove);
     if(note.source.quote||note.thought||note.ai)tools.append(delivery(note));
     item.append(tools);
@@ -242,23 +301,23 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
     if(note.source.simplified)quote.input.before(el('small',' · 简体显示','muted'));
     quote.input.readOnly=!note.manual;
     if(quote.input.readOnly&&quote.input.value.length<30)quote.input.rows=2;
-    editor.replaceChildren(el('small',citation(note.source),'muted'),quote.group);
+    editor.replaceChildren(el('small',citation(note.source),'muted'),...(note.review?[]:[quote.group]));
     const snapshot=()=>({...note,source:{...note.source,quote:quote.input.value},thought:thought.input.value});
     // 只选了原文不算写过。改动已存的笔记、手打的摘录都算。
-    const written=()=>note.revision>0||!!(thought.input.value.trim()||note.question||note.ai||note.pendingChat||
+    const written=()=>note.revision>0||!!(thought.input.value.trim()||note.question&&!note.review||note.ai||note.pendingChat||
       note.manual&&quote.input.value.trim());
     const persist=()=>{
       if(written())return draft.put(snapshot(),'');
       draft.remove();
       return true;
     };
-    if(note.question)editor.append(el('p','我的问题 · '+note.question,'muted'));
+    if(note.question)editor.append(el('p',asked(note),'muted'));
     const answer=el('p',null,'companion-answer');
     const showAnswer=()=>{answer.hidden=!note.ai;answer.textContent=note.ai?'AI 写的 · '+note.ai:'';};
     showAnswer();
     if(restored)tell('已恢复本机草稿');
-    const save=button('保存',()=>run(async signal=>{
-      if(!quote.input.value.trim()&&!thought.input.value.trim()&&!note.ai&&!note.question)return tell('先写点什么');
+    const store=then=>run(async signal=>{
+      if(!quote.input.value.trim()&&!thought.input.value.trim()&&!note.ai&&(!note.question||note.review))return tell('先写点什么');
       if(Array.from(quote.input.value).length>1000)return tell('摘录最多 1000 字');
       const copy=snapshot();
       if(copy.thought.trim()&&(!copy.kind||copy.kind==='mark'))copy.kind='thought';
@@ -267,11 +326,15 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
       if(signal.aborted)return;
       draft.remove();
       dirty=false;
+      if(then){close();then(saved);return;}
       if(quick){close();ui.notify('已记下');return;}
       all=[saved,...all.filter(n=>n.id!==saved.id)];
       tab(mine(saved)?'本书笔记':'全部笔记');
       tell('已保存');
-    }),'primary');
+    });
+    const save=button('保存',()=>store(),'primary');
+    // 原话先存好，再请书童整理；不点就只留原话。
+    const tidyUp=note.review&&!note.ai&&review&&button('保存，再整理成读后感',()=>thought.input.value.trim()?store(review):tell('先写或说几句'),'line');
     // 嘴上说的原样接在「我的想法」后面，不经 AI 改写。
     if(canSpeak())thought.group.append(speakButton({signal,check,csrf:()=>ui.readingCsrf(),onText:said=>{
       const input=thought.input;
@@ -279,7 +342,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
       input.dispatchEvent(new Event('input',{bubbles:true}));
       input.scrollTop=input.scrollHeight;
     }}));
-    editor.append(thought.group,answer,save);
+    editor.append(thought.group,answer,...(tidyUp?[tidyUp]:[]),save);
     keepVisible(thought.input,save,signal);
     const update=suggestions(note,quote.input,thought.input);
     editor.oninput=event=>{
@@ -318,7 +381,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
     const body=el('div');
     const head=el('header');
     head.append(el('h2',view==='write'?'写想法':'笔记'),button('关闭',back,'control'));
-    tabs=row(...['写想法','本书笔记','全部笔记'].map(name=>button(name,()=>guard(()=>{dirty=false;tell('');tab(name);}))));
+    tabs=row(...['写想法','本书笔记','全部笔记'].map(name=>button(name,()=>guard(()=>{dirty=false;picking=null;tell('');tab(name);}))));
     tabs.hidden=true;
     tabs.children[1].hidden=!ids;
     editor=el('section');

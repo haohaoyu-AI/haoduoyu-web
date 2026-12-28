@@ -121,7 +121,7 @@ async function walk(width,height,mobile){
   await page.getByText('想起老家的院子。').waitFor();
   assert.equal(await page.getByRole('link',{name:/继续读/}).getAttribute('href'),'https://weread.qq.com/web/reader/fake2');
   await shot('没有正文的书');
-  await page.getByText('人不必急着给每一天都找到用处。').click();
+  await page.locator('#record-view').getByText('人不必急着给每一天都找到用处。').click();
   await act('ask');
   await tutorBox.getByText(/只根据你的划线回答/).waitFor();
   await tutorBox.getByRole('button',{name:'存进摘抄'}).waitFor();
