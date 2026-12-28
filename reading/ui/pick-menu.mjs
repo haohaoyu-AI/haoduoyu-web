@@ -94,7 +94,8 @@ export function createPickMenu({ui,text,scroller,pick,act,enabled=()=>true,pane=
   const options={signal:ui.signal,passive:true};
   document.addEventListener('selectionchange',()=>{
     if(down)return;
-    if(!enabled()){if(!bar.hidden)hide();return;}
+    // 刚翻到这一章、还差一点排好时就选了字，过一会儿再看，不漏掉。
+    if(!enabled()&&!bar.hidden)hide();
     if(!current?.fixed)later(finger?260:120);
   },options);
   scroller.addEventListener('pointerdown',event=>{finger=event.pointerType!=='mouse';down=!finger;if(current?.fixed)hide();},options);
