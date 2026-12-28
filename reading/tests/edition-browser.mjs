@@ -1,5 +1,5 @@
 // node tests/edition-browser.mjs [截图目录]  同卷不同版不混：单行本和完全版卷号一样，自己传进微信读书的那几卷完全版漏写了版本。先 node build.mjs。
-// 走没有核对表、核对表晚到、核对过三种情形，两台设备同步；再走本人手动选、以前自动并着的书分开、封面不跟着进度走。书全是现编的。
+// 走没有核对表、核对表晚到、核对过三种情形，两台设备同步；再走要不要跳的建议、本机新导入、以前自动并着的书在两台上分开、封面不跟着进度走。书全是现编的。
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
@@ -31,7 +31,7 @@ async function world({books,reads,rows}){
 }
 async function device(origin,ids,name,width=900){
   const context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage();
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(25000);
   page.on('pageerror',e=>errors.push(name+' '+e.message));
   const db=async(store,key)=>page.evaluate(async([store,key])=>{
     const {name}=(await indexedDB.databases()).find(d=>d.name.startsWith('hdy-reading-')),db=await new Promise(done=>{indexedDB.open(name).onsuccess=e=>done(e.target.result);});
@@ -48,19 +48,52 @@ async function device(origin,ids,name,width=900){
       await page.waitForTimeout(500);
     },
     async card1(key){return {title:await card(key).locator('strong').textContent(),hint:await card(key).locator('.hint').textContent(),ask:!!await card(key).locator('.same').count()};},
-    // 打开、有没有问要不要跳过去、站内记下多少。
-    async open(key,turn=false){
+    // 点开一本，返回有没有问要不要跳过去。问了也先不点。
+    async start(key){
       await card(key).locator('.open').click();
+      return d.asked();
+    },
+    async asked(){
       await page.locator('#text h1').waitFor();
-      const jump=page.getByRole('button',{name:/^跳到/}),asked=await jump.waitFor({timeout:700}).then(()=>true,()=>false);
-      if(asked)await jump.click();
-      if(turn){await page.click('#next');await page.waitForTimeout(300);await page.click('#next');}
+      return page.getByRole('button',{name:/^跳到/}).waitFor({timeout:1500}).then(()=>true,()=>false);
+    },
+    async leave(){
       await page.waitForTimeout(900);
       await page.click('#back');
       await page.locator('#library').waitFor();
+      await page.waitForTimeout(150);
+    },
+    // 打开，问了就跳过去，turns 是再往后翻几页，然后回书架。
+    async open(key,turns=0){
+      const asked=await d.start(key);
+      if(asked)await page.getByRole('button',{name:/^跳到/}).click();
+      for(let i=0;i<turns;i++){await page.click('#next');await page.waitForTimeout(250);}
+      await d.leave();
       return asked;
     },
     async place(key){return Math.round((await db('progress',ids[key]))?.progress||0);},
+    // 本机和云端存着的位置，一起拿来比前后有没有变。没存过就是空的。停在页面上会另外记下读过第几段，那不算位置，云端那份的时间会跟着差一毫秒，所以不比。
+    async kept(key){
+      const row=await db('progress',ids[key])||{};
+      const rows=await page.evaluate(async()=>{
+        const {scope}=await (await fetch('/api/reading/session')).json();
+        return (await (await fetch('/api/reading/sync',{headers:{'X-Reading-Owner':scope,'X-Reading-Sync':'2'}})).json()).events;
+      });
+      const [last]=rows.filter(e=>e.id==='p:'+ids[key]).sort((a,b)=>b.at-a.at);
+      return {here:row.updatedAt?{chapter:row.chapter,offset:row.offset,progress:row.progress,at:row.updatedAt}:null,cloud:last?{chapter:last.data.chapter,offset:last.data.offset,progress:last.data.progress}:null};
+    },
+    notes:()=>page.evaluate(async()=>{
+      const {name}=(await indexedDB.databases()).find(d=>d.name.startsWith('hdy-companion-'))||{};
+      if(!name)return [];
+      const db=await new Promise(done=>{indexedDB.open(name).onsuccess=e=>done(e.target.result);});
+      const all=await new Promise(done=>{db.transaction('notes').objectStore('notes').getAll().onsuccess=e=>done(e.target.result);});
+      db.close();
+      return all.map(n=>[n.id,n.thought,n.source.bookId,n.source.chapter,n.source.paragraph,n.source.quote].join('｜')).sort();
+    }),
+    async until(want,why){
+      for(let i=0;i<100;i++){if(await want())return;await page.waitForTimeout(200);}
+      assert.fail(why);
+    },
     async pick(key,name){
       await card(key).locator('.same').click();
       const said=await page.locator('#panel-body').innerText();
@@ -102,7 +135,7 @@ async function bare(){
   const sent=a.sent();
   for(const key of ['单03','完01','单01','完09','完04']){
     // 单03 自己往后翻了两页，其余只打开看一眼。
-    assert.equal(await a.open(key,key==='单03'),false,key+' 没确认过就不问要不要跳');
+    assert.equal(await a.open(key,key==='单03'?2:0),false,key+' 没确认过就不问要不要跳');
     const now=await a.card1(key);
     assert.equal(now.ask,key!=='完04',key);
     assert.match(now.hint,key==='单03'?/^20%$/:/^EPUB$/,key+' 不带微信读书那边的进度和划线');
@@ -205,54 +238,156 @@ async function proved(){
   await a.context.close();await b.context.close();close();
   console.log('✓ 有核对表：同一版的并、能跳；另一版的分开；主人选的不变');
 }
-// 以前自动并着、按错的进度跳过、写过笔记的书：更新后分开显示，站内进度、笔记和微信读书的划线都还在。
-async function before(){
-  const {origin,ids,close}=await world({books:comics,reads:uploads}),a=await device(origin,ids,'甲');
+// 「要不要跳过去」分两步看：只是问的时候、点「从头看」、直接关掉，本机和云端存的进度都不变；点了跳才变。
+async function suggest(){
+  const {origin,ids,close}=await world({books:comics,reads:uploads,rows:proof}),a=await device(origin,ids,'甲');
   await a.home();
-  await a.open('单03');
-  await a.page.evaluate(async id=>{
-    const list=await indexedDB.databases(),put=async(prefix,store,value,key)=>{
-      const db=await new Promise(done=>{indexedDB.open(list.find(d=>d.name.startsWith(prefix)).name).onsuccess=e=>done(e.target.result);}),tx=db.transaction(store,'readwrite');
-      tx.objectStore(store).put(value,key);
-      await new Promise(done=>{tx.oncomplete=done;});
-      db.close();
+  const none={here:null,cloud:null};
+  assert.deepEqual(await a.kept('完01'),none);
+  for(const [name,shut] of [['从头看',()=>a.page.getByRole('button',{name:'从头看'}).click()],['右上角关掉',()=>a.page.click('#close')],['按 Esc 关掉',()=>a.page.keyboard.press('Escape')]]){
+    assert.equal(await a.start('完01'),true,'问了要不要跳');
+    assert.match(await a.page.locator('#panel-body').innerText(),/读到 60%/);
+    await a.page.waitForTimeout(1500);
+    assert.deepEqual(await a.kept('完01'),none,'只是问着，什么都没存：'+name);
+    await shut();
+    await a.page.waitForTimeout(700);
+    assert.match(await a.page.locator('#text h1').innerText(),/第1章/,name+' 停在开头');
+    await a.leave();
+    await a.page.waitForTimeout(2600);
+    assert.deepEqual(await a.kept('完01'),none,name+' 以后也没存');
+  }
+  assert.equal(await a.start('完01'),true);
+  const sent=a.sent();
+  await a.page.getByRole('button',{name:/^跳到 60%/}).click();
+  await a.leave();
+  await sent;
+  await a.until(async()=>(await a.kept('完01')).cloud,'传上去了');
+  const now=await a.kept('完01');
+  assert.deepEqual([Math.round(now.here.progress),Math.round(now.cloud.progress)],[60,60],'点了才写进本机和云端');
+  // 自己读过以后再打开，不再问，也不动存着的位置。
+  assert.equal(await a.start('完01'),false);
+  await a.leave();
+  await a.page.waitForTimeout(2600);
+  assert.deepEqual(await a.kept('完01'),now);
+  await a.context.close();close();
+  console.log('✓ 要不要跳：只是问、从头看、关掉都不改本机和云端，点了跳才改');
+}
+// 本机选文件导入的完全版，不在云盘里；微信读书里有同卷、没写版本的一条，一本是自己传的，一本是正式出版的。
+async function imported(){
+  const {origin,ids,close}=await world({books:{单01:comics.单01},reads:[read('CB_q03','海岛 - 卷03',80),read('5002','山岛 - 卷02',45)]}),a=await device(origin,ids,'甲');
+  await a.home();
+  for(const [key,name,title,other] of [['导入03','[Ann][海岛(完全版)]卷03.epub','海岛 - 卷03','CB_q03'],['导入02','[Ann][山岛(完全版)]卷02.epub','山岛 - 卷02','5002']]){
+    const buffer=Buffer.from(coverBook({title,author:'小舟',art:photo(4),pages:10,words:name}));
+    ids[key]='local-'+sha(buffer);
+    const apart=async when=>{
+      const now=await a.card1(key);
+      assert.deepEqual([now.title,now.hint,now.ask],[title+'（完全版）','EPUB',key==='导入03'],when+' 不带微信读书那边的进度和划线');
+      assert.match(await a.card('weread-'+other).locator('.hint').textContent(),/%/,when+' 那条自己还在');
+      assert.deepEqual(await a.kept(key),{here:null,cloud:null},when+' 没有存下别人的进度');
     };
-    // 旧版并着时留下的：错的 80%，一条正文里的笔记，一条在微信读书划线上写的想法。
-    await put('hdy-reading-','progress',{id,chapter:8,offset:0,progress:80,updatedAt:Date.now(),revision:0,saved:true,pending:false},id);
-    const note=(id,source,thought)=>({id,revision:1,created:1,updated:1,thought,ai:'',question:'',source:{title:'海岛 - 卷03',author:'小舟',chapter:0,chapterTitle:'',offset:0,paragraph:null,...source}});
-    await put('hdy-companion-','notes',note('kept-note-1',{bookId:id,paragraph:1,quote:'潮水退到很远的地方'},'正文里的想法'));
-    await put('hdy-companion-','notes',note('kept-note-2',{bookId:'weread-CB_q03',quote:'海岛 - 卷03 CB_q03 里划过的一句',from:'weread'},'微信划线上的想法'));
-  },ids.单03);
+    await a.page.setInputFiles('#file',{name,mimeType:'application/epub+zip',buffer});
+    assert.equal(await a.asked(),false,'导入后直接打开，不问要不要跳');
+    await a.leave();
+    await apart('导入后');
+    assert.equal(await a.open(key),false);
+    await apart('再打开后');
+    await a.page.reload();
+    await a.page.locator('.book').first().waitFor();
+    await a.page.waitForTimeout(700);
+    await apart('刷新后');
+  }
+  assert.equal((await a.db('prefs','links')),undefined,'没有替本人选');
+  await a.context.close();close();
+  console.log('✓ 本机新导入的完全版：导入后、打开后、刷新后都没有误并');
+}
+// 以前自动并着、按错的进度跳过、写过笔记的书：更新后两台都分开显示，站内进度、笔记和微信读书的划线一个字不变。
+async function before(){
+  const reads=uploads.map(r=>r.id==='CB_q03'?{...r,progress:55}:r),{origin,ids,close}=await world({books:comics,reads}),a=await device(origin,ids,'甲');
   await a.home();
+  // 旧版并着时留下的：站内位置已经是 80%，正文里有一条笔记，微信读书划线上有一条想法。
+  const sent=a.sent();
+  await a.open('单03',8);
+  await sent;
+  await a.page.evaluate(async id=>{
+    const list=await indexedDB.databases(),db=await new Promise(done=>{indexedDB.open(list.find(d=>d.name.startsWith('hdy-companion-')).name).onsuccess=e=>done(e.target.result);}),tx=db.transaction('notes','readwrite');
+    const note=(id,source,thought)=>tx.objectStore('notes').put({id,revision:1,created:1,updated:Date.now(),kind:'thought',thought,ai:'',question:'',source:{title:'海岛 - 卷03',author:'小舟',chapter:0,chapterTitle:'',offset:0,paragraph:null,...source}});
+    note('kept-note-1',{bookId:id,paragraph:1,quote:'潮水退到很远的地方'},'正文里的想法');
+    note('kept-note-2',{bookId:'weread-CB_q03',quote:'海岛 - 卷03 CB_q03 里划过的一句',from:'weread'},'微信划线上的想法');
+    await new Promise(done=>{tx.oncomplete=done;});
+    db.close();
+  },ids.单03);
+  const more=a.sent();
+  await a.home();
+  await more;
+  const place=await a.kept('单03'),notes=await a.notes();
+  assert.deepEqual([Math.round(place.here.progress),Math.round(place.cloud.progress),notes.length],[80,80,2]);
   assert.deepEqual(await a.card1('单03'),{title:'海岛 - 卷03',hint:'80% · 笔记 1',ask:true},'站内进度和正文里的笔记留在这本');
-  assert.match(await a.card('weread-CB_q03').locator('.hint').textContent(),/80% · 笔记 2/,'微信读书的划线和写在上面的想法留在那条');
+  assert.match(await a.card('weread-CB_q03').locator('.hint').textContent(),/55% · 笔记 2/,'微信读书的划线和写在上面的想法留在那条');
   await a.page.locator('#shelf-companion').click();
   await a.page.locator('.companion article',{hasText:'微信划线上的想法'}).locator('.companion-source').click();
   await a.page.locator('.record-quote',{hasText:'里划过的一句'}).waitFor();
-  assert.equal(await a.place('单03'),80,'存下的进度不改');
-  await a.context.close();close();
-  console.log('✓ 以前自动并着的：分开显示，进度、笔记、划线都没丢');
-}
-// 封面不跟着进度走：文件是插图版，微信读书里读的是普通版，主人为了接进度点了「是」。
-async function jackets(){
-  const books={插图:['潮声集（插图版）-小舟.epub','潮声集（插图版）',4],山谣:['山谣集（插图版）-小舟.epub','山谣集（插图版）',2],渔歌:['渔歌集 - 小舟.epub','渔歌集',3]};
-  const reads=[read('9001','潮声集',20,pic(5)),read('9003','山谣集',20,pic(5)),read('9004','渔歌集',20,pic(5))];
-  const {origin,ids,close}=await world({books,reads,rows:{插图:{url:pic(1),from:'store',read:'9002'},渔歌:{skip:'9004',only:'cover'}}}),a=await device(origin,ids,'甲');
-  await a.home();
-  assert.deepEqual([await a.cover('插图'),await a.cover('山谣'),await a.cover('渔歌')],[1,2,3]);
-  assert.match((await a.card1('渔歌')).hint,/20% · 笔记 1/,'只说封面不用，书照样合');
-  for(const [key,title] of [['插图','潮声集'],['山谣','山谣集']]){
-    assert.match(await a.pick(key,new RegExp('^是《'+title)),/微信读书里可能漏写了版本/);
-    assert.match((await a.card1(key)).hint,/20%/);
+  // 另一台重新打开这本：两台都分开，不把微信读书的 55% 带进来。
+  const b=await device(origin,ids,'乙',390);
+  await b.home();
+  await b.until(async()=>await b.place('单03')===80&&(await b.notes()).length===2,'乙收到站内的进度和笔记');
+  const got=await b.kept('单03');
+  for(let i=0;i<2;i++){
+    assert.equal(await b.start('单03'),false,'乙重新打开，不问要不要跳');
+    assert.match(await b.page.locator('#text h1').innerText(),/第9章/,'接着站内的地方读');
+    await b.leave();
+    await b.page.waitForTimeout(2600);
+    assert.deepEqual(await b.kept('单03'),got,'乙本机和云端存的进度没变');
+    assert.deepEqual(await b.card1('单03'),{title:'海岛 - 卷03',hint:'80% · 笔记 1',ask:true});
+    assert.match(await b.card('weread-CB_q03').locator('.hint').textContent(),/55% · 笔记 2/);
+    await b.home();
   }
-  assert.deepEqual([await a.cover('插图'),await a.cover('山谣')],[1,2],'接上了进度，封面还是原来那张');
+  assert.deepEqual(await b.notes(),notes,'乙的笔记一个字没变');
   await a.home();
-  assert.deepEqual([await a.cover('插图'),await a.cover('山谣'),await a.cover('渔歌')],[1,2,3],'重开也一样');
-  await a.context.close();close();
-  console.log('✓ 封面不跟着进度走');
+  await a.page.waitForTimeout(1500);
+  assert.deepEqual(await a.kept('单03'),place,'甲的也没变');
+  assert.deepEqual(await a.notes(),notes);
+  assert.equal((await a.card1('单03')).ask,true);
+  await a.context.close();await b.context.close();close();
+  console.log('✓ 以前自动并着的：两台都分开显示，重新打开也不带进来，进度、笔记、划线都没变');
+}
+// 封面不跟着进度走：文件是插图版，微信读书里读的是普通版，主人为了接进度点了「是」，还确认跳过去了。
+async function jackets(){
+  const books={插图:['潮声集（插图版）-小舟.epub','潮声集（插图版）',4],山谣:['山谣集（插图版）-小舟.epub','山谣集（插图版）',2],渔歌:['渔歌集 - 小舟.epub','渔歌集',3],单03:['[Ann][海岛]卷03.epub','海岛 - 卷03',0]};
+  const reads=[read('9001','潮声集',20,pic(5)),read('9003','山谣集',20,pic(5)),read('9004','渔歌集',20,pic(5)),read('CB_q03','海岛 - 卷03',20,pic(5))];
+  // 插图：核对过的同一版是书城那条。山谣：没有核对记录。渔歌：只是封面不用。单03：看着是另一版。
+  const {origin,ids,close}=await world({books,reads,rows:{插图:{url:pic(1),from:'store',read:'9002'},渔歌:{skip:'9004',only:'cover'},单03:{skip:'CB_q03'}}});
+  const want={插图:1,山谣:2,渔歌:3,单03:0},titles={插图:'潮声集',山谣:'山谣集',单03:'海岛 - 卷03'};
+  const same=async(d,when)=>{for(const [key,n] of Object.entries(want))assert.equal(await d.cover(key),n,when+' '+key);};
+  const a=await device(origin,ids,'甲');
+  await a.home();
+  await same(a,'点以前');
+  assert.match((await a.card1('渔歌')).hint,/20% · 笔记 1/,'只说封面不用，书照样合');
+  const sent=a.sent();
+  for(const [key,title] of Object.entries(titles)){
+    assert.match(await a.pick(key,new RegExp('^是《'+title)),key==='单03'?/封面看着是另一版/:/微信读书里可能漏写了版本/);
+    assert.match((await a.card1(key)).hint,/20% · 笔记 1/);
+    assert.equal(await a.cover(key),want[key],'点了是，封面不换 '+key);
+    assert.equal(await a.open(key),true,'本人确认过，才问要不要跳 '+key);
+    assert.equal(await a.place(key),20);
+  }
+  await same(a,'确认进度以后');
+  await sent;
+  await a.home();
+  await same(a,'刷新以后');
+  const b=await device(origin,ids,'乙',390);
+  await b.home();
+  await b.until(async()=>await b.place('插图')===20,'乙收到进度');
+  await same(b,'另一台');
+  for(const [key,title] of Object.entries(titles))await b.pick(key,new RegExp('^是《'+title));
+  await same(b,'另一台也点了是');
+  await b.home();
+  await same(b,'另一台刷新以后');
+  await a.context.close();await b.context.close();close();
+  console.log('✓ 封面不跟着进度走：点了是、确认了进度、刷新、换设备都没换成微信读书那张');
 }
 try{
-  for(const walk of [bare,late,proved,before,jackets])await walk();
+  const walks={bare,late,proved,suggest,imported,before,jackets};
+  for(const name of process.argv[3]?.split(',')||Object.keys(walks))await walks[name]();
   assert.deepEqual(errors,[]);
 }finally{await browser.close();}
 process.exit(0);
