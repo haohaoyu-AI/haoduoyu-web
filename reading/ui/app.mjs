@@ -235,7 +235,7 @@ function askSame(book){
     ...book.maybe.slice(0,4).flatMap(read=>{
       const note=askNote(book,read,checked);
       // 两条同名的，按钮上再写各读到多少，才分得清点哪个。
-      const twin=book.maybe.filter(one=>one.title===read.title).length>1?' · 读到 '+(read.progress||0)+'%':'';
+      const twin=book.maybe.filter(one=>one.title===read.title).length>1?' · 读到 '+Math.round(progressOf({read}).progress)+'%':'';
       return [button('是《'+read.title+'》'+(read.author?' · '+read.author:'')+twin,()=>save(String(read.id)),'primary'),...(note?[el('p',note,'muted same-note')]:[])];
     }),
     button('不是同一本',()=>save(''),'line'));
