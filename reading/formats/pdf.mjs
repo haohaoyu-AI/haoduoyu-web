@@ -60,6 +60,18 @@ export async function openPdf(bytes, fallback, signal) {
     return items.map(item => (item.str ?? '') + (item.hasEOL ? '\n' : '')).join('')
   }
 
+  // 当封面用的第一页，画在自己的小画布上，不碰正在看的那一页。
+  async function firstPage(width) {
+    if (closing) throw aborted()
+    const page = await document.getPage(1)
+    const original = page.getViewport({ scale: 1 })
+    const canvas = globalThis.document.createElement('canvas')
+    canvas.width = Math.round(width)
+    canvas.height = Math.min(4096, Math.max(1, Math.round(width * original.height / original.width)))
+    await page.render({ canvas, viewport: page.getViewport({ scale: width / original.width }), annotationMode: pdf.AnnotationMode.DISABLE }).promise
+    return { canvas, letters: (await pageText(0).catch(() => '')).replace(/\s/gu, '').length }
+  }
+
   async function renderPage(index, canvas, cssWidth, renderSignal, layer) {
     if (closing) throw aborted()
     renderSignal?.throwIfAborted()
@@ -126,7 +138,7 @@ export async function openPdf(bytes, fallback, signal) {
       letters += (await pageText(i).catch(() => '')).replace(/\s/gu, '').length
       signal?.throwIfAborted()
     }
-    return { title, author, chapters, renderPage, pageText, scanned: letters < 20, close }
+    return { title, author, chapters, renderPage, pageText, firstPage, scanned: letters < 20, close }
   } catch (error) {
     await close()
     signal?.throwIfAborted()

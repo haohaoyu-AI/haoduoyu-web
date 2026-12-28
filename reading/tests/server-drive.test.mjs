@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {verify} from 'node:crypto';
 import {handleReading} from '../server/index.mjs';
-import {coverUrl} from '../server/cover.mjs';
+import {coverJump,coverUrl} from '../server/cover.mjs';
 import {folderType,ownerId,publicKey,secret,sha,simulatedDrive} from './server-drive-fixture.mjs';
 
 let turn=0;
@@ -23,11 +23,12 @@ function fixture(t){
 
 test('没有只读账号或文件夹还没共享时，书架照常打开，只是没有云盘的书',async t=>{
   const drive=fixture(t);
-  assert.deepEqual(await (await drive.call('drive',{})).json(),{enabled:false,books:[],problems:[],weread:null});
+  assert.deepEqual(await (await drive.call('drive',{})).json(),{enabled:false,books:[],problems:[],weread:null,covers:null});
   assert.equal((await drive.call('weread',{})).status,404);
+  assert.equal((await drive.call('covers',{})).status,404);
   assert.equal(drive.calls.length,0);
   drive.nodes.delete('shelf');
-  assert.deepEqual(await drive.list(),{enabled:false,books:[],problems:[],weread:null});
+  assert.deepEqual(await drive.list(),{enabled:false,books:[],problems:[],weread:null,covers:null});
   assert.equal((await drive.call('drive/local-'+'0'.repeat(64))).status,404);
   assert.equal((await drive.call('weread')).status,404);
 });
@@ -142,7 +143,7 @@ test('半截文件会中断，云盘出错回 503，地址参数和别的编号�
   await assert.rejects((await drive.call('drive/'+id)).text());
   drive.media=()=>new Response(null,{status:500});
   assert.equal((await drive.call('drive/'+id)).status,503);
-  for(const path of ['drive/one','drive/local-abc','drive/'+id+'?alt=1','drive?q=1','weread/x','cover'])assert.equal((await drive.call(path)).status,404,path);
+  for(const path of ['drive/one','drive/local-abc','drive/'+id+'?alt=1','drive?q=1','weread/x','covers/x','covers?v=1','cover'])assert.equal((await drive.call(path)).status,404,path);
   assert.equal((await handleReading(new Request('https://fixture.invalid/api/reading/drive',{method:'PUT',body:'{}'}),{},{ownerId})).status,405);
   assert.equal((await drive.call('drive',{},'')).status,403);
 });
@@ -186,4 +187,71 @@ test('EPUB 可以只取一段；范围写错、超出、一次要太多都拒绝
   assert.equal((await get('样书.txt','bytes=0-1')).status,200,'别的格式照旧整本取');
   drive.media=node=>new Response(node.body);
   assert.equal((await get('样书.epub','bytes=2-5')).status,503,'云盘没按段给就不转');
+});
+
+test('东京核对好的封面地址：列目录时顺带认出，不多问一次；没有、太大、有两份时都当没有',async t=>{
+  const drive=fixture(t),lists=()=>drive.calls.filter(c=>c.url.pathname.endsWith('/files')).length;
+  drive.folder('away','微信读书','shelf');
+  drive.file('record','books.json','[]','away');
+  drive.file('one','样书.txt','正文');
+  const before=await drive.list(),asked=lists();
+  assert.equal(before.covers,null);
+  assert.deepEqual(before.weread,{version:sha('[]'),size:2});
+  assert.equal((await drive.call('covers')).status,404);
+  const text='{"books":{},"reads":{}}',node=drive.file('map','covers.json',text,'away');
+  const at=lists(),after=await drive.list();
+  assert.equal(lists()-at,asked,'列目录的次数没变');
+  assert.deepEqual(after.covers,{version:sha(text),size:text.length});
+  assert.deepEqual([after.weread,after.books,after.problems],[before.weread,before.books,before.problems]);
+  const reply=await drive.call('covers');
+  assert.equal(reply.headers.get('x-reading-version'),sha(text));
+  assert.equal(await reply.text(),text);
+  // 刚换了新的，内存里还记着旧的那版，也要给新的。
+  drive.file('map','covers.json','{"books":{"x":{}}}','away');
+  assert.equal(await (await drive.call('covers')).text(),'{"books":{"x":{}}}');
+  drive.file('twin','covers.json','{}','away');
+  assert.equal((await drive.list()).covers,null,'两份就不猜');
+  drive.nodes.delete('twin');
+  drive.file('map','covers.json','{}','away',{size:String(2*1024*1024)});
+  const huge=await drive.list();
+  assert.deepEqual([huge.covers,huge.problems,huge.weread.size],[null,[],2]);
+  drive.nodes.delete('map');
+  drive.file('stray','covers.json','{}','shelf');
+  assert.equal((await drive.list()).covers,null,'放在别处的不算');
+  assert.ok(node);
+});
+
+test('自己传进微信读书的书：封面跟着跳一次到临时地址；跳去别处、别的编号、再跳一次都不跟',async t=>{
+  const drive=fixture(t),key=url=>Buffer.from(url).toString('base64url'),asked=[];
+  const from='https://res.weread.qq.com/wrepub/CB_abc123_parsecover',to='https://wrco-40036.sh.gfp.tencent-cloud.com/CB_abc123/parsecover?sign=x%3D1';
+  let next=to,last=()=>new Response(Buffer.from([255,216,255,224,1,2,3]));
+  const upstream=async request=>{
+    asked.push([request.url,request.headers.get('authorization'),request.headers.get('cookie'),request.redirect]);
+    return /\/wrepub\/|cdn/.test(request.url)?new Response(null,{status:302,headers:{location:next}}):last();
+  };
+  drive.other=upstream;
+  const good=await drive.call('cover/'+key(from));
+  assert.equal(good.status,200);
+  assert.equal(good.headers.get('content-type'),'image/jpeg');
+  assert.deepEqual(asked,[[from,null,null,'manual'],[to,null,null,'manual']]);
+  assert.equal(coverUrl(key(to)),null,'页面不能直接拿临时地址来取');
+  assert.equal((await drive.call('cover/'+key(to))).status,404);
+  for(next of ['https://example.com/CB_abc123/parsecover','http://wrco-40036.sh.gfp.tencent-cloud.com/CB_abc123/parsecover','https://wrco-1.sh.gfp.tencent-cloud.com/CB_abc123/parsecover',
+    'https://wrco-40036.sh.gfp.tencent-cloud.com.example.com/CB_abc123/parsecover','https://wrco-40036.sh.gfp.tencent-cloud.com:8443/CB_abc123/parsecover',
+    'https://a@wrco-40036.sh.gfp.tencent-cloud.com/CB_abc123/parsecover','https://wrco-40036.sh.gfp.tencent-cloud.com/CB_other/parsecover','https://wrco-40036.sh.gfp.tencent-cloud.com/',from,'/x','not a url']){
+    asked.length=0;
+    assert.equal(coverJump(from,next),null,next);
+    assert.equal((await drive.call('cover/'+key(from))).status,502,next);
+    assert.equal(asked.length,1,'没有跟过去 '+next);
+  }
+  next=to;asked.length=0;
+  assert.equal((await drive.call('cover/'+key('https://cdn.weread.qq.com/weread/cover/1/x.jpg'))).status,502,'平常的封面不跟跳转');
+  assert.equal(asked.length,1);
+  last=()=>new Response(null,{status:302,headers:{location:to}});
+  assert.equal((await drive.call('cover/'+key(from))).status,502,'只跳一次');
+  for(const [reply,status] of [[()=>new Response(null,{status:404}),502],[()=>new Response(null,{status:403}),502],[()=>new Response(null,{status:500}),503],[()=>new Response(null,{status:429}),503],
+    [()=>{throw new TypeError('断了');},503],[()=>new Response('<html>'),502],[()=>new Response(new Uint8Array(3*1048576)),502]]){
+    last=reply;
+    assert.equal((await drive.call('cover/'+key(from))).status,status);
+  }
 });
