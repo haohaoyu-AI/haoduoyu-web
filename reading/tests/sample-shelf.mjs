@@ -53,25 +53,45 @@ export async function fillShelf(drive){
   drive.other=request=>{const n=/fake\/(\d)/.exec(request.url)?.[1];return new Response(covers[n-1]||null,{status:covers[n-1]?200:404,headers:{'content-type':'image/png'}});};
 }
 // 假的直连通道：收下问题，过一小会儿给出现编的回答。规则和线上一致：同一时间只接一句，编号重复不重收。
+// 问出 first 毫秒后开始一点点写出来，到 wait 毫秒写完，走查时能看到边写边出。stream 改成 false 就是还没有这些新口的老网站。
 export function simulatedTutor(answer=text=>'（试读用的假回答）\n'+text.split('\n问题：').at(-1).slice(0,60)){
-  const tutor={asked:[],wait:900,offline:false,why:null,models:['cli-sonnet','cli-sol'],
-    reply(method,query,body){
+  const sleep=ms=>new Promise(done=>setTimeout(done,ms));
+  const tutor={asked:[],warmed:[],stopped:[],wait:900,first:250,offline:false,why:null,stream:true,models:['cli-sonnet','cli-sol'],
+    async reply(method,query,body,action=''){
       const ok=data=>({status:200,data:{data}}),bad=(status,code)=>({status,data:{error:{code}}});
+      const state=one=>one.stopped?'failed':Date.now()-one.at<tutor.wait?'taken':one.why?'failed':'done';
+      const whole=one=>answer(one.body.quote+'\n问题：'+one.body.question,one.body);
+      const partial=one=>{
+        const text=whole(one),part=(Date.now()-one.at-tutor.first)/(tutor.wait-tutor.first);
+        return tutor.stream&&part>0?text.slice(0,Math.max(1,Math.floor(text.length*Math.min(1,part)))):'';
+      };
+      const desk=()=>ok({grant:'g1',models:tutor.offline?[]:tutor.models,...(tutor.stream?{stream:true}:{})});
+      if(action&&!tutor.stream)return bad(404,'NOT_FOUND');
+      if(action==='ready'){tutor.warmed.push({at:Date.now(),model:body.model});return desk();}
+      if(action==='cancel'){
+        const found=tutor.asked.find(a=>a.body.id===body.id),cancelled=!!found&&state(found)==='taken';
+        if(cancelled){found.stopped=true;tutor.stopped.push(body.id);}
+        return ok({cancelled});
+      }
       if(method==='POST'){
         if(tutor.offline)return bad(409,'CHAT_OFFLINE');
+        if('pace' in body&&!tutor.stream)return bad(400,'VALIDATION_ERROR');
         if(!tutor.asked.some(a=>a.body.id===body.id)){
-          if(tutor.asked.some(a=>Date.now()-a.at<tutor.wait))return bad(409,'CHAT_BUSY');
+          if(tutor.asked.some(a=>state(a)==='taken'))return bad(409,'CHAT_BUSY');
           tutor.asked.push({body,at:Date.now(),why:tutor.why});
         }
         return ok({message:{id:body.id}});
       }
-      const id=query.get('id');
-      if(!id)return ok({grant:'g1',models:tutor.models});
+      const id=query.get('id'),seen=query.get('seen');
+      if(!id)return desk();
+      if(seen!==null&&!tutor.stream)return bad(400,'VALIDATION_ERROR');
       const found=tutor.asked.find(a=>a.body.id===id);
       if(!found)return ok({id,found:false});
-      if(Date.now()-found.at<tutor.wait)return ok({id,found:true,model:found.body.model,state:'taken'});
-      if(found.why)return ok({id,found:true,model:found.body.model,state:'failed',why:found.why});
-      return ok({id,found:true,model:found.body.model,state:'done',at:new Date().toISOString(),answer:answer(found.body.quote+'\n问题：'+found.body.question,found.body)});
+      if(seen!==null)for(let left=60;left&&state(found)==='taken'&&partial(found).length<=Number(seen);left--)await sleep(50);
+      const base={id,found:true,model:found.body.model,state:state(found)};
+      if(base.state==='taken')return ok({...base,...(partial(found)?{partial:partial(found)}:{})});
+      if(base.state==='failed')return ok({...base,why:found.stopped?'stopped':found.why});
+      return ok({...base,at:new Date().toISOString(),answer:whole(found)});
     }};
   return tutor;
 }

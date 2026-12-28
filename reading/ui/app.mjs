@@ -617,6 +617,11 @@ async function bootstrap(){
       const title=titles.slice(0,titles.indexOf(node.parentElement)).filter(n=>n.localName==='h3').at(-1)?.textContent||'';
       return {quote:line.textContent,item:{text:node.textContent},chapter:{title,index:0,items:[{text:node.textContent}]}};
     }});
+  // 书开着、看得见、十分钟内动过，就告诉网站可能要问，小书童那边先备好。多久说一次由 chat.warm 管。
+  let touched=Date.now();
+  for(const name of ['pointerdown','keydown','wheel','touchmove'])window.addEventListener(name,()=>{touched=Date.now();},{signal:ui.signal,passive:true,capture:true});
+  const near=setInterval(()=>{if(!locked&&reader.active()&&Date.now()-touched<600000)void chat.warm();},3000);
+  ui.signal.addEventListener('abort',()=>clearInterval(near),{once:true});
   const back=onBack||(()=>history.back());
   $('record-back').onclick=back;
   $('record-tutor').onclick=askRecord;

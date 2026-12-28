@@ -16,20 +16,21 @@ const errors={
 const failures={
   'cli-quota':'这个模型的额度用完了，换一个再问','cli-login':'这个模型需要重新登录，先换一个再问',
   'cli-unavailable':'这个模型暂时用不了，换一个或稍后再问','cli-long':'回答太长没能送回来，问小一点再试',
-  timeout:'等太久没有等到回答，可以再问一次，也可以换一个模型'
+  timeout:'等太久没有等到回答，可以再问一次，也可以换一个模型',stopped:'已停下'
 };
 const fault=(message,more)=>Object.assign(new Error(message),{friendly:true,...more});
 
-async function request(signal,grant,id,body){
+// path 接在书房这个口后面：查一条带 ?id=，另有 /ready 和 /cancel。带 seen 的查询服务端会等几秒，所以多给些时间。
+async function request(signal,grant,path='',body){
   const controller=new AbortController(),abort=()=>controller.abort();
   signal.throwIfAborted();
   signal.addEventListener('abort',abort,{once:true});
-  const timer=setTimeout(abort,12000);
+  const timer=setTimeout(abort,path.includes('seen=')?20000:12000);
   try{
     const headers={'X-Buddy-Chat':'1','X-Public-Business':'1'};
     if(grant)headers['X-Buddy-Grant']=grant;
     if(body)headers['Content-Type']='application/json';
-    const response=await fetch('/api/v1/buddy/chat/reader'+(id?'?id='+encodeURIComponent(id):''),{
+    const response=await fetch('/api/v1/buddy/chat/reader'+path,{
       headers,credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal,
       method:body?'POST':'GET',body:body?JSON.stringify(body):undefined
     });
@@ -76,18 +77,26 @@ const plain=text=>text.toWellFormed().replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u
 export function createChat({scope,check,signal}){
   const preference='hdy-companion-model-'+scope,receipts='hdy-reading-ask-'+scope+'-';
   let grant='',models=[],preferred='',queue=Promise.resolve(),loading;
+  // live：网站认得边写边出的那几样。老网站不认，就照原来的办法问。loaded、warmed 是上次核对和上次报到的时间。
+  let live=false,loaded=0,warmed=0;
+  // 这一页问出去还没答完的：编号对应 {key,entry,watched}。watched 为假就是没人在看了。
+  const running=new Map();
   try{preferred=localStorage.getItem(preference)||'';}catch{/* 只在本次选择 */}
   // 回执只记编号、模型和时间，不存原文和问题。
   const receipt={
     read(key){try{return JSON.parse(localStorage.getItem(receipts+key)||'null');}catch{return null;}},
     write(key,value){localStorage.setItem(receipts+key,JSON.stringify(value));},
-    drop(key){try{localStorage.removeItem(receipts+key);}catch{/* 下次只会再核对一遍 */}}
+    drop(key){try{localStorage.removeItem(receipts+key);}catch{/* 下次只会再核对一遍 */}},
+    keys(){try{return Object.keys(localStorage).filter(name=>name.startsWith(receipts)).map(name=>name.slice(receipts.length));}catch{return [];}}
   };
+  function adopt(data){
+    grant=data.grant;
+    live=data.stream===true;
+    models=Object.keys(names).filter(key=>data.models.includes(key));
+    loaded=Date.now();
+  }
   async function load(){
-    loading??=request(signal).then(data=>{
-      grant=data.grant;
-      models=Object.keys(names).filter(key=>data.models.includes(key));
-    }).finally(()=>{loading=null;});
+    loading??=request(signal).then(adopt).finally(()=>{loading=null;});
     await loading;
     return models;
   }
@@ -95,7 +104,55 @@ export function createChat({scope,check,signal}){
   function choose(key){
     preferred=key;
     try{localStorage.setItem(preference,key);}catch{/* 只在本次生效 */}
+    void warm(true);
   }
+  // 主人正开着书、可能要问：告诉网站一声，那边就先把选中的模型备好。不发书名和内容，失败了也不打扰。
+  async function warm(now=false){
+    if(document.hidden||signal.aborted||!now&&Date.now()-warmed<28000)return;
+    warmed=Date.now();
+    try{
+      if(!grant||!models.length)await load();
+      if(live&&model())return adopt(await request(signal,grant,'/ready',{model:model()}));
+      // 模型这会儿都不在线，过几秒再看。
+      if(live)warmed-=20000;
+    }catch(error){
+      if(error.code==='CHAT_GRANT')grant='';
+      if(!error.rejected)return;
+    }
+    // 老网站没有这个口，没开通的设备也用不上：十分钟后再看。
+    if(!live||!grant)warmed=Date.now()+600000;
+  }
+  async function cancel(id,key){
+    // 停下的不再取回，马上再点同一句就是重新问。其实已经写完、或没停成的，把回执放回去，再打开那一句还能看到。
+    const held=receipt.read(key),mine=held?.id===id;
+    let cancelled=false;
+    if(mine)receipt.drop(key);
+    try{
+      ({cancelled}=await request(signal,grant,'/cancel',{id}));
+      if(!running.get(id)?.watched)running.delete(id);
+    }catch{/* 没停成，下一次再停 */}
+    if(!cancelled&&mine&&!receipt.read(key))try{receipt.write(key,held);}catch{/* 大不了重新问 */}
+    return cancelled;
+  }
+  // 没人看的先停。这一页关掉的，和同一个浏览器里以前的页面留下、十几秒没人看过的，都算。
+  async function clear(){
+    if(!live)return false;
+    const left=[...running].filter(([,one])=>!one.watched).map(([id,one])=>[id,one.key]);
+    for(const key of receipt.keys()){
+      const entry=receipt.read(key);
+      if(entry&&!running.has(entry.id)&&Date.now()-entry.start<240000&&Date.now()-(entry.seen??entry.start)>12000)left.push([entry.id,key]);
+    }
+    return (await Promise.all(left.map(([id,key])=>cancel(id,key)))).some(Boolean);
+  }
+  // 停下：先停没人看的；都有人看，就停正在写的那一句，等着它的 ask 会收到「已停下」。
+  async function halt(){
+    if([...running.values()].some(one=>!one.watched))return clear();
+    const [current]=running;
+    return !!current&&live&&cancel(current[0],current[1].key);
+  }
+  window.addEventListener('pagehide',()=>{
+    for(const {key,entry} of running.values())if(receipt.read(key))try{receipt.write(key,{...entry,seen:0});}catch{/* 只影响下次能不能早点停 */}
+  },{signal});
   const wait=(ms,stop)=>new Promise((resolve,reject)=>{
     const events=[[document,'visibilitychange'],[window,'online'],[window,'pageshow']];
     let timer;
@@ -108,18 +165,26 @@ export function createChat({scope,check,signal}){
     for(const [node,name] of events)node.addEventListener(name,wake);
     if(!document.hidden)timer=setTimeout(done,ms);
   });
-  // 只查原回执，查到明确结果为止。前四分钟两秒半一次，之后放慢到半分钟一次。
-  async function follow(entry,key,tell,stop){
-    let pause=2500;
+  // 只查原回执，查到明确结果为止。网站认得边写边出时由它等着，有新字马上回，这里接着再问。
+  // 老网站前四分钟两秒半一次，之后放慢到半分钟一次。
+  async function follow(entry,key,tell,stop,grow){
+    let pause=2500,text='',said='',state='',shaky=false;
+    const say=message=>{if(message!==said)tell(said=message);};
     for(;;){
-      let result;
+      let result,fresh=false;
+      const from=Date.now();
       try{
         if(!grant)await load();
-        result=await request(stop,grant,entry.id);
+        result=await request(stop,grant,'?id='+encodeURIComponent(entry.id)+(live&&!shaky?'&seen='+text.length:''));
+        shaky=false;
       }catch(error){
         if(stop.aborted)throw error;
+        // 网站刚退回旧版，不认 seen。换回原来的问法接着查。
+        if(live&&error.code==='VALIDATION_ERROR'){live=false;continue;}
         if(error.rejected)throw error;
-        tell('网络不稳，正在查原来的回答…');
+        // 断过一次，下一次先不让网站等，早点知道写到哪了。
+        shaky=true;
+        say('网络不稳，正在查原来的回答…');
       }
       const age=Date.now()-entry.start;
       if(result){
@@ -130,7 +195,8 @@ export function createChat({scope,check,signal}){
           throw fault('查不到原来的回答，不会自动重发',{lost:true,forget:()=>receipt.drop(key)});
         }
         if(result.found){
-          if(!entry.received){entry.received=true;try{receipt.write(key,entry);}catch{/* 仍按原编号查 */}}
+          entry.received=true;entry.seen=Date.now();
+          try{receipt.write(key,entry);}catch{/* 仍按原编号查 */}
           if(result.state==='done'&&result.answer){
             const answer={key,text:result.answer,model:result.model,at:result.at||new Date().toISOString()};
             await answers(scope,{put:answer}).catch(()=>{});
@@ -141,37 +207,64 @@ export function createChat({scope,check,signal}){
             receipt.drop(key);
             throw fault(failures[result.why]||'这次没有答成，可以再问一次',{again:true,why:result.why});
           }
-          tell(names[entry.model]+' 正在读…');
+          fresh=!!result.partial&&result.partial!==text;
+          if(fresh)grow(text=result.partial);
+          else if(result.state!==state)fresh=true;
+          state=result.state;
+          say(names[entry.model]+(text?' 正在写…':' 正在读…'));
         }
       }
+      // 网站等过了，或者刚拿到新字，马上接着问。切到后台时照旧停住，回来再查。
+      if(live&&result?.found&&(fresh||Date.now()-from>1500)){if(document.hidden)await wait(300,stop);continue;}
       await wait(pause,stop);
       if(age>=245000)pause=Math.min(pause*2,30000);
     }
   }
-  async function send(fields,text,key,tell,stop){
+  async function send(fields,text,key,{tell,stop,grow,pace}){
     let entry=receipt.read(key);
-    if(!entry){
-      tell('正在连接…');
-      await load();
-      const engine=model();
-      if(!engine)throw fault('模型直连都不在线，稍后再问',{again:true});
-      if(!await check(stop)||stop.aborted)throw fault('暂时无法确认登录，这次没有发送',{again:true});
-      entry={id:crypto.randomUUID(),model:engine,start:Date.now(),grant};
-      try{receipt.write(key,entry);}catch{throw fault('本机存储不可用，没有发送');}
-      tell('已交给 '+names[engine]+'，通常要等十几秒…');
-      try{
-        const sent=await request(stop,grant,null,{id:entry.id,model:engine,...fields});
-        if(sent?.message?.id===entry.id){entry.received=true;receipt.write(key,entry);}
-      }catch(error){
-        if(error.rejected){receipt.drop(key);throw Object.assign(error,{again:true});}
-        if(stop.aborted)throw error;
-        tell('结果还不确定，正在核对，不会重发…');
-      }
-    }else tell('正在取回刚才的回答…');
-    return follow(entry,key,tell,stop);
+    const watch=()=>{
+      const one={key,entry,watched:true};
+      running.set(entry.id,one);
+      stop.addEventListener('abort',()=>{one.watched=false;},{once:true});
+    };
+    try{
+      if(!entry){
+        tell('正在连接…');
+        // 刚核对过模型和授权就不再问一遍，发送时网站还会再核。登录每次都查。没人看的旧问题同时停掉。
+        const recent=grant&&models.length&&Date.now()-loaded<60000;
+        const [allowed]=await Promise.all([check(stop),recent?null:load(),clear()]);
+        const engine=model();
+        if(!engine)throw fault('模型直连都不在线，稍后再问',{again:true});
+        if(!allowed||stop.aborted)throw fault('暂时无法确认登录，这次没有发送',{again:true});
+        entry={id:crypto.randomUUID(),model:engine,start:Date.now(),grant};
+        try{receipt.write(key,entry);}catch{throw fault('本机存储不可用，没有发送');}
+        watch();
+        tell('已交给 '+names[engine]+(live?'…':'，通常要等十几秒…'));
+        const put=()=>request(stop,grant,'',{id:entry.id,model:engine,...fields,...(live?{pace}:{})});
+        try{
+          const sent=await put().catch(async error=>{
+            // 明确没收下的才会走到这里再交一次，编号不变，不会问两遍。
+            if(!live||stop.aborted)throw error;
+            if(error.code==='CHAT_BUSY'&&await clear())return put();
+            if(error.code==='VALIDATION_ERROR'){await load();if(!live)return put();}
+            throw error;
+          });
+          if(sent?.message?.id===entry.id){entry.received=true;receipt.write(key,entry);warmed=Date.now();}
+        }catch(error){
+          if(error.rejected){receipt.drop(key);loaded=0;throw Object.assign(error,{again:true});}
+          if(stop.aborted)throw error;
+          tell('结果还不确定，正在核对，不会重发…');
+        }
+      }else{watch();tell('正在取回刚才的回答…');}
+      return await follow(entry,key,tell,stop,grow);
+    }finally{
+      // 看着看着关掉的留在这里，再问别的时停掉；其余的都有了结果。
+      if(entry&&!stop.aborted)running.delete(entry.id);
+    }
   }
   // fields：书名、章节、摘录、问题。再问同一句时优先用答过的；fresh 只在本人点「重新回答」时用。
-  async function ask(raw,{stop=signal,tell=()=>{},fresh=false}={}){
+  // grow(目前全文)：还没写完时反复调用。pace：quick 短问快答，deep 想深一点。
+  async function ask(raw,{stop=signal,tell=()=>{},fresh=false,grow=()=>{},pace='quick'}={}){
     const fields=Object.fromEntries(Object.entries(raw).map(([name,value])=>[name,plain(value)]));
     const text=readingQuestion(fields);
     if(!text)throw fault('这段太长了，少选一点再问');
@@ -181,16 +274,16 @@ export function createChat({scope,check,signal}){
       if(old)return {...old,cached:true};
     }
     // 服务端同一时间只接一句，本页先排好队。取消这一句不影响后面的。
-    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,tell,stop);});
+    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,pace:pace==='deep'?'deep':'quick'});});
     if(!receipt.read(key))tell('排队中…');
     queue=turn;
     return turn;
   }
   // 旧版留在笔记和草稿里的未取回的回答，只按原编号查。
-  async function recover(old,{stop=signal,tell=()=>{}}={}){
+  async function recover(old,{stop=signal,tell=()=>{},grow=()=>{}}={}){
     await load();
     const key='old-'+old.id,entry={id:old.id,model:old.model,start:old.start,grant:old.grant,received:old.received};
-    return follow(entry,key,tell,stop);
+    return follow(entry,key,tell,stop,grow);
   }
-  return {ask,recover,load,choose,model,models:()=>models,name:key=>names[key]||key};
+  return {ask,recover,warm:()=>warm(),halt,load:()=>load().then(found=>{void warm();return found;}),choose,model,models:()=>models,name:key=>names[key]||key};
 }
