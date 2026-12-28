@@ -149,7 +149,7 @@ function editions(book,read){
 }
 /**
  * 一本书和一条记录比：same 书名、作者、卷号、版本都对得上；near 只差版本有一边没写；maybe 拿不准；对不上返回 null。
- * ask 是 false 的，看过封面才算数，平时不拿来问。
+ * ask 是 false 的，看过封面才算数，平时不拿来问。rival 是书名作者对得上、只因文件名和书里写的不一样才没算确定的。
  */
 function weigh(book,read){
   const other=look(read.title);
@@ -168,7 +168,7 @@ function weigh(book,read){
   const how=book.clash||edition==='apart'||half||!author&&!cut?'maybe':core||cut?edition==='same'&&!book.strange?'same':'near':name?'near':'maybe';
   // 分卷的书，两个版本常常都在。文件名写了版本、自己传的那条没写，多半是漏写，要问；别的不问。
   const one=!book.clash&&!!(book.volume||other.volume)&&!book.kinds.length!==!other.kinds.length;
-  return {how,ask:!one||imported(read.id)&&!!book.kinds.length};
+  return {how,ask:!one||imported(read.id)&&!!book.kinds.length,rival:!!(core||cut)&&author&&(book.clash||book.strange)};
 }
 // 「书名-作者」横线两边没有空格时，光看文件名分不出是作者还是书名的一部分。只有和微信读书的书名、作者都吻合才这样拆。
 export function tight(name){
@@ -318,7 +318,7 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={},checked
   }
   const reads=weread.filter(r=>r?.id&&r.title),byId=new Map(reads.map(r=>[String(r.id),r]));
   // claims：每条记录有哪几本书像是它。target：每本书认的那一条。sure 里的才自动合。
-  const claims=new Map(),target=new Map(),sure=new Set(),guesses=new Map();
+  const claims=new Map(),target=new Map(),sure=new Set(),guesses=new Map(),rivals=new Set();
   const claim=(book,id)=>{target.set(book,id);claims.set(id,(claims.get(id)||0)+1);};
   for(const book of files.values()){
     const chosen=links[book.id];
@@ -329,6 +329,9 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={},checked
     const id=seen?seen.id:same.length===1?same[0].id:'';
     // 自己传进微信读书的，书名靠不住，核对过才合；没核对过的也不去挡核对过的那本。
     if(id&&id!==skip&&(id===proved||!imported(id))){claim(book,id);sure.add(book);}
+    // 文件名和书里写的不一样、内容却可能就是那一条的，也算争同一条，别让另一个文件悄悄占去。
+    const torn=same.length||id?[]:found.filter(({rival,id})=>rival&&id!==skip);
+    if(torn.length===1)rivals.add(torn[0].id);
     const all=found.filter(({ask,id})=>ask||id===proved),exact=all.filter(({exact,id})=>exact&&id!==skip||id===proved);
     // 有一字不差的，就只问那一本。看着是另一版的排在后面。
     const maybe=(exact.length?exact:all).map(one=>one.id);
@@ -337,8 +340,9 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={},checked
   const shelf=[],used=new Set();
   for(const book of files.values()){
     const id=target.get(book),chosen=links[book.id]!==undefined;
-    // 两个文件都像同一本时不替本人选。
-    if(id&&sure.has(book)&&(chosen||claims.get(id)===1)){
+    // 两个文件都像同一本时不替本人选。看图核对过的不受名字对不上的影响。
+    const only=claims.get(id)===1&&(!rivals.has(id)||checked.get(book.id)?.read===id);
+    if(id&&sure.has(book)&&(chosen||only)){
       const read=byId.get(id),cut=cutOf(about(book),read);
       used.add(id);
       shelf.push({...book,...(cut&&[book.file,book.titles?.[0]].includes(book.title)?{title:cut.title,author:book.author||cut.author}:{}),...(chosen?{chosen}:{}),read});
