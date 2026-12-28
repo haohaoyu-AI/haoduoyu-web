@@ -766,7 +766,7 @@ async function bootstrap(){
       if((old?.version||'')===(file?.version||'')&&(!file||'sure' in old))return false;
       const table=readTable(file&&await request('covers',{slow:true},response=>{if(!response.ok)throw new Error();return response.json();}));
       learnCovers(table);
-      await store.put([['prefs','covers',{...table,version:file?.version||''}]]);
+      await store.put([['prefs','covers',{...table,version:file?.version||''}]]).catch(()=>{});   // 本机存不下也照新的画
       return true;
     }catch{return false;}                              // 下次再取
   }
