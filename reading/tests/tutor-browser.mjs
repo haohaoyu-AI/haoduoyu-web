@@ -267,7 +267,7 @@ test('边写边显示：先露核心回答，正在选的字不丢，不自己�
   const {page,box,open,button,grow,done,nth,top}=await writing(t,390,560);
   await open({chapter:'整章'});
   await nth(0);
-  assert.equal((await box.locator('.answer-wait').innerText()),'正在想…');
+  await box.getByText('正在想…').waitFor();
   assert.ok(await button('停下').isVisible());
   await grow('潮水涨');
   await box.locator('.answer-core').getByText('潮水涨',{exact:true}).waitFor();
@@ -293,11 +293,12 @@ test('边写边显示：先露核心回答，正在选的字不丢，不自己�
 });
 test('停下：写出来的留着、注明没写完，不能存也不进缓存；可以重来',async t=>{
   const {page,box,open,button,grow,done,asked,saved,nth}=await writing(t);
+  const halt=()=>box.locator('.answer').first().getByRole('button',{name:'停下'}).click();
   await open();
   await grow('潮水涨满，两岸');
   await button('人物典故').click();
   await nth(1);
-  await button('停下').first().click();
+  await halt();
   await box.getByText('停在这里，没有写完').waitFor();
   await box.getByText('潮水涨满，两岸').waitFor();
   assert.equal((await asked())[0].state,'stopped');
@@ -315,13 +316,13 @@ test('停下：写出来的留着、注明没写完，不能存也不进缓存�
   await button('重新回答').click();
   await grow('换一种',3);
   assert.equal((await asked())[3].fresh,true);
-  await button('停下').first().click();
+  await halt();
   await button('看原来的回答').click();
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();
   await button('更多').click();
   await button('重新回答').click();
   await nth(4);
-  await button('停下').first().click();
+  await halt();
   await box.getByText('已停下').waitFor();
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();
   assert.ok(await button('存笔记').isVisible(),'一个字没写就停下，直接回到原来的');
@@ -411,7 +412,7 @@ test('讲深一点：用深的一档、更细的问法，带的摘录一样，�
   assert.match(last,/海上白天起风/);assert.match(last,/想到行船和读书/);assert.doesNotMatch(last,/整章的概括/);
 });
 test('没发出去的话关掉再打开还在，只在那一处，换人看不到；问句一发出去就在列表里',async t=>{
-  const {page,box,open,button,done,asked}=await writing(t);
+  const {page,box,open,button,done,asked,nth}=await writing(t);
   const input=box.getByLabel('接着问'),other={source:{...source,quote:'众人都笑了',start:20}};
   const shut=()=>box.getByRole('button',{name:'关闭小书童'}).click();
   await open();
@@ -427,6 +428,7 @@ test('没发出去的话关掉再打开还在，只在那一处，换人看不�
   await page.evaluate(()=>mount('other',true));
   await open();
   assert.equal(await input.inputValue(),'','换了登录的人看不到');
+  await nth(0);
   await page.evaluate(()=>mount('test',true));
   await open();
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();

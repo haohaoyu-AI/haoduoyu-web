@@ -8,6 +8,7 @@ import {nearby} from './known.mjs';
 import {deep,earlier,prompts} from './prompts.mjs';
 
 const stamp=at=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）';
+const brief=at=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 const fill=(words,args)=>typeof words==='function'?words(...args):words;
 // 一样问法的三种说法：现在的、上一版的（只用来认本机答过的）、讲深一点的。
 const wording=(name,...args)=>({question:fill(prompts[name],args),was:fill(earlier[name==='passage'?'ask':name],args),deep:fill(deep[name],args)});
@@ -82,6 +83,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
     else if(below)node.append(below);
     if(near)near.after(node);else into.append(node);
     const say=message=>{if(state.textContent!==message)state.textContent=message;};
+    const once=()=>{if(show){show=false;reveal(node);}};
     // 预留的空白收掉时，若会让眼前的字挪位，就先留着。
     function calm(){
       const at=node.getBoundingClientRect().top;
@@ -118,7 +120,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         more.hidden=!more.hidden;
         open.setAttribute('aria-expanded',String(!more.hidden));
         if(deeper)deeper.disabled=here.items.some(i=>i.of===id);
-        if(!more.hidden)reveal(node);
+        if(!more.hidden)reveal(more);
       });
       more.hidden=true;
       open.setAttribute('aria-expanded','false');
@@ -133,28 +135,26 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         sent.append(el('summary','发送了什么'),el('p',answer.sent.quote),el('p',answer.sent.question));
         more.append(sent);
       }
-      more.append(el('small',wrote+' · 走订阅额度'));
+      more.append(el('small',chat.name(answer.model)+' · '+brief(answer.at)+' · 走订阅额度'));
       tools.replaceChildren(button('复制',()=>ui.copy(answer.text)),keep,open,more);
       if(instead||after)tools.prepend(keep);
       calm();
     }
     // 没有答成。已经写出来的留着，说明没写完，不能存；原来答过的还能看回来。
     function rest(message,again,shown=''){
-      if(last&&!shown){finish(last,false);if(again)tools.prepend(again);}
-      else{
-        tools.replaceChildren(...again?[again]:[]);
-        if(last)tools.append(button('看原来的回答',()=>finish(last,false)));
-      }
+      if(last&&!shown)finish(last,false);
+      else tools.replaceChildren(...last?[button('看原来的回答',()=>finish(last,false))]:[]);
+      live.replaceChildren(state,...again?[again]:[]);
       live.hidden=false;
-      halt.hidden=true;
       delete live.dataset.on;
       say(message);
       calm();
+      once();
     }
     async function run(fresh=false){
       if(busy)return;
       busy=true;
-      const mineToStop=new AbortController(),quit=()=>mineToStop.abort(),stopped=mineToStop.signal;
+      const own=new AbortController(),quit=()=>own.abort(),stopped=own.signal;
       let sent=false,shown='';
       signal.addEventListener('abort',quit,{once:true});
       // 先不看了，再请网站把正在写的这一句停掉。还在排队的没有发出去，停下就不发。
@@ -171,10 +171,11 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
           node.dataset.writing='';
           if(view.node.childElementCount>1)view.node.dataset.stale='';
           tools.replaceChildren();
-          live.hidden=halt.hidden=false;
+          live.replaceChildren(state,halt);
+          live.hidden=false;
           live.dataset.on='';
           say('正在想…');
-          if(show)reveal(node);
+          once();
           answer=await chat.ask(fields,{stop:stopped,fresh,pace,
             tell:message=>{
               if(stopped.aborted)return;
@@ -194,6 +195,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         const {quote,question}=fields;
         finish({text:tidy(answer.text),model:answer.model,at:answer.at,
           sent:{quote:quote.length>600?quote.slice(0,600)+'……（共 '+quote.length+' 字）':quote,question}});
+        once();
       }catch(error){
         if(signal.aborted)return;
         const part=shown?'。上面是已经写出来的，没有写完':'';
