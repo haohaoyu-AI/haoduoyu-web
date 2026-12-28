@@ -29,10 +29,13 @@ const query=$('query');
 const page=$('library');
 const record=$('record'), recordView=$('record-view');
 let session, store, sync, reader, companion, tutor, chat, notebook, covers, cloud, finder, recordMenu, opening, locked=false, settling=false;
+// 在书房里就向网站报到。登录、开通和多久说一次，都由下面 bootstrap 里那一段和 chat.warm 管。
+let report=()=>{};
 let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, shelf=[], reading=null, own=new Map(), ownNotes=[], memory={};
 let lastFocus, oldScroll=0;
 // 从 Obsidian 的摘抄点「回到原文」进来的。
 const wanted=!onBack&&/^#note=([\w-]{8,80})$/.exec(location.hash)?.[1];
+let arriving=!!wanted;
 
 function destroy(){
   if(locked)return;
@@ -461,6 +464,8 @@ async function open(book,file,source){
   const controller=new AbortController(), {signal}=controller;
   $('toast').hidden=true;
   opening=controller;
+  // 书一点开就说，取书、排版的工夫小书童那边先备好。
+  report();
   $('busy-label').textContent=file?'正在导入本机…':'正在打开《'+book.short+'》';
   $('busy').hidden=false;
   const background=!switching?page:record.hidden?$('reader'):record;
@@ -623,11 +628,19 @@ async function bootstrap(){
       const title=titles.slice(0,titles.indexOf(node.parentElement)).filter(n=>n.localName==='h3').at(-1)?.textContent||'';
       return {quote:line.textContent,item:{text:node.textContent},chapter:{title,index:0,items:[{text:node.textContent}]}};
     }});
-  // 书开着、看得见、十分钟内动过，就告诉网站可能要问，小书童那边先备好。多久说一次由 chat.warm 管。
+  // 看得见、十分钟内动过才报到。看书架时东京只是醒着等，书开着、正在打开或从链接直接去一本书，就先把选中的模型备好。
   let touched=Date.now();
-  for(const name of ['pointerdown','keydown','wheel','touchmove'])window.addEventListener(name,()=>{touched=Date.now();},{signal:ui.signal,passive:true,capture:true});
-  const near=setInterval(()=>{if(!locked&&reader.active()&&Date.now()-touched<600000)void chat.warm();},3000);
+  report=()=>{
+    if(!locked&&!app.dataset.checking&&Date.now()-touched<600000)void chat.warm({shelf:!reader.active()&&!opening&&!arriving});
+  };
+  for(const name of ['pointerdown','keydown','wheel','touchmove'])window.addEventListener(name,()=>{
+    const rested=Date.now()-touched>=600000;
+    touched=Date.now();
+    if(rested)report();
+  },{signal:ui.signal,passive:true,capture:true});
+  const near=setInterval(report,3000);
   ui.signal.addEventListener('abort',()=>clearInterval(near),{once:true});
+  report();
   const back=onBack||(()=>history.back());
   $('record-back').onclick=back;
   $('record-tutor').onclick=askRecord;
@@ -737,6 +750,7 @@ async function bootstrap(){
       if(session.scope!==current.scope)return lock();
       session=current;
       delete app.dataset.checking;
+      report();
       void cloud?.look();
       covers.retry();
       await Promise.all([loadDrive(ticket),sync.refresh().catch(()=>notify('暂时无法更新进度'))]);
@@ -755,7 +769,7 @@ async function bootstrap(){
   window.addEventListener('online',recheck,options);
   draw();
   await loadDrive(generation,true);
-  if(wanted)await openNote(wanted,synced);
+  if(wanted)await openNote(wanted,synced).finally(()=>{arriving=false;});
 }
 async function openNote(id,synced){
   const find=async()=>(await notebook.all()).find(note=>note.id===id);
