@@ -79,6 +79,8 @@ export function createTutor({ui,chat,notebook,around=change=>change()}){
         if(signal.aborted)return;
         state.textContent=error?.friendly?error.message:'网络不稳，没有取到回答，请再试一次';
         if(!error?.lost)tools.append(button('再试一次',()=>run()));
+        // 过了四分钟还查不到，由本人决定要不要重新问，页面自己不重发。
+        else if(error.forget)tools.append(button('重新问一次',()=>{error.forget();void run();}));
         showModels();
       }
     }

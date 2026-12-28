@@ -1,3 +1,4 @@
+import './old-browser.mjs'
 import { titleText } from './text.mjs'
 
 const assets = new URL('./pdfjs/', import.meta.url)

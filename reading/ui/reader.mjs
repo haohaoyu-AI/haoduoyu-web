@@ -2,7 +2,7 @@ import {el,button} from './common.mjs';
 import {chapterRange,clearRange,excerpt,locateQuote} from './reader-selection.mjs';
 import {createPickMenu} from './pick-menu.mjs';
 import {erase,paint} from './highlight.mjs';
-import {kindOf} from './notebook.mjs';
+import {bare,kindOf} from './notebook.mjs';
 const clamp=(n,max=1)=>Math.max(0,Math.min(n,max));
 const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 
@@ -334,8 +334,14 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       return companion.open({view:'write',source:place(pick),note:pick.note&&kindOf(pick.note)!=='excerpt'?pick.note:null});
     }
     try{
-      if(name==='unmark'){await notebook.remove(pick.note);return notify('已删掉这条划线');}
-      await notebook.save({source:place(pick),kind:name==='keep'?'excerpt':'mark'});
+      if(name==='unmark'){if(!bare(pick.note))return;await notebook.remove(pick.note);return notify('已删掉这条划线');}
+      const source=place(pick);
+      if(name==='mark'&&marks.some(({note})=>bare(note)&&note.source.quote===source.quote&&
+        note.source.paragraph===source.paragraph&&note.source.start===source.start)){
+        clearRange(text);
+        return notify('这句已经划过了');
+      }
+      await notebook.save({source,kind:name==='keep'?'excerpt':'mark'});
       clearRange(text);
       notify(name==='keep'?'已摘抄，在「笔记」里能看到':'已划线');
     }catch(error){notify(error.message);}
@@ -356,7 +362,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(!hit)return;
     const lines=Array.from(text.querySelectorAll('p')),first=hit.ranges[0];
     const paragraph=lines.findIndex(p=>p.contains(first.startContainer));
-    const plain=hit.note&&kindOf(hit.note)==='mark';
+    const plain=bare(hit.note);
     menu.show({quote:hit.quote,paragraph,start:first.startOffset,ranges:hit.ranges,note:hit.note,sentence:hit.quote,
       context:lines[paragraph]?.textContent||''},()=>hit.ranges.flatMap(range=>Array.from(range.getClientRects())),
       ['ask','copy',...(plain?['unmark']:hit.away?['mark']:[]),'think','keep','word']);

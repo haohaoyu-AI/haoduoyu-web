@@ -92,6 +92,7 @@ async function remote(path,options){
   });
 }
 const reasons={format:'这种格式在这里打不开，转成 EPUB 或 TXT 再放进来',size:'文件太大，PDF 最大 128 MB，图片 EPUB 最大 512 MB，TXT 最大 16 MB',
+  folders:'子文件夹超过 150 个，这一个里面的书没有列出，把几个合并一下',record:'微信读书记录超过 24 MB，这次没有读进来',
   empty:'文件是空的，请重新放一次',file:'云盘没有给出可读的内容，请重新放一次'};
 const bookIds=book=>[book.id,...(book.read?['weread-'+book.read.id]:[])];
 const state=book=>progressOf(book,sync.read(book.id));
@@ -238,9 +239,22 @@ async function actOnRecord(name,pick){
 }
 function openNotes(book){
   tutor.close();
-  companion.open({view:'book',source:{bookId:book.id},books:bookIds(book),more:!book.bodyless&&notesOf(book)?()=>{
+  const chosen=links[book.id];
+  companion.open({view:'book',source:{bookId:book.id},books:bookIds(book),more:!book.bodyless&&(book.read||chosen==='')?()=>{
     const box=el('section',null,'away-notes');
-    box.append(el('h3','微信读书里的划线和想法'),recordList(book.read,{jump:item=>{
+    // 点错了能改：分开后两本各自显示，笔记都不动。
+    const again=button(chosen===''?'重新认一次微信读书里的同一本':'微信读书里的不是同一本，分开',async()=>{
+      again.disabled=true;
+      const next={...links};
+      if(chosen==='')delete next[book.id];else next[book.id]='';
+      try{await store.put([['prefs','links',next]]);}catch{again.disabled=false;return notify('没有存上，请再试一次');}
+      links=next;
+      companion.close();
+      draw();
+      notify(chosen===''?'已重新比对，拿不准的会在书架上问':'已分开');
+    },'text-button');
+    if(!notesOf(book)){box.append(again);return box;}
+    box.append(el('h3','微信读书里的划线和想法'),again,recordList(book.read,{jump:item=>{
       const chapters=reader.active()===book.id&&reader.chapters();
       const spot=chapters&&findInBook(chapters,item.text,item.ch?.[1]);
       if(!spot)return notify('手头这一版里没有找到这句');

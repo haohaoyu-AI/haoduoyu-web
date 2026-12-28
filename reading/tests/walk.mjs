@@ -179,8 +179,26 @@ async function walk(width,height,mobile){
   await page.locator('.companion article',{hasText:'旧经典'}).locator('.companion-source').click();
   await toast('这本站内经典已经撤下，笔记还在');
 
-  // 切到后台再回来，登录还在就照常；登录没了就清屏。
+  // 认错了能分开，也能重新比对。
   await page.locator('#library').waitFor();
+  const letters=page.locator('.book',{has:page.locator('strong',{hasText:/^北方来信$/})}),away=page.getByRole('button',{name:'看《北方来信（增订版）》的划线'});
+  await read('北方来信');
+  await page.getByRole('button',{name:'从头看'}).click();
+  await page.locator('#text p').first().waitFor();
+  await page.click('#reader-notes');
+  await page.getByRole('button',{name:'微信读书里的不是同一本，分开'}).click();
+  await toast('已分开');
+  await page.click('#back');
+  await away.waitFor();
+  assert.equal(await letters.locator('.same').count(),0);
+  await read('北方来信');
+  await page.click('#reader-notes');
+  await page.getByRole('button',{name:'重新认一次微信读书里的同一本'}).click();
+  await toast('已重新比对');
+  await page.click('#back');
+  await letters.locator('.same').waitFor();
+
+  // 切到后台再回来，登录还在就照常；登录没了就清屏。
   await read('潮汐笔记');
   await page.getByRole('heading',{name:'第二章 灯塔'}).waitFor();
   await page.route('**/api/reading/session',route=>route.abort());

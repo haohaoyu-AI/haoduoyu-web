@@ -77,13 +77,15 @@ async function scan(env, drive) {
   const here = new Set([folder]);
   const folders = top.filter(f => f.mimeType === folderType && fileOf(f, here));
   const special = folders.filter(f => f.name === wereadFolder);
-  const shelves = folders.filter(f => f.name !== wereadFolder).slice(0, 30);
+  // 三十个文件夹一次查，最多查一百五十个；再多就在书架上说明，不悄悄漏掉。
+  const all = folders.filter(f => f.name !== wereadFolder), shelves = all.slice(0, 150);
+  const groups = Array.from({length: Math.ceil(shelves.length / 30)}, (_, i) => shelves.slice(i * 30, i * 30 + 30));
   const parents = new Set([folder, ...shelves.map(f => f.id)]);
   const [nested, notes] = await Promise.all([
-    shelves.length ? listAll(drive, shelves.map(f => "'" + f.id + "' in parents").join(' or ')) : [],
+    Promise.all(groups.map(group => listAll(drive, group.map(f => "'" + f.id + "' in parents").join(' or ')))).then(found => found.flat()),
     special.length === 1 ? listAll(drive, "'" + special[0].id + "' in parents and name = 'books.json'") : []
   ]);
-  const books = new Map(), problems = [], paths = new Map();
+  const books = new Map(), problems = all.slice(150).map(f => ({name: clean(f.name), problem: 'folders'})), paths = new Map();
   for (const file of [...top, ...nested]) {
     if (file.mimeType === folderType || !fileOf(file, parents)) continue;
     const book = bookOf(file);
@@ -95,6 +97,7 @@ async function scan(env, drive) {
   }
   const record = notes.filter(f => fileOf(f, new Set([special[0].id])) && sha(f.sha256Checksum) &&
     f.capabilities?.canDownload === true && Number(f.size) > 0 && Number(f.size) <= wereadLimit);
+  if (notes.some(f => Number(f.size) > wereadLimit)) problems.push({name: '微信读书记录', problem: 'record'});
   const found = {folder, parents, books: [...books.values()], problems, paths,
     weread: record.length === 1 ? {file: record[0].id, folder: special[0].id,
       version: record[0].sha256Checksum, size: Number(record[0].size)} : null};
@@ -130,18 +133,24 @@ function partOf(header, size) {
 
 // 翻漫画时一页要取两三段。同一个文件一分钟内核对过就不再问，每段的内容浏览器还会各自校验。
 const checked = new Map();
-async function confirm(drive, id, parents, expected, brief) {
+async function confirm(drive, id, {folder: root, parents}, expected, brief) {
   const key = id + expected, old = checked.get(key);
   if (brief && old?.parents === parents && old.until > Date.now()) return old.size;
   const info = await drive.json(files + '/' + id + '?fields=' + fields);
   if (!fileOf(info, parents) || info.sha256Checksum !== expected || info.capabilities?.canDownload !== true) return null;
+  // 放在子文件夹里的，还要看这个子文件夹现在是不是仍在书房下面。整个文件夹移走了，里面的书马上就取不到。
+  const [parent] = info.parents;
+  if (parent !== root) {
+    const holder = await drive.json(files + '/' + parent + '?fields=' + fields);
+    if (holder?.mimeType !== folderType || !fileOf(holder, new Set([root]))) return null;
+  }
   if (checked.size > 50) checked.clear();
   checked.set(key, {parents, size: Number(info.size), until: Date.now() + 60000});
   return Number(info.size);
 }
 
-async function download(drive, id, parents, expected, type, range) {
-  const url = files + '/' + id, size = await confirm(drive, id, parents, expected, Boolean(range));
+async function download(drive, id, place, expected, type, range) {
+  const url = files + '/' + id, size = await confirm(drive, id, place, expected, Boolean(range));
   if (size === null) return missing();
   const part = partOf(range, size);
   if (part === 'bad' || !part && size > wholeLimit) return json({error: '请分段读取'}, 416);
@@ -174,13 +183,14 @@ export async function handleDrive(request, env, area, id) {
       const list = found || await scan(env, drive);
       if (area === 'weread') {
         if (list.weread) {
-          const reply = await download(drive, list.weread.file, new Set([list.weread.folder]), list.weread.version,
+          const reply = await download(drive, list.weread.file,
+            {folder: list.folder, parents: new Set([list.weread.folder])}, list.weread.version,
             'application/json; charset=utf-8').catch(error => { if (found && error?.status === 404) return missing(); throw error; });
           if (reply.status === 200) { reply.headers.set('X-Reading-Version', list.weread.version); return reply; }
         }
       } else if (list.paths.has(id)) {
         const book = list.books.find(b => b.id === id);
-        const reply = await download(drive, list.paths.get(id), list.parents, id.slice(6), mime[book.format],
+        const reply = await download(drive, list.paths.get(id), list, id.slice(6), mime[book.format],
           book.format === 'epub' ? request.headers.get('range') : null)
           .catch(error => { if (found && error?.status === 404) return missing(); throw error; });
         if (reply.status !== 404) return reply;

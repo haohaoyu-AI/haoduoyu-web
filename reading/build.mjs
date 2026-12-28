@@ -10,9 +10,12 @@ await build({
   splitting:true, charset:'utf8', minify:true, legalComments:'eof', chunkNames:'[name]-[hash]'
 });
 for (const f of ['index.html','style.css','fish.svg']) await cp('ui/'+f,out+'/'+f);
-for (const f of ['cmaps','iccs','standard_fonts','wasm','legacy/build/pdf.worker.min.mjs','LICENSE']) {
-  await cp('node_modules/pdfjs-dist/'+f,out+'/pdfjs/'+f.replace('legacy/build/',''),{recursive:true});
+for (const f of ['cmaps','iccs','standard_fonts','wasm','LICENSE']) {
+  await cp('node_modules/pdfjs-dist/'+f,out+'/pdfjs/'+f,{recursive:true});
 }
+// 和 site-pack.mjs 一样，把旧内核缺的函数拼在线程文件最前面。
+await writeFile(out+'/pdfjs/pdf.worker.min.mjs',
+  await readFile('formats/old-browser.mjs','utf8')+await readFile('node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs','utf8'));
 const licenses = await Promise.all(['fflate','saxes','xmlchars'].map(async name =>
   name+'\n'+await readFile(name==='saxes'?'LICENSE-saxes.txt':'node_modules/'+name+'/LICENSE','utf8')));
 await writeFile(out+'/licenses.txt',licenses.join('\n\n'));

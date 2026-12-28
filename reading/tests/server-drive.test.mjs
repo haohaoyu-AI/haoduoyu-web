@@ -104,6 +104,34 @@ test('改名、移动、重新上传同一个文件，编号不变；内容换�
   assert.equal((await drive.call('drive/'+id)).status,404);
 });
 
+test('子文件夹整个移出或删掉后，里面的书和微信读书记录马上取不到',async t=>{
+  const drive=fixture(t);
+  drive.folder('series','一套书','shelf');
+  drive.file('one','样书.txt','原文','series');
+  drive.folder('weread','微信读书','shelf');
+  drive.file('record','books.json','{"books":[]}','weread');
+  const {books:[{id}]}=await drive.list();
+  const status=async()=>[(await drive.call('drive/'+id)).status,(await drive.call('weread')).status];
+  assert.deepEqual(await status(),[200,200]);
+  for(const node of ['series','weread'])drive.nodes.get(node).parents=['elsewhere'];
+  assert.deepEqual(await status(),[404,404],'目录还留在内存里也不放行');
+  for(const node of ['series','weread'])Object.assign(drive.nodes.get(node),{parents:['shelf'],trashed:true});
+  assert.deepEqual(await status(),[404,404]);
+  for(const node of ['series','weread'])drive.nodes.get(node).trashed=false;
+  assert.deepEqual(await status(),[200,200]);
+});
+
+test('三十个以上的子文件夹也都列出，实在太多或记录太大就说明',async t=>{
+  const drive=fixture(t);
+  for(let i=0;i<152;i++){drive.folder('f'+i,'第'+i+'套','shelf');drive.file('b'+i,'书'+i+'.txt','正文'+i,'f'+i);}
+  drive.folder('weread','微信读书','shelf');
+  drive.file('record','books.json','{}','weread',{size:String(25*1024*1024)});
+  const {books,problems,weread}=await drive.list();
+  assert.equal(books.length,150);
+  assert.equal(weread,null);
+  assert.deepEqual(problems.map(p=>p.problem),['folders','folders','record']);
+});
+
 test('半截文件会中断，云盘出错回 503，地址参数和别的编号一律不认',async t=>{
   const drive=fixture(t);
   drive.file('one','样书.txt','一二三四');
