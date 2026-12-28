@@ -71,7 +71,7 @@ async function request(path,options={},consume){
       source.addEventListener('abort',cancel,{once:true});
     }
     const response=await fetch('/api/reading/'+path,{...options,signal:controller.signal,credentials:'same-origin',cache:'no-store',
-      headers:{...(session?{'X-Reading-Owner':session.scope}:{}),...(options.range?{Range:options.range}:{}),
+      headers:{...(session?{'X-Reading-Owner':session.scope}:{}),
         ...(options.body?{'Content-Type':'application/json','X-CSRF-Token':session.csrf}:{})}});
     if(response.status===401||response.status===403||(path==='session'&&response.status===404)){
       if(!locked)lock();
@@ -91,8 +91,7 @@ async function remote(path,options){
     return response.json();
   });
 }
-const reasons={format:'这种格式在这里打不开，转成 EPUB 或 TXT 再放进来',size:'文件太大，PDF 最大 128 MB，图片 EPUB 最大 512 MB，TXT 最大 16 MB',
-  folders:'子文件夹超过 150 个，这一个里面的书没有列出，把几个合并一下',record:'微信读书记录超过 24 MB，这次没有读进来',
+const reasons={format:'这种格式在这里打不开，转成 EPUB 或 TXT 再放进来',size:'文件太大，EPUB 和 PDF 最大 128 MB，TXT 最大 16 MB',
   empty:'文件是空的，请重新放一次',file:'云盘没有给出可读的内容，请重新放一次'};
 const bookIds=book=>[book.id,...(book.read?['weread-'+book.read.id]:[])];
 const state=book=>progressOf(book,sync.read(book.id));
@@ -239,22 +238,9 @@ async function actOnRecord(name,pick){
 }
 function openNotes(book){
   tutor.close();
-  const chosen=links[book.id];
-  companion.open({view:'book',source:{bookId:book.id},books:bookIds(book),more:!book.bodyless&&(book.read||chosen==='')?()=>{
+  companion.open({view:'book',source:{bookId:book.id},books:bookIds(book),more:!book.bodyless&&notesOf(book)?()=>{
     const box=el('section',null,'away-notes');
-    // 点错了能改：分开后两本各自显示，笔记都不动。
-    const again=button(chosen===''?'重新认一次微信读书里的同一本':'微信读书里的不是同一本，分开',async()=>{
-      again.disabled=true;
-      const next={...links};
-      if(chosen==='')delete next[book.id];else next[book.id]='';
-      try{await store.put([['prefs','links',next]]);}catch{again.disabled=false;return notify('没有存上，请再试一次');}
-      links=next;
-      companion.close();
-      draw();
-      notify(chosen===''?'已重新比对，拿不准的会在书架上问':'已分开');
-    },'text-button');
-    if(!notesOf(book)){box.append(again);return box;}
-    box.append(el('h3','微信读书里的划线和想法'),again,recordList(book.read,{jump:item=>{
+    box.append(el('h3','微信读书里的划线和想法'),recordList(book.read,{jump:item=>{
       const chapters=reader.active()===book.id&&reader.chapters();
       const spot=chapters&&findInBook(chapters,item.text,item.ch?.[1]);
       if(!spot)return notify('手头这一版里没有找到这句');
@@ -317,28 +303,6 @@ async function obtain(book,signal){
   void keep(book.id,blob);
   return blob;
 }
-// 大的 EPUB 先看目录：是漫画就翻到哪页取哪页，不是再整本取。
-async function openCloudPictures(book,formats,signal){
-  if(!book.cloud||book.format!=='epub'||!(book.size>6*1048576)||await store.get('blobs',book.id).catch(()=>null))return null;
-  const range=(from,to)=>request('drive/'+book.id,{signal,range:'bytes='+from+'-'+to},async(response,alive)=>{
-    if(response.status!==206)throw new Error(response.status===404?'云盘里的这个文件有变动，请刷新书架再试':'云盘暂时没有响应，请稍后重试');
-    const bytes=new Uint8Array(to-from+1),stream=response.body.getReader();
-    let got=0;
-    for(;;){
-      const {done,value}=await stream.read();
-      if(done)break;
-      alive();
-      if(got+value.byteLength>bytes.length)throw new Error('这次没有收完整，请再点一次');
-      bytes.set(value,got);
-      got+=value.byteLength;
-    }
-    if(got!==bytes.length)throw new Error('这次没有收完整，请再点一次');
-    return bytes;
-  });
-  const doc=await formats.openRemotePictures(range,book.size,book.title,signal);
-  if(!doc&&book.size>128*1048576)throw new Error('这本文字书超过 128 MB，请换一份小一点的');
-  return doc;
-}
 async function keep(id,blob){
   if(blob.size>40*1048576)return;
   try{
@@ -377,14 +341,9 @@ async function open(book,file,source){
   }
   let doc;
   try{
-    // 文字书照旧边载入阅读器边取正文。
-    const formats=import('../formats/index.mjs');
-    doc=file?null:await openCloudPictures(book,await formats,signal);
-    if(!doc){
-      const [{openDocument},blob]=await Promise.all([formats,file||obtain(book,signal)]);
-      signal.throwIfAborted();
-      doc=await openDocument(blob,{name:file?.name||book.title+'.'+(book.format||'txt'),signal});
-    }
+    const [{openDocument},blob]=await Promise.all([import('../formats/index.mjs'),file||obtain(book,signal)]);
+    signal.throwIfAborted();
+    doc=await openDocument(blob,{name:file?.name||book.title+'.'+(book.format||'txt'),signal});
     signal.throwIfAborted();
     if(source&&!canLocate(doc,source))throw new Error('找不到这条笔记的原文位置');
     if(!doc.renderPage)await reader.prepare(signal);
@@ -412,7 +371,7 @@ async function open(book,file,source){
       if(which===null){doc.close?.();return;}
       sync.choose(book.id,which);
     }
-    if(doc.scanned&&!doc.pictures&&!await acceptScan(book,signal)){doc.close?.();return false;}
+    if(doc.scanned&&!await acceptScan(book,signal)){doc.close?.();return false;}
     const first=!sync.read(book.id).updatedAt&&!source;
     page.hidden=record.hidden=true;
     recordView.replaceChildren();
