@@ -1,8 +1,10 @@
 import {el,button} from './common.mjs';
-import {chapterRange,clearRange,excerpt,locateQuote} from './reader-selection.mjs';
+import {icon} from './art.mjs';
+import {chapterRange,clearRange,excerpt,joinLines,locateQuote} from './reader-selection.mjs';
 import {createPickMenu} from './pick-menu.mjs';
 import {erase,paint} from './highlight.mjs';
 import {bare,kindOf} from './notebook.mjs';
+import {createContents} from './contents.mjs';
 import {contextOf,lastPart,mentions,readSoFar,sentenceEnd,sentenceStart} from './known.mjs';
 import {guideTool,pageTool,recapTool,talkTool} from './book-tools.mjs';
 import {joinSeen,readSeen} from '../merge.mjs';
@@ -20,11 +22,17 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const prefs={size:20,zoom:100,theme:'paper',line:1.95,script:'original',...settings};
   let converter;
+  async function simplify(){
+    if(!converter){
+      const {Converter}=await import('opencc-js/t2cn');
+      converter??=Converter({from:'t',to:'cn'});
+    }
+    return converter;
+  }
   async function prepare(signal){
     if(prefs.script==='cn'&&!converter){
-      const {Converter}=await import('opencc-js/t2cn');
+      await simplify();
       signal.throwIfAborted();
-      converter=Converter({from:'t',to:'cn'});
     }
   }
   const show=value=>prefs.script==='cn'&&converter?converter(value):value;
@@ -146,6 +154,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     tutor.close();
     marks=[];
     erase();
+    clearTimeout(tripTimer);
+    trip=null;
+    strip.hidden=true;
     current?.controller.abort();
     current?.doc.close?.();
     current=null;
@@ -182,6 +193,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   async function go(index,offset=0,explicit=true,paragraph=null){
     if(!current||!Number.isInteger(index)||!current.doc.chapters[index])return;
     if(current.doc.renderPage)remember();
+    if(index!==current.index)passed(Math.sign(index-current.index));
     clearTimeout(timer);
     rendering?.abort();
     rendering=new AbortController();
@@ -203,6 +215,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     $('prev').setAttribute('aria-label','上一'+unit);
     $('next').setAttribute('aria-label','下一'+unit);
     $('toc').lastChild.textContent=doc.renderPage?'页码':'目录';
+    showSpot();
     text.className=doc.renderPage?'pdf':'';
     view.scrollTo(0,0);
     if(doc.renderPage){
@@ -276,43 +289,137 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     view.focus({preventScroll:true});
     return go(clamp(state.chapter,doc.chapters.length-1),state.offset,false);
   }
-  function toc(){
-    const {doc,index}=current;
-    const list=el('div',null,'chapters');
-    const input=el('input');
-    input.type='search';
-    input.placeholder=doc.renderPage?'输入页码':'输入标题或序号';
-    input.setAttribute('aria-label',input.placeholder);
-    const update=()=>{
-      const q=input.value.trim().toLowerCase();
-      list.replaceChildren();
-      const matches=doc.chapters.map((ch,i)=>({ch,i})).filter(({ch,i})=>!q||String(i+1)===q||show(ch.title).toLowerCase().includes(q)||ch.title.toLowerCase().includes(q));
-      const active=matches.findIndex(m=>m.i===index);
-      let first=Math.max(0,active-60),last=first+150;
-      function range(){
-        const nodes=matches.slice(first,last).map(({ch,i})=>{
-          const btn=button(show(ch.title),()=>{$('panel').close();go(i);});
-          if(i===index)btn.setAttribute('aria-current','true');
-          return btn;
-        });
-        if(first)nodes.unshift(button('往前翻',()=>{last=first;first=Math.max(0,first-150);range();}));
-        if(last<matches.length)nodes.push(button('往后翻',()=>{first=last;last+=150;range();}));
-        list.replaceChildren(...(nodes.length?nodes:[el('p','没有找到相符的章节')]));
-        list.scrollTop=0;
-        list.querySelector('[aria-current]')?.scrollIntoView({block:'center'});
-      }
-      range();
-    };
-    input.oninput=update;
-    input.onkeydown=e=>{
-      if(e.key==='Enter'&&/^\d+$/.test(input.value)&&doc.chapters[Number(input.value)-1]){
-        $('panel').close();
-        e.preventDefault(); e.stopPropagation();
-        go(Number(input.value)-1);
-      }
-    };
-    panel(doc.renderPage?'跳到指定页':'目录',input,list);
-    update();
+  // 从目录、书签、划线跳走：位置照常记成进度，另外记住从哪来的，上面留一个小按钮能回去。
+  // 在外面又跳一次，记着的还是最初读的地方。离开跳到的地方三屏以上，就当接着读了，按钮自己收起。
+  let trip=null,tripTimer;
+  const strip=el('div',null,'contents-return');
+  const stay=button('',()=>settle());
+  stay.innerHTML=icon('close');
+  stay.setAttribute('aria-label','不用回去');
+  strip.hidden=true;
+  strip.append(button('回到刚才的位置',()=>void goBack()),stay);
+  view.before(strip);
+  function whereNow(){
+    const {top}=view.getBoundingClientRect(),{lines,first}=textual()?onScreen():{},line=lines?.[first];
+    return {...position(),top:view.scrollTop,left:view.scrollLeft,line:line?first:null,gap:line?line.getBoundingClientRect().top-top:0};
+  }
+  // 收起按钮，眼前的字留在原处。
+  function settle(){
+    clearTimeout(tripTimer);
+    trip=null;
+    if(!strip.hidden)hold(()=>{strip.hidden=true;});
+  }
+  function passed(screens){
+    if(!trip||current.review)return;
+    trip.moved+=screens;
+    clearTimeout(tripTimer);
+    if(Math.abs(trip.moved)>=3)tripTimer=setTimeout(settle,300);
+  }
+  function moveTo(scroll){
+    view.scrollTop=scroll;
+    current.top=view.scrollTop;
+    meter();
+  }
+  async function leap({chapter,paragraph=null,start=null,offset=0,quote='',spot=false}){
+    if(!current)return;
+    if(!canLocate(current.doc,{chapter,paragraph,offset}))return notify('手头这一版里找不到这个位置');
+    const active=current,from=trip?.from||whereNow();
+    $('panel').close();
+    if(!current.review){
+      trip={from,moved:0};
+      strip.hidden=false;
+    }
+    const done=await go(chapter,offset,true,spot?null:paragraph);
+    if(!done||current!==active)return;
+    const line=paragraph===null?null:text.getElementsByTagName('p')[paragraph],room=view.getBoundingClientRect();
+    if(line){
+      // 小按钮占掉一条，书签的位置按没有它的时候算。
+      if(spot)moveTo(offset*Math.max(0,view.scrollHeight-view.clientHeight-strip.offsetHeight));
+      const range=spot||!quote?null:locateQuote(text,{quote,paragraph,start})[0],at=range?.getClientRects()[0]||letter(line,start||0);
+      const down=at.top-room.top;
+      // 书签回到当时那一屏，字号换过就把那一行放到最上面。划线在很长的段落里时，露出那一句。
+      if(spot?down<0||down>room.height*.4:at.bottom>room.bottom-40)moveTo(view.scrollTop+down-(spot?16:room.height*.25));
+    }
+    if(!trip)return;
+    trip.moved=0;
+    if(chapter===from.chapter&&Math.abs(view.scrollTop-from.top)<room.height*.3)settle();
+  }
+  async function goBack(){
+    if(!trip||!current)return;
+    const {from}=trip,active=current;
+    clearTimeout(tripTimer);
+    trip=null;
+    strip.hidden=true;
+    view.focus({preventScroll:true});
+    if(!await go(from.chapter,from.offset,true)||current!==active)return;
+    const line=from.line===null?null:text.getElementsByTagName('p')[from.line];
+    if(line)moveTo(view.scrollTop+line.getBoundingClientRect().top-view.getBoundingClientRect().top-from.gap);
+    view.scrollLeft=from.left;
+  }
+  const contents=createContents({ui,notebook,bookIds,openNotes,show,simplify,jump:leap});
+  const toc=()=>current&&contents.open(current);
+
+  // 书签记的是这一屏最上面那一行。按一下加上，再按取消；这一屏里有书签，按钮就是亮的。
+  let marking=false,spotFrame=0,tall=0;
+  function letter(line,at=0){
+    const node=line.firstChild;
+    if(node?.nodeType!==3)return line.getBoundingClientRect();
+    const range=document.createRange(),from=Math.max(0,Math.min(at,node.length-1));
+    range.setStart(node,from);
+    range.setEnd(node,from+1);
+    return range.getClientRects()[0]||line.getBoundingClientRect();
+  }
+  function spotsHere(){
+    const here=(current?.spots||[]).filter(({source})=>source.chapter===current.index);
+    if(!here.length||!textual())return here;
+    if(!current.ready)return [];
+    const {top,bottom}=view.getBoundingClientRect(),lines=text.getElementsByTagName('p');
+    return here.filter(({source})=>{
+      const line=lines[source.paragraph??0],at=line&&letter(line,source.start||0);
+      return !!at&&at.bottom>top+2&&at.top<bottom-2;
+    });
+  }
+  function showSpot(){
+    if(!marking)$('mark-spot').setAttribute('aria-pressed',String(spotsHere().length>0));
+  }
+  const spotSoon=()=>{spotFrame||=requestAnimationFrame(()=>{spotFrame=0;if(current)showSpot();});};
+  // 换字号、开小书童、收起按钮都会让这一屏的内容变。
+  const resized=new ResizeObserver(()=>{tall=view.scrollHeight;spotSoon();});
+  resized.observe(text);
+  resized.observe(view);
+  signal.addEventListener('abort',()=>resized.disconnect(),{once:true});
+  // 从半句露出来的，往后让到下一句开头，列表里看着才是一句整话。
+  function spotPlace(){
+    const short=words=>Array.from(words).slice(0,40).join('').trimEnd();
+    if(!textual()){
+      const words=Array.from(text.querySelector('.textLayer')?.childNodes||[],node=>node.nodeName==='BR'?'\n':node.textContent).join('');
+      return place({quote:short(joinLines(words).trim())});
+    }
+    const {lines,first,top,bottom}=onScreen(),shown=(i,at)=>!!lines[i]&&letter(lines[i],at).bottom<=bottom;
+    const cutOff=at=>letter(lines[paragraph],at).top<top-3;
+    let paragraph=Math.min(first,lines.length-1),start=0,words=lines[paragraph].textContent;
+    if(cutOff(0)){
+      let from=0,to=words.length-1;
+      while(from<to){const mid=from+to>>1;if(cutOff(mid))from=mid+1;else to=mid;}
+      const next=sentenceEnd(words,from),after=next+/^\s*/u.exec(words.slice(next))[0].length;
+      if(after<words.length&&after-from<=60&&shown(paragraph,after))start=after;
+      else if((words.length-from<=60||cutOff(from))&&shown(paragraph+1,0))words=lines[++paragraph].textContent;
+      else start=from+/^[\s，。！？；：、,.!?;:…”’」』》）)\]]*/u.exec(words.slice(from))[0].length%(words.length-from);
+    }
+    return place({paragraph,start,quote:short(words.slice(start))});
+  }
+  async function toggleSpot(){
+    if(!current?.ready||marking)return;
+    const active=current,here=spotsHere();
+    $('mark-spot').setAttribute('aria-pressed',String(!here.length));
+    marking=true;
+    try{
+      if(here.length)for(const note of here)await notebook.remove(note);
+      const added=here.length?[]:[await notebook.save({source:spotPlace(),kind:'mark',spot:true})];
+      active.spots=[...(active.spots||[]).filter(note=>!here.includes(note)),...added];
+      notify(here.length?'已取消书签':'已加书签');
+    }catch(error){notify(error.message);}
+    finally{marking=false;if(current)showSpot();}
   }
   function configure(){
     const pdf=!!current.doc.renderPage;
@@ -367,10 +474,16 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   // 每一章画一次线：自己的划线和想法、微信读书里的划线。原文对不上的就不画，仍留在笔记里。
   async function decorate(){
     const active=current,{index,doc,book}=active;
-    if(doc.renderPage)return;
+    // 按页看的书只有书签要看，读一次就够，有变动再读。
+    if(doc.renderPage&&active.spots&&!active.stale)return showSpot();
     let own;
+    active.stale=false;
     try{own=await notebook.of(bookIds(book));}catch{return;}
-    if(current!==active||active.index!==index||!active.ready)return;
+    if(current!==active)return;
+    active.spots=own.filter(note=>kindOf(note)==='bookmark'&&note.source.bookId===book.id);
+    own=own.filter(note=>kindOf(note)!=='bookmark');
+    showSpot();
+    if(doc.renderPage||active.index!==index||!active.ready)return;
     const lines=text.querySelectorAll('p');
     marks=own.filter(note=>note.source.quote&&note.source.chapter===index&&!note.source.from)
       .map(note=>({note,quote:note.source.quote,ranges:locateQuote(text,note.source)}));
@@ -385,7 +498,10 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     paint({mark:marks.filter(m=>m.away?!m.away.thought:kindOf(m.note)!=='thought').flatMap(m=>m.ranges),
       thought:marks.filter(m=>m.away?.thought||m.note&&kindOf(m.note)==='thought').flatMap(m=>m.ranges)});
   }
-  notebook.watch(()=>{if(current?.ready)void decorate();});
+  notebook.watch(()=>{
+    if(current)current.stale=true;
+    if(current?.ready)void decorate();
+  });
   const chapterText=()=>{
     const {doc,index}=current;
     return {label:doc.renderPage?'本页概括':'本章概括',
@@ -505,6 +621,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   $('recall').onclick=()=>openBook($('recall').dataset.start);
   $('reader-notes').onclick=()=>current&&openNotes(current.book);
   $('tune').onclick=configure;
+  $('mark-spot').onclick=()=>void toggleSpot();
   $('toc').onclick=toc;
   $('prev').onclick=()=>go(current.index-1);
   $('next').onclick=()=>go(current.index+1);
@@ -516,7 +633,11 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   };
   view.onscroll=()=>{
     if(!current?.ready||current.top===view.scrollTop)return;
+    // 换字号会带着位置跳，那不是读过去的。
+    if(tall===view.scrollHeight)passed((view.scrollTop-current.top)/(view.clientHeight||1));
+    tall=view.scrollHeight;
     current.top=view.scrollTop;
+    spotSoon();
     meter();
     schedule();
     arm();
