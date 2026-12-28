@@ -296,6 +296,22 @@ async function look(browser,width,height,mobile){
     await page.evaluate(()=>{document.querySelector('#toast').hidden=true;});
   }
 
+  // 选一句问书童再关上：那句在屏幕上的位置、滚到哪，都和问之前一样。正文变窄的宽度最容易差。
+  if(!narrow){
+    for(const words of ['第2章第5段','第2章第21段']){
+      await pick(page,words);
+      await page.waitForTimeout(250);
+      await settled(page);
+      const eye=await word(page),{scroll}=await mark(page);
+      await page.locator('.pick-menu:not([hidden]) [data-act=ask]').click();
+      await page.locator('.tutor:not([hidden])').getByRole('button',{name:'存笔记'}).waitFor();
+      await page.waitForTimeout(300);
+      await page.locator('.tutor').getByRole('button',{name:'关闭小书童'}).click();
+      await page.waitForTimeout(300);
+      assert.deepEqual([(await mark(page)).scroll,(await word(page,eye))],[scroll,eye.y],width+' 问完关上回到原处');
+    }
+  }
+
   // 选回默认就不再单独记；选过的记住，上一版认得的三项同时写成老样子。
   const choose=(name,row)=>settings(panel=>panel.locator('.option-row',{hasText:row}).getByRole('button',{name,exact:true}).click());
   await choose('28','字号');

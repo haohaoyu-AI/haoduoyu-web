@@ -85,6 +85,29 @@ async function walk(width,height,mobile){
   });
   assert.deepEqual(strip,{low:true,clear:true,foot:true,narrow:true},'小按钮待在正文下沿，不挡标题和底栏');
   await shot('跳走以后');
+  // 小按钮只挡中间一小块。它两边、电脑上还有它下面那一行，看得见的字都选得到，浮条照样出来。
+  const bar=page.locator('.pick-menu:not([hidden])');
+  for(const side of mobile?['左边','右边']:['左边','右边','下面']){
+    await page.mouse.move(width/2,height/3);
+    const spot=await page.evaluate(side=>{
+      const float=document.querySelector('.contents-return').getBoundingClientRect(),view=document.querySelector('#viewport'),range=document.createRange();
+      const lines=()=>[...document.querySelectorAll('#text p')].flatMap(p=>{range.selectNodeContents(p);return [...range.getClientRects()].filter(r=>r.width>view.clientWidth*.6);});
+      // 让一行字的正中间落在要试的那个高度上。
+      const y=side==='下面'?float.bottom+24:float.top+float.height/2,near=lines().map(r=>r.top+r.height/2-y).filter(d=>d>=0).sort((a,b)=>a-b)[0];
+      view.scrollTop+=near;
+      const line=lines().find(r=>Math.abs(r.top+r.height/2-y)<3),x=side==='右边'?line.right-46:side==='左边'?line.left+4:float.left+30;
+      return {x,y,to:x+40,shown:y<view.getBoundingClientRect().bottom,clear:side==='下面'||x+40<float.left||x>float.right};
+    },side);
+    assert.ok(spot.shown&&spot.clear,side+JSON.stringify(spot));
+    if(mobile)await page.evaluate(({x,y,to})=>{const [a,b]=[x,to].map(x=>document.caretRangeFromPoint(x,y));getSelection().setBaseAndExtent(a.startContainer,a.startOffset,b.startContainer,b.startOffset);},spot);
+    else{await page.mouse.move(spot.x,spot.y);await page.mouse.down();await page.mouse.move(spot.to,spot.y,{steps:4});await page.mouse.up();}
+    await bar.waitFor();
+    assert.ok(await page.evaluate(()=>getSelection().toString().length>0),side+'选到了字');
+    assert.ok(await bar.locator('[data-act=copy]').evaluate(n=>{const r=n.getBoundingClientRect();return n.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));}),side+'浮条点得到');
+    if(side==='下面')await shot('小按钮下面选字');
+    await page.evaluate(()=>getSelection().removeAllRanges());
+    await bar.waitFor({state:'detached'});
+  }
   await page.getByRole('button',{name:'不用回去'}).click();
   assert.equal(await back.isVisible(),false);
   // 往下读一点，再从目录跳走，回来还是那一屏。

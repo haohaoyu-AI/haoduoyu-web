@@ -654,7 +654,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(range)paint({sel:[range.cloneRange()]});else erase('sel');
     text.toggleAttribute('data-picked',!!range);
   },{signal});
-  const menu=createPickMenu({ui,text,scroller:view,act,pane:bars.pane,pick:range=>excerpt(text,range),
+  const menu=createPickMenu({ui,text,scroller:view,act,pane:()=>bars.pane(true),pick:range=>excerpt(text,range),
     enabled:()=>!!current?.ready&&!root.hidden&&!$('panel').open&&!companion.active});
   // 图片书点左右两边翻页，中间不动。放大后要拖着看，就不接点按。
   view.addEventListener('click',event=>{

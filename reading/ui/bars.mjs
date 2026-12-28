@@ -44,13 +44,14 @@ export function createBars({$,root,view,signal,changed}){
     if(was){clearTimeout(timer);set(true);}else linger(0);
   }
   // 正文真正露在外面的上下边。被两条栏和「回到刚才」盖住的不算。
-  function pane(){
+  // beside 为真时不扣那个小按钮：它只挡中间一小块，两边的字照样看得见、选得到。
+  function pane(beside=false){
     const box=view.getBoundingClientRect();
     // 画着才算盖住。Windows 阅读小窗平时把两条栏整个隐去，位置还在。
     const over=bar=>getComputedStyle(bar).opacity!=='0';
     const covered=small()?over(foot):lit()||reached(foot);
     // 浮在底栏上面的「回到刚才」这类小按钮，占着的那一条也不算露出来。
-    const floats=Array.from(root.querySelectorAll('#review-location,.contents-return'),n=>n.getBoundingClientRect()).filter(r=>r.height).map(r=>r.top);
+    const floats=beside?[]:Array.from(root.querySelectorAll('#review-location,.contents-return'),n=>n.getBoundingClientRect()).filter(r=>r.height).map(r=>r.top);
     return {top:Math.max(box.top+safe,over(head)?head.getBoundingClientRect().bottom:0),
       bottom:Math.min(box.bottom,covered?foot.getBoundingClientRect().top:Infinity,...floats)};
   }
