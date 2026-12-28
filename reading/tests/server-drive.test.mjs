@@ -165,6 +165,14 @@ test('封面只转微信读书的图片，不带身份，不认别的地址',asy
     assert.equal((await drive.call('cover/'+key(url))).status,404);
   }
   assert.equal(asked.length,2);
+  // 没写长度又一直往外送的，收到上限就断开，不会整个装进内存。
+  let sent=0,stopped=false;
+  drive.other=()=>new Response(new ReadableStream({
+    pull(c){sent+=65536;if(sent>32*1048576)c.close();else c.enqueue(sent===65536?Buffer.concat([jpeg,Buffer.alloc(65536-jpeg.length)]):Buffer.alloc(65536));},
+    cancel(){stopped=true;}
+  }));
+  assert.equal((await drive.call('cover/'+key(good))).status,502);
+  assert.ok(stopped&&sent<3*1048576,'收了 '+sent);
 });
 
 test('EPUB 可以只取一段；范围写错、超出、一次要太多都拒绝，太大的不能整本取',async t=>{

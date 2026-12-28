@@ -559,6 +559,8 @@ async function open(book,file,source){
       return !!found;
     }
     await ready;
+    // 第一页慢的时候，可能已经退出去、换了一本，后面的就不做了。
+    if(signal.aborted)return false;
     if(book.format==='pdf')void covers.page(book,doc).catch(()=>{});
     // 核对结果可能是刚才打开时才到的，按现在的书架再认一次，仍算同一本才问要不要跳过去。
     if(first){

@@ -234,8 +234,10 @@ export function createContents({ui,notebook,bookIds,openNotes,jump,show,simplify
     };
     function ready(toc){
       if(!rows){
-        rows=memo.rows=rowsOf(chapters,toc);
+        rows=rowsOf(chapters,toc);
         rows.paged=paged&&!toc;
+        // 只有页码的不记着：多半是这次没取到目录，下回点开再去读。
+        memo.rows=rows.paged?null:rows;
         // 不长的目录全展开，长的只展开正读着的那一卷。
         memo.open=new Set(rows.length<=80?rows.keys():[]);
       }
