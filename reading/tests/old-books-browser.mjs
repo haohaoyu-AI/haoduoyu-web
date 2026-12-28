@@ -58,15 +58,18 @@ async function pictureBook(){
   const page=await context.newPage(),errors=[];
   page.setDefaultTimeout(9000);
   page.on('pageerror',e=>errors.push(e.message));
-  const line=n=>`第${n}页。小熊提着灯走过木桥，桥下的水亮晶晶的，它停下来听了一会儿风声。`;
-  const buffer=Buffer.from(comicEpub({pages:20,title:'小熊提灯',author:'阿舟',w:300,h:420,html:n=>
+  // 24 页，每页字数参差，有几页没有字：平均每图 40 来个字，抽几页看不准。
+  const lens=[48,62,0,52,55,60,41,0,58,49,45,66,0,45,0,61,50,57,0,46,63,54,0,59];
+  const line=n=>lens[n-1]?(`第${n}页。小熊提着灯走过木桥，桥下的水亮晶晶的，它停下来听了一会儿风声，又往山那边的小屋走去，奶奶正煮着一锅热热的南瓜汤等它回来吃饭。`).slice(0,lens[n-1]):'';
+  const written=lens.map((_,i)=>i+1).filter(line);
+  const buffer=Buffer.from(comicEpub({pages:24,title:'小熊提灯',author:'阿舟',w:300,h:420,html:n=>
     `<html><body><img src="../images/${String(n).padStart(4,'0')}.png"/><p>${line(n)}</p></body></html>`}));
   await page.goto(origin+'/reading/');
   await page.locator('#import:enabled').waitFor();
   await page.setInputFiles('#file',{name:'小熊提灯.epub',mimeType:'application/epub+zip',buffer});
   await page.locator('#text p').getByText(line(1)).waitFor();
   assert.equal(await page.locator('#text canvas').count(),0);
-  for(let n=2;n<=9;n++){await page.click('#next');await page.locator('#text p').getByText(line(n)).waitFor();}
+  for(const n of written.slice(1,9)){await page.click('#next');await page.locator('#text p').getByText(line(n)).waitFor();}
   await page.waitForTimeout(950);
   await page.click('#back');
   const book=await page.evaluate(()=>[...document.querySelectorAll('.open')].find(b=>b.innerText.includes('小熊提灯')).dataset.book);
@@ -81,7 +84,7 @@ async function pictureBook(){
   },{book});
   await page.locator('#shelf-companion').click();
   await page.locator('.companion article',{hasText:'旧感悟'}).locator('.companion-source').click();
-  await page.locator('[data-located]').getByText(line(9)).waitFor();
+  await page.locator('[data-located]').getByText(line(written[8])).waitFor();
   await page.waitForFunction(()=>CSS.highlights.size>0);
   assert.deepEqual(errors,[]);
   await context.close();close();

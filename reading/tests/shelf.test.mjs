@@ -74,3 +74,42 @@ test('同一卷的两个版本，书里写的书名一样时，书架上仍分�
     assert.ok(titles.some(t=>t.includes('完全版')));
   }
 });
+
+test('「书名-作者」横线没有空格：书名、作者都吻合才自动合并，书名里的横线不拆',()=>{
+  const drive=[file(1,'潮汐笔记-小舟.epub'),file(2,'山居四季（果园版）-阿禾.epub'),file(3,'北岸-南岸.epub'),file(4,'灯塔来信-小舟.epub'),file(5,'雾中-行船.epub')];
+  const weread=[read('1','潮汐笔记','小舟'),read('2','山居四季（果园版）','[英]阿禾'),read('3','北岸','林间客'),read('4','灯塔来信','何远'),read('5','雾中-行船','何远')];
+  const by=Object.fromEntries(buildShelf({drive,weread}).filter(b=>!b.bodyless).map(b=>[b.id.at(-1),b]));
+  assert.deepEqual([by[1].read.id,by[1].title,by[1].author],['1','潮汐笔记','小舟']);
+  assert.deepEqual([by[2].read.id,by[2].title],['2','山居四季（果园版）']);
+  // 横线后面不是作者，或作者对不上：不合并，书名照文件名显示。
+  assert.deepEqual([by[3].read,by[3].title,by[4].read,by[4].title],[undefined,'北岸-南岸',undefined,'灯塔来信-小舟']);
+  assert.deepEqual([by[5].read,by[5].title,by[5].maybe.map(r=>r.id)],[undefined,'雾中-行船',['5']]);
+  // 没有微信读书记录时，文件名原样显示。
+  assert.deepEqual(buildShelf({drive}).map(b=>b.title)[0],'潮汐笔记-小舟');
+  // 本人说过不是同一本，就不再合并、不再问；手动选过的按选的来。
+  const refused=buildShelf({drive,weread,links:{[drive[0].id]:'',[drive[2].id]:'3'}});
+  assert.deepEqual([refused.find(b=>b.id===drive[0].id).read,refused.find(b=>b.id===drive[0].id).maybe],[undefined,[]]);
+  assert.equal(refused.find(b=>b.id===drive[2].id).read.id,'3');
+});
+test('漫画分卷：单行本和完全版各认各的，两个 01 不混，每卷最多问一本',()=>{
+  // 云盘：单行本 6 卷、完全版 8 卷。微信读书里的写法有两种。
+  const plainOnes=['01','03','06','07','08','15'],full=['01','02','04','05','09','10','11','12'];
+  const drive=[...plainOnes.map((n,i)=>file('a'+i,`[某组][海岛]卷${n}.epub`)),...full.map((n,i)=>file('b'+i,`[某组][海岛(完全版)]卷${n}.epub`))]
+    .map((f,i)=>({...f,id:'local-'+i}));
+  const weread=[...plainOnes.map(n=>read('p'+n,`海岛 - 卷${n}`,'小舟')),
+    ...full.map(n=>read('f'+n,['09','10','11'].includes(n)?`海岛完全版 - 卷${n}`:`[某组][海岛(完全版)]卷${n}`,'小舟'))];
+  const want=[...plainOnes.map(n=>['p'+n]),...full.map(n=>['f'+n])];
+  const ask=buildShelf({drive,weread}).filter(b=>!b.bodyless);
+  assert.deepEqual(ask.map(b=>b.maybe.map(r=>r.id)),want);
+  assert.ok(ask.every(b=>!b.read),'文件名里没有作者，只问不合');
+  assert.equal(new Set(ask.map(b=>b.title)).size,14);
+  // 打开过以后知道了作者，书名、卷号、版本都对上，才自动合并；书里写漏了「完全版」也不会认到单行本去。
+  const meta=Object.fromEntries(drive.map(d=>[d.id,{title:'海岛 '+Number(/卷(\d+)/.exec(d.name)[1]),author:'小舟'}]));
+  const known=buildShelf({drive,weread,meta}).filter(b=>!b.bodyless);
+  assert.equal(new Set(known.map(b=>b.title)).size,14);
+  for(const [i,b] of known.entries())assert.deepEqual([b.read?.id,...(b.maybe||[]).map(r=>r.id)].filter(Boolean),want[i],drive[i].name);
+});
+test('书名里的版次和年份不当成卷号',()=>{
+  assert.equal(match({title:'潮汐观察',author:''},read('1','潮汐观察（第8版）','小舟')),'maybe');
+  assert.equal(match({title:'1984',author:'小舟'},read('1','1984','小舟')),'same');
+});
