@@ -213,6 +213,10 @@ test('Unlinked headings group what is below them, entries without text are dropp
   const flat = await epub({ '书/目录/toc.xhtml': `<html><body><nav role="doc-toc"><ol><li><a href="../正文/晨.xhtml">第一卷 晨</a></li><li><a href="../正文/晨.xhtml#first">第一章 船</a></li>
     <li><a href="../正文/晚.xhtml">第二章 灯</a></li></ol></nav></body></html>` })
   assert.deepEqual(outline(flat), ['第一卷 晨 0', '　第一章 船 0', '　第二章 灯 1'])
+  // 卷名和章名写在一行、指的文件又不存在的，不留一个点不动的卷名。
+  const lost = await epub({ '书/目录/toc.xhtml': `<html><body><nav role="doc-toc"><ol><li><a href="../正文/晨.xhtml">第一卷 晨</a></li><li><a href="../正文/晨.xhtml#first">第一章 船</a></li>
+    <li><a href="../正文/晚.xhtml">第二章 灯</a></li><li><a href="../正文/没有.xhtml">第三卷 夜 第九章 星</a></li></ol></nav></body></html>` })
+  assert.deepEqual(outline(lost), outline(flat))
 })
 test('TXT headings are layered by volume, chapter and section', async () => {
   const doc = await read(volumes, '卷.txt')

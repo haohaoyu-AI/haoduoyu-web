@@ -52,7 +52,7 @@ export function layByTitle(heads) {
         continue
       }
       close(rank ?? (closing.test(title) ? 0 : chapterRank))
-      out.push({ title, chapter, level: open.length, empty: empty && last })
+      out.push({ title, chapter, level: open.length, empty })
       if (rank) open.push({ rank, title })
     }
   }
