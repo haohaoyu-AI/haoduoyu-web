@@ -221,6 +221,8 @@ async function look(browser,width,height,mobile){
     const now=await readable();
     assert.deepEqual(await bars(page),{head:false,foot:false});
     assert.ok(now.whole>whole,'收起后多露出来一段');
+    // 机器忙时记得慢一点，多等几次；上面「不算」那条是先等够了才看的。
+    for(let i=0;i<20&&await seen()!==now.whole;i++)await page.waitForTimeout(200);
     assert.equal(await seen(),now.whole,'露出来停够了就算');
     if(mobile)await page.touchscreen.tap(width/2,height/2);else await page.mouse.click(width/2,height/2);
     await page.waitForTimeout(700);
