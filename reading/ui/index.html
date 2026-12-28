@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#faf9f5">
   <meta name="referrer" content="no-referrer">
   <title>书房 · 好多鱼</title>
@@ -14,42 +14,41 @@
  <div id="reading-app">
   <div id="library">
     <header class="mast"><div class="wrap top">
-      <div class="brand"><a href="/" id="return-home" aria-label="返回工作台"><i data-icon="back"></i>工作台</a><span>书房</span></div>
-      <nav aria-label="书房">
-        <button type="button" id="discover" aria-pressed="true">找书</button>
-        <button type="button" id="shelf" aria-pressed="false">我的书架</button>
-      </nav>
-      <button id="import" class="line" disabled><i data-icon="upload"></i>导入<span>书籍</span></button>
+      <div class="brand"><a href="/" id="return-home" aria-label="返回工作台"><i data-icon="back"></i><b>工作台</b></a><span>书房</span></div>
+      <form role="search" id="search">
+        <i data-icon="search"></i>
+        <input autocomplete="off" aria-label="在书架里找书" placeholder="找书名或作者" id="query" type="search" maxlength="120" disabled>
+      </form>
+      <button id="import" class="line" aria-label="添加书籍" disabled><i data-icon="add"></i><span>加书</span></button>
       <input type="file" accept=".epub,.txt,.pdf" id="file" hidden>
     </div></header>
     <main class="wrap library-main">
-      <section class="hero">
-        <h1>今天想读什么？</h1>
-        <form role="search" id="search">
-          <i data-icon="search"></i>
-          <input autocomplete="off" aria-label="搜索书名或作者" placeholder="搜索书名或作者" id="query" type="search" maxlength="120" disabled>
-          <button class="primary" disabled>搜书</button>
-        </form>
-      </section>
-      <div class="library-tools">
-        <section id="resume" hidden></section>
-        <button id="shelf-companion" class="control companion-link" aria-haspopup="dialog" disabled><i data-icon="companion"></i>小书童<span>全部笔记</span></button>
+      <section id="resume" hidden></section>
+      <div class="rail">
+        <h2 id="heading">书架</h2>
+        <div id="filters" aria-label="筛选"></div>
+        <button id="shelf-companion" class="control companion-link" aria-haspopup="dialog" disabled><i data-icon="note"></i>全部笔记</button>
       </div>
-      <p id="local-status" hidden>书架和进度保存在此设备</p>
       <div id="source-status" role="status"></div>
-      <div class="rail"><h2 id="heading">精选书库</h2><div id="filters" aria-label="筛选"></div></div>
       <p id="note" role="status">正在打开书房…</p>
       <div class="grid" id="books"></div>
-      <footer id="foot" hidden>中文公版原典以繁体为主，个别异体字和排版与纸书不同。<br>阅读设置中可切换简体显示。</footer>
+      <section id="problems" hidden></section>
     </main>
   </div>
+  <section id="record" hidden aria-label="这本书的记录">
+    <header class="reader-bar">
+      <button id="record-back" class="control" aria-label="返回书房"><i data-icon="back"></i><span>书房</span></button>
+      <div id="record-title"></div>
+      <div class="controls"></div>
+    </header>
+    <div id="record-view" tabindex="0"></div>
+  </section>
   <section id="reader" hidden aria-label="正在阅读">
     <header class="reader-bar">
       <button id="back" class="control" aria-label="返回书房"><i data-icon="back"></i><span>书房</span></button>
       <div id="current"></div>
       <div class="controls">
-        <button id="reader-companion" class="control companion-link" aria-haspopup="dialog" title="选字后点这里，或按回车，也可直接打开" disabled><i data-icon="companion"></i>小书童</button>
-        <button id="save" class="control" aria-label="加入书架"><i data-icon="shelf"></i></button>
+        <button id="reader-notes" class="control" aria-haspopup="dialog" aria-label="这本书的笔记"><i data-icon="note"></i></button>
         <button id="tune" class="control" aria-label="阅读设置" aria-haspopup="dialog"><b>Aa</b></button>
       </div>
     </header>

@@ -1,6 +1,6 @@
 // 模型直聊不占用两位助手的会话或队列。每轮问题和答案同一行，状态和编号有独立前缀。
 import {chatDevicesAllowed,chatGeneration,chatGrantArgs,chatGrantGuard} from './ayah-devices.mjs';
-import {readingQuestion} from '../reading/question.mjs';
+import {READING_LIMITS,readingQuestion} from '../reading/question.mjs';
 import {bodyFor,fail} from './security.mjs';
 import {storeFor} from './storage.mjs';
 
@@ -121,7 +121,8 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
     if(Object.keys(body).sort().join()!=='chapterTitle,id,model,question,quote,title'||!models.includes(engine))throw bad();
     details.engine=engine;
   }
-  const msg=sayInput(reader?{id:body.id,text:readingQuestion(body)}:agent?message:body);
+  // 书房「本章概括」要带上这一章的正文，只放宽这一处的字数。每小时次数、同时一句、设备授权都照旧。
+  const msg=reader?sayInput({id:body.id,text:readingQuestion(body)},READING_LIMITS.text):sayInput(agent?message:body);
   if(msg.kind!=='say')throw bad();
   const id=prefix+':'+msg.id;
   const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(agent?agentDeskId(owner):deskId(owner)).first();

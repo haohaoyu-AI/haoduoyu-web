@@ -23,7 +23,7 @@ test('关闭、无会话、非本人、无身份绑定时均不下发书籍或�
   const {api,createOther}=fixture(t);
   assert.equal((await api('session',{other:{READING_ENABLED:'0'}})).status,404);
   assert.equal((await api('session',{other:{LOGIN_REQUIRED:'0'}})).status,404);
-  for(const path of ['session','drive','public/lib-24264','state']){
+  for(const path of ['session','drive','weread','cover/x','state']){
     assert.equal((await api(path,{anonymous:true})).status,401);
     assert.equal((await api(path,{headers:{authorization:'Bearer synthetic'}})).status,403);
   }
@@ -33,8 +33,9 @@ test('关闭、无会话、非本人、无身份绑定时均不下发书籍或�
   assert.equal((await api('state')).status,403);
   const {scope}=await (await api('session')).json();
   const headers={'x-reading-owner':scope};
-  assert.deepEqual(await (await api('drive',{headers})).json(),{enabled:false,books:[]});
-  assert.equal((await api('public/lib-00000',{headers})).status,404);
+  assert.deepEqual(await (await api('drive',{headers})).json(),{enabled:false,books:[],problems:[],weread:null});
+  // 站内经典已撤下，旧接口不再有。
+  assert.equal((await api('public/lib-24264',{headers})).status,404);
 });
 test('同源、已登录、版本相符的进度能跨端读取，其他来源无法写入',async t=>{
   const {api}=fixture(t);
