@@ -39,7 +39,7 @@ try{
   while(tutor.asked.length<2)await page.waitForTimeout(50);
   assert.deepEqual(tutor.stopped,[tutor.asked[0].body.id],'没人看的那句先停掉');
   tutor.wait=300;
-  await box.getByRole('button',{name:'存进摘抄'}).waitFor();
+  await box.getByRole('button',{name:'存笔记'}).waitFor();
   assert.equal(tutor.asked.length,2,'没有多问');
   // 回到书架，不再报到。
   await box.getByRole('button',{name:'关闭小书童'}).click();

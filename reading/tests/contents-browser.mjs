@@ -78,11 +78,12 @@ async function walk(width,height,mobile){
   await row('第四卷 遠行').click();
   await title('第三十七章 補網');
   assert.ok(await back.isVisible());
-  const covered=await page.evaluate(()=>{
-    const strip=document.querySelector('.contents-return').getBoundingClientRect(),view=document.querySelector('#viewport').getBoundingClientRect();
-    return strip.bottom>view.top+.5&&strip.top<view.bottom;
+  // 小按钮浮在正文下沿：不碰章节标题，不压底栏，也不横跨整行。
+  const strip=await page.evaluate(()=>{
+    const box=n=>document.querySelector(n).getBoundingClientRect(),a=box('.contents-return'),view=box('#viewport'),foot=box('.pager'),head=box('#text h1');
+    return {low:a.top>view.top+view.height/2,clear:a.top>head.bottom,foot:foot.height&&getComputedStyle(document.querySelector('.pager')).visibility!=='hidden'?a.bottom<=foot.top+.5:true,narrow:a.width<view.width*.95&&a.height<70};
   });
-  assert.equal(covered,false,'小按钮不盖住正文');
+  assert.deepEqual(strip,{low:true,clear:true,foot:true,narrow:true},'小按钮待在正文下沿，不挡标题和底栏');
   await shot('跳走以后');
   await page.getByRole('button',{name:'不用回去'}).click();
   assert.equal(await back.isVisible(),false);
