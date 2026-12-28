@@ -57,17 +57,18 @@ export function speakButton({signal,csrf,check,onText}){
     if(!down||signal.aborted){off();return say(signal.aborted?'':'按住不放，说完再松开');}
     const type=types.find(t=>MediaRecorder.isTypeSupported(t)),recorder=new MediaRecorder(stream,{audioBitsPerSecond:32000,...(type?{mimeType:type}:{})});
     const chunks=[],began=performance.now();
+    let ended=0;
     const limit=setTimeout(()=>finish(),55000);
     recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
     recorder.onstop=()=>{
       clearTimeout(limit);off();hold.removeAttribute('data-on');hold.textContent='按住说话';
-      const length=Math.min(55000,performance.now()-began);
+      const length=Math.min(55000,(ended||performance.now())-began);
       if(signal.aborted)return;
       if(length<600||!chunks.length)return say('按住不放，说完再松开');
       kept={blob:new Blob(chunks,{type:recorder.mimeType||type||'audio/webm'}),length};
       void send();
     };
-    finish=()=>{down=false;if(recorder.state!=='inactive')recorder.stop();};
+    finish=()=>{down=false;ended||=performance.now();if(recorder.state!=='inactive')recorder.stop();};
     signal.addEventListener('abort',finish,{once:true});
     recorder.start(1000);
     hold.dataset.on='';hold.textContent='松开就写成字';say('正在听…');
