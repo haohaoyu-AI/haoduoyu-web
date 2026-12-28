@@ -1,6 +1,8 @@
 // 封面按先后找四处：微信读书里对得上的那张 → 东京核对过的地址（covers.json） → 书里自带的 → 都没有就留着站内画的书皮。
 // 进度并到哪一条是另一回事：核对过的是别的一条，或者是本人为了接进度手动合的，微信读书那张就排到最后。
 // 只为看得见的卡片取，一次三张，滚走就不取了。取到的缩小存在本机，下次直接用；坏地址记下来，过几天再试。
+import {sizeOf,tooBig} from '../formats/image.mjs';
+
 const days=86400000,rule=1;       // rule：认封面的规则改了就加一，说过「没有」的书会重看一遍
 const widest=420,shelfShape=5/7;
 // 微信读书给导入的书配的通用底图，上面没有书名，不如站内的书皮。
@@ -62,7 +64,10 @@ const toData=blob=>new Promise((resolve,reject)=>{
 // 解不开、像空白页的返回空串。原图不大就原样留，大的缩到书架够用。
 async function tidy(blob,sure){
   let bitmap;
-  try{bitmap=await createImageBitmap(blob);}catch{return '';}
+  try{
+    if(tooBig(sizeOf(new Uint8Array(await blob.arrayBuffer()))))return '';
+    bitmap=await createImageBitmap(blob);
+  }catch{return '';}
   try{
     const {width,height}=bitmap;
     if(width<40||height<40)return '';

@@ -4,6 +4,22 @@ import {crc32,deflateSync} from 'node:zlib';
 
 const colors=[['#1f4e5f','#f2d6a2'],['#8c3b2e','#f7e3c0'],['#3d5a3c','#e9dfb8'],['#4a3f6b','#e7c9d9'],['#b0762a','#fdf3d8'],['#23303f','#9fd0c8']];
 const rgb=hex=>[1,3,5].map(at=>parseInt(hex.slice(at,at+2),16));
+function png(width,height,color,rows){
+  const chunk=(type,data)=>{
+    const head=Buffer.alloc(4),body=Buffer.concat([Buffer.from(type),data]),tail=Buffer.alloc(4);
+    head.writeUInt32BE(data.length);tail.writeUInt32BE(crc32(body));
+    return Buffer.concat([head,body,tail]);
+  };
+  const size=Buffer.alloc(13);
+  size.writeUInt32BE(width,0);size.writeUInt32BE(height,4);size.set(color,8);
+  return new Uint8Array(Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',size),chunk('IDAT',deflateSync(Buffer.concat(rows))),chunk('IEND',Buffer.alloc(0))]));
+}
+// 黑白竖条，一个像素只占一位，压缩后很小，解开却很大。
+export function wide(width,height){
+  const row=Buffer.alloc(1+Math.ceil(width/8),0);
+  for(let i=1;i<row.length;i++)if(i%40<20)row[i]=255;
+  return png(width,height,[1,0,0,0,0],Array(height).fill(row));
+}
 // 一张像封面的图：底色带渐变，中间一块亮的，四边各一条细线，走查时看得出有没有裁掉边。
 export function photo(n=0,width=300,height=420){
   const [base,light]=colors[n%colors.length].map(rgb),rows=[];
@@ -16,14 +32,7 @@ export function photo(n=0,width=300,height=420){
     }
     rows.push(row);
   }
-  const chunk=(type,data)=>{
-    const head=Buffer.alloc(4),body=Buffer.concat([Buffer.from(type),data]),tail=Buffer.alloc(4);
-    head.writeUInt32BE(data.length);tail.writeUInt32BE(crc32(body));
-    return Buffer.concat([head,body,tail]);
-  };
-  const size=Buffer.alloc(13);
-  size.writeUInt32BE(width,0);size.writeUInt32BE(height,4);size.set([8,2,0,0,0],8);
-  return new Uint8Array(Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',size),chunk('IDAT',deflateSync(Buffer.concat(rows))),chunk('IEND',Buffer.alloc(0))]));
+  return png(width,height,[8,2,0,0,0],rows);
 }
 // how：封面写在哪。property 新写法；meta 旧写法；meta-href 旧写法但写成文件名；guide、svg-page 指向一张网页；first 没标明、第一页是整图；none 没有。
 export function coverBook({title='潮间带',author='小舟',how='property',art=photo(),page,words='',twice=false,lost=false,locked=false,broken=false,pages=2}={}){
