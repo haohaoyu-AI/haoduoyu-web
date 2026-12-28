@@ -19,6 +19,8 @@ async function call(path,signal,body,csrf){
       ...(body?{method:'POST',body:JSON.stringify(body)}:{})}).then(async r=>({status:r.status,data:(await r.json().catch(()=>null))?.data}));
   }finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}
 }
+// 本人划的和写的到哪里为止，后面是 AI 写的。
+const own=text=>{const cut=text.indexOf('\n\nAI 整理\n');return cut<0?text.length:cut;};
 const refused=status=>[401,403].includes(status)?'denied':status===429?'limited':'pending';
 /** keep(改动) 把进度记回笔记。返回 saved 或上面的一种原因。 */
 export async function toMaterial({note,text,csrf,signal,keep}){
@@ -36,8 +38,9 @@ export async function toMaterial({note,text,csrf,signal,keep}){
     const {status,data}=await call('ideas/organize?note='+note.id,signal),row=data?.note;
     if(status===404)return 'gone';
     if(status!==200||typeof row?.text!=='string')return refused(status);
-    if(data.references?.some(r=>r.kind==='writing'))return 'saved';
-    const cut=row.text.indexOf('\n\nAI 整理\n'),end=cut<0?row.text.length:cut;
+    // 书房送的总是从头引用到本人写完的地方。本人在工作台只引用过其中一小句的不算，整条照送，那一小句也不动。
+    const end=own(row.text),whole=Math.min(end,own(text));
+    if(data.references?.some(r=>r.kind==='writing'&&r.start===0&&(r.changed||r.end>=whole)))return 'saved';
     const sent=await call('ideas/organize',signal,{id:note.id,version:row.version,request_id:crypto.randomUUID(),choices:[{kind:'writing',start:0,end}]},csrf);
     return sent.status===200&&(sent.data?.refs?.length||sent.data?.skipped)?'saved':refused(sent.status);
   }catch(error){
