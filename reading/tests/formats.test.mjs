@@ -103,34 +103,15 @@ test('Archive resolution stays within the archive root', () => {
   }
 })
 
-const sealed = (method, uri) => `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
-  <enc:EncryptedData><enc:EncryptionMethod Algorithm="${method}"/><enc:CipherData><enc:CipherReference URI="${uri}"/></enc:CipherData></enc:EncryptedData></encryption>`
-
-test('Obfuscated embedded fonts do not stop a readable book from opening', async () => {
-  for (const method of ['http://www.idpf.org/2008/embedding', 'http://ns.adobe.com/pdf/enc#RC']) {
-    const doc = await epub({ 'META-INF/encryption.xml': sealed(method, '书/fonts/song.ttf'), '书/fonts/song.ttf': 'x' })
-    assert.equal(doc.chapters.length, 2)
-  }
-})
-
-test('A comic with a few words of copyright text is explained instead of opening empty', async () => {
-  const page = '<html><body>' + '<div><img src="p.jpg"/></div>'.repeat(30) + '<p>版权所有</p></body></html>'
-  await assert.rejects(epub({ '书/正文/晨.xhtml': page, '书/正文/晚.xhtml': page }), /主要是图片/u)
-  const prose = '<html><body>' + ('<div><img src="p.jpg"/></div><p>' + '有图也有字。'.repeat(20) + '</p>').repeat(12) + '</body></html>'
-  assert.equal((await epub({ '书/正文/晨.xhtml': prose })).chapters.length, 2)
-})
-
 test('Encrypted, damaged, incomplete and empty EPUBs fail with an explanation', async () => {
   const zip = sampleEpub()
   zip[6] |= 1
   await assert.rejects(read(zip, '加密.epub'), /加密/u)
-  for (const file of ['书/正文/晨.xhtml', '书/目录/book.opf', '书/目录/toc.xhtml']) {
-    await assert.rejects(epub({ 'META-INF/encryption.xml': sealed('http://www.w3.org/2001/04/xmlenc#aes128-cbc', encodeURI(file)) }), /加密/u)
-  }
+  await assert.rejects(epub({ 'META-INF/encryption.xml': '<encryption/>' }), /加密/u)
   await assert.rejects(epub({ '书/正文/晨.xhtml': null }), /缺少/u)
   await assert.rejects(epub({ '书/正文/晨.xhtml': '<html><body>坏章节</html>' }), /XML/u)
   await assert.rejects(epub({ '书/正文/晨.xhtml': '<!DOCTYPE html [<!ENTITY x "a">]><html/>' }), /实体/u)
-  await assert.rejects(epub({ '书/正文/晨.xhtml': '<html/>', '书/正文/晚.xhtml': '<html/>' }), /主要是图片/u)
+  await assert.rejects(epub({ '书/正文/晨.xhtml': '<html/>', '书/正文/晚.xhtml': '<html/>' }), /纯图片/u)
   await assert.rejects(read(zip.subarray(0, 10), '不完整.epub'), /损坏/u)
 })
 

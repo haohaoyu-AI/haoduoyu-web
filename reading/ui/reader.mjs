@@ -1,8 +1,5 @@
 import {el,button} from './common.mjs';
-import {chapterRange,clearRange,excerpt,locateQuote} from './reader-selection.mjs';
-import {createPickMenu} from './pick-menu.mjs';
-import {erase,paint} from './highlight.mjs';
-import {bare,kindOf} from './notebook.mjs';
+import {chapterRange,excerpt} from './reader-selection.mjs';
 const clamp=(n,max=1)=>Math.max(0,Math.min(n,max));
 const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 
@@ -12,9 +9,10 @@ export function canLocate(doc,{chapter,paragraph,offset}){
     (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
 }
 
-export function createReader({ui,sync,settings,leave,back,saveSettings,companion,returnTo,tutor,notebook,bookIds,openNotes}){
+export function createReader({ui,sync,settings,leave,back,saveSettings,companion,returnTo}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
+  const ask=$('reader-companion');
   const prefs={size:20,zoom:100,theme:'paper',line:1.95,script:'original',...settings};
   let converter;
   async function prepare(signal){
@@ -25,11 +23,17 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     }
   }
   const show=value=>prefs.script==='cn'&&converter?converter(value):value;
-  let current,rendering,timer,reflow,touch,marks=[];
+  let current,rendering,timer,reflow,touch,pressed;
   function theme(){
     app.dataset.theme=prefs.theme;
     text.style.fontSize=prefs.size+'px';
     text.style.lineHeight=String(prefs.line);
+  }
+  function mark(){
+    const state=sync.read(current.book.id);
+    $('save').setAttribute('aria-pressed',String(state.saved));
+    $('save').setAttribute('aria-label',state.saved?'移出书架':'加入书架');
+    $('save').title=$('save').getAttribute('aria-label');
   }
   function position(){
     const {doc,index}=current;
@@ -54,10 +58,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     current.changed=false;
     const next=position();
     const old=sync.read(current.book.id);
-    if(old.chapter===next.chapter&&Math.abs(old.offset-next.offset)<=.00001)return;
-    // 读到过的最远处单独记，往回翻不会变小。以后「只讲读过的部分」都以它为准。
-    const far=old.reach,further=!far||next.chapter>far.chapter||next.chapter===far.chapter&&next.offset>far.offset;
-    sync.change(current.book.id,{...next,saved:true,reach:further?{chapter:next.chapter,offset:next.offset}:far});
+    if(old.chapter!==next.chapter||Math.abs(old.offset-next.offset)>.00001)sync.change(current.book.id,next);
   }
   function schedule(){
     if(current.review)return;
@@ -71,15 +72,12 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     clearTimeout(reflow);
     sync.reading(null);
     rendering?.abort();
-    menu.hide();
-    tutor.close();
-    marks=[];
-    erase();
     current?.controller.abort();
     current?.doc.close?.();
     current=null;
     $('review-location').hidden=true;
-    touch=null;
+    touch=pressed=null;
+    ask.disabled=true;
     text.replaceChildren();
     $('panel').close();
     $('panel-body').replaceChildren();
@@ -96,7 +94,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   function renderChapter(chapter,index,total){
     const title=el('h1',show(chapter.title));
     const hints=prefs.selectionHints||0;
-    const count=el('small','第 '+(index+1)+' / '+total+' 节'+(hints<3?' · 选中文字可查词、问书童':''),'kicker');
+    const count=el('small','第 '+(index+1)+' / '+total+' 节'+(hints<3?' · 选字后点「小书童」':''),'kicker');
     if(hints<3){
       prefs.selectionHints=hints+1;
       saveSettings({...prefs});
@@ -119,10 +117,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     current.index=index;
     current.shortOffset=offset;
     current.ready=false;
-    touch=null;
-    menu.hide();
-    marks=[];
-    erase();
+    touch=pressed=null;
+    ask.disabled=true;
     const total=doc.chapters.length;
     const unit=doc.renderPage?'页':'章';
     $('prev').disabled=!index;
@@ -136,11 +132,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       const canvas=el('canvas');
       canvas.setAttribute('role','img');
       canvas.setAttribute('aria-label',doc.chapters[index].title);
-      const sheet=el('div',null,'pdf-page'),layer=el('div',null,'textLayer');
-      sheet.append(canvas,layer);
-      text.replaceChildren(el('small',(index+1)+' / '+total+(doc.scanned?' · 扫描版，没有文字，不能选字':''),'kicker'),sheet);
+      text.replaceChildren(el('small',(index+1)+' / '+total+' · 本页无法选字，可在小书童手动输入','kicker'),canvas);
       try{
-        await doc.renderPage(index,canvas,Math.min(1080,view.clientWidth-28)*prefs.zoom/100,signal,layer);
+        await doc.renderPage(index,canvas,Math.min(1080,view.clientWidth-28)*prefs.zoom/100,signal);
       }catch{
         if(!signal.aborted)text.replaceChildren(el('p','这一页暂时无法显示'),button('重新加载',()=>go(index,offset),'line'));
         return;
@@ -160,7 +154,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(signal.aborted)return;
     current.ready=true;
     current.top=view.scrollTop;
-    void decorate();
+    ask.disabled=false;
     if(explicit)schedule();
     return true;
   }
@@ -184,6 +178,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     current={book,doc,controller,index:0,ready:false,changed:false};
     $('current').textContent=book.title;
     theme();
+    mark();
     if(source)return locate(source,previous||{bookId:book.id,paragraph:null,
       chapter:clamp(state.chapter,doc.chapters.length-1),offset:state.offset});
     view.focus({preventScroll:true});
@@ -269,85 +264,24 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     }
     panel('阅读设置',controls);
   }
-  const selection=()=>current?.ready&&excerpt(text,chapterRange(text));
-  const place=pick=>{
-    const {book,doc,index}=current;
-    return {bookId:book.id,title:book.title,author:book.author||'',chapter:index,
-      chapterTitle:text.querySelector('h1')?.textContent||doc.chapters[index].title,
-      offset:position().offset,paragraph:pick.paragraph??null,start:pick.start??null,quote:pick.quote,
-      simplified:prefs.script==='cn'&&!!converter};
-  };
-  // 每一章画一次线：自己的划线和想法、微信读书里的划线。原文对不上的就不画，仍留在笔记里。
-  async function decorate(){
-    const active=current,{index,doc,book}=active;
-    if(doc.renderPage)return;
-    let own;
-    try{own=await notebook.of(bookIds(book));}catch{return;}
-    if(current!==active||active.index!==index||!active.ready)return;
-    const lines=text.querySelectorAll('p');
-    marks=own.filter(note=>note.source.quote&&note.source.chapter===index&&!note.source.from)
-      .map(note=>({note,quote:note.source.quote,ranges:locateQuote(text,note.source)}));
-    const known=new Set(marks.map(m=>m.quote));
-    for(const item of [...(book.read?.marks||[]),...(book.read?.thoughts||[]).map(t=>({text:t.quote,thought:t.text}))]){
-      if(!item.text||known.has(item.text)||item.text.length<4)continue;
-      const quote=show(item.text.trim());
-      if(![...lines].some(p=>p.textContent.includes(quote.split('\n')[0])))continue;
-      marks.push({away:item,quote,ranges:locateQuote(text,{quote})});
-    }
-    marks=marks.filter(m=>m.ranges.length);
-    paint({mark:marks.filter(m=>m.away?!m.away.thought:kindOf(m.note)!=='thought').flatMap(m=>m.ranges),
-      thought:marks.filter(m=>m.away?.thought||m.note&&kindOf(m.note)==='thought').flatMap(m=>m.ranges)});
+  function selection(){
+    if(current?.ready&&!current.doc.renderPage)return excerpt(text,chapterRange(text));
   }
-  notebook.watch(()=>{if(current?.ready)void decorate();});
-  const chapterText=()=>{
-    const {doc,index}=current;
-    return {label:doc.renderPage?'本页概括':'本章概括',
-      text:async()=>doc.pageText?doc.pageText(index):doc.chapters[index].paragraphs.join('\n')};
-  };
-  // 打开侧栏会改变排版宽度。以选中的这句为准，前后停在同一处，手机上露在面板上方。
-  function consult(pick,kind){
+  function consult(pick){
+    pressed=null;
     if(!current?.ready||signal.aborted)return;
-    const range=chapterRange(text)?.cloneRange()||pick.ranges?.[0];
-    const before=range?.getBoundingClientRect().top;
-    tutor.open({source:place(pick),kind,sentence:pick.sentence,context:pick.context||'',chapter:chapterText()});
-    clearRange(text);
-    if(!range)return;
-    paint({pick:pick.ranges||[range]});
-    const now=range.getBoundingClientRect(),room=tutor.top?.()??view.getBoundingClientRect().bottom;
-    view.scrollTop+=now.top-before;
-    const after=range.getBoundingClientRect(),limit=Math.min(view.getBoundingClientRect().bottom,room)-14;
-    if(after.bottom>limit)view.scrollTop+=Math.min(after.bottom-limit,Math.max(0,after.top-view.getBoundingClientRect().top-14));
+    if(pick?.tooLong)return notify('选文最多 1000 字，请缩短后再试');
+    const {book,doc,index}=current;
+    companion.open({bookId:book.id,title:book.title,author:book.author||'',chapter:index,
+      chapterTitle:text.querySelector('h1')?.textContent||doc.chapters[index].title,
+      offset:position().offset,paragraph:pick?.paragraph??null,quote:pick?.quote??'',
+      simplified:!!pick&&prefs.script==='cn'&&!!converter},pick?.sentence);
   }
-  async function act(name,pick){
-    if(!current?.ready)return;
-    if(name==='copy'){await ui.copy(pick.quote);return clearRange(text);}
-    if(name==='ask'||name==='word')return consult(pick,name);
-    if(name==='think'){
-      clearRange(text);
-      return companion.open({view:'write',source:place(pick),note:pick.note&&kindOf(pick.note)!=='excerpt'?pick.note:null});
-    }
-    try{
-      if(name==='unmark'){if(!bare(pick.note))return;await notebook.remove(pick.note);return notify('已删掉这条划线');}
-      await notebook.save({source:place(pick),kind:name==='keep'?'excerpt':'mark'});
-      clearRange(text);
-      notify(name==='keep'?'已摘抄，在「笔记」里能看到':'已划线');
-    }catch(error){notify(error.message);}
-  }
-  const menu=createPickMenu({ui,text,scroller:view,act,pick:range=>excerpt(text,range),
-    enabled:()=>!!current?.ready&&!root.hidden&&!$('panel').open&&!companion.active});
-  // 点一下画过线的地方，弹出同一条菜单。
-  text.addEventListener('click',event=>{
-    if(!current?.ready||chapterRange(text)||menu.open)return;
-    const hit=marks.find(m=>m.ranges.some(range=>Array.from(range.getClientRects()).some(r=>
-      event.clientX>=r.left-2&&event.clientX<=r.right+2&&event.clientY>=r.top-2&&event.clientY<=r.bottom+2)));
-    if(!hit)return;
-    const lines=Array.from(text.querySelectorAll('p')),first=hit.ranges[0];
-    const paragraph=lines.findIndex(p=>p.contains(first.startContainer));
-    const plain=bare(hit.note);
-    menu.show({quote:hit.quote,paragraph,start:first.startOffset,ranges:hit.ranges,note:hit.note,sentence:hit.quote,
-      context:lines[paragraph]?.textContent||''},()=>hit.ranges.flatMap(range=>Array.from(range.getClientRects())),
-      ['ask','copy',...(plain?['unmark']:hit.away?['mark']:[]),'think','keep','word']);
-  });
+  // 手机轻触和桌面按下按钮都可能在 click 前收起选区。只为这次按下暂存选文。
+  ask.onpointerdown=()=>{pressed=selection();};
+  ask.onpointercancel=()=>{pressed=null;};
+  ask.onmousedown=e=>{if(pressed)e.preventDefault();};
+  ask.onclick=e=>consult((e.detail&&pressed)||selection());
   $('return-position').onclick=()=>{
     if(current?.review)void returnTo(current.review);
   };
@@ -362,7 +296,12 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     remember();
   };
   $('back').onclick=back;
-  $('reader-notes').onclick=()=>current&&openNotes(current.book);
+  $('save').onclick=()=>{
+    const id=current.book.id,saved=!sync.read(id).saved;
+    if(!sync.change(id,{saved}))return;
+    mark();
+    notify(sync.read(id).saved?'已加入我的书架':'已移出书架');
+  };
   $('tune').onclick=configure;
   $('toc').onclick=toc;
   $('prev').onclick=()=>go(current.index-1);
@@ -395,14 +334,10 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const noFocus=ui.root===document&&e.target===document.body&&!document.querySelector('dialog[open]');
     if(!current||root.hidden||(!root.contains(e.target)&&!noFocus)||$('panel').open||e.defaultPrevented||
       e.isComposing||e.metaKey||e.altKey||e.ctrlKey||e.shiftKey||e.target===seek)return;
-    if(e.key==='Escape'&&!e.repeat){
-      e.preventDefault();
-      if(menu.open){menu.hide();clearRange(text);}
-      else if(!tutor.close())back();
-    }
+    if(e.key==='Escape'&&!e.repeat){e.preventDefault();back();}
     if(e.key==='Enter'&&e.target===view&&!e.repeat){
       const pick=selection();
-      if(pick&&!pick.tooLong){e.preventDefault();menu.hide();consult(pick,'ask');}
+      if(pick){e.preventDefault();consult(pick);}
     }
     if(['ArrowLeft','ArrowRight'].includes(e.key)&&view.scrollWidth<=view.clientWidth){
       if(chapterRange(text))return;
@@ -417,14 +352,5 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(current?.doc.renderPage)reflow=setTimeout(()=>{if(current)go(current.index,position().offset,false);},150);
     else if(current?.ready)meter();
   },{signal});
-  return {open,exit,prepare,locate,go,active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
-    // 小书童关上时排版宽度会变。盯住屏幕最上面那一段，变完停回原处，再去掉临时标出的那句。
-    around(change){
-      const edge=view.getBoundingClientRect().top;
-      const line=current?.ready&&Array.from(text.querySelectorAll('p')).find(p=>p.getBoundingClientRect().bottom>edge+4);
-      const before=line&&line.getBoundingClientRect().top;
-      change();
-      erase('pick');
-      if(line)view.scrollTop+=line.getBoundingClientRect().top-before;
-    },destroy:()=>exit(false)};
+  return {open,exit,prepare,locate,active:()=>current?.book.id,destroy:()=>exit(false)};
 }

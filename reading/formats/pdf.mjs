@@ -52,14 +52,7 @@ export async function openPdf(bytes, fallback, signal) {
     return closing
   }
 
-  // 一页的文字，按 PDF 自带的换行拼好。扫描版没有文字层，返回空串。
-  async function pageText(index) {
-    const page = await document.getPage(index + 1)
-    const { items } = await page.getTextContent()
-    return items.map(item => (item.str ?? '') + (item.hasEOL ? '\n' : '')).join('')
-  }
-
-  async function renderPage(index, canvas, cssWidth, renderSignal, layer) {
+  async function renderPage(index, canvas, cssWidth, renderSignal) {
     if (closing) throw aborted()
     renderSignal?.throwIfAborted()
     if (!Number.isInteger(index) || index < 0 || index >= document.numPages) {
@@ -84,18 +77,6 @@ export async function openPdf(bytes, fallback, signal) {
       task = page.render({ canvas, viewport, annotationMode: pdf.AnnotationMode.DISABLE })
       await task.promise
       if (cancelled) throw aborted()
-      if (layer) {
-        // 透明的文字盖在页面图上，选字、复制和问书童都从这里取。取不到文字时照样能看。
-        const scale = cssWidth / page.getViewport({ scale: 1 }).width
-        layer.style.setProperty('--total-scale-factor', String(scale))
-        try {
-          await new pdf.TextLayer({ textContentSource: await page.getTextContent(), container: layer,
-            viewport: page.getViewport({ scale }) }).render()
-        } catch { layer.replaceChildren() }
-        layer.style.width = canvas.style.width
-        layer.style.height = canvas.style.height
-        if (cancelled) throw aborted()
-      }
     } catch (error) {
       if (cancelled || closing) throw aborted()
       throw error
@@ -118,14 +99,7 @@ export async function openPdf(bytes, fallback, signal) {
     const chapters = Array.from({ length: document.numPages }, (_, index) => ({
       title: '第 ' + (index + 1) + ' 页', paragraphs: [],
     }))
-    // 抽几页看有没有文字。整本都没有，就是扫描版。
-    let letters = 0
-    const step = Math.max(1, Math.floor(document.numPages / 6))
-    for (let i = 0; i < document.numPages && letters < 20; i += step) {
-      letters += (await pageText(i).catch(() => '')).replace(/\s/gu, '').length
-      signal?.throwIfAborted()
-    }
-    return { title, author, chapters, renderPage, pageText, scanned: letters < 20, close }
+    return { title, author, chapters, renderPage, close }
   } catch (error) {
     await close()
     signal?.throwIfAborted()

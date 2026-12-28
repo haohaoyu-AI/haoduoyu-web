@@ -1,15 +1,8 @@
+import {catalog,searchCatalog} from '../library/index.mjs';
 import {createSync,fileID,openStore} from './store.mjs';
 import {button,el,createUI} from './common.mjs';
 import {icon,jacket} from './art.mjs';
-import {buildShelf,notesOf,progressOf} from './shelf.mjs';
-import {createCovers} from './covers.mjs';
-import {createChat} from './chat.mjs';
 import {createCompanion} from './companion.mjs';
-import {createNotebook} from './notebook.mjs';
-import {createPickMenu} from './pick-menu.mjs';
-import {createTutor} from './tutor.mjs';
-import {findInBook} from './reader-selection.mjs';
-import {recordList,recordPage} from './record.mjs';
 import {canLocate,createReader} from './reader.mjs';
 
 export function mountReading(root,onBack){
@@ -19,19 +12,20 @@ const {$,app,panel,notify}=ui;
 const scroll=onBack?app:window;
 const home=()=>onBack?onBack():location.assign('/');
 if(onBack)$('return-home').onclick=e=>{e.preventDefault();onBack();};
-for(const mark of root.querySelectorAll('[data-icon]'))mark.innerHTML=icon(mark.dataset.icon);
+const companionIcon='<svg viewBox="0 0 24 24" aria-hidden="true" class="icon"><path d="M6 10V8a6 6 0 0 1 12 0v2M10 8v1m4-1v1M2 11q5 0 10 3 5-3 10-3v8q-5 0-10 3-5-3-10-3zM12 14v8"/></svg>';
+for(const mark of root.querySelectorAll('[data-icon]')){
+  mark.innerHTML=mark.dataset.icon==='companion'?companionIcon:icon(mark.dataset.icon);
+}
 const query=$('query');
 const page=$('library');
-const record=$('record'), recordView=$('record-view');
-let session, store, sync, reader, companion, tutor, chat, notebook, covers, recordMenu, opening, locked=false;
-let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, shelf=[], reading=null, own=new Map();
+let session, store, sync, reader, companion, opening, requestedId, locked=false;
+let screen='discover', filter='全部', library=[], drive=[];
 let lastFocus, oldScroll=0;
 
 function destroy(){
   if(locked)return;
   locked=true;
   companion?.close();
-  tutor?.close();
   lifetime.abort();
   opening?.abort();
   sync?.stop();
@@ -44,8 +38,7 @@ function destroy(){
 function lock(){
   destroy();
   if(!onBack)document.title='书房 · 好多鱼';
-  $('reader').hidden=record.hidden=true;
-  recordView.replaceChildren();
+  $('reader').hidden=true;
   $('busy').hidden=true;
   $('busy-label').textContent='';
   $('current').textContent='';
@@ -60,25 +53,21 @@ async function request(path,options={},consume){
   const controller=new AbortController();
   const cancel=()=>controller.abort();
   const sources=[ui.signal,options.signal].filter(Boolean);
-  // 限的是「多久没有动静」，不是总时长。慢网下大书一直在收就不打断。
-  const limit=options.signal||options.slow?30000:9000;
-  let timer;
-  const alive=()=>{clearTimeout(timer);timer=setTimeout(()=>controller.abort(new DOMException('读取超时','TimeoutError')),limit);};
-  alive();
+  const timer=setTimeout(()=>controller.abort(new DOMException('读取超时','TimeoutError')),options.signal?45000:9000);
   try{
     for(const source of sources){
       if(source.aborted)throw new DOMException('已取消','AbortError');
       source.addEventListener('abort',cancel,{once:true});
     }
     const response=await fetch('/api/reading/'+path,{...options,signal:controller.signal,credentials:'same-origin',cache:'no-store',
-      headers:{...(session?{'X-Reading-Owner':session.scope}:{}),
+      headers:{...(path.startsWith('public/')?{'X-Reading-Layout':'local'}:{}),...(session?{'X-Reading-Owner':session.scope}:{}),
         ...(options.body?{'Content-Type':'application/json','X-CSRF-Token':session.csrf}:{})}});
     if(response.status===401||response.status===403||(path==='session'&&response.status===404)){
       if(!locked)lock();
       throw new Error('登录状态已变化');
     }
     if(locked)throw new Error('请重新登录');
-    return await consume(response,alive);
+    return await consume(response);
   }finally{
     clearTimeout(timer);
     for(const source of sources)source.removeEventListener('abort',cancel);
@@ -91,226 +80,128 @@ async function remote(path,options){
     return response.json();
   });
 }
-const reasons={format:'这种格式在这里打不开，转成 EPUB 或 TXT 再放进来',size:'文件太大，EPUB 和 PDF 最大 128 MB，TXT 最大 16 MB',
-  empty:'文件是空的，请重新放一次',file:'云盘没有给出可读的内容，请重新放一次'};
-const bookIds=book=>[book.id,...(book.read?['weread-'+book.read.id]:[])];
-const state=book=>progressOf(book,sync.read(book.id));
-function arrange(){
-  shelf=buildShelf({local,drive,weread,meta,links}).map(book=>({...book,now:state(book)}))
-    .sort((a,b)=>b.now.at-a.now.at||a.title.localeCompare(b.title,'zh'));
+function label(book){
+  if(book.id.startsWith('local-'))return '本机 · '+book.format.toUpperCase();
+  if(book.id.startsWith('drive-'))return '云盘 · '+book.format.toUpperCase();
+  return book.description;
 }
-const count=book=>notesOf(book)+bookIds(book).reduce((n,id)=>n+(own.get(id)||0),0);
-const filters={
-  '全部':()=>true,'在读':b=>b.now.progress>0&&b.now.progress<100,'读完':b=>b.now.progress===100,
-  '有笔记':b=>count(b)>0,'能直接读':b=>!b.bodyless
-};
 function collect(){
-  const words=query.value.trim().normalize('NFKC').toLowerCase().split(/\s+/u).filter(Boolean);
-  return shelf.filter(b=>words.every(k=>(b.title+' '+b.author).normalize('NFKC').toLowerCase().includes(k))&&filters[filter](b));
+  const q=query.value.trim().normalize('NFKC').toLowerCase();
+  const inShelf=screen==='shelf';
+  const privateBooks=[...library,...drive].filter(b=>!q||q.split(/\s+/u).every(k=>
+    (b.title+' '+b.author).normalize('NFKC').toLowerCase().includes(k)));
+  const matches=[...privateBooks,...searchCatalog(q)];
+  const allowed=inShelf?matches.filter(b=>sync.read(b.id).saved):matches;
+  if(inShelf)allowed.sort((a,b)=>sync.read(b.id).updatedAt-sync.read(a.id).updatedAt);
+  if(filter==='全部')return allowed;
+  if(filter==='在读')return allowed.filter(b=>sync.read(b.id).progress>0&&sync.read(b.id).progress<100);
+  if(filter==='已读完')return allowed.filter(b=>sync.read(b.id).progress===100);
+  return allowed.filter(b=>b.category===filter);
 }
-function displayPercent(progress){return progress===100?100:Math.min(99.9,Math.max(.1,Math.round(progress*10)/10));}
 function showResume(){
   const box=$('resume');
-  const recent=shelf.find(b=>b.now.progress>0&&b.now.progress<100&&b.now.at);
+  const recent=[...library,...drive,...catalog].filter(b=>{
+    const s=sync.read(b.id);
+    return (screen!=='shelf'||s.saved)&&s.progress>0&&s.progress<100;
+  }).sort((a,b)=>sync.read(b.id).updatedAt-sync.read(a.id).updatedAt)[0];
   box.hidden=!recent||!!query.value||filter!=='全部';
   box.replaceChildren();
   if(box.hidden)return;
-  const link=button('',()=>choose(recent),'resume');
-  const art=jacket(recent);
-  covers(recent,art);
-  link.append(art,el('strong',recent.title),el('small',displayPercent(recent.now.progress)+'%'),el('span','接着读 ›'));
+  const s=sync.read(recent.id);
+  const link=button('',()=>open(recent),'resume');
+  link.append(jacket(recent),el('strong',recent.title),el('small','已读 '+displayPercent(s.progress)+'%'),
+    el('span','继续阅读 ›'));
   box.append(link);
 }
+function displayPercent(progress){return progress===100?100:Math.min(99.9,Math.max(.1,Math.round(progress*10)/10));}
 function card(book){
+  const state=sync.read(book.id);
   const node=el('article',null,'book');
-  const open=button('',()=>choose(book),'open');
-  open.dataset.book=book.id;
-  const art=jacket(book),marks=count(book);
-  covers(book,art);
-  open.append(art,el('strong',book.title),el('span',book.author||'作者不详','author'));
-  const {progress}=book.now;
-  const hint=[progress===100?'读完':progress>0?displayPercent(progress)+'%':'',marks?'笔记 '+marks:''].filter(Boolean).join(' · ');
-  open.append(el('small',hint||(book.bodyless?'':book.format.toUpperCase()),'hint'));
-  open.setAttribute('aria-label',(book.bodyless?'看《':'阅读《')+book.title+'》'+(book.bodyless?'的划线':''));
-  node.append(open);
-  if(book.maybe?.length)node.append(button('和微信读书里的是同一本？',()=>askSame(book),'same'));
-  return node;
-}
-// 书名像、作者没法确定时，由本人点一次。选过就记住。
-function askSame(book){
-  const save=async id=>{
-    links={...links,[book.id]:id};
-    $('panel').close();
+  const read=button('',()=>open(book),'open');
+  read.setAttribute('aria-label','阅读《'+book.title+'》');
+  read.append(jacket(book),el('strong',book.title),el('span',book.author||'作者不详','author'));
+  const hint=el('small',label(book),'hint');
+  if(state.progress>0)hint.textContent+=(state.progress===100?' · 已读完':' · '+displayPercent(state.progress)+'%');
+  read.append(hint);
+  const star=button('',()=>{
+    const saved=!sync.read(book.id).saved;
+    if(!sync.change(book.id,{saved}))return;
     draw();
-    await store.put([['prefs','links',links]]).catch(()=>notify('没有记住这次选择，下次还会再问'));
-  };
-  panel('是同一本书吗？',el('p','云盘或本机里的《'+book.title+'》'+(book.author?'，'+book.author:'')+'。合并后在这里读正文，微信读书的划线和想法都保留。'),
-    ...book.maybe.slice(0,4).map(read=>button('是《'+read.title+'》'+(read.author?' · '+read.author:''),()=>save(String(read.id)),'primary')),
-    button('不是同一本',()=>save(''),'line'));
+    notify(saved?'已加入我的书架':'已移出书架，阅读进度保留');
+  },'star');
+  star.innerHTML=icon('shelf');
+  star.setAttribute('aria-pressed',String(state.saved));
+  star.title=(state.saved?'移出书架':'加入书架')+' · '+book.title;
+  star.setAttribute('aria-label',star.title);
+  node.append(read,star);
+  return node;
 }
 function draw(){
   if(locked||!sync||page.hidden)return;
-  arrange();
-  const result=collect(),q=query.value.trim();
-  $('heading').replaceChildren(q?'搜索结果':'书架',el('small',result.length+' 本'));
-  $('filters').replaceChildren(...Object.keys(filters).map(name=>{
-    const b=button(name,()=>{
-      filter=name;
+  const inShelf=screen==='shelf';
+  const q=query.value.trim();
+  const result=collect();
+  const categories=inShelf?['全部','在读','已读完']:['全部',...new Set([...library,...drive,...catalog].map(b=>b.category))];
+  const list=$('books');
+  const headline=q?'搜索结果':inShelf?'我的书架':'精选书库';
+  $('local-status').hidden=!inShelf||session.sync!==false;
+  $('heading').replaceChildren(headline,el('small',result.length+' 本'));
+  $('filters').replaceChildren(...categories.map(c=>{
+    const b=button(c,()=>{
+      filter=c;
       draw();
       $('filters').querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
     });
-    b.setAttribute('aria-pressed',String(filter===name));
+    b.setAttribute('aria-pressed',String(filter===c));
     return b;
   }));
+  $('foot').hidden=!result.some(b=>b.id.startsWith('lib-'));
   showResume();
   $('note').hidden=!!result.length;
-  if(!result.length)$('note').replaceChildren(...(shelf.length?[el('strong',q?'书架里没有这本':'这里暂时没有书'),button('看全部',()=>{filter='全部';query.value='';draw();},'line')]:
-    [el('strong','把想读的书放进来'),el('span','把 EPUB、TXT 或文字版 PDF 放进云盘「好多鱼书房」文件夹，这里会自动出现。')]));
-  $('books').replaceChildren(...result.map(card));
-  const list=$('problems');
-  list.hidden=!problems.length||!!q||filter!=='全部';
-  list.replaceChildren(...(list.hidden?[]:[el('h3','云盘里还有 '+problems.length+' 个文件打不开'),
-    ...problems.map(item=>{const line=el('p',item.name);line.append(el('small',reasons[item.problem]||reasons.file));return line;})]));
+  if(!result.length){
+    const msg=q?'没有找到可直接阅读的版本':filter!=='全部'?'这里暂时没有书':'把想读的书加到这里';
+    $('note').replaceChildren(el('strong',msg),el('span',q?'换个书名、作者或导入自己的电子书。':'在「找书」点书签图标，或者导入 EPUB、TXT 和 PDF。'),
+      button('回到全部书籍',()=>switchTab('discover'),'line'));
+  }
+  list.replaceChildren(...result.map(card));
 }
-async function countOwn(){
-  try{
-    const next=new Map();
-    for(const note of await notebook.all())next.set(note.source.bookId,(next.get(note.source.bookId)||0)+1);
-    own=next;
-  }catch{/* 本机笔记读不出时，书架照常显示 */}
+function switchTab(which){
+  screen=which;
+  filter='全部';
+  query.value='';
+  query.placeholder=which==='shelf'?'在我的书架中查找':'搜索书名或作者';
+  for(const id of ['shelf','discover'])$(id).setAttribute('aria-pressed',String(id===which));
+  draw();
+  scroll.scrollTo(0,0);
 }
-function remember(book){
-  lastFocus=book.id;
-  oldScroll=onBack?app.scrollTop:window.scrollY;
-}
-function comeBack(){
+function fromReader(){
   if(!onBack)document.title='书房 · 好多鱼';
-  $('reader').hidden=record.hidden=true;
-  recordView.replaceChildren();
+  $('reader').hidden=true;
   page.hidden=false;
-  reading=null;
   draw();
   scroll.scrollTo(0,oldScroll);
-  if(lastFocus)Array.from(root.querySelectorAll('.open')).find(b=>b.dataset.book===lastFocus)?.focus({preventScroll:true});
-  void countOwn().then(draw);
+  if(lastFocus)Array.from(root.querySelectorAll('.open')).find(b=>b.getAttribute('aria-label')===lastFocus)?.focus({preventScroll:true});
 }
-function fromReader(){comeBack();}
-const choose=book=>book.bodyless?showRecord(book):open(book);
-// 没有正文的书：先看封面、进度、划线和想法，再决定去不去微信读书接着读。
-const recordSource=(book,item,chapter)=>({bookId:book.id,title:book.title,author:book.author||'',chapter:Math.max(0,chapter?.index||0),
-  chapterTitle:chapter?.title||'',offset:0,paragraph:null,start:null,quote:item.text,from:'weread'});
-function showRecord(book,quote){
-  if(opening||locked)return false;
-  if(!page.hidden)remember(book);
-  if(!onBack&&!page.hidden)history.pushState({reading:true},'',location.pathname+'#read');
-  reading=book;
-  page.hidden=true;
-  record.hidden=false;
-  if(!onBack)document.title=book.title+' · 好多鱼书房';
-  $('record-title').textContent=book.title;
-  const mine=bookIds(book).reduce((n,id)=>n+(own.get(id)||0),0);
-  recordView.replaceChildren(recordPage(book,{cover:covers,own:mine,onOwn:()=>openNotes(book),
-    onItem:(item,chapter,node)=>recordMenu.show({quote:item.text,item,chapter,sentence:item.text,context:''},()=>node.getClientRects(),
-      ['ask','copy','think','keep','word'])}));
-  recordView.scrollTo(0,0);
-  recordView.focus({preventScroll:true});
-  if(quote)Array.from(recordView.querySelectorAll('.record-quote')).find(p=>p.textContent===quote)?.scrollIntoView({block:'center'});
-  return true;
-}
-function leaveRecord(){
-  recordMenu.hide();
-  tutor.close();
-  comeBack();
-}
-async function actOnRecord(name,pick){
-  const book=reading;
-  if(!book||record.hidden)return;
-  const {item,chapter}=pick;
-  const source=recordSource(book,{text:pick.quote},chapter);
-  if(name==='copy'){await ui.copy(pick.quote);return;}
-  if(name==='think')return companion.open({view:'write',source});
-  if(name==='ask'||name==='word')return tutor.open({source,kind:name,sentence:item?.text||pick.quote,context:item?.text||'',bodyless:true,
-    marks:chapter?.items.map(i=>i.text).filter(Boolean)});
-  try{
-    await notebook.save({source,kind:name==='keep'?'excerpt':'mark'});
-    notify(name==='keep'?'已摘抄，在「笔记」里能看到':'已划线');
-  }catch(error){notify(error.message);}
-}
-function openNotes(book){
-  tutor.close();
-  companion.open({view:'book',source:{bookId:book.id},books:bookIds(book),more:!book.bodyless&&notesOf(book)?()=>{
-    const box=el('section',null,'away-notes');
-    box.append(el('h3','微信读书里的划线和想法'),recordList(book.read,{jump:item=>{
-      const chapters=reader.active()===book.id&&reader.chapters();
-      const spot=chapters&&findInBook(chapters,item.text,item.ch?.[1]);
-      if(!spot)return notify('手头这一版里没有找到这句');
-      companion.close();
-      void reader.locate({bookId:book.id,...spot,offset:0});
-    }}));
-    return box;
-  }:null});
-}
-async function locate(source,returning=false){
-  if(locked)return false;
-  // 打开原件可能需要等待，固定本次请求的书和位置。
-  const {bookId,chapter,offset,paragraph,quote,from}=source||{};
-  const target={bookId,chapter,offset,paragraph,returning};
-  arrange();
-  const book=shelf.find(item=>bookIds(item).includes(bookId));
-  if(!book){
-    notify(bookId?.startsWith('lib-')?'这本站内经典已经撤下，笔记还在。把这本书放进云盘就能接着读。':'书架上找不到这本书，请先放进云盘或重新导入');
-    return false;
-  }
-  if(opening){
-    notify('正在打开书籍，请稍后再试');
-    return false;
-  }
-  if(book.bodyless)return showRecord(book,quote);
-  // 在微信读书的划线上写的笔记没有章节位置，打开正文后按原句找。
-  if(from==='weread'||bookId!==book.id){
-    if(reader.active()!==book.id&&!await open(book,null,{...target,bookId:book.id,chapter:0,offset:0,paragraph:null}))return false;
-    const spot=findInBook(reader.chapters(),quote||'',source.chapterTitle);
-    if(!spot){notify('手头这一版里没有找到这句');return false;}
-    return !!await reader.locate({bookId:book.id,...spot,offset:0,returning});
-  }
-  if(reader.active()!==book.id)return open(book,null,target);
-  const found=await reader.locate(target);
-  if(!found)notify('找不到这条笔记的原文位置');
-  return !!found;
-}
-// 云盘的书每次向网站要，不在服务器留副本。最近读的三本留在本机，再打开更快，断网也能接着读。
 async function obtain(book,signal){
-  const saved=await store.get('blobs',book.id).catch(()=>null);
-  if(saved)return saved;
-  if(!book.cloud)throw new Error('本机没有找到原件，请再次导入同一个文件');
-  const blob=await request('drive/'+book.id,{signal},async(response,alive)=>{
-    if(!response.ok)throw new Error(response.status===404?'云盘里的这个文件有变动，请刷新书架再试':'云盘暂时没有响应，请稍后重试');
-    const total=Number(response.headers.get('X-Reading-Size'))||book.size||0,parts=[];
-    let got=0;
-    const stream=response.body.getReader();
-    for(;;){
-      const {done,value}=await stream.read();
-      if(done)break;
-      alive();
-      parts.push(value);
-      got+=value.byteLength;
-      if(total>1048576)$('busy-label').textContent='正在从云盘取《'+book.title+'》 '+Math.min(99,Math.floor(100*got/total))+'%';
+  if(book.id.startsWith('local-')){
+    const blob=await store.get('blobs',book.id);
+    if(!blob)throw new Error('本机没有找到原件，请再次导入同一个文件');
+    return blob;
+  }
+  const endpoint=book.id.startsWith('lib-')?'public/':'drive/';
+  return request(endpoint+book.id,{signal},async response=>{
+    if(!response.ok)throw new Error(response.status===404?'此版本暂不可用，请刷新书库':'书源暂时没有响应，请稍后重试');
+    if(endpoint==='public/'&&response.headers.get('X-Reading-Layout')==='local'){
+      const {formatBook,fingerprint}=await import('../library/edition.mjs');
+      const {fingerprints}=await import('../library/fingerprints.mjs');
+      const number=Number(book.id.slice(4));
+      const text=(await response.text()).replace(/\r\n?/g,'\n').normalize('NFC');
+      if(await fingerprint(text)!==fingerprints[number])throw new Error('书源版本不符，请重试');
+      signal.throwIfAborted();
+      return new Blob([formatBook(text,number)],{type:'text/plain;charset=utf-8'});
     }
-    return new Blob(parts,{type:response.headers.get('Content-Type')||''});
+    return response.blob();
   });
-  if(await fileID(blob)!==book.id)throw new Error('这次没有收完整，请再点一次');
-  signal.throwIfAborted();
-  void keep(book.id,blob);
-  return blob;
-}
-async function keep(id,blob){
-  if(blob.size>40*1048576)return;
-  try{
-    const kept=[id,...(await store.get('prefs','kept')||[]).filter(x=>x!==id)],mine=new Set(local.map(b=>b.id));
-    const old=kept.splice(3).filter(x=>!mine.has(x));
-    if(old.length)await store.drop('blobs',old);
-    await store.put([['blobs',id,blob],['prefs','kept',kept]]);
-  }catch{/* 空间不够就不留，下次再从云盘取 */}
 }
 function choosePosition(row){
   return new Promise(resolve=>{
@@ -321,20 +212,44 @@ function choosePosition(row){
       choice('云端 · 第 '+(row.chapter+1)+' 节',false),choice('本机 · 第 '+(row.recovery.chapter+1)+' 节',true));
   });
 }
+async function locate(source,returning=false){
+  if(locked)return false;
+  // 打开原件可能需要等待，固定本次请求的书和位置。
+  const {bookId,chapter,offset,paragraph}=source||{};
+  const target={bookId,chapter,offset,paragraph,returning};
+  const book=[...library,...drive,...catalog].find(item=>item.id===bookId);
+  if(!book){
+    notify('本机找不到这本书，请先导入同一版本或刷新书库');
+    return false;
+  }
+  if(opening){
+    notify('正在打开书籍，请稍后再试');
+    return false;
+  }
+  if(reader.active()!==book.id)return open(book,null,target);
+  const found=await reader.locate(target);
+  if(!found)notify('找不到这条笔记的原文位置');
+  return !!found;
+}
 async function open(book,file,source){
   if(opening||locked||(page.hidden&&!source))return false;
   const switching=page.hidden;
-  if(!switching&&book)remember(book);
+  if(!switching){
+    lastFocus=root.activeElement?.getAttribute('aria-label');
+    oldScroll=onBack?app.scrollTop:window.scrollY;
+  }
   const controller=new AbortController(), {signal}=controller;
   $('toast').hidden=true;
   opening=controller;
+  requestedId=book?.id;
   $('busy-label').textContent=file?'正在导入本机…':'正在打开《'+book.title+'》';
   $('busy').hidden=false;
-  const background=!switching?page:record.hidden?$('reader'):record;
+  const background=switching?$('reader'):page;
   background.inert=true;
   $('cancel').focus();
   function finishOpening(){
     if(opening!==controller)return;
+    requestedId=null;
     opening=null;
     background.inert=false;
     $('busy').hidden=true;
@@ -350,18 +265,9 @@ async function open(book,file,source){
     if(file){
       const id=await fileID(file);
       signal.throwIfAborted();
-      const item={id,name:file.name,title:doc.title,author:doc.author,format:file.name.split('.').at(-1).toLowerCase(),category:'本机'};
-      await store.put([['books',id,item],['blobs',id,file]]);
-      local=[item,...local.filter(b=>b.id!==id)];
-      arrange();
-      book=shelf.find(b=>b.id===id);
-    }
-    // 打开过一次就知道书里写的书名和作者，用来和微信读书的记录对上。
-    if(book.cloud&&!book.local&&!meta[book.id]&&(doc.author||doc.title)){
-      meta={...meta,[book.id]:{title:book.format==='epub'?doc.title:'',author:doc.author||''}};
-      void store.put([['prefs','meta',meta]]).catch(()=>{});
-      arrange();
-      book=shelf.find(b=>b.id===book.id)||book;
+      book={id,title:doc.title,author:doc.author,format:file.name.split('.').at(-1).toLowerCase(),category:'本机'};
+      await store.put([['books',id,book],['blobs',id,file]]);
+      library=[book,...library.filter(b=>b.id!==id)];
     }
     signal.throwIfAborted();
     const pending=sync.read(book.id);
@@ -371,12 +277,9 @@ async function open(book,file,source){
       if(which===null){doc.close?.();return;}
       sync.choose(book.id,which);
     }
-    if(doc.scanned&&!await acceptScan(book,signal)){doc.close?.();return false;}
-    const first=!sync.read(book.id).updatedAt&&!source;
-    page.hidden=record.hidden=true;
-    recordView.replaceChildren();
+    if(file&&!sync.read(book.id).saved)sync.change(book.id,{saved:true});
+    page.hidden=true;
     $('reader').hidden=false;
-    reading=book;
     if(!onBack){
       document.title=book.title+' · 好多鱼书房';
       if(!switching)history.pushState({reading:true},'',location.pathname+'#read');
@@ -389,9 +292,6 @@ async function open(book,file,source){
       if(!found)notify('暂时无法显示这条笔记的原文');
       return !!found;
     }
-    await ready;
-    if(first&&book.read?.progress>0&&book.read.progress<100)offerPlace(book,doc);
-    return true;
   }catch(err){
     doc?.close?.();
     if(!signal.aborted&&!locked){
@@ -410,31 +310,6 @@ async function open(book,file,source){
   }finally{
     finishOpening();
   }
-}
-// 扫描版只有图，没有字。先说清楚，再由本人决定要不要只看图。
-async function acceptScan(book,signal){
-  if((await store.get('prefs','scans').catch(()=>null))?.includes(book.id))return true;
-  signal.throwIfAborted();
-  return new Promise(resolve=>{
-    let yes=false;
-    $('panel').addEventListener('close',()=>resolve(yes&&!signal.aborted),{once:true});
-    panel('这本是扫描版',el('p','每一页都是图片，没有文字，所以不能选字、查词、问书童和摘抄。想要这些功能，请换一份 EPUB、TXT 或文字版 PDF。'),
-      button('只看图',()=>{
-        yes=true;
-        $('panel').close();
-        void store.get('prefs','scans').then(old=>store.put([['prefs','scans',[...(old||[]),book.id]]])).catch(()=>{});
-      },'line'));
-  });
-}
-// 在微信读书读过一半的书，第一次在这里打开时，问一声要不要跳过去。只按百分比估，不当成准确位置。
-function offerPlace(book,doc){
-  const percent=book.read.progress;
-  panel('接着上次读？',el('p','微信读书里读到 '+percent+'%。两边排版不同，只能跳到差不多的地方。'),
-    button('跳到 '+percent+'% 附近',()=>{
-      $('panel').close();
-      const at=Math.min(doc.chapters.length-.001,doc.chapters.length*percent/100);
-      void reader.go(Math.floor(at),at%1);
-    },'primary'),button('从头看',()=>$('panel').close(),'line'));
 }
 async function bootstrap(){
   session=await remote('session');
@@ -458,50 +333,23 @@ async function bootstrap(){
       return true;
     }catch{return false;}
   }
-  notebook=createNotebook({scope:session.scope,signal:ui.signal});
-  notebook.watch(()=>{void countOwn();});
-  chat=createChat({scope:session.scope,check,signal:ui.signal});
-  tutor=createTutor({ui,chat,notebook,around:change=>reader?.active()?reader.around(change):change()});
-  companion=createCompanion({ui,scope:session.scope,locate,check,chat,notebook});
-  covers=createCovers({store,request,signal:ui.signal});
-  reader=createReader({ui,sync,settings,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),leave:fromReader,back:onBack||(()=>history.back()),
+  companion=createCompanion({ui,scope:session.scope,locate,check});
+  reader=createReader({ui,sync,settings,companion,returnTo:s=>locate(s,true),leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
-  // 划线页里也能自己选几个字，用的是同一条菜单。
-  recordMenu=createPickMenu({ui,text:recordView,scroller:recordView,act:actOnRecord,enabled:()=>!record.hidden&&!companion.active,
-    pick:range=>{
-      const node=range.startContainer.parentElement?.closest('.record-quote');
-      if(!node||!node.contains(range.endContainer))return;
-      const box=document.createElement('div'),line=el('p',String(range));
-      box.append(line);
-      if(!line.textContent.trim())return;
-      const list=node.closest('.record-list'),titles=Array.from(list.children);
-      const title=titles.slice(0,titles.indexOf(node.parentElement)).filter(n=>n.localName==='h3').at(-1)?.textContent||'';
-      return {quote:line.textContent,item:{text:node.textContent},chapter:{title,index:0,items:[{text:node.textContent}]}};
-    }});
-  const back=onBack||(()=>history.back());
-  $('record-back').onclick=back;
-  record.addEventListener('keydown',event=>{
-    if(event.key!=='Escape'||event.defaultPrevented||event.repeat)return;
-    event.preventDefault();
-    if(recordMenu.open)recordMenu.hide();
-    else if(!tutor.close())back();
-  });
-  [local,meta,links]=await Promise.all([store.get('books'),store.get('prefs','meta').then(v=>v||{}),store.get('prefs','links').then(v=>v||{})]);
-  const saved=await store.get('prefs','cloud').catch(()=>null);
-  if(saved){drive=saved.books||[];problems=saved.problems||[];weread=(await store.get('prefs','weread').catch(()=>null))?.books||[];}
+  library=await store.get('books');
   if(locked)return;
   await sync.init();
-  await countOwn();
   if(locked)return;
-  for(const node of [query,$('shelf-companion'),$('import')])node.disabled=false;
-  $('shelf-companion').onclick=()=>companion.open();
+  for(const node of [query,$('shelf-companion'),$('import'),$('search').querySelector('button')])node.disabled=false;
+  for(const key of ['shelf','discover'])$(key).onclick=()=>switchTab(key);
+  $('shelf-companion').onclick=()=>companion.open(null);
   query.oninput=()=>{filter='全部';draw();};
   $('search').onsubmit=event=>{event.preventDefault();query.blur();draw();};
   $('import').onclick=()=>{
-    panel('加书',el('p','推荐：把 EPUB、TXT 或文字版 PDF 放进云盘根目录的「好多鱼书房」文件夹。手机和电脑都会自动出现，点开就能读。'),
-      session.drive?button('我放好了，刷新书架',()=>{$('panel').close();void loadDrive(generation,true,true);},'primary'):'',
-      el('p','也可以只在这台设备上读一个文件，不上传。清理网页数据会移除它。','muted'),
-      button('选本机文件',()=>{$('panel').close();$('file').click();},'line'));
+    panel('导入书籍',el('p','支持 EPUB、TXT 和 PDF。文件只保存在这台设备的浏览器里，不上传原书。'),
+      el('p',session.sync===false?'书架和进度保存在此设备。清理网页数据会移除本机书籍和进度。':
+        '换设备后导入同一文件，即可同步阅读进度。清理网页数据会移除本机副本。','muted'),
+      button('选择文件',()=>{$('panel').close();$('file').click();},'primary'));
   };
   $('file').onchange=event=>{
     const file=event.target.files[0];
@@ -511,40 +359,28 @@ async function bootstrap(){
   $('cancel').onclick=()=>opening?.abort();
   if(!onBack)window.addEventListener('popstate',()=>{
     if(!locked&&page.hidden){
-      if(companion.back()||tutor.close())history.pushState({reading:true},'',location.pathname+'#read');
-      else if(!record.hidden)leaveRecord();
+      if(companion.back())history.pushState({reading:true},'',location.pathname+'#read');
       else {opening?.abort();reader.exit();}
     }
     else if(location.hash)history.replaceState(null,'',location.pathname);
   },{signal:ui.signal});
-  let asked=0;
-  // 云盘清单两分钟内不重复问。取不到时沿用上次看到的书架，不把书变没。
-  async function loadDrive(ticket,force=false,told=false){
-    if(!session.drive||!force&&Date.now()-asked<120000)return;
-    asked=Date.now();
-    try{
-      const result=await remote('drive',{slow:true});
-      if(locked||ticket!==generation)return;
-      drive=result.books||[];
-      problems=result.problems||[];
-      $('source-status').textContent=result.enabled?'':'还没连上云盘的「好多鱼书房」文件夹。';
-      void store.put([['prefs','cloud',{books:drive,problems}]]).catch(()=>{});
-      draw();
-      if(told)notify('书架已刷新，云盘里有 '+drive.length+' 本能读');
-      if(result.weread){
-        const old=await store.get('prefs','weread').catch(()=>null);
-        if(old?.version!==result.weread.version){
-          const books=await request('weread',{slow:true},response=>{if(!response.ok)throw new Error();return response.json();});
-          if(locked||!Array.isArray(books))return;
-          weread=books;
-          await store.put([['prefs','weread',{version:result.weread.version,books}]]).catch(()=>{});
-        }else weread=old.books;
-        draw();
-      }
-    }catch{
-      asked=0;
-      if(!locked)$('source-status').textContent='云盘暂时连不上，先显示上次的书架。';
+  async function loadDrive(ticket){
+    let result;
+    try {result=session.drive===false?{books:[]}:await remote('drive');}catch{ /* A failed refresh can't confirm access. */ }
+    if(locked||ticket!==generation)return;
+    drive=(result?.books||[]).map(b=>({...b,category:'云盘'}));
+    $('source-status').textContent=result?'':'云盘书库暂时无法连接，其他书籍可正常阅读。';
+    const lost=id=>id?.startsWith('drive-')&&!drive.some(book=>book.id===id);
+    if(lost(requestedId))opening?.abort();
+    if(lost(reader.active())){
+      companion.close();
+      opening?.abort();
+      reader.exit();
+      if(!onBack)history.replaceState(null,'',location.pathname);
+      notify('此云盘版本已变更或暂时不可用');
     }
+    if(!drive.length&&filter==='云盘')filter='全部';
+    draw();
   }
   async function recheck(){
     if(document.hidden||locked)return;
@@ -554,13 +390,10 @@ async function bootstrap(){
       if(ticket!==generation||locked)return;
       if(session.scope!==current.scope)return lock();
       session=current;
-      delete app.dataset.checking;
       await Promise.all([loadDrive(ticket),sync.refresh().catch(()=>notify('暂时无法更新进度'))]);
+      if(ticket===generation)delete app.dataset.checking;
     }catch{
-      // 登录失效时 request 已经锁上。走到这里只是网络不通，继续看本机已有的内容，写入等联网。
-      if(ticket!==generation||locked)return;
-      delete app.dataset.checking;
-      notify('网络不通，先看本机已有的内容');
+      if(ticket===generation&&!locked)lock();
     }
   }
   function cover(){generation++;app.dataset.checking='true';}
@@ -570,7 +403,7 @@ async function bootstrap(){
   window.addEventListener('pageshow',e=>{if(e.persisted)recheck();},options);
   window.addEventListener('online',recheck,options);
   draw();
-  await loadDrive(generation,true);
+  await loadDrive(generation);
 }
 if(!onBack&&location.hash)history.replaceState(null,'',location.pathname);
 if(!onBack&&typeof BroadcastChannel==='function'){
@@ -586,10 +419,8 @@ function back(){
   if(locked)return false;
   if(companion?.back())return true;
   if($('panel').open)$('panel').close();
-  else if(tutor?.close())return true;
   else if(opening)opening.abort();
   else if(reader?.active())reader.exit();
-  else if(!record.hidden)leaveRecord();
   else return false;
   return true;
 }

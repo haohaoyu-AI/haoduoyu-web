@@ -1,10 +1,10 @@
-// 在仓库根目录 npm run build 之后运行：node reading/tests/installed.mjs [截图目录]
-// 用真正要发布的 Worker 走一遍：工作台里点「书房」、打开云盘里的书、选字、问书童、摘抄、关掉再开接着读。
-// 临时账号、临时数据库，所有出站请求由假云盘接收，不连真实服务。
+// Opt in to a real mirror test of the installed workbench bundle.
+// Run from the root after npm run build. Uses a disposable local user and DB.
 import {fixture, USERNAME, PASSWORD} from '../../tests/harness.mjs';
 import {chromium} from 'playwright';
-import {fillShelf} from './sample-shelf.mjs';
-import {secret,simulatedDrive} from './server-drive-fixture.mjs';
+import {sampleEpub,samplePdf} from './formats-fixtures.mjs';
+import {catalog} from '../library/index.mjs';
+import {mirrors} from '../library/source.mjs';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -12,8 +12,9 @@ import {mkdir,mkdtemp,readFile,rm} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import assert from 'node:assert/strict';
 
+const allowed=new Set(catalog.flatMap(b=>mirrors(b.id.slice(4))));
 const tmp=await mkdtemp(join(tmpdir(),'hdy-reading-'));
-const dir=process.argv[2]?process.argv[2]+'/':fileURLToPath(new URL('../artifacts/installed/',import.meta.url));
+const dir=fileURLToPath(new URL('../artifacts/installed/',import.meta.url));
 const worker=fileURLToPath(new URL('../../dist/server/index.js',import.meta.url));
 const runtime=JSON.parse(await readFile(new URL('../../runtime.json',import.meta.url)));
 const reserve=createServer();
@@ -22,9 +23,10 @@ const port=reserve.address().port;
 const origin='http://127.0.0.1:'+port;
 await new Promise(resolve=>reserve.close(resolve));
 const app=await fixture(null,{port,origin,persist:tmp});
-const drive=simulatedDrive(),errors=[];
-await fillShelf(drive);
+const errors=[];
+const requests=[];
 let browser;
+let mirrorCount=0;
 try{
   await mkdir(dir,{recursive:true});
   const owner=(await app.db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
@@ -32,12 +34,14 @@ try{
     compatibilityDate:runtime.compatibility_date,compatibilityFlags:runtime.compatibility_flags,
     d1Databases:['DB'],d1Persist:tmp,host:'127.0.0.1',port,bindings:{
       SITE_ORIGIN:origin,LOGIN_REQUIRED:'1',DAILY_NOTES_OWNER_ID:owner,MEMOS_OWNER_ID:owner,
-      PUBLIC_BUSINESS_USER_ID:owner,PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',RECORDING_LIBRARY:'1',DIARY_PAGE:'1',DRIVE_ARCHIVE_AUDIO:secret
+      PUBLIC_BUSINESS_USER_ID:owner,PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',RECORDING_LIBRARY:'1',DIARY_PAGE:'1'
     },
-    outboundService(req){
-      if(req.headers.has('cookie')||req.headers.has('x-reading-owner'))errors.push('带着登录信息出站');
-      if(!/(?:googleapis\.com|weread\.qq\.com)$/.test(new URL(req.url).hostname))return new Response(null,{status:502});
-      return drive.reply(req);
+    async outboundService(req){
+      if(!allowed.has(req.url))return new Response(null,{status:502});
+      assert.ok(!req.headers.has('cookie')&&!req.headers.has('authorization')&&!req.headers.has('referer'));
+      mirrorCount++;
+      const resp=await fetch(req.url,{redirect:'manual',signal:AbortSignal.timeout(9000)});
+      return new Response(resp.body,{status:resp.status,headers:{'Content-Type':resp.headers.get('Content-Type')||''}});
     }
   });
   await app.mf.ready;
@@ -45,69 +49,99 @@ try{
   for(const width of [1360,390]){
     const mobile=width<500;
     const p=await browser.newPage({viewport:{width,height:mobile?844:940},isMobile:mobile,hasTouch:mobile});
-    const shot=name=>p.screenshot({path:dir+'installed-'+width+'-'+name+'.png',animations:'disabled'});
-    // 旧安卓 WebView 没有这两个接口。
+    const shot=name=>p.screenshot({path:dir+width+'-'+name+'.png',animations:'disabled'});
+    // Emulate the API surface of older Android WebViews, including the standalone entry.
     if(mobile)await p.addInitScript(()=>{delete AbortSignal.any; delete AbortSignal.timeout;});
-    p.setDefaultTimeout(15000);
+    p.setDefaultTimeout(26000);
     p.on('pageerror',e=>errors.push(e.message));
     p.on('request',req=>{
       const url=new URL(req.url());
-      if(url.origin!==origin&&!['data:','blob:'].includes(url.protocol))errors.push('站外请求 '+url.origin);
+      if(url.origin!==origin&&url.protocol!=='data:')errors.push('Off-site browser request');
+      if(url.pathname.startsWith('/api/reading/'))requests.push(url.pathname);
     });
-    p.on('console',msg=>{if(msg.type()==='error'&&/Content Security Policy/.test(msg.text()))errors.push(msg.text().slice(0,160));});
-    for(const path of ['session','drive','weread'])assert.equal((await p.request.get(origin+'/api/reading/'+path)).status(),401);
+    p.on('console',msg=>{if(msg.type()==='error'&&/Content Security Policy/.test(msg.text()))errors.push(msg.text().slice(0,120));});
+    p.on('response',r=>{if(r.status()>=400&&r.url().includes('/reading/'))console.log('reading status',r.status(),new URL(r.url()).pathname);});
+    assert.equal((await p.request.get(origin+'/api/reading/session')).status(),401);
     const login=await p.request.post(origin+'/api/v1/auth/login',{headers:{origin},data:{username:USERNAME,password:PASSWORD}});
     assert.equal(login.status(),200);
     await p.goto(origin);
+    const start=mirrorCount;
     const entry=p.locator('.reading-entry:visible').first();
     await entry.waitFor();
-    await p.waitForFunction(()=>!document.body.innerText.includes('正在读取完整数据'));
+    await p.waitForFunction(()=>!document.body.innerText.includes("正在读取完整数据"));
+    await shot('workbench');
     const workbenchURL=p.url();
     await entry.click();
     const room=p.locator('dialog.reading-room');
-    const book=name=>room.locator('#books').getByRole('button',{name:'阅读《'+name+'》',exact:true});
-    await book('潮汐笔记').waitFor();
-    await room.locator('.jacket img').nth(1).waitFor();
-    assert.equal(await room.locator('.book').count(),6);
-    await shot('书架');
-    await book('潮汐笔记').click();
-    await room.getByRole('button',{name:'从头看'}).click();
-    await room.locator('#text p').first().evaluate(line=>{
-      const node=line.firstChild,from=node.data.indexOf('潮平'),range=document.createRange();
-      range.setStart(node,from);range.setEnd(node,from+11);
-      const selection=line.getRootNode().getSelection?.()||getSelection();
-      selection.removeAllRanges();selection.addRange(range);
-    });
-    const menu=room.locator('.pick-menu:not([hidden])');
-    await menu.waitFor();
-    assert.equal(await menu.locator('button').first().innerText(),'问书童');
-    await shot('选字');
-    await menu.locator('[data-act=keep]').click();
-    await room.locator('#toast').getByText('已摘抄').waitFor();
-    await room.locator('#next').click();
-    await room.locator('#text h1',{hasText:'第二章'}).waitFor();
-    await p.waitForTimeout(950);
+    const query=room.locator('#query');
+    await room.locator('.open').first().waitFor();
+    assert.equal(await room.locator('.book').count(),catalog.length);
+    await shot('library');
+    for(const [q,want] of [['不存在的测试书号XYZ',null],['羅貫中','三国演义'],['西游记','西游记'],['石頭記','红楼梦']]){
+      await query.fill(q);
+      await query.press('Enter');
+      if(want)assert.equal(await room.locator('.open strong').first().textContent(),want);
+      else assert.equal(await room.locator('.book').count(),0);
+    }
+    await shot('search');
+    assert.equal(start,mirrorCount);
+    const read=async text=>room.locator('#text').filter({hasText:text}).waitFor();
+    await room.locator('.star').first().click();
+    await room.locator('.open').first().click();
+    await read('1 / 120');
+    await room.locator('#tune').click();
+    await room.getByRole('button',{name:'简体',exact:true}).click();
+    await read('甄士隐');
+    await room.locator('#close').click();
+    await shot('first');
+    async function jump(n){
+      await room.locator('#toc').click();
+      const field=room.locator('#panel input');
+      await field.fill(String(n));
+      await field.press('Enter');
+      await read(n+' / 120');
+    }
+    await jump(120);
+    await shot('last');
+    await jump(9);
+    await room.locator('#viewport').evaluate(v=>{v.scrollTop=(v.scrollHeight-v.clientHeight)*.42;});
+    await p.waitForTimeout(250);
     await room.locator('#back').click();
+    await room.locator('#return-home').click();
+    await room.waitFor({state:'detached'});
+    await p.reload();
+    await entry.click();
+    await room.locator('#shelf').click();
+    await room.locator('#local-status').waitFor();
+    await room.locator('.open').first().click();
+    await read('9 / 120');
+    await p.waitForTimeout(350);
+    const offset=await room.locator('#viewport').evaluate(v=>v.scrollTop/(v.scrollHeight-v.clientHeight));
+    assert.ok(Math.abs(offset-.42)<.025,'Wrong position '+offset);
+    await shot('resume');
+    await room.locator('#back').click();
+    for(const [name,bytes,phrase] of [['合成.txt','第一章 测试\n合成的第一句。','合成的第一句'],['合成.epub',sampleEpub(),'清晨'],['合成.pdf',samplePdf(),'1 / 2']]){
+      await room.locator('#import').click();
+      const file=p.waitForEvent('filechooser');
+      await room.locator('#panel-body button').first().click();
+      await (await file).setFiles({name,mimeType:'application/octet-stream',buffer:Buffer.from(bytes)});
+      await read(phrase);
+      if(name.endsWith('pdf')){
+        await room.locator('canvas').first().waitFor();
+        await room.locator('#next').click();
+        await read('2 / 2');
+      }
+      await room.locator('#back').click();
+    }
     await room.locator('#return-home').click();
     await room.waitFor({state:'detached'});
     assert.equal(p.url(),workbenchURL);
-    await p.reload();
-    await entry.click();
-    await room.locator('#resume button').click();
-    await room.locator('#text h1',{hasText:'第二章'}).waitFor();
-    await room.locator('#reader-notes').click();
-    await room.locator('.companion article',{hasText:'潮平两岸阔'}).first().waitFor();
-    await shot('笔记');
-    await room.locator('.companion').getByRole('button',{name:'关闭',exact:true}).click();
-    await room.locator('#back').click();
-    await room.locator('#return-home').click();
-    await room.waitFor({state:'detached'});
-    // 独立入口给桌面小窗用。
     await p.goto(origin+'/reading/');
-    await p.locator('#books').getByRole('button',{name:'阅读《潮汐笔记》',exact:true}).waitFor();
+    await p.locator('#books .open').first().waitFor();
     await p.close();
-    console.log('✓ '+width+' 发布版走通');
+    console.log(width,'OK',catalog.length,'books, search, open, 120/120, resume',offset,'TXT EPUB PDF');
   }
+  assert.ok(!requests.some(q=>q.includes('/state')));
   assert.deepEqual(errors,[]);
 }catch(e){
   const p=browser?.contexts().at(-1)?.pages().at(-1);

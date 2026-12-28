@@ -10,7 +10,6 @@ export function button(label,fn,style){
   node.onclick=fn;
   return node;
 }
-export const closeIcon='<svg viewBox="0 0 24 24" aria-hidden="true" class="icon"><path d="M5 5l14 14M5 19 19 5"/></svg>';
 // 每次打开有自己的节点和监听器。上次打开的异步操作不会读写新书房。
 export function createUI(root,signal){
   const $=id=>root.getElementById(id);
@@ -37,20 +36,5 @@ export function createUI(root,signal){
   });
   const app=root.body||$('reading-app');
   app.classList.add('reading-surface');
-  // 有的 WebView 不给剪贴板接口，退回到老办法。
-  async function copy(text){
-    try{await navigator.clipboard.writeText(text);}
-    catch{
-      const area=el('textarea');
-      area.value=text;
-      area.className='copy-area';
-      app.append(area);
-      area.select();
-      const done=document.execCommand('copy');
-      area.remove();
-      if(!done)return notify('没有复制成功，请用系统菜单复制');
-    }
-    notify('已复制');
-  }
-  return {$,panel,notify,copy,root,signal,app};
+  return {$,panel,notify,root,signal,app};
 }
