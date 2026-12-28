@@ -193,7 +193,7 @@ test('v7 rejects nonempty targets and failed article foreign keys stay fenced',a
 test('latest exporter cannot silently use an unmigrated schema; legacy projection refuses pipeline data',async t=>{
   const old=await database(t,{through:5});
   await old.prepare('INSERT INTO matrix_control(id,initialized,revision) VALUES(1,1,0)').run();
-  await assert.rejects(exportBackup(old),/no such (?:column|table)/);
+  await assert.rejects(exportBackup(old),/no such column/);
   const source=await database(t);await seed(source);const backup=await exportBackup(source);
   const emptyPrivate=structuredClone(backup);
   for(const name of ['todos','todo_templates','todo_template_links','todo_preferences','daily_notes'])emptyPrivate.data.tables[name]=[];

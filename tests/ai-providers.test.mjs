@@ -25,9 +25,7 @@ function setup(t,{empty=false}={}) {
     for(const stmt of readFileSync(new URL('../drizzle/'+name,import.meta.url),
       'utf8').split('--> statement-breakpoint').map(x=>x.trim()).filter(Boolean))sql.exec(stmt);
   const db={prepare(text){let values=[];return {bind(...v){values=v;return this},async first(){return sql.prepare(text).get(...values)||null},
-    async all(){return {results:sql.prepare(text).all(...values)}},async run(){
-      // 和真 D1 一样，查询放进 batch 也会带回行。
-      return /^\s*SELECT/i.test(text)?this.all():{meta:{changes:Number(sql.prepare(text).run(...values).changes)}}}}},
+    async all(){return {results:sql.prepare(text).all(...values)}},async run(){return {meta:{changes:Number(sql.prepare(text).run(...values).changes)}}}}},
   async batch(statements){sql.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());sql.exec('COMMIT');
   return out}catch(e){sql.exec('ROLLBACK');throw e}}};
   const owner=randomUUID(),origin='http://localhost',stamp=new Date().toISOString(),token=randomBytes(32).toString('hex');

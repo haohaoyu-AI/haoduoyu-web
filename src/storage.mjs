@@ -15,8 +15,6 @@ export function storeFor(db) {
   return {
     get:(sql,...args)=>statement(db,sql,...args).first(),
     all:async(sql,...args)=>(await statement(db,sql,...args).all()).results,
-    // 几条只读查询合成一次往返，按顺序各回各的行。
-    batch:async list=>(await db.batch(list.map(([sql,...args])=>statement(db,sql,...args)))).map(result=>result.results),
     queue:(sql,...args)=>{pending.push(statement(db,sql,...args));},
     expectChange:()=>pending.push(db.prepare('UPDATE matrix_control SET revision_guard=changes() WHERE id=1')),
     audit:(actor,action,id=null,detail={})=>pending.push(statement(db,

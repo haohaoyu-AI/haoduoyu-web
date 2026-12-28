@@ -18,11 +18,11 @@ import {MCP_PATHS,handleMcp,internalDispatch} from './mcp.mjs';
 import { randomUUID,randomBytes } from 'node:crypto';
 import { hashPassword,verifyPassword } from '../shared/auth.mjs';
 import { createRecords } from './records.mjs';
-import { ensureControl,storeFor,mutate,consistentRead,revision,statement } from './storage.mjs';
+import { ensureControl,storeFor,mutate,consistentRead,statement } from './storage.mjs';
 import { fail,digest,csrfFor,now,originFor,bodyFor,authenticate,requireAdmin,requireOrigin,requireCsrf,equalSecret,sessionCookie,throttleLogin,recordLoginFailure,stable,SESSION_MS } from './security.mjs';
 import { assets } from './assets.generated.mjs';
 import {handleDiaryReplay} from './diary-replay.mjs';
-import { backupStream } from './backup.mjs';
+import { exportBackupFromRead } from './backup.mjs';
 import { matchesIfNoneMatch } from './lib/http.mjs';
 import { overviewCache } from './overview-cache.mjs';
 import { requestTrace,traceRoute,withRequestId,logServerFailure } from './lib/request-trace.mjs';
@@ -208,8 +208,8 @@ async function protectedRead(db,request,route,query,initialRevision,publicActor=
       let workspaceOwner=false;
       try {workspaceOwner=actor.id===dailyNotesOwner(env)&&actor.id===memosOwner(env);}
       catch(error) {if(!['NOTES_CONFIG','MEMOS_CONFIG'].includes(error.code))throw error;}
-      return new Response(await backupStream(store,before,{todoUserId:actor.id,workspaceOwner},async()=>await revision(db)===before),
-        {headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="haoduoyu-matrix-backup.json"'}});
+      const backup=await exportBackupFromRead(store,before,{todoUserId:actor.id,workspaceOwner});
+      return json(backup,200,{'Content-Disposition':'attachment; filename="haoduoyu-matrix-backup.json"'});
     }
     if(route==='/export') {
       if(!publicActor) requireAdmin(actor);
