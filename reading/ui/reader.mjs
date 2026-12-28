@@ -138,17 +138,10 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       canvas.setAttribute('aria-label',doc.chapters[index].title);
       const sheet=el('div',null,'pdf-page'),layer=el('div',null,'textLayer');
       sheet.append(canvas,layer);
-      const count=el('small',(index+1)+' / '+total+(doc.scanned&&!doc.pictures?' · 扫描版，没有文字，不能选字':''),'kicker');
-      text.replaceChildren(count,sheet);
-      text.classList.toggle('pictures',!!doc.pictures);
-      const slow=doc.pictures&&setTimeout(()=>{count.textContent='正在取第 '+(index+1)+' 页…';},400);
+      text.replaceChildren(el('small',(index+1)+' / '+total+(doc.scanned?' · 扫描版，没有文字，不能选字':''),'kicker'),sheet);
       try{
-        await doc.renderPage(index,canvas,Math.min(1080,view.clientWidth-(doc.pictures?0:28))*prefs.zoom/100,signal,layer,
-          doc.pictures&&prefs.zoom===100?Math.max(200,view.clientHeight-34):0);
-        clearTimeout(slow);
-        if(doc.pictures)count.textContent=(index+1)+' / '+total;
+        await doc.renderPage(index,canvas,Math.min(1080,view.clientWidth-28)*prefs.zoom/100,signal,layer);
       }catch{
-        clearTimeout(slow);
         if(!signal.aborted)text.replaceChildren(el('p','这一页暂时无法显示'),button('重新加载',()=>go(index,offset),'line'));
         return;
       }
@@ -335,25 +328,13 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     }
     try{
       if(name==='unmark'){if(!bare(pick.note))return;await notebook.remove(pick.note);return notify('已删掉这条划线');}
-      const source=place(pick);
-      if(name==='mark'&&marks.some(({note})=>bare(note)&&note.source.quote===source.quote&&
-        note.source.paragraph===source.paragraph&&note.source.start===source.start)){
-        clearRange(text);
-        return notify('这句已经划过了');
-      }
-      await notebook.save({source,kind:name==='keep'?'excerpt':'mark'});
+      await notebook.save({source:place(pick),kind:name==='keep'?'excerpt':'mark'});
       clearRange(text);
       notify(name==='keep'?'已摘抄，在「笔记」里能看到':'已划线');
     }catch(error){notify(error.message);}
   }
   const menu=createPickMenu({ui,text,scroller:view,act,pick:range=>excerpt(text,range),
     enabled:()=>!!current?.ready&&!root.hidden&&!$('panel').open&&!companion.active});
-  // 图片书点左右两边翻页，中间不动。放大后要拖着看，就不接点按。
-  view.addEventListener('click',event=>{
-    if(!current?.ready||!current.doc.pictures||event.target.closest('button')||view.scrollWidth>view.clientWidth)return;
-    const {left,width}=view.getBoundingClientRect(),at=(event.clientX-left)/width;
-    if(at<.35||at>.65)go(current.index+(at<.35?-1:1)*(current.doc.rtl?-1:1));
-  });
   // 点一下画过线的地方，弹出同一条菜单。
   text.addEventListener('click',event=>{
     if(!current?.ready||chapterRange(text)||menu.open)return;
@@ -408,7 +389,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(!start||e.touches.length||!current||view.scrollWidth>view.clientWidth||chapterRange(text))return;
     const x=e.changedTouches[0].clientX-start.clientX;
     const y=e.changedTouches[0].clientY-start.clientY;
-    if(Math.abs(x)>75&&Math.abs(x)>Math.abs(y)*2)go(current.index-Math.sign(x)*(current.doc.rtl?-1:1));
+    if(Math.abs(x)>75&&Math.abs(x)>Math.abs(y)*2)go(current.index-Math.sign(x));
   },{passive:true});
   ui.root.addEventListener('keydown',e=>{
     const noFocus=ui.root===document&&e.target===document.body&&!document.querySelector('dialog[open]');
@@ -426,7 +407,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(['ArrowLeft','ArrowRight'].includes(e.key)&&view.scrollWidth<=view.clientWidth){
       if(chapterRange(text))return;
       e.preventDefault();
-      go(current.index+(e.key==='ArrowLeft'?-1:1)*(current.doc.rtl?-1:1));
+      go(current.index+(e.key==='ArrowLeft'?-1:1));
     }
   },{signal});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();},{signal});
