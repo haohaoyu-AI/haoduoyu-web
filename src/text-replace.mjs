@@ -1,5 +1,6 @@
 // 日记正文、得到录音原文、站内录音转写的「按处替换」错词修正（不开放整篇改写）。
-// 每次替换前把改前原文和前后文完整保存在持久回执表（actor = diary-input:<owner>，key = orig-rev:...），
+// 每次替换都在持久回执表留一版（actor = diary-input:<owner>，key = orig-rev:...），改前原文每一版都能精确找回：
+// 每条原文第一版存整篇，之后只存改动处，读的时候从整篇起逐版推出来，每版用 previous_hash 核对。
 // 随现有 v22/v23 私人备份导出恢复，不新增表、不泄露进 /api/v1/audit。
 // 同时记录 Drive 归档条目的替换清单（orig-edits:...），同步重导或备份恢复后仍可保住错词修正。
 import {bodyFor,digest,fail,now} from './security.mjs';
@@ -174,6 +175,31 @@ async function nextDiaryOrganized(store,row,newBody) {
   return JSON.stringify({v:1,...(Object.keys(nextVoices).length?{voices:nextVoices}:{}),rev});
 }
 
+// 按版本顺序给每一版补上改前全文。带 previous_text 的（旧格式，或新格式里存整篇的那几版）直接用；
+// 没带的由上一版推出：上一版改前全文 + index（JS 的 UTF-16 下标）+ old_text + new_text。
+// 每一版都用 previous_hash 核对，对不上就给 null，绝不给没核对过的文字。
+export function resolveRevisions(revisions) {
+  let last=null;
+  return revisions.map(item=>{
+    const full=typeof item.previous_text==='string';
+    let text=null;
+    if(full)text=item.previous_text;
+    else if(last&&last.rev===item.rev-1&&last.new_hash===item.previous_hash&&
+      last.text.startsWith(last.old_text,last.index))
+      text=last.text.slice(0,last.index)+last.new_text+last.text.slice(last.index+last.old_text.length);
+    if(text!==null&&originalTextHash(item.kind,item.id,item.date,text)!==item.previous_hash)text=null;
+    last=text===null?null:{...item,text};
+    return text;
+  });
+}
+
+// 对外的样子和每版都存整篇时一样，字段先后也一样；推不出来的那一版明说。
+function revisionView(item,text) {
+  const {kind,id,date,rev,previous_hash,new_hash,previous_text:_,previous_text_from:__,...rest}=item;
+  return {kind,id,date,rev,previous_hash,new_hash,previous_text:text,
+    ...(text===null?{previous_text_error:'这一版的改前全文没有通过核对，未返回；改动处仍可参考'}:{}),...rest};
+}
+
 async function readHistory(db,request,env,grant) {
   const query=new URL(request.url).searchParams;
   if([...query.keys()].some(k=>!['date','id','kind'].includes(k)))
@@ -188,11 +214,12 @@ async function readHistory(db,request,env,grant) {
   const rows=await store.all('SELECT key,response_json,created_at FROM idempotency WHERE actor=? AND key>=? AND key<? ORDER BY key ASC',
     who,prefix,prefix+'~');
   const revisions=rows.map(row=>JSON.parse(row.response_json));
+  const texts=resolveRevisions(revisions);
   return reply({
     kind:target.kind,id:target.row.id,date,
     current_hash:originalTextHash(target.kind,target.row.id,date,target.text),
     revision_count:revisions.length,
-    revisions,
+    revisions:revisions.map((item,index)=>revisionView(item,texts[index])),
   });
 }
 
@@ -214,16 +241,20 @@ export async function textReplace(db,request,env,grant) {
     const {updated,index}=applySingleReplacement(before,input,kind==='diary');
     const afterHash=originalTextHash(kind,row.id,input.date,updated);
     const prefix=revPrefix(kind,row.id);
-    const last=await store.get('SELECT key FROM idempotency WHERE actor=? AND key>=? AND key<? ORDER BY key DESC LIMIT 1',
+    const last=await store.get(`SELECT key,request_hash,json_extract(response_json,'$.drive_state') AS drive_state
+      FROM idempotency WHERE actor=? AND key>=? AND key<? ORDER BY key DESC LIMIT 1`,
       who,prefix,prefix+'~');
     const rev=last?Number(last.key.slice(prefix.length))+1:1;
     if(!Number.isSafeInteger(rev)||rev>MAX_EDITS_PER_ITEM)
       throw fail(409,'EDIT_LIMIT','该条目错词修正已达上限，请直接编辑原件');
+    // 接着上一版改的只存改动处。第一版、中间经别的途径变过（哈希接不上，含改了归属日期）的，重新存整篇。
+    // 归档后第一次改词也存整篇：archivedTranscript 直接取这一版，不必推。
+    const chained=last?.request_hash===beforeHash&&!(kind==='recording'&&row.drive_state==='done'&&last.drive_state!=='done');
     const stamp=now();
     const snapshot={
       kind,id:row.id,date:input.date,rev,
       previous_hash:beforeHash,new_hash:afterHash,
-      previous_text:before,
+      ...(chained?{previous_text_from:rev-1}:{previous_text:before}),
       old_text:input.oldText,new_text:input.newText,
       context_before:input.contextBefore,context_after:input.contextAfter,
       ...(kind==='recording'?{drive_state:row.drive_state||'none',audio_store:row.audio_store||'none'}:{}),
@@ -323,13 +354,16 @@ export async function applyTextEdits(store,owner,items) {
 // 取「归档后第一次改词之前」的原文来算大小和摘要；若仅在归档前改过词，云盘本就是改后文字，返回 null 沿用现稿。
 export async function archivedTranscript(store,owner,id) {
   if(!owner||!id)return null;
-  const prefix=revPrefix('recording',id);
-  const row=await store.get(`SELECT response_json FROM idempotency
+  const prefix=revPrefix('recording',id),who=actorKey(owner);
+  const first=await store.get(`SELECT key FROM idempotency
     WHERE actor=? AND key>=? AND key<? AND json_extract(response_json,'$.drive_state')='done'
-    ORDER BY key ASC LIMIT 1`,actorKey(owner),prefix,prefix+'~');
-  if(!row)return null;
-  try {
-    const parsed=JSON.parse(row.response_json);
-    return typeof parsed?.previous_text==='string'?parsed.previous_text:null;
-  } catch {return null;}
+    ORDER BY key ASC LIMIT 1`,who,prefix,prefix+'~');
+  if(!first)return null;
+  // 写入时这一版一定存整篇；万一没有，就从前面的版本推。推不出来要报错，不能当成「归档后没改过」。
+  const rows=await store.all(`SELECT response_json FROM idempotency WHERE actor=? AND key<=? AND key>=coalesce((
+    SELECT max(key) FROM idempotency WHERE actor=? AND key>=? AND key<=? AND json_type(response_json,'$.previous_text')='text'),?)
+    ORDER BY key ASC`,who,first.key,who,prefix,first.key,prefix);
+  const text=resolveRevisions(rows.map(row=>JSON.parse(row.response_json))).at(-1)??null;
+  if(text===null)throw fail(409,'DIARY_TRANSFER_CONFLICT','归档时的原文没有通过历史核对，请先查这条录音的改词历史');
+  return text;
 }

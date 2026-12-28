@@ -13,3 +13,11 @@ AbortSignal.any ??= function (signals) {
   }
   return all.signal
 }
+// Chrome 114 才有。PDF 组件画每一页都要用，缺了只剩空白页，翻页还会卡住。
+ArrayBuffer.prototype.transferToFixedLength ??= function (length = this.byteLength) {
+  if (length === this.byteLength) return structuredClone(this, { transfer: [this] })
+  const next = new ArrayBuffer(length)
+  new Uint8Array(next).set(new Uint8Array(this, 0, Math.min(length, this.byteLength)))
+  structuredClone(this, { transfer: [this] })
+  return next
+}

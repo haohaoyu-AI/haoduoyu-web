@@ -9,6 +9,8 @@ export function plain(value){
 // 书名去掉括号里的版本说明，再比一次，只用来提示「可能是同一本」。
 export const stem=title=>plain(String(title||'').normalize('NFKC').replace(brackets,'').split(/[:：]|——/u)[0]);
 
+const edition=/版|修订|未删|足本|全本/u;
+const bareName=name=>String(name||'').replace(/\.(?:epub|pdf|txt)$/iu,'').trim();
 // 文件名里常见的写法：书名 - 作者、书名 (作者) (来源备注)、《书名》作者。
 export function parseName(name){
   let text=String(name||'').replace(/\.(?:epub|txt|pdf|mobi|azw3?|kfx|prc|djvu|cb[zr]|docx?|rtf|zip|rar|7z)$/iu,'').normalize('NFC').trim();
@@ -36,15 +38,34 @@ function extended(a,b){
   const [short,long]=[a,b].map(t=>String(t||'').normalize('NFKC').trim().toLowerCase()).sort((x,y)=>x.length-y.length);
   return short.length>1&&long.startsWith(short)&&/^[\p{P}\p{S}\s]/u.test(long.slice(short.length));
 }
+// 开头的 [小组名] 不是书名。「[某组][海岛(完全版)]卷01」和「海岛完全版 - 卷01」比的是同一个样子。
+const core=title=>plain(String(title||'').normalize('NFKC').replace(/^\s*\[[^\]]*\]\s*(?=\[)/u,''));
+// 分卷书：两边都写了第几卷就得一样，是不是完全版也得一样。单行本 01 和完全版 01 是两本。
+const number=title=>{
+  const text=String(title||'').normalize('NFKC'),found=/(?:卷|vol\.?)\s*(\d+)|第\s*(\d+)\s*[卷册部集话]/iu.exec(text)||/(?:^|[\s_-])(\d{1,3})(?=$|[\s([_-])/u.exec(text);
+  return found?String(Number(found[1]||found[2])):'';
+};
+const complete=title=>/完全版|完整版/u.test(String(title||'').normalize('NFKC'));
+const otherVolume=(a,b)=>{const [x,y]=[number(a),number(b)];return !!(x&&y&&x!==y||(x||y)&&complete(a)!==complete(b));};
+// 「书名-作者」横线两边没有空格时，光看文件名分不出是作者还是书名的一部分。只有和微信读书的书名、作者都吻合才这样拆。
+export function tight(name){
+  const found=/^(.+?)[-－—–]([^-－—–]{2,30})$/u.exec(String(name||'').trim());
+  return found?{title:found[1].trim(),author:found[2].trim()}:null;
+}
+const split=(book,read)=>[...new Set([book.file,...(book.titles||[]),book.title])].map(tight)
+  .find(cut=>cut&&read.author&&plain(cut.title)===plain(read.title)&&sameAuthor(cut.author,read.author));
 // 返回 same（确定）、maybe（要问一下）或空串。作者对不上的一律不算。
 // 文件名和书里写的书名可能不同，任何一个对上都行。
 export function match(book,read){
   const titles=[...new Set([book.title,...(book.titles||[])])].filter(plain);
   if(!titles.length||!plain(read.title))return '';
   const author=sameAuthor(book.author,read.author);
-  if(author&&titles.some(t=>plain(t)===plain(read.title)))return 'same';
   if(book.author&&read.author&&!author)return '';
-  return titles.some(t=>stem(t)&&stem(t)===stem(read.title)||extended(t,read.title))?'maybe':'';
+  // 文件名写得最细，分卷和版本以它为准；书里写的常常漏掉。
+  const named=book.file||titles.find(number)||titles[0];
+  if(otherVolume(named,read.title))return '';
+  if(author&&titles.some(t=>core(t)===core(read.title))||split(book,read))return 'same';
+  return titles.some(t=>core(t)===core(read.title)||stem(t)&&stem(t)===stem(read.title)||extended(t,read.title))?'maybe':'';
 }
 // 书里的书名只是在文件名后面加了宣传语时，书架上用短的那个。
 // 分卷书的文件名写了第几卷、书里没写时，也用文件名。
@@ -58,7 +79,8 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={}}){
   for(const item of drive){
     const known=meta[item.id],guess=parseName(item.name);
     files.set(item.id,{id:item.id,format:item.format,size:item.size,cloud:true,local:false,
-      title:neat(known?.title,guess.title),titles:[guess.title,known?.title].filter(Boolean),author:known?.author||guess.author});
+      title:neat(known?.title,guess.title),titles:[guess.title,known?.title].filter(Boolean),author:known?.author||guess.author,
+      file:bareName(item.name)});
   }
   for(const item of local){
     const old=files.get(item.id);
@@ -66,14 +88,20 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={}}){
     else{
       const guess=item.name?parseName(item.name):{title:'',author:''};
       files.set(item.id,{id:item.id,format:item.format,cloud:false,local:true,title:guess.title?neat(item.title,guess.title):item.title,
-        titles:[guess.title,item.title].filter(Boolean),author:item.author||guess.author});
+        titles:[guess.title,item.title].filter(Boolean),author:item.author||guess.author,file:bareName(item.name)});
     }
   }
-  // 两个文件里写的书名一样（比如同一卷的两个版本），就都用文件名，免得分不清。
-  const shown=new Map();
-  for(const book of files.values())shown.set(book.title,[...(shown.get(book.title)||[]),book]);
-  for(const same of shown.values())if(same.length>1&&new Set(same.map(b=>b.titles?.[0]||b.title)).size>1)
-    for(const book of same)book.title=book.titles?.[0]||book.title;
+  // 两个文件里写的书名一样（比如同一卷的两个版本），就都用文件名里的书名；那样还一样，或拆书名时丢了「完全版」，就用完整的文件名。
+  const shown=new Map(),short=book=>book.titles?.[0]||book.title;
+  const dropped=book=>edition.test(book.file||'')&&!edition.test(short(book));
+  for(const book of files.values()){
+    const key=plain(book.title.replace(brackets,''))||book.title;
+    shown.set(key,[...(shown.get(key)||[]),book]);
+  }
+  for(const same of shown.values())if(same.length>1&&new Set(same.map(b=>b.file||short(b))).size>1){
+    const clear=new Set(same.map(short)).size===same.length&&!same.some(dropped);
+    for(const book of same)book.title=clear?short(book):book.file||short(book);
+  }
   const reads=weread.filter(r=>r?.id&&r.title),byId=new Map(reads.map(r=>[String(r.id),r]));
   const claims=new Map(),guesses=new Map();
   const claim=(book,id)=>claims.set(id,[...(claims.get(id)||[]),book]);
@@ -84,7 +112,9 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={}}){
     const same=found.filter(([how])=>how==='same');
     if(same.length===1)claim(book,same[0][1]);
     else{
-      const maybe=found.filter(([how])=>how);
+      const all=found.filter(([how])=>how),exact=all.filter(([,id])=>core(byId.get(id).title)===core(book.file||book.title));
+      // 有一字不差的，就只问那一本。
+      const maybe=exact.length?exact:all;
       if(maybe.length)guesses.set(book.id,maybe.map(([,id])=>id));
     }
   }
@@ -93,7 +123,11 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={}}){
     const id=[...claims].find(([,books])=>books.includes(book))?.[0];
     const chosen=links[book.id]!==undefined;
     // 两个文件都像同一本时不替本人选。
-    if(id&&(chosen||claims.get(id).length===1)){used.add(id);shelf.push({...book,read:byId.get(id)});}
+    if(id&&(chosen||claims.get(id).length===1)){
+      const read=byId.get(id),cut=split(book,read);
+      used.add(id);
+      shelf.push({...book,...(cut&&[book.file,book.titles?.[0]].includes(book.title)?{title:cut.title,author:book.author||cut.author}:{}),read});
+    }
     else{
       const maybe=id?[id]:guesses.get(book.id)||[];
       shelf.push({...book,maybe:maybe.map(key=>byId.get(key)).filter(Boolean)});
