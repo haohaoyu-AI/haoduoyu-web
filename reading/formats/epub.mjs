@@ -248,9 +248,8 @@ export async function openEpub(bytes, fallback, signal) {
     signal?.throwIfAborted()
     readChapters(read(item.file), labels.get(item.file), book, pictures)
   }
-  // 漫画和扫描版常带几行版权页文字。平均每张图不到 30 字，就当作图片书说明白，不打开一本空书。
-  const letters = book.chapters.reduce((n, ch) => n + ch.paragraphs.reduce((m, p) => m + p.length, 0), 0)
-  if (!book.chapters.length || (pictures.count >= 10 && letters < pictures.count * 30)) {
+  // 图片书说明白，不打开一本空书。
+  if (onlyPictures(lettersOf(book), pictures.count)) {
     throw new Error('这本主要是图片（漫画或扫描版），书房只能读文字，暂时打不开。')
   }
   return { title: title || fallback, author, chapters: book.chapters }
@@ -282,6 +281,15 @@ function readPage(bytes, file) {
   return { images, lines }
 }
 
+// 漫画和扫描版常带几行版权页文字。平均每张图不到 30 字，就当作图片书。整本打开和按页打开用的是同一条规则。
+const lettersOf = book => book.chapters.reduce((n, ch) => n + ch.paragraphs.reduce((m, p) => m + p.length, 0), 0)
+const onlyPictures = (letters, pictures) => !letters || (pictures >= 10 && letters < pictures * 30)
+function countPage(bytes) {
+  const book = chapterList(), pictures = { count: 0 }
+  readChapters(bytes, undefined, book, pictures)
+  return { letters: lettersOf(book), pictures: pictures.count }
+}
+
 // 漫画和扫描版：每页一张图。只读目录，翻到哪页取哪页，不把整本放进内存。不是图片书时返回 null，按文字书打开。
 export async function openPictures(source, size, fallback, signal) {
   // 书籍目录一般在文件最前面，和压缩包结尾的清单同时取，少等一个来回。
@@ -302,19 +310,41 @@ export async function openPictures(source, size, fallback, signal) {
   const weight = pages.reduce((n, item) => n + archive.size(item.file), 0) / pages.length
   if (weight > 6000) return null
   signal?.throwIfAborted()
-  // 抽五页核对确实是图，免得把带插图的短文集当成漫画。
-  const known = new Map()
+  if (pages.some(item => closed.has(item.file))) throw new Error(encrypted)
+  const known = new Map(), counts = new Map()
   const parse = (file, bytes) => {
     const page = readPage(bytes, file)
     known.set(file, page)
+    counts.set(file, countPage(bytes))
     return page
   }
   const load = async file => known.get(file) || parse(file, await read(file, 512 * 1024))
-  if ([...pages].some(item => closed.has(item.file))) throw new Error(encrypted)
+  const loadAll = async files => {
+    const missing = files.filter(file => !known.has(file))
+    for (const [file, bytes] of await archive.readMany(missing, 4)) parse(file, bytes)
+    await Promise.all(missing.map(load))
+  }
   for (const [file, bytes] of await archive.readMany(pages.map(item => item.file), 4)) parse(file, bytes)
-  const sample = [0.1, 0.3, 0.5, 0.7, 0.9].map(at => pages[Math.floor(at * pages.length)])
-  const seen = await Promise.all(sample.map(item => load(item.file)))
-  if (seen.filter(page => page.images.length && page.lines.join('').length < 60).length < 4) return null
+  // 先看几页确实是图，再确认字够少，免得把绘本和带插图的短文集当成漫画，字和旧笔记就没了。
+  const sized = pages.map(item => ({ file: item.file, size: archive.size(item.file) })).sort((a, b) => b.size - a.size)
+  const sample = [...new Set([0.1, 0.3, 0.5, 0.7, 0.9].map(at => pages[Math.floor(at * pages.length)].file))]
+  await loadAll([...sample, sized.at(-1).file])
+  if (sample.filter(file => known.get(file).images.length).length < Math.min(4, sample.length)) return null
+  // 字数不靠抽样猜。网页有多大，最多就装得下多少字：装不下的，一页不用多取；可能够的，从最大的网页读起，读到有准数为止。
+  for (;;) {
+    const unread = sized.filter(({ file }) => !counts.has(file))
+    const read = [...counts.values()].reduce((sum, page) => ({ letters: sum.letters + page.letters, pictures: sum.pictures + page.pictures }), { letters: 0, pictures: 0 })
+    if (!unread.length) {
+      if (!onlyPictures(read.letters, read.pictures)) return null
+      break
+    }
+    const shell = Math.min(...sized.filter(({ file }) => counts.has(file)).map(({ file, size }) => size - counts.get(file).letters))
+    const most = unread.reduce((n, { size }) => n + Math.max(0, size - shell), read.letters)
+    if (pages.length > 20 && most < pages.length * 24) break
+    if (read.letters > pages.length * 60) return null
+    signal?.throwIfAborted()
+    await loadAll(unread.slice(0, 8).map(({ file }) => file))
+  }
   signal?.throwIfAborted()
 
   let active, displayed, closing = false
