@@ -45,7 +45,7 @@ function wasApplied(item,attempt){
   return attempt && item.revision===attempt.revision+1 &&
     ['chapter','offset','progress','saved'].every(k=>item[k]===attempt[k]);
 }
-export function createSync({store,remote,notify,redraw,cloud=true}){
+export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}}){
   const items=new Map(), sending=new Map();
   let active=null, stopped=false;
   const read=id=>items.get(id)||empty(id);
@@ -118,6 +118,7 @@ export function createSync({store,remote,notify,redraw,cloud=true}){
     }
     accept({...read(id),...values,updatedAt:Date.now(),pending:true});
     void flush(id);
+    moved(id);
     return true;
   }
   function retry(){for(const id of items.keys())if(read(id).pending)void flush(id);}
@@ -132,5 +133,12 @@ export function createSync({store,remote,notify,redraw,cloud=true}){
     if(!cloud)return;
     try{await refresh();}catch{notify('暂时无法同步，正在使用本机进度');}
   }
-  return {init,change,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
+  // 别的设备读到的位置。正在读的这本不挪，免得眼前的字突然跳走。
+  function adopt(id,place){
+    if(stopped||id===active)return false;
+    const {other:_,...old}=read(id);
+    accept({...old,...place,saved:true,pending:false});
+    return true;
+  }
+  return {all:()=>[...items.values()],adopt,active:()=>active,init,change,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
 }

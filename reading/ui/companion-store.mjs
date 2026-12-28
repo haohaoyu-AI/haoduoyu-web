@@ -1,4 +1,18 @@
 // 独立于书房进度库。每次写入在同一事务内比较版本，防止另一窗口覆盖刚改的笔记。
+// 本人删过的笔记编号，等同步时告诉云盘。不带第二个参数是读，带上就是把这些划掉。
+export function gone(scope,done){
+  const key='hdy-reading-gone-'+scope;
+  let list=[];
+  try{list=JSON.parse(localStorage.getItem(key)||'[]').filter(id=>typeof id==='string');}catch{/* 当作没有 */}
+  if(!done)return list;
+  const left=list.filter(id=>!done.includes(id));
+  if(left.length!==list.length)try{localStorage.setItem(key,JSON.stringify(left));}catch{/* 下次再划 */}
+}
+function forget(scope,id){
+  const key='hdy-reading-gone-'+scope;
+  try{localStorage.setItem(key,JSON.stringify([...new Set([...gone(scope),id])]));}catch{/* 存不下就只在本机删 */}
+}
+// keep：同步写回来的，保留原来的修改时间，也不算本人删的。
 export async function notes(scope,signal,change){
   if(!scope)throw new Error('未确认登录');
   signal.throwIfAborted();
@@ -22,6 +36,7 @@ export async function notes(scope,signal,change){
       };
       tx.oncomplete=()=>{
         signal.removeEventListener('abort',cancel);
+        if(change?.remove&&!change.keep)forget(scope,change.note.id);
         resolve(result);
       };
       if(!change){
@@ -36,7 +51,7 @@ export async function notes(scope,signal,change){
         try{
           if(remove)store.delete(note.id);
           else{
-            result={...note,revision:note.revision+1,updated:Date.now()};
+            result={...note,revision:note.revision+1,updated:change.keep?note.updated:Date.now()};
             store.put(result);
           }
         }catch{cancel();}
