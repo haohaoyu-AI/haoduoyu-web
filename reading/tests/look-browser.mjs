@@ -35,12 +35,12 @@ const mark=page=>page.evaluate(()=>{
   const {top}=window.edges(),all=[...document.querySelectorAll('#text p')],line=all.find(p=>p.getBoundingClientRect().bottom>top+4);
   return {at:all.indexOf(line),y:line.getBoundingClientRect().top,scroll:document.querySelector('#viewport').scrollTop};
 });
-// 露在外面的第一个完整的字：第几段第几个字、离上边多远。排版宽窄变了，字会换到别的行，比段落准。
+// 露在外面的第一个完整的字：第几段第几个字、离屏幕上边多远。排版宽窄变了，字会换到别的行，比段落准；顶栏会变矮，所以不从顶栏量起。
 const word=(page,spot)=>page.evaluate(spot=>{
   const {top}=window.edges(),all=[...document.querySelectorAll('#text p')],range=document.createRange();
-  const y=(at,k)=>{const n=all[at].firstChild;range.setStart(n,k);range.setEnd(n,k+1);return range.getClientRects()[0].top-top;};
+  const y=(at,k)=>{const n=all[at].firstChild;range.setStart(n,k);range.setEnd(n,k+1);return range.getClientRects()[0].top;};
   if(spot)return y(spot.at,spot.k);
-  for(const [at,p] of all.entries())if(p.getBoundingClientRect().bottom>top)for(let k=0;k<p.textContent.length;k++)if(y(at,k)>=-1)return {at,k,y:y(at,k)};
+  for(const [at,p] of all.entries())if(p.getBoundingClientRect().bottom>top)for(let k=0;k<p.textContent.length;k++)if(y(at,k)>=top-1)return {at,k,y:y(at,k)};
 },spot);
 const place=(page,at)=>page.evaluate(at=>document.querySelectorAll('#text p')[at].getBoundingClientRect().top,at);
 const bars=page=>page.evaluate(()=>{
@@ -276,7 +276,8 @@ async function look(browser,width,height,mobile){
     await page.waitForTimeout(300);
     const beside=await page.evaluate(()=>{const s=document.querySelector('#text').getBoundingClientRect(),t=document.querySelector('.tutor').getBoundingClientRect(),v=document.querySelector('#viewport').getBoundingClientRect();return {left:s.left-v.left,right:t.left-s.right,wide:s.width};});
     assert.ok(beside.right>=0&&Math.abs(beside.left-beside.right)<=10,'让位后仍居中 '+JSON.stringify(beside));
-    assert.ok(Math.abs(await word(page,eye)-eye.y)<=1.5||part===1,'打开小书童，眼前这个字不跳 '+part);
+    const now=await word(page,eye);
+    assert.ok(Math.abs(now-eye.y)<=1.5||part===1,'打开小书童，眼前这个字不跳 '+JSON.stringify({width,part,eye,now}));
     assert.ok((await tools()).every(t=>t.on),'按钮收进顶栏，都还点得到');
     await shot('小书童');
     await page.locator('.tutor').getByRole('button',{name:'关闭小书童'}).click();
