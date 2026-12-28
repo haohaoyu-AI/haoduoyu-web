@@ -73,7 +73,8 @@ export function createBars({$,root,view,signal,changed}){
   },options);
   function hover(event){
     if(event.pointerType!=='mouse'||event.buttons)return;
-    const box=view.getBoundingClientRect(),low=box.bottom-event.clientY,inside=event.clientX>=box.left&&event.clientX<=box.right;
+    // 只算正文这一栏的底部。去点右边最下面那个圆按钮，不叫出进度条。
+    const box=view.getBoundingClientRect(),{left,right}=foot.getBoundingClientRect(),low=box.bottom-event.clientY,inside=event.clientX>=left&&event.clientX<=right;
     const now=inside&&(small()?low<44||event.clientY-box.top<44:low<90);
     if(now===near)return;
     near=now;

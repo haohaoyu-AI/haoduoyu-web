@@ -176,6 +176,12 @@ async function look(browser,width,height,mobile){
       assert.deepEqual([await place(page,before.at),(await mark(page)).scroll],[before.y,before.scroll]);
       await page.mouse.move(width/2,height/2);
       await settled(page);
+      if(wide){
+        await page.locator('#tune').hover();
+        await page.waitForTimeout(400);
+        assert.deepEqual(await bars(page),{head:true,foot:false},'去点右边最下面的按钮，不叫出进度条');
+        await page.mouse.move(width/2,height/2);
+      }
       // 从正文往下拖着选字，拖到底部不冒出来挡着。
       await page.mouse.down();
       await page.mouse.move(width/2+30,height-15,{steps:6});

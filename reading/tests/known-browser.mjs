@@ -86,7 +86,9 @@ async function known(browser,width,height,mobile){
     const edge=window.edges();
     return [...document.querySelectorAll('#text p')].findLastIndex(p=>p.getBoundingClientRect().bottom<=edge.bottom+1);
   });
+  // 进度条收起后才露出来的那一段，也要停够才算。
   await settled(page);
+  await page.waitForTimeout(1350);
   const seen=await last();
   assert.ok(seen>5&&seen<69,'停在短对话里 '+seen);
   let sent=await recap();
