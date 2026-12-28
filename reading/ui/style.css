@@ -123,7 +123,7 @@ h2{font-size:23px;letter-spacing:.025em}
 #review-location button+button,#reader>.contents-return button+button{border-left:1px solid var(--line)}
 #review-location:not([hidden])~.contents-return{display:none!important}
 #return-position{font-weight:600}
-#viewport{grid-area:1/1;overflow:auto;overscroll-behavior:contain;outline:none;padding-right:var(--shift);scroll-padding:var(--top) 0 var(--foot)}
+#viewport{grid-area:1/1;z-index:0;overflow:auto;overscroll-behavior:contain;outline:none;padding-right:var(--shift);scroll-padding:var(--top) 0 var(--foot)}
 /* 一行放整数个字，每行右边才齐。字号改了，这一栏的宽度不变。 */
 #text{--size:21px;--name:calc(var(--size)*1.5);--sheet:min(1000px,100%);--wide:min(798px,var(--sheet) - clamp(44px,12cqw,202px));--side:calc((var(--sheet) - var(--wide))/2);
  width:var(--sheet);min-height:100%;margin:0 auto;padding:calc(var(--top) + 18px) var(--side) calc(var(--foot) + 64px);
@@ -563,3 +563,7 @@ html[data-reading-tools] #reader#reader[data-bars]>.reader-bar{opacity:1;transfo
 .contents-return button{min-height:38px;padding:0 12px;font-weight:600}
 .contents-return .icon{display:block;width:15px;height:15px}
 #review-location:not([hidden])~.contents-return{display:none}
+/* 问「是同一本吗」时，跟在按钮下面的一句提醒。 */
+#panel-body .same-note{margin:6px 2px 0;font-size:14px;line-height:1.6}
+#panel-body .same-note+button{margin-top:14px}
+#panel-body .same-note+.line{width:100%}

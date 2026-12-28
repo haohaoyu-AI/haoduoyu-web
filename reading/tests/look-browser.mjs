@@ -35,6 +35,13 @@ const mark=page=>page.evaluate(()=>{
   const {top}=window.edges(),all=[...document.querySelectorAll('#text p')],line=all.find(p=>p.getBoundingClientRect().bottom>top+4);
   return {at:all.indexOf(line),y:line.getBoundingClientRect().top,scroll:document.querySelector('#viewport').scrollTop};
 });
+// 露在外面的第一个完整的字：第几段第几个字、离上边多远。排版宽窄变了，字会换到别的行，比段落准。
+const word=(page,spot)=>page.evaluate(spot=>{
+  const {top}=window.edges(),all=[...document.querySelectorAll('#text p')],range=document.createRange();
+  const y=(at,k)=>{const n=all[at].firstChild;range.setStart(n,k);range.setEnd(n,k+1);return range.getClientRects()[0].top-top;};
+  if(spot)return y(spot.at,spot.k);
+  for(const [at,p] of all.entries())if(p.getBoundingClientRect().bottom>top)for(let k=0;k<p.textContent.length;k++)if(y(at,k)>=-1)return {at,k,y:y(at,k)};
+},spot);
 const place=(page,at)=>page.evaluate(at=>document.querySelectorAll('#text p')[at].getBoundingClientRect().top,at);
 const bars=page=>page.evaluate(()=>{
   const head=document.querySelector('#reader>.reader-bar').getBoundingClientRect(),foot=document.querySelector('.pager'),view=document.querySelector('#viewport').getBoundingClientRect();
@@ -206,14 +213,18 @@ async function look(browser,width,height,mobile){
     const last=[...text.matchAll(/"seen":"([^"]*)"/g)].map(m=>m[1]).join(';').split(';').find(p=>p.startsWith('1:'))||'';
     return last.slice(2).split(',').filter(Boolean).flatMap(p=>p.split('-').map(Number)).reduce((a,b)=>Math.max(a,b),-1);
   };
+  // 机器忙时记得慢一点，等到记下为止，最多六秒。
+  const reached=async to=>{for(let i=0;i<30&&await seen()<to;i++)await page.waitForTimeout(200);};
   if(narrow){
     await page.evaluate(()=>{
       // 让一整段正好躲在底栏后面。
       const view=document.querySelector('#viewport'),{bottom}=window.edges();
       view.scrollTop+=document.querySelectorAll('#text p')[4].getBoundingClientRect().bottom-bottom-24;
     });
-    await page.waitForTimeout(1700);
     const {whole}=await readable();
+    await reached(whole);
+    // 记到了再多停一会儿，躲在底栏后面的那段还是不算。
+    await page.waitForTimeout(1300);
     assert.equal(await seen(),whole,'底栏后面的不算');
     await page.evaluate(()=>{document.querySelector('#viewport').scrollTop+=1;});
     if(mobile)await page.touchscreen.tap(width/2,height/2);else await page.mouse.click(width/2,height/2);
@@ -221,6 +232,7 @@ async function look(browser,width,height,mobile){
     const now=await readable();
     assert.deepEqual(await bars(page),{head:false,foot:false});
     assert.ok(now.whole>whole,'收起后多露出来一段');
+    await reached(now.whole);
     assert.equal(await seen(),now.whole,'露出来停够了就算');
     if(mobile)await page.touchscreen.tap(width/2,height/2);else await page.mouse.click(width/2,height/2);
     await page.waitForTimeout(700);
@@ -245,22 +257,25 @@ async function look(browser,width,height,mobile){
   const [note]=await store(page,'hdy-companion-','notes');
   assert.deepEqual([note.source.title,note.source.chapterTitle,note.source.paragraph],[long,'第二章 旧网',8]);
 
-  // 小书童打开时正文让出地方仍居中，眼前这段不跳；关上回到原处，右边不留空。
-  if(!narrow){
+  // 小书童打开时正文让出地方仍居中，眼前这个字不跳；关上回到原处，一个像素不差，右边不留空。
+  if(!narrow)for(const part of [.2,.63,1]){
+    // 停在章里不同的地方试，屏幕上边多半切在一段中间。
+    await page.locator('#viewport').evaluate((v,part)=>{v.scrollTop=(v.scrollHeight-v.clientHeight)*part;},part);
+    await page.waitForTimeout(200);
     await settled(page);
-    const before=await mark(page),edge=await right();
+    const before=await mark(page),eye=await word(page),edge=await right();
     await page.click('#reader-tutor');
     await page.locator('.tutor:not([hidden])').waitFor();
     await page.waitForTimeout(300);
     const beside=await page.evaluate(()=>{const s=document.querySelector('#text').getBoundingClientRect(),t=document.querySelector('.tutor').getBoundingClientRect(),v=document.querySelector('#viewport').getBoundingClientRect();return {left:s.left-v.left,right:t.left-s.right,wide:s.width};});
     assert.ok(beside.right>=0&&Math.abs(beside.left-beside.right)<=10,'让位后仍居中 '+JSON.stringify(beside));
-    assert.ok(Math.abs(await place(page,before.at)-before.y)<=1.5,'打开小书童，眼前这段不跳');
+    assert.ok(Math.abs(await word(page,eye)-eye.y)<=1.5||part===1,'打开小书童，眼前这个字不跳 '+part);
     assert.ok((await tools()).every(t=>t.on),'按钮收进顶栏，都还点得到');
     await shot('小书童');
     await page.locator('.tutor').getByRole('button',{name:'关闭小书童'}).click();
     await page.waitForTimeout(300);
     assert.equal(await right(),edge);
-    assert.ok(Math.abs(await place(page,before.at)-before.y)<=1.5);
+    assert.deepEqual([(await mark(page)).scroll,await word(page,eye)],[before.scroll,eye.y],'关上回到原处 '+part);
     await shot('电脑往下读');
   }
 

@@ -1,8 +1,8 @@
 import {createSync,fileID,openStore} from './store.mjs';
 import {button,el,createUI} from './common.mjs';
 import {icon,jacket} from './art.mjs';
-import {buildShelf,notesOf,progressOf} from './shelf.mjs';
-import {createCovers} from './covers.mjs';
+import {askNote,buildShelf,notesOf,progressOf} from './shelf.mjs';
+import {createCovers,readTable,verdicts} from './covers.mjs';
 import {createChat} from './chat.mjs';
 import {createCompanion} from './companion.mjs';
 import {createNotebook,kindOf} from './notebook.mjs';
@@ -29,7 +29,7 @@ const query=$('query');
 const page=$('library');
 const record=$('record'), recordView=$('record-view');
 let session, store, sync, reader, companion, tutor, chat, notebook, covers, cloud, finder, recordMenu, opening, locked=false, settling=false;
-let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, shelf=[], reading=null, own=new Map(), ownNotes=[], memory={};
+let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, checked=new Map(), shelf=[], reading=null, own=new Map(), ownNotes=[], memory={};
 let lastFocus, oldScroll=0;
 // 从 Obsidian 的摘抄点「回到原文」进来的。
 const wanted=!onBack&&/^#note=([\w-]{8,80})$/.exec(location.hash)?.[1];
@@ -109,10 +109,16 @@ async function remote(path,options){
 const reasons={format:'这种格式在这里打不开，转成 EPUB 或 TXT 再放进来',size:'文件太大，PDF 最大 128 MB，图片 EPUB 最大 512 MB，TXT 最大 16 MB',
   folders:'子文件夹超过 150 个，这一个里面的书没有列出，把几个合并一下',record:'微信读书记录超过 24 MB，这次没有读进来',
   empty:'文件是空的，请重新放一次',file:'云盘没有给出可读的内容，请重新放一次'};
-const bookIds=book=>[book.id,...(book.read?['weread-'+book.read.id]:[])];
+// 没有正文的那种，自己的编号就是微信读书的那个，别数两遍。
+const bookIds=book=>[...new Set([book.id,...(book.read?['weread-'+book.read.id]:[])])];
 const state=book=>progressOf(book,sync.read(book.id));
+// 东京看图核对的结果：封面用哪张、能不能和微信读书的那条自动合。没有时，自己传进微信读书的书都先分开、只问。
+function learnCovers(table){
+  covers.learn(table);
+  checked=verdicts(table);
+}
 function arrange(){
-  shelf=buildShelf({local,drive,weread,meta,links}).map(book=>({...book,now:state(book)}))
+  shelf=buildShelf({local,drive,weread,meta,links,checked}).map(book=>({...book,now:state(book)}))
     .sort((a,b)=>b.now.at-a.now.at||a.title.localeCompare(b.title,'zh'));
 }
 const count=book=>notesOf(book)+bookIds(book).reduce((n,id)=>n+(own.get(id)||0),0);
@@ -223,11 +229,17 @@ function askSame(book){
     await store.put([['prefs','links',links]]).catch(()=>notify('没有记住这次选择，下次还会再问'));
   };
   panel('是同一本书吗？',el('p','云盘或本机里的《'+book.title+'》'+(book.author?'，'+book.author:'')+'。合并后在这里读正文，微信读书的划线和想法都保留。'),
-    ...book.maybe.slice(0,4).map(read=>button('是《'+read.title+'》'+(read.author?' · '+read.author:''),()=>save(String(read.id)),'primary')),
+    ...book.maybe.slice(0,4).flatMap(read=>{
+      const note=askNote(book,read,checked);
+      return [button('是《'+read.title+'》'+(read.author?' · '+read.author:''),()=>save(String(read.id)),'primary'),...(note?[el('p',note,'muted same-note')]:[])];
+    }),
     button('不是同一本',()=>save(''),'line'));
 }
 function draw(){
   if(locked||!sync||page.hidden)return;
+  // 整个书架会重画。键盘正停在哪本书、哪个按钮上，画完还停在那里。
+  const held=root.activeElement,area=held&&['resume','memory','filters','books'].map($).find(box=>box.contains(held));
+  const nth=area&&Array.from(area.querySelectorAll('button')).indexOf(held),kept=held?.dataset?.book;
   arrange();
   const result=collect(),q=query.value.trim();
   $('heading').replaceChildren(q?'搜索结果':'书架',el('small',result.length+' 本'));
@@ -252,6 +264,10 @@ function draw(){
   list.hidden=!problems.length||!!q||filter!=='全部';
   list.replaceChildren(...(list.hidden?[]:[el('h3','云盘里还有 '+problems.length+' 个文件打不开'),
     ...problems.map(item=>{const line=el('p',item.name);line.append(el('small',reasons[item.problem]||reasons.file));return line;})]));
+  if(area&&!held.isConnected){
+    const all=Array.from(area.querySelectorAll('button'));
+    (kept?all.find(b=>b.dataset.book===kept):all[nth])?.focus({preventScroll:true});
+  }
 }
 async function countOwn(){
   try{
@@ -463,7 +479,7 @@ async function open(book,file,source){
   opening=controller;
   $('busy-label').textContent=file?'正在导入本机…':'正在打开《'+book.short+'》';
   $('busy').hidden=false;
-  const background=!switching?page:record.hidden?$('reader'):record;
+  const background=!switching?page:record.hidden?$('reader'):record,from=root.activeElement;
   background.inert=true;
   $('cancel').focus();
   function finishOpening(){
@@ -471,6 +487,8 @@ async function open(book,file,source){
     opening=null;
     background.inert=false;
     $('busy').hidden=true;
+    // 没打开成，或者按了取消，键盘还在刚才那本书上。
+    if(!background.hidden)from?.focus?.({preventScroll:true});
   }
   let doc;
   try{
@@ -535,11 +553,17 @@ async function open(book,file,source){
     }
     await ready;
     if(book.format==='pdf')void covers.page(book,doc).catch(()=>{});
-    if(first&&book.read?.progress>0&&book.read.progress<100)offerPlace(book,doc);
+    // 核对结果可能是刚才打开时才到的，按现在的书架再认一次，仍算同一本才问要不要跳过去。
+    if(first){
+      arrange();
+      const now=shelf.find(b=>b.id===book.id);
+      if(now?.read?.progress>0&&now.read.progress<100)offerPlace(now,doc);
+    }
     return true;
   }catch(err){
     doc?.close?.();
     if(!signal.aborted&&!locked){
+      finishOpening();
       const reason=err.name==='QuotaExceededError'?'本机空间不足，无法导入':err.name==='TimeoutError'?'读取超时，请稍后重试':
         err instanceof TypeError?'暂时无法读取，请检查网络或文件格式':err.message;
       if(source){
@@ -641,7 +665,7 @@ async function bootstrap(){
   memory=await store.get('prefs','memory').catch(()=>null)||{};
   $('memory-on').onclick=()=>keepMemory({});
   const saved=await store.get('prefs','cloud').catch(()=>null);
-  covers.learn(await store.get('prefs','covers').catch(()=>null));
+  learnCovers(await store.get('prefs','covers').catch(()=>null));
   if(saved){drive=saved.books||[];problems=saved.problems||[];weread=(await store.get('prefs','weread').catch(()=>null))?.books||[];}
   if(locked)return;
   await sync.init();
@@ -721,10 +745,11 @@ async function bootstrap(){
   async function readCovers(file){
     try{
       const old=await store.get('prefs','covers');
-      if((old?.version||'')===(file?.version||''))return false;
-      const {books,reads}=file?await request('covers',{slow:true},response=>{if(!response.ok)throw new Error();return response.json();}):{};
-      covers.learn({books,reads});
-      await store.put([['prefs','covers',{version:file?.version||'',books,reads}]]);
+      // 早先存下、还没核过格式的，重取一次。
+      if((old?.version||'')===(file?.version||'')&&(!file||'sure' in old))return false;
+      const table=readTable(file&&await request('covers',{slow:true},response=>{if(!response.ok)throw new Error();return response.json();}));
+      learnCovers(table);
+      await store.put([['prefs','covers',{...table,version:file?.version||''}]]);
       return true;
     }catch{return false;}                              // 下次再取
   }
