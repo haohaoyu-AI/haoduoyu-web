@@ -88,7 +88,7 @@ async function look(browser,width,height,mobile){
   await shot('打开');
 
   // 右边放得下时按钮是一列圆的，放不下收进顶栏，最窄时「目录」在底栏。每个都在屏幕里，也都有名字。
-  const tools=()=>page.evaluate(()=>[...document.querySelectorAll('#toc,#reader-notes,#reader-tutor,#tune')].map(n=>{
+  const tools=()=>page.evaluate(()=>[...document.querySelectorAll('#toc,#mark-spot,#reader-notes,#reader-tutor,#tune')].map(n=>{
     const r=n.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
     return {id:n.id,x:Math.round(r.left),y:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height),on:n.contains(hit),name:!!(n.getAttribute('aria-label')||n.textContent.trim())};
   }));
@@ -236,6 +236,13 @@ async function look(browser,width,height,mobile){
   });
   assert.deepEqual([...tip.names].sort(),['查词','问书童','复制','划线','写想法','摘抄'].sort());
   assert.ok(tip.inside);
+  assert.equal(await page.evaluate(()=>{
+    const toast=document.querySelector('#toast'),was=toast.hidden;
+    toast.hidden=false;
+    const shown=getComputedStyle(toast).visibility;
+    toast.hidden=was;
+    return shown;
+  }),'hidden','浮条出来时，上一次的提示让开');
   if(mobile)assert.ok(tip.below>=28&&!tip.drawn,JSON.stringify(tip));
   else assert.ok(tip.tail==='down'&&tip.drawn&&tip.gap>=7&&tip.gap<=20&&tip.off<2,JSON.stringify(tip));
   await shot('选字');
@@ -262,6 +269,15 @@ async function look(browser,width,height,mobile){
     assert.equal(await right(),edge);
     assert.ok(Math.abs(await place(page,before.at)-before.y)<=1.5);
     await shot('电脑往下读');
+  }else{
+    // 小书童占着下半屏时，提示放在上面，不盖住回答和输入框。
+    await page.click('#reader-tutor');
+    await page.locator('.tutor:not([hidden])').waitFor();
+    await page.evaluate(()=>{const toast=document.querySelector('#toast');toast.hidden=false;toast.textContent='已复制';});
+    const [low,top]=await page.evaluate(()=>[document.querySelector('#toast').getBoundingClientRect().bottom,innerHeight-document.querySelector('.tutor').offsetHeight]);
+    assert.ok(low<=top,'提示盖住了小书童 '+low+' '+top);
+    await page.locator('.tutor').getByRole('button',{name:'关闭小书童'}).click();
+    await page.evaluate(()=>{document.querySelector('#toast').hidden=true;});
   }
 
   // 选回默认就不再单独记；选过的记住，上一版认得的三项同时写成老样子。
@@ -272,8 +288,12 @@ async function look(browser,width,height,mobile){
   assert.ok(big[1]>(small?48:60),'章号方块跟着字号变 '+big[1]);
   await choose('夜间','纸张');
   await choose('宋体','字体');
-  assert.match(await page.locator('#text p').first().evaluate(n=>getComputedStyle(n).fontFamily),/^"Songti SC"/);
+  assert.match(await page.locator('#text p').first().evaluate(n=>getComputedStyle(n).fontFamily),/^"Source Han Serif SC"/);
   await shot('夜间宋体');
+  await page.locator('#toc').evaluate(n=>n.click());
+  await page.locator('#panel').getByRole('tab',{name:/^划线/}).click();
+  assert.match(await page.locator('.contents-quote').first().evaluate(n=>getComputedStyle(n).fontFamily),/^"Source Han Serif SC"/,'摘句跟着正文的字体');
+  await page.click('#close');
   const saved=await store(page,'hdy-reading-','prefs');
   assert.deepEqual([saved.theme,saved.size,saved.line,saved.look],['night',28,undefined,{theme:'night',size:28,font:'serif'}]);
   await choose(/^默认/,'字号');
