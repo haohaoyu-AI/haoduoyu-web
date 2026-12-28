@@ -97,6 +97,17 @@ test('自己传进微信读书的书：核对过就用，没核对过先看手�
   assert.deepEqual(places(book,{books:{[id]:{skip:'CB_8'}}}),['',url(1)],'只管写明的那一条');
   assert.deepEqual(places({id:'weread-CB_7',bodyless:true,read:book.read}),[url(1)]);
 });
+test('封面不跟着进度走：核对过的同一版是另外一条，或者是本人点的合并，微信读书那张排最后',()=>{
+  const book={id,format:'epub',chosen:true,read:{id:'7',cover:url(1)}};
+  assert.deepEqual(places(book,{books:{[id]:{url:url(2),read:'9'}}}),[url(2),'',url(1)],'核对过的是别的一条');
+  assert.deepEqual(places({...book,chosen:undefined},{books:{[id]:{url:url(2),read:'9'}}}),[url(2),'',url(1)],'自动合上的也一样');
+  assert.deepEqual(places(book),['',url(1)],'本人点的、没核对过');
+  assert.deepEqual(places(book,{books:{[id]:{url:url(1),read:'7'}}}),[url(1),''],'本人点的、核对过正是这条');
+  assert.deepEqual(places(book,{books:{[id]:{skip:'7',only:'cover'}}}),[''],'只说封面不用');
+  assert.deepEqual(places({...book,chosen:undefined},{books:{[id]:{skip:'7',only:'cover'}}}),['']);
+  assert.deepEqual(places({...book,read:{id:'CB_7',cover:url(1)}},{books:{[id]:{url:url(2),read:'9'}}}),[url(2),'',url(1)]);
+  for(const bad of [{books:[1]},{books:'x'},{books:{[id]:null}},{books:{[id]:'x'}}])assert.deepEqual(places({...book,chosen:undefined},bad),[url(1),''],JSON.stringify(bad));
+});
 test('没有书名的通用底图、不像地址的都不用',()=>{
   for(const bad of ['https://weread-1.file.myqcloud.com/app/assets/bookcover/book_cover_default_imported_02.png','javascript:1','',null,7,'https://cdn.weread.qq.com/'+'x'.repeat(220)])
     assert.deepEqual(places({id,bodyless:true,read:{id:'7',cover:bad}}),[],String(bad));
