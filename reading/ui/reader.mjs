@@ -76,7 +76,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     seek.setAttribute('aria-valuetext',$('percent').textContent);
   }
   function meter(){
-    const {progress}=position();
+    const {progress}=reading();
     seek.value=Math.round(progress*100);
     showMeter(progress);
   }
@@ -84,7 +84,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     clearTimeout(timer);
     if(!current?.ready||current.review||!current.changed)return;
     current.changed=false;
-    const next=position();
+    const next=reading();
     const old=sync.read(current.book.id);
     if(old.chapter===next.chapter&&Math.abs(old.offset-next.offset)<=.00001)return;
     // 读到过的最远处单独记，往回翻不会变小。以后「只讲读过的部分」都以它为准。
@@ -159,13 +159,26 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const under=bars.pane().top+Math.min(0,before-edge)-spot().top;
     if(under>0)view.scrollTop-=under;
   }
-  // 开着小书童时，宽窗口正文变窄、字重新换行，窄窗口正文往上让出选中的那句。记下打开前停在哪，没再翻动就关上的，照原样放回去。翻走又翻回同一处也算翻动过。
+  // 开着小书童时，宽窗口正文变窄、字重新换行，窄窗口正文往上让出选中的那句。本人其实还停在打开前的地方：进度照那里算，
+  // 没再翻动就关上的，照原样放回去；这期间换过字号、转过屏幕的，按打开前最上面那个字放回去。翻走又翻回同一处也算翻动过。
   let parked=null;
   const unmoved=()=>parked?.index===current.index&&view.scrollTop===parked.still;
+  const reading=()=>unmoved()?parked.at:position();
+  const wordTop=({line,from})=>(from?letter(line,from):line.getBoundingClientRect()).top;
   function beside(open){
-    const spot=unmoved()?parked:{index:current.index,width:view.clientWidth,top:view.scrollTop};
+    let spot=parked;
+    if(!unmoved()){
+      const {lines,first,top}=onScreen(),line=lines[first],word=line&&{line,from:shownFrom(line,top)};
+      spot={index:current.index,width:view.clientWidth,top:view.scrollTop,at:position(),word,wordTop:word&&wordTop(word)};
+    }
     open();
     parked=Object.assign(spot,{still:view.scrollTop});
+  }
+  // 换字号、转屏幕挪动的，不算本人翻动。
+  function restyle(word){
+    const still=unmoved();
+    hold(theme,word);
+    if(still)Object.assign(parked,{still:view.scrollTop,restyled:true});
   }
   // 一段的头几行滚出去了，露在外面的从第几个字开始。
   function shownFrom(line,edge){
@@ -307,7 +320,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     return true;
   }
   function bookmark(){
-    return current.review||{bookId:current.book.id,...position(),paragraph:null};
+    return current.review||{bookId:current.book.id,...reading(),paragraph:null};
   }
   function locate(source,previous){
     if(!current||source.bookId!==current.book.id||!canLocate(current.doc,source))return false;
@@ -491,7 +504,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       group.append(el('span',label));
       for(const [val,name] of options){
         const b=button(name,async()=>{
-          const offset=position().offset;
+          const {offset}=reading();
           const active=current;
           if(!own)prefs[key]=val;
           else if(val===undefined||val===plain[key])delete chosen[key];
@@ -512,7 +525,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
             theme();
             if(key==='zoom')go(current.index,offset,false);
             else view.scrollTop=offset*Math.max(0,view.scrollHeight-view.clientHeight);
-          }else hold(theme,true);
+          }else restyle(true);
           keep();
         });
         if(val===undefined)b.setAttribute('aria-label',name+'，'+plain[key]+' 像素');
@@ -767,10 +780,10 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   },{signal});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();else arm();},{signal});
   window.addEventListener('pagehide',remember,{signal});
-  phone.addEventListener('change',()=>{if(current)hold(theme);},{signal});
+  phone.addEventListener('change',()=>{if(current)restyle(false);},{signal});
   window.addEventListener('resize',()=>{
     clearTimeout(reflow);
-    if(current?.doc.renderPage)reflow=setTimeout(()=>{if(current)go(current.index,position().offset,false);},150);
+    if(current?.doc.renderPage)reflow=setTimeout(()=>{if(current)go(current.index,reading().offset,false);},150);
     else if(current?.ready){meter();arm();}
   },{signal});
   return {open,exit,prepare,locate,go,dress,undress,active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
@@ -779,6 +792,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       const back=current&&unmoved()?parked:null;
       parked=null;
       hold(()=>{change();erase('pick');},true);
-      if(back&&view.clientWidth===back.width)view.scrollTop=back.top;
+      if(back&&!back.restyled&&view.clientWidth===back.width)view.scrollTop=back.top;
+      else if(back?.word?.line.isConnected)view.scrollTop+=wordTop(back.word)-back.wordTop;
     },destroy:()=>exit(false)};
 }
