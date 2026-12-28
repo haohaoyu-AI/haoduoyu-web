@@ -47,7 +47,7 @@ async function request(signal,grant,path='',body){
 }
 
 // 答过的内容留在本机，同一段同一个问题直接拿来用，不再花额度。单独一个库，不动笔记库的版本。
-function openAnswers(scope){
+export function openAnswers(scope){
   return new Promise((resolve,reject)=>{
     const req=indexedDB.open('hdy-answers-'+scope,1);
     req.onupgradeneeded=()=>req.result.createObjectStore('answers',{keyPath:'key'});
@@ -66,13 +66,13 @@ async function answers(scope,change){
     });
   }finally{db.close();}
 }
-async function hash(text){
+export async function hash(text){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
 }
 
 // 书里偶尔夹着看不见的控制符和方向符，服务端不收。发送前去掉，看得见的字一个不动。
-const plain=text=>text.toWellFormed().replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,'');
+export const plain=text=>text.toWellFormed().replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,'');
 
 export function createChat({scope,check,signal}){
   const preference='hdy-companion-model-'+scope,receipts='hdy-reading-ask-'+scope+'-';

@@ -35,6 +35,19 @@ async function walk(width,height,mobile){
   const tutorBox=page.locator('.tutor:not([hidden])');
   const read=name=>page.locator('#books').getByRole('button',{name:'阅读《'+name+'》',exact:true}).click();
   const toast=text=>page.locator('#toast').getByText(text).waitFor();
+  // 收起小书童，正文留在原处：屏幕最上面那一段前后差不到一像素。
+  const shut=async()=>{
+    const spot=()=>page.evaluate(()=>{
+      const edge=document.querySelector('#viewport').getBoundingClientRect().top,line=[...document.querySelectorAll('#text p')].find(p=>p.getBoundingClientRect().bottom>edge+4);
+      return [line.textContent,line.getBoundingClientRect().top];
+    });
+    const [words,top]=await spot();
+    await tutorBox.getByRole('button',{name:'关闭小书童'}).click();
+    await page.waitForTimeout(350);
+    const [after,now]=await spot();
+    assert.equal(after,words,'收起后正文换了地方');
+    assert.ok(Math.abs(now-top)<=1,'收起后挪了 '+(now-top));
+  };
 
   await page.goto(origin+'/reading/');
   await page.getByText('海风 (阿岸) (旧书摊).mobi').waitFor();
@@ -58,23 +71,37 @@ async function walk(width,height,mobile){
   assert.equal(await first(),'查词');
   await shot('选一个字');
   await act('word');
-  await tutorBox.getByRole('button',{name:'存进摘抄'}).waitFor();
+  await tutorBox.getByRole('button',{name:'存笔记'}).waitFor();
   await shot('查词');
-  await tutorBox.getByRole('button',{name:'关闭小书童'}).click();
+  await shut();
   await pick(page,'潮平两岸阔，风正一帆悬');
   await page.locator('.pick-menu:not([hidden])').waitFor();
   assert.equal(await first(),'问书童');
   await shot('选一句');
   await act('ask');
-  await tutorBox.getByRole('button',{name:'存进摘抄'}).waitFor();
+  await tutorBox.getByRole('button',{name:'存笔记'}).waitFor();
   assert.equal(tutor.asked.length,2);
   await shot('问书童');
   await tutorBox.getByRole('button',{name:'本章概括'}).click();
-  await page.waitForFunction(()=>document.querySelectorAll('.answer-tools button').length>=6);
+  await page.waitForFunction(()=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存笔记').length>=2);
   assert.match(tutor.asked[2].body.quote,/老周把船拴好/);
-  await tutorBox.getByRole('button',{name:'存进摘抄'}).first().click();
+  await tutorBox.getByRole('button',{name:'存笔记'}).first().click();
   await tutorBox.getByText('已存，标明是 AI 写的').waitFor();
-  await tutorBox.getByRole('button',{name:'关闭小书童'}).click();
+  await shut();
+  // 再打开同一句，刚才的都在，不再提问；没发出去的话也在。
+  await pick(page,'潮平两岸阔，风正一帆悬');
+  await act('ask');
+  await page.waitForFunction(()=>document.querySelectorAll('.tutor .answer').length===2);
+  await tutorBox.getByLabel('接着问').fill('写到一半的话');
+  await shut();
+  await pick(page,'潮平两岸阔，风正一帆悬');
+  await act('ask');
+  await page.waitForFunction(()=>document.querySelectorAll('.tutor .answer').length===2);
+  assert.equal(await tutorBox.getByLabel('接着问').inputValue(),'写到一半的话');
+  assert.equal(tutor.asked.length,3);
+  await shot('再打开同一句');
+  await tutorBox.getByLabel('接着问').fill('');
+  await shut();
   await pick(page,'The sea does not reward those who are too anxious.');
   await act('keep');await toast('已摘抄');
   await pick(page,'最适合把旧网拿出来补一补');
@@ -124,7 +151,7 @@ async function walk(width,height,mobile){
   await page.locator('#record-view').getByText('人不必急着给每一天都找到用处。').click();
   await act('ask');
   await tutorBox.getByText(/只根据你的划线回答/).waitFor();
-  await tutorBox.getByRole('button',{name:'存进摘抄'}).waitFor();
+  await tutorBox.getByRole('button',{name:'存笔记'}).waitFor();
   assert.equal(await tutorBox.getByRole('button',{name:'本章概括'}).count(),0);
   await shot('划线问书童');
   await tutorBox.getByRole('button',{name:'关闭小书童'}).click();

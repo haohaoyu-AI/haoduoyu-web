@@ -425,6 +425,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       pageTool(()=>gathered(book)),
       guideTool({author:book.author,titles:textual()?chapters.map(c=>c.title):[],
         opening:async()=>textual()?chapters.slice(0,3).flatMap(c=>c.paragraphs).join('\n').slice(0,1500):doc.pageText?doc.pageText(0):''})];
+    // 还没读过什么的书，另外几样都说不出来，导读放最前面。
+    if(textual()&&!known().length)tools.unshift(tools.pop());
     hold(()=>tutor.open({kind:'book',source,start,tools,background:()=>recent(3000)}));
     still=view.scrollTop;
   }

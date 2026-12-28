@@ -602,7 +602,7 @@ async function bootstrap(){
   notebook=createNotebook({scope:session.scope,signal:ui.signal});
   notebook.watch(()=>{void countOwn().then(draw);if(!settling)cloud?.soon();});
   chat=createChat({scope:session.scope,check,signal:ui.signal});
-  tutor=createTutor({ui,chat,notebook,library:elsewhere,jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
+  tutor=createTutor({ui,chat,notebook,scope:session.scope,library:elsewhere,jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
   companion=createCompanion({ui,review,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});
   covers=createCovers({store,request,range:partsOf,signal:ui.signal});
   reader=createReader({ui,sync,settings,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),gathered,leave:fromReader,back:onBack||(()=>history.back()),
