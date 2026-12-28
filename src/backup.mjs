@@ -527,16 +527,18 @@ function validateRecordings(tables) {
 // 各表第一页合成一次批量调用，小表到此读完，大表再逐页往下读。
 // octet_length 只看列头，不必把正文读出来就能算大小。
 const PAGE_ROWS=2000,FIRST_BYTES=300_000,PAGE_BYTES=4_000_000;
-// 读库失败时只说在哪一步、哪一类，不带数据库原话、参数和内容，好让备份程序那头一眼看出卡在哪。
+// 对外下载时，读库失败只说在哪一步、哪一类，不带数据库原话、参数和内容，好让备份程序那头一眼看出卡在哪。
 const readFailures=[['值超过 2 MB',/TOOBIG|too big/i],['单条结果太大',/response size limit|result size/i],['数据库内存不够',/memory/i],
   ['数据库算力不够',/CPU time/i],['数据库太忙',/overloaded|too many (?:api )?requests/i],['当天额度用完',/daily row/i],['查询太久',/timeout|timed out/i],['连接断开',/network|connection|reset/i]];
 async function reading(step,read) {
   try {return await read();}
-  catch(error) {
-    if(error?.status)throw error;
-    const reason=readFailures.find(([,pattern])=>pattern.test(String(error?.message)))?.[0]??'其他';
-    throw fail(500,'BACKUP_READ_FAILED','备份读取失败：'+step+'，'+reason);
-  }
+  catch(error) {if(error&&typeof error==='object')error.backupStep??=step;throw error;}
+}
+function readFailure(error) {
+  if(error?.status)return error;
+  const reason=readFailures.find(([,pattern])=>pattern.test(String(error?.message)))?.[0]??'其他';
+  try {fail(500,'BACKUP_READ_FAILED','备份读取失败：'+(error?.backupStep??'其他步骤')+'，'+reason);}
+  catch(named) {return named;}
 }
 function pageQuery(name,fields,[where,...args],after,bytes) {
   const size=fields.map(field=>`coalesce(octet_length(${field}),0)`).join('+');
@@ -612,10 +614,10 @@ export async function exportBackupFromRead(store,sourceRevision,options={}) {
 // 第一批读成功才开始回话，之前出错照常回错误。校验和在最后，发出前核对全程没有别的改动。
 // 中途出错或数据变了就断开，对方收到的是不完整的 JSON，过不了校验，不会当成好备份存下。
 export async function backupStream(store,sourceRevision,options,unchanged) {
-  const {set,head}=await reading('plan',()=>backupPlan(store,sourceRevision,options));
+  const {set,head}=await reading('plan',()=>backupPlan(store,sourceRevision,options)).catch(error=>{throw readFailure(error);});
   const pages=backupPages(store,set,options),encoder=new TextEncoder(),hash=createHash('sha256');
   const hashed=text=>{const bytes=encoder.encode(text);hash.update(bytes);return bytes;};
-  let current=null,filled=false,next=await pages.next();
+  let current=null,filled=false,next=await pages.next().catch(error=>{throw readFailure(error);});
   async function* parts() {
     yield encoder.encode('{"data":{"data":');
     yield hashed(JSON.stringify(head).slice(0,-1)+',"tables":{');
@@ -636,8 +638,9 @@ export async function backupStream(store,sourceRevision,options,unchanged) {
     async pull(controller) {
       try {const {done,value}=await body.next();if(done)controller.close();else controller.enqueue(value);}
       catch(error) {
-        console.error(JSON.stringify({backup:error?.status?error.message:'中途失败'}));
-        controller.error(error);
+        const failure=readFailure(error);
+        console.error(JSON.stringify({backup:failure.message}));
+        controller.error(failure);
       }
     },
     async cancel() {await body.return();},
