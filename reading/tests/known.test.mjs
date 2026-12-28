@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {lastPart,mentions,pickOld,readSoFar} from '../ui/known.mjs';
+import {contextOf,lastPart,mentions,pickOld,readSoFar,sentenceEnd} from '../ui/known.mjs';
 
 const book=[
   {title:'第一章',paragraphs:['阿海把船拴好。','老周说，潮要来了。阿海点点头。']},
@@ -30,6 +30,19 @@ test('正选着字的那段只取到这句话为止',()=>{
   const read=readSoFar(book,'0:0-1',{chapter:1,paragraph:2,end:7});
   assert.deepEqual(read.at(-1).lines,['阿海后来才知道']);
   assert.ok(!JSON.stringify(read).includes('凶手'));
+});
+test('选中一句：没读完的段落只带到这句为止，读完的才带整段',()=>{
+  const lines=['阿满推门进来。他看见桌上的信，愣住了。信是他自己写的。','第二段在后面。结局在这里。'],never=()=>false,always=()=>true;
+  const pick=(quote,paragraph=0)=>({quote,paragraph,start:lines[paragraph].indexOf(quote.split('\n')[0])});
+  assert.equal(contextOf(lines,pick('桌上的信'),never,always),'阿满推门进来。他看见桌上的信，愣住了。');
+  assert.equal(contextOf(lines,pick('桌上的信'),never,never),'他看见桌上的信，愣住了。','没从头看下来的，前面也不带');
+  assert.equal(contextOf(lines,pick('桌上的信'),always,always),lines[0]);
+  assert.equal(contextOf(lines,pick('愣住了。'),never,always),'阿满推门进来。他看见桌上的信，愣住了。','选到句末不带后一句');
+  assert.equal(contextOf(lines,pick('信是他自己写的。\n第二段'),never,always),lines[0]+'\n第二段在后面。');
+  assert.equal(contextOf(lines,{quote:'章名',paragraph:null,start:null},always,always),'');
+  assert.equal(sentenceEnd('他说：「走吧。」然后走了。',6),8,'连着收尾的引号');
+  assert.equal(sentenceEnd('字'.repeat(900),10),130,'没有标点的长段不会一直带下去');
+  assert.equal(sentenceEnd('Mr. Lee left. She stayed.',7),13);
 });
 test('最后一段按原文顺序、带章名、不超过字数',()=>{
   const read=readSoFar(book,'0:0-1;1:0-1',{chapter:1,paragraph:1}),text=lastPart(read,400);

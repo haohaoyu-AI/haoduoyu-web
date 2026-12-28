@@ -19,7 +19,8 @@ const number='一二三四五六七八',plain=Array.from({length:7},(_,i)=>['第
   ...Array.from({length:4},(_,k)=>'老周在第'+(i+2)+'站等船，这是标记'+(i+2)+'甲。海上起了雾，他把灯挂高了一点。第'+(k+1)+'盏。')]).flat();
 // 第一章前面全是短对话，后面突然一大段：按字数或按位置估都会估过头。
 const uneven=['书名：夜航船','作者：阿某','第一章 夜话',...Array.from({length:70},(_,i)=>'「老周，第'+(i+1)+'句。」'),
-  '凶手就是管家老周。'+'雨一直下。'.repeat(500),'尾声提前说了：老周没有走。',...plain].join('\n');
+  '凶手就是管家老周。'+'雨一直下。'.repeat(500),'尾声提前说了：老周没有走。',...plain,
+  '第九章 长信','阿满推门进来，看见桌上的信。'+'雨一直下。'.repeat(500)+'信是阿满自己写的。'].join('\n');
 
 async function known(browser,width,height,mobile){
   const {origin,tutor,drive,close}=await startPreview();
@@ -125,6 +126,34 @@ async function known(browser,width,height,mobile){
   await page.waitForTimeout(1400);
   sent=await recap();
   assert.match(sent,/标记7甲/);assert.doesNotMatch(sent,/标记6甲/);
+  await shut();
+
+  // 选中一句再问：这一段很长，后半截还没露出来。带到这句为止；点「本章概括」才发整章。
+  await chapter(9);await page.waitForTimeout(1500);
+  const choose=async(word,act)=>{
+    await page.evaluate(word=>{
+      const node=document.querySelector('#text p').firstChild,from=node.data.indexOf(word),range=document.createRange();
+      range.setStart(node,from);range.setEnd(node,from+word.length);
+      getSelection().removeAllRanges();getSelection().addRange(range);
+    },word);
+    const before=tutor.asked.length;
+    await page.locator('.pick-menu:not([hidden]) [data-act='+act+']').click();
+    await box.getByRole('button',{name:'存进摘抄'}).first().waitFor();
+    return tutor.asked.slice(before).map(a=>a.body.quote).join('\n');
+  };
+  const chip=async name=>{
+    const before=tutor.asked.length,cards=await box.getByRole('button',{name:'存进摘抄'}).count();
+    await box.getByRole('button',{name,exact:true}).click();
+    await page.waitForFunction(n=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存进摘抄').length>n,cards);
+    return tutor.asked.slice(before).map(a=>a.body.quote).join('\n');
+  };
+  const near=await choose('看见桌上的信','ask');
+  assert.match(near,/阿满推门进来，看见桌上的信。/);
+  for(const text of [near,await chip('段落大意'),await chip('人物典故'),await chip('引申'),await follow()])
+    assert.doesNotMatch(text,/雨一直下|自己写的/,'没读到的后半段不带');
+  assert.match(await chip('本章概括'),/信是阿满自己写的/,'主人点了整章概括才发整章');
+  await shut();
+  assert.doesNotMatch(await choose('阿满','word'),/雨一直下|自己写的/);
   assert.deepEqual(errors,[]);
   await context.close();close();
   console.log('✓ '+width+' 只讲读过的部分');
