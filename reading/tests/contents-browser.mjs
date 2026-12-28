@@ -91,7 +91,7 @@ async function walk(width,height,mobile){
     await page.mouse.move(width/2,height/3);
     const spot=await page.evaluate(side=>{
       const float=document.querySelector('.contents-return').getBoundingClientRect(),view=document.querySelector('#viewport'),range=document.createRange();
-      const lines=()=>[...document.querySelectorAll('#text p')].flatMap(p=>{range.selectNodeContents(p);return [...range.getClientRects()].filter(r=>r.width>view.clientWidth*.6);});
+      const lines=()=>[...document.querySelectorAll('#text p')].flatMap(p=>{range.selectNodeContents(p);return [...range.getClientRects()].filter(r=>r.width>p.clientWidth*.9);});
       // 让一行字的正中间落在要试的那个高度上。
       const y=side==='下面'?float.bottom+24:float.top+float.height/2,near=lines().map(r=>r.top+r.height/2-y).filter(d=>d>=0).sort((a,b)=>a-b)[0];
       view.scrollTop+=near;
