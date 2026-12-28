@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {validateBodyBackup} from './diary-body.mjs';
 import {validateHeartBackup} from './heart-dialogue.mjs';
 import {diaryTitleText} from './diary-titles.mjs';
@@ -521,62 +522,126 @@ function validateRecordings(tables) {
     }
   } catch {throw fail(400,'INVALID_BACKUP','录音库数据无效');}
 }
-// v21 把几张很小的表合成一条查询导出：免费版 D1 每次请求最多 50 条查询，v20 已经用满。
-// 长期会变大的 focus_sessions 单独查，避免一条结果超过 D1 单值大小上限。
-// 每日分数和标签名也并进这一条，给失败重试留余量。v21 整次备份 46 条。
-// v22 再单独查录音和分段（分段没有 user_id，按所属录音圈定），48 条，不再顶满 50。音频不在这份备份里。
-const bundledTables=Object.freeze(['todo_preferences','openai_review_config','note_label_archives','diary_titles','widget_settings','todo_tags','daily_scores','note_labels']);
-async function bundledRows(store,names,set,todoUserId) {
-  const scoped=todoUserId!==undefined;
-  const parts=names.map(name=>`(SELECT json_group_array(json_object(${set[name].map(field=>`'${field}',${field}`).join(',')})) FROM `+
-    `(SELECT ${set[name].join(',')} FROM ${backupTable(name)}${scoped?' WHERE user_id=?':''} ORDER BY rowid)) AS ${name}`);
-  const row=await store.get('SELECT '+parts.join(','),...(scoped?names.map(()=>todoUserId):[]));
-  return Object.fromEntries(names.map(name=>[name,JSON.parse(row[name])]));
+// 一条查询能取回的量有上限：单个值 2 MB，整个结果 50 MB，D1 和 Worker 各自只有 128 MB 内存。本地模拟器只拦第一种。
+// 所以不把小表拼成一个 JSON 值，也不整张取大表：按行号分页，一页最多取这么多字节（末行可以超出）、这么多行。
+// 各表第一页合成一次批量调用，小表到此读完，大表再逐页往下读。
+// octet_length 只看列头，不必把正文读出来就能算大小。
+const PAGE_ROWS=2000,FIRST_BYTES=300_000,PAGE_BYTES=4_000_000;
+// 读库失败时只说在哪一步、哪一类，不带数据库原话、参数和内容，好让备份程序那头一眼看出卡在哪。
+const readFailures=[['值超过 2 MB',/TOOBIG|too big/i],['单条结果太大',/response size limit|result size/i],['数据库内存不够',/memory/i],
+  ['数据库算力不够',/CPU time/i],['数据库太忙',/overloaded|too many (?:api )?requests/i],['当天额度用完',/daily row/i],['查询太久',/timeout|timed out/i],['连接断开',/network|connection|reset/i]];
+async function reading(step,read) {
+  try {return await read();}
+  catch(error) {
+    if(error?.status)throw error;
+    const reason=readFailures.find(([,pattern])=>pattern.test(String(error?.message)))?.[0]??'其他';
+    throw fail(500,'BACKUP_READ_FAILED','备份读取失败：'+step+'，'+reason);
+  }
 }
-// The caller must enclose this read in its consistency check.
-export async function exportBackupFromRead(store,sourceRevision,{todoUserId,workspaceOwner=false}={}) {
+function pageQuery(name,fields,[where,...args],after,bytes) {
+  const size=fields.map(field=>`coalesce(octet_length(${field}),0)`).join('+');
+  const from=`FROM ${backupTable(name)} WHERE ${where} AND rowid>?`;
+  return [`SELECT ${fields.join(',')},rowid AS backup_row,${size} AS backup_size ${from} AND rowid<=(SELECT max(r) FROM (
+    SELECT r,sum(n) OVER (ORDER BY r)-n AS seen FROM (SELECT rowid AS r,${size} AS n ${from} ORDER BY rowid LIMIT ${PAGE_ROWS})
+    ) WHERE seen<${bytes}) ORDER BY rowid`,...args,after,...args,after];
+}
+function backupScope(name,{todoUserId,workspaceOwner=false}) {
+  if(todoUserId===undefined)return ['1'];
+  if(name==='idempotency') {
+    // 只接受由服务端写入的完整身份。key、回执内容和任意后缀都不能证明归属。
+    // 录音两类还须通过下方 scopedRecordingReceipts 的归属和关联校验。
+    if(!workspaceOwner)return ['actor IN (?,?,?,?,?,?,?,?)',
+      'user:'+todoUserId,'review-publication:'+todoUserId,'diary-input:'+todoUserId,
+      // 保留本账号的删除标记，防止备份恢复后旧请求重新创建已删内容。
+      'ai-reports-tombstone:'+todoUserId,'review-tombstones:'+todoUserId,'memo-purged:'+todoUserId,
+      'recording-archive-site','recording-archive-folder'];
+    const prefix='review-publication:',diary='diary-input:';
+    return ['(substr(actor,1,?)<>? OR actor=?) AND (substr(actor,1,?)<>? OR actor=?)',
+      prefix.length,prefix,prefix+todoUserId,diary.length,diary,diary+todoUserId];
+  }
+  if(name==='recording_segments'||name==='recording_lectures')
+    return ['recording_id IN (SELECT id FROM matrix_recordings WHERE user_id=?)',todoUserId];
+  return privateTables.has(name)?['user_id=?',todoUserId]:['1'];
+}
+// 逐页给出 [表名, 这一页的行]。表按名字排、列按名字排，正好是校验和要的顺序；空表也给一页空的。
+async function* backupPages(store,set,options) {
+  const names=Object.keys(set).sort(),fields=Object.fromEntries(names.map(name=>[name,[...set[name]].sort()]));
+  const query=(name,after,bytes)=>pageQuery(name,fields[name],backupScope(name,options),after,bytes);
+  const receipts=['recording-archive-site','recording-archive-folder'],{todoUserId}=options;
+  let allowed=null;
+  if(todoUserId!==undefined) {
+    // 录音回执要整批互相核对才知道归谁。它们很小，先单独核好，后面分页时照名单留。
+    const rows=await reading('receipts',()=>store.all('SELECT actor,key,request_hash,response_json,status FROM idempotency WHERE actor IN (?,?)',...receipts));
+    const originals=set.recordings?await reading('recording-owners',()=>store.all('SELECT id,user_id,mode,source FROM matrix_recordings WHERE user_id=?',todoUserId)):[];
+    allowed=new Set(scopedRecordingReceipts(rows,originals,todoUserId).map(row=>row.actor+' '+row.key));
+  }
+  const keep=(name,row)=>!allowed||name!=='idempotency'||!receipts.includes(row.actor)||allowed.has(row.actor+' '+row.key);
+  const first=await reading('first-pages',()=>store.batch(names.map(name=>query(name,Number.MIN_SAFE_INTEGER,FIRST_BYTES))));
+  for(const [index,name] of names.entries()) {
+    let rows=first[index],limit=FIRST_BYTES;first[index]=null;
+    for(;;) {
+      // 行数和字节数都没到上限，说明这一页后面没有了。字节数用查询自己算的，不在这边另算一套。
+      const more=rows.length>=PAGE_ROWS||rows.reduce((sum,row)=>sum+row.backup_size,0)>=limit,last=rows.at(-1)?.backup_row;
+      yield [name,rows.filter(row=>keep(name,row)).map(row=>Object.fromEntries(fields[name].map(field=>[field,row[field]])))];
+      if(!more)break;
+      limit=PAGE_BYTES;rows=await reading(name,()=>store.all(...query(name,last,limit)));
+    }
+  }
+}
+async function backupPlan(store,sourceRevision,options) {
   const present=new Set((await store.all("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('matrix_diary_titles','matrix_focus_sessions','matrix_widget_settings','matrix_todo_tags','matrix_recordings','matrix_recording_segments','matrix_recording_lectures')")).map(row=>row.name));
   const hasDiaryTitles=present.has('matrix_diary_titles');
   // 专注三张表、录音两张表都是用到时才建的。缺任何一张就按上一版导出，不能用「凑满几张」来判断。
   const hasFocus=hasDiaryTitles&&present.has('matrix_focus_sessions')&&present.has('matrix_widget_settings')&&present.has('matrix_todo_tags');
   const hasRecordings=hasFocus&&present.has('matrix_recordings')&&present.has('matrix_recording_segments');
-  const set=hasRecordings?(present.has('matrix_recording_lectures')?columns:v22Columns):hasFocus?v21Columns:hasDiaryTitles?v20Columns:v19Columns;
-  const bundled=hasFocus?bundledTables.filter(name=>privateTables.has(name)&&Object.hasOwn(set,name)):[];
-  const found=bundled.length?await bundledRows(store,bundled,set,todoUserId):{};
-  const tables={};
-  for(const [name,fields] of Object.entries(set)) {
-    if(Object.hasOwn(found,name)){tables[name]=found[name];continue;}
-    if(name==='idempotency'&&todoUserId!==undefined) {
-      // 只接受由服务端写入的完整身份。key、回执内容和任意后缀都不能证明归属。
-      // 录音两类还须通过下方 scopedRecordingReceipts 的归属和关联校验。
-      if(!workspaceOwner) {
-        tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE actor IN (?,?,?,?,?,?,?,?) ORDER BY rowid`,
-          'user:'+todoUserId,'review-publication:'+todoUserId,'diary-input:'+todoUserId,
-          // 保留本账号的删除标记，防止备份恢复后旧请求重新创建已删内容。
-          'ai-reports-tombstone:'+todoUserId,'review-tombstones:'+todoUserId,'memo-purged:'+todoUserId,
-          'recording-archive-site','recording-archive-folder');
-        continue;
-      }
-      const prefix='review-publication:',diary='diary-input:';
-      tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE (substr(actor,1,?)<>? OR actor=?) AND (substr(actor,1,?)<>? OR actor=?) ORDER BY rowid`,
-        prefix.length,prefix,prefix+todoUserId,diary.length,diary,diary+todoUserId);
-      continue;
-    }
-    if(name==='recording_segments'||name==='recording_lectures') {
-      tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)}`+
-        (todoUserId!==undefined?' WHERE recording_id IN (SELECT id FROM matrix_recordings WHERE user_id=?)':'')+' ORDER BY rowid',
-        ...(todoUserId!==undefined?[todoUserId]:[]));
-      continue;
-    }
-    const scoped=privateTables.has(name)&&todoUserId!==undefined;
-    tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)}${scoped?' WHERE user_id=?':''} ORDER BY rowid`,
-      ...(scoped?[todoUserId]:[]));
-  }
-  if(todoUserId!==undefined)tables.idempotency=scopedRecordingReceipts(tables.idempotency,tables.recordings??[],todoUserId);
-  if(!tables.recording_lectures?.length)delete tables.recording_lectures;
-  const data={format:tables.recording_lectures?lectureBackupFormat:hasRecordings?recordingBackupFormat:hasFocus?focusBackupFormat:hasDiaryTitles?diaryBackupFormat:archiveBackupFormat,source_revision:sourceRevision,
-    exported_at:new Date().toISOString(),tables};
+  const [where,...args]=backupScope('recording_lectures',options);
+  const hasLectures=hasRecordings&&present.has('matrix_recording_lectures')&&
+    !!await store.get(`SELECT 1 AS found FROM matrix_recording_lectures WHERE ${where} LIMIT 1`,...args);
+  const [format,set]=hasLectures?[lectureBackupFormat,columns]:hasRecordings?[recordingBackupFormat,v22Columns]:
+    hasFocus?[focusBackupFormat,v21Columns]:hasDiaryTitles?[diaryBackupFormat,v20Columns]:[archiveBackupFormat,v19Columns];
+  return {set,head:{exported_at:new Date().toISOString(),format,source_revision:sourceRevision}};
+}
+// 下面两个的读取都要由调用方放进一致性核对里。
+export async function exportBackupFromRead(store,sourceRevision,options={}) {
+  const {set,head}=await backupPlan(store,sourceRevision,options),tables=Object.fromEntries(Object.keys(set).map(name=>[name,[]]));
+  for await(const [name,rows] of backupPages(store,set,options))for(const row of rows)tables[name].push(row);
+  const data={...head,tables};
   return {data,sha256:digest(JSON.stringify(stable(data)))};
+}
+// 给下载用：内容和上面那份一样，直接写成算校验和的那段文字（键按名字排），读一页发一页，整份再大也不占内存。
+// 第一批读成功才开始回话，之前出错照常回错误。校验和在最后，发出前核对全程没有别的改动。
+// 中途出错或数据变了就断开，对方收到的是不完整的 JSON，过不了校验，不会当成好备份存下。
+export async function backupStream(store,sourceRevision,options,unchanged) {
+  const {set,head}=await reading('plan',()=>backupPlan(store,sourceRevision,options));
+  const pages=backupPages(store,set,options),encoder=new TextEncoder(),hash=createHash('sha256');
+  const hashed=text=>{const bytes=encoder.encode(text);hash.update(bytes);return bytes;};
+  let current=null,filled=false,next=await pages.next();
+  async function* parts() {
+    yield encoder.encode('{"data":{"data":');
+    yield hashed(JSON.stringify(head).slice(0,-1)+',"tables":{');
+    while(!next.done) {
+      const [name,rows]=next.value;let text='';
+      if(name!==current){text=(current===null?'':'],')+JSON.stringify(name)+':[';current=name;filled=false;}
+      if(rows.length){text+=(filled?',':'')+JSON.stringify(rows).slice(1,-1);filled=true;}
+      next=null;
+      if(text)yield hashed(text);
+      next=await pages.next();
+    }
+    yield hashed(']}}');
+    if(!await unchanged())throw fail(503,'BUSY','备份期间数据有更新，请重新备份');
+    yield encoder.encode(',"sha256":"'+hash.digest('hex')+'"}}');
+  }
+  const body=parts();
+  return new ReadableStream({
+    async pull(controller) {
+      try {const {done,value}=await body.next();if(done)controller.close();else controller.enqueue(value);}
+      catch(error) {
+        console.error(JSON.stringify({backup:error?.status?error.message:'中途失败'}));
+        controller.error(error);
+      }
+    },
+    async cancel() {await body.return();},
+  },{highWaterMark:0});
 }
 export function exportBackup(db,options) {
   return consistentRead(db,(store,sourceRevision)=>exportBackupFromRead(store,sourceRevision,options));

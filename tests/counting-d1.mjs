@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 const native = Symbol('native statement');
 export function countingDb(db, {before, after} = {}) {
-  const entries = [];
+  const entries = [];let batched = 0;
   async function execute(sql, action) {
     const write = /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql);
     const metadata = write && /^\s*UPDATE matrix_api_keys SET last_used_at\b/i.test(sql);
@@ -31,13 +31,15 @@ export function countingDb(db, {before, after} = {}) {
   }
   return {
     entries,
+    // Cloudflare counts one db.batch() as a single query against the per-invocation budget.
+    get calls() {return entries.length - batched;},
     prepare: sql => wrap(db.prepare(sql), sql),
     async batch(statements) {
       const rows = statements.map(statement => ({sql: statement.sql,
         write: /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(statement.sql),
         metadata: /^\s*UPDATE matrix_api_keys SET last_used_at\b/i.test(statement.sql),
         control: /\bmatrix_control\b/.test(statement.sql)}));
-      entries.push(...rows);
+      entries.push(...rows);batched += rows.length - 1;
       const results = await db.batch(statements.map(statement => statement[native]));
       results.forEach((result, i) => {
         assert.equal(typeof result.meta?.rows_written, 'number');
