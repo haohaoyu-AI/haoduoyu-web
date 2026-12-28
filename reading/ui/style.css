@@ -69,6 +69,7 @@ h2{font-size:23px;letter-spacing:.025em}
 .jacket .long-title{font-size:10cqw}
 .open strong,.author,.hint,.resume strong,#current{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .open strong{font-size:17px;line-height:24px;margin:16px 25px 0 0;letter-spacing:.015em;font-weight:620}
+.open strong{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .author,.hint{font-size:14px;color:var(--muted);margin-top:5px}
 .hint{font-size:12px;margin-top:3px}
 #note,.locked{display:grid;justify-items:center;gap:12px;padding:48px 0;color:var(--muted);text-align:center}
