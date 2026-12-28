@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {contextOf,gather,nearby,lastPart,mentions,pickOld,readSoFar,sentenceEnd,sentenceStart} from '../ui/known.mjs';
+import {findInBook,quoteFinder} from '../ui/reader-selection.mjs';
 
 const book=[
   {title:'第一章',paragraphs:['阿海把船拴好。','老周说，潮要来了。阿海点点头。']},
@@ -106,4 +107,40 @@ test('一页总结的材料：按章排好，装不下时想法全留、划线�
   assert.ok(big.text.length<=9000&&big.used<400&&big.all===400);
   for(let i=0;i<400;i+=50)assert.ok(big.text.includes('想法'+i),'想法 '+i);
   assert.equal(gather([]).text,'');
+});
+
+test('在正文里找一句划线：标点空格不同也找得到，跨段的认前半句，先看章名对得上的；几百句一起找和一句句找结果一样',()=>{
+  const chapters=[{title:'第一章 退潮',paragraphs:['潮水退到很远的地方。','老周把船拴好，坐在石阶上等天亮，手里的灯晃了一下。']},
+    {title:'第二章 灯塔',paragraphs:['灯塔亮了。','潮水退到很远的地方。','慢一点，海不会跑']}];
+  assert.deepEqual(findInBook(chapters,'潮水 退到很远的地方'),{chapter:0,paragraph:0});
+  assert.deepEqual(findInBook(chapters,'潮水退到很远的地方','灯塔'),{chapter:1,paragraph:1});
+  assert.deepEqual(findInBook(chapters,'老周把船拴好，坐在石阶上等天亮，手里的灯晃了一下。\n灯塔亮了'),{chapter:0,paragraph:1});
+  assert.deepEqual(findInBook(chapters,'老周把船拴好，坐在石阶上等天亮，手里的灯晃了一晃，又灭了'),null,'前半句对不上的不猜');
+  assert.deepEqual(findInBook(chapters,'潮水退到很远的地方。\n老周把船拴好'),{chapter:0,paragraph:0});
+  assert.equal(findInBook(chapters,'没有这一句话'),null);
+  assert.equal(findInBook(chapters,'灯塔'),null,'太短的不猜');
+  // 改快以前的写法，留着对照。
+  const bare=value=>value.replace(/[\p{P}\p{S}\s]/gu,''),plain=(quote,hint)=>{
+    const target=bare(quote).slice(0,60),title=bare(hint),order=chapters.map((_,i)=>i);
+    if(target.length<4)return null;
+    if(title)order.sort((a,b)=>Number(bare(chapters[b].title).includes(title))-Number(bare(chapters[a].title).includes(title)));
+    for(const chapter of order)for(const [paragraph,line] of chapters[chapter].paragraphs.entries())
+      if(bare(line).includes(target)||target.length>24&&bare(line).endsWith(target.slice(0,24)))return {chapter,paragraph};
+    return null;
+  };
+  let seed=7;
+  const random=n=>{seed=seed*48271%2147483647;return seed%n;},letters='潮水退到，。远 地方灯';
+  const words=n=>Array.from({length:n},()=>letters[random(letters.length)]).join('');
+  chapters.splice(0,2,...Array.from({length:12},(_,i)=>({title:'第'+(i%4)+'章',paragraphs:Array.from({length:8},()=>words(20+random(40)))})));
+  const finder=quoteFinder(chapters);
+  let found=0;
+  for(let i=0;i<600;i++){
+    const {paragraphs}=chapters[random(12)],line=random(8),from=random(12);
+    const quote=random(6)?(paragraphs[line]+(paragraphs[line+1]||'')).slice(from,from+3+random(50)):words(12),hint=random(2)?'第'+random(5)+'章':'';
+    const one=plain(quote,hint);
+    found+=!!one;
+    // 以前找得到的，位置不变；以前找不到的，现在可能多认出一些。
+    if(one)assert.deepEqual(finder.find(quote,hint),one,quote+' '+hint);
+  }
+  assert.ok(found>300);
 });

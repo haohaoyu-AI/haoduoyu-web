@@ -291,8 +291,17 @@ test('回看、返回、从这里继续读和独立页失焦快捷键',async t=>
   `},bundle:true,write:false,target:'chrome113'});
   await page.addScriptTag({content:code.outputFiles[0].text});
   await page.evaluate(()=>window.ready);
-  assert.ok(await page.evaluate(()=>document.querySelector(".pager").getBoundingClientRect().top>=document.getElementById("viewport").getBoundingClientRect().bottom));
   await page.evaluate(()=>window.jump());
+  // 顶栏底栏浮在正文上面：章首的章名、滚到底的最后一个按钮，都不能被它们或「回到刚才」盖住。
+  assert.deepEqual(await page.locator('#viewport').evaluate(n=>{
+    const box=s=>document.querySelector(s).getBoundingClientRect(),at=n.scrollTop;
+    n.scrollTop=0;
+    const first=box('#text h1').top>=box('#reader>.reader-bar').bottom&&box('#text h1').bottom<=box('#review-location').top;
+    n.scrollTop=n.scrollHeight;
+    const last=box('#text .end').bottom<=box('.pager').top&&box('#text .end').bottom<=box('#review-location').top;
+    n.scrollTop=at;
+    return [first,last,box('#review-location').bottom<=box('.pager').top];
+  }),[true,true,true]);
   await page.locator('#viewport').evaluate(n=>{n.scrollTop=800;window.dispatchEvent(new Event('pagehide'));});
   await page.click('#return-position');
   await settled(page);

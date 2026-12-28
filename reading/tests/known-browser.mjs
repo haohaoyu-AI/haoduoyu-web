@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
+import {settled,watchEdges} from './edges.mjs';
 
 /** 像人那样一屏一屏往下读，每屏停一停。screens 是最多读几屏。 */
 export async function readThrough(page,screens=40){
@@ -9,7 +10,9 @@ export async function readThrough(page,screens=40){
     await page.waitForTimeout(1350);
     const more=await page.evaluate(last=>{
       const view=document.querySelector('#viewport'),end=view.scrollTop+view.clientHeight>=view.scrollHeight-2;
-      if(!end&&!last)view.scrollTop+=view.clientHeight*.7;
+      // 人只会翻过看见的那些：被两条栏和小按钮盖住的要扣掉。
+      const {top,bottom}=window.edges?.()||{top:0,bottom:view.clientHeight};
+      if(!end&&!last)view.scrollTop+=Math.min(view.clientHeight*.7,(bottom-top)*.9);
       return !end;
     },i+1===screens);
     if(!more)return;
@@ -41,7 +44,7 @@ async function known(browser,width,height,mobile){
   const ask=async(work,times=1)=>{
     const before=tutor.asked.length;
     await work();
-    await box.getByRole('button',{name:'存进摘抄'}).last().waitFor();
+    await box.getByRole('button',{name:'存笔记'}).last().waitFor();
     assert.equal(tutor.asked.length,before+times);
     return tutor.asked.at(-1).body.quote;
   };
@@ -51,29 +54,30 @@ async function known(browser,width,height,mobile){
     return quote;
   };
   const follow=()=>ask(async()=>{
-    const answers=await box.getByRole('button',{name:'存进摘抄'}).count();
+    const answers=await box.getByRole('button',{name:'存笔记'}).count();
     await box.getByLabel('接着问').fill('老周后来呢');
     await box.getByRole('button',{name:'问',exact:true}).click();
     await page.waitForFunction(n=>document.querySelectorAll('.tutor .answer').length>n,answers);
-    await page.waitForFunction(n=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存进摘抄').length>n,answers);
+    await page.waitForFunction(n=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存笔记').length>n,answers);
   });
   const who=async()=>{
     // 选屏幕上最后一个看得见的「老周」。
     await page.evaluate(()=>{
-      const edge=document.querySelector('#viewport').getBoundingClientRect();
+      const edge=window.edges();
       const p=[...document.querySelectorAll('#text p')].filter(p=>{const r=p.getBoundingClientRect();return r.top>=edge.top&&r.bottom<=edge.bottom&&p.textContent.includes('老周');}).at(-1);
       const range=document.createRange(),from=p.firstChild.data.indexOf('老周');
       range.setStart(p.firstChild,from);range.setEnd(p.firstChild,from+2);
       getSelection().removeAllRanges();getSelection().addRange(range);
     });
     await page.locator('.pick-menu:not([hidden]) [data-act=word]').click();
-    await box.getByRole('button',{name:'存进摘抄'}).first().waitFor();
+    await box.getByRole('button',{name:'存笔记'}).first().waitFor();
     const sent=await ask(async()=>{
       await box.getByRole('button',{name:'这是谁 / 哪里'}).click();
-      await page.waitForFunction(()=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存进摘抄').length===2);
+      await page.waitForFunction(()=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存笔记').length===2);
     });
     return {sent,shown:await box.innerText()};
   };
+  await watchEdges(page);
   await page.goto(origin+'/reading/');
   await page.locator('#books').getByRole('button',{name:'阅读《夜航船》',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#text small')?.textContent.startsWith('第 1 / '));
@@ -81,9 +85,12 @@ async function known(browser,width,height,mobile){
   // 读到第一章三成多：凶手那段还没露出来。
   await readThrough(page,2);
   const last=()=>page.evaluate(()=>{
-    const edge=document.querySelector('#viewport').getBoundingClientRect();
+    const edge=window.edges();
     return [...document.querySelectorAll('#text p')].findLastIndex(p=>p.getBoundingClientRect().bottom<=edge.bottom+1);
   });
+  // 进度条收起后才露出来的那一段，也要停够才算。
+  await settled(page);
+  await page.waitForTimeout(1350);
   const seen=await last();
   assert.ok(seen>5&&seen<69,'停在短对话里 '+seen);
   let sent=await recap();
@@ -139,13 +146,14 @@ async function known(browser,width,height,mobile){
     },word);
     const before=tutor.asked.length;
     await page.locator('.pick-menu:not([hidden]) [data-act='+act+']').click();
-    await box.getByRole('button',{name:'存进摘抄'}).first().waitFor();
+    await box.getByRole('button',{name:'存笔记'}).first().waitFor();
     return tutor.asked.slice(before).map(a=>a.body.quote).join('\n');
   };
   const chip=async name=>{
-    const before=tutor.asked.length,cards=await box.getByRole('button',{name:'存进摘抄'}).count();
+    const before=tutor.asked.length,cards=await box.getByRole('button',{name:'存笔记'}).count();
+    if(!await box.getByRole('button',{name,exact:true}).isVisible())await box.getByRole('button',{name:'更多话题'}).click();
     await box.getByRole('button',{name,exact:true}).click();
-    await page.waitForFunction(n=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存进摘抄').length>n,cards);
+    await page.waitForFunction(n=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存笔记').length>n,cards);
     return tutor.asked.slice(before).map(a=>a.body.quote).join('\n');
   };
   const near=await choose('看见桌上的信','ask');

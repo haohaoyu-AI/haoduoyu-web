@@ -35,9 +35,9 @@ export function simulatedDrive(){
     },
     // 只认测试里会用到的几种查询写法，写错了直接 400。
     match(q){
-      const parents=[...q.matchAll(/'([\w-]+)' in parents/g)].map(m=>m[1]),name=/name = '([^']+)'/.exec(q)?.[1],type=/mimeType = '([^']+)'/.exec(q)?.[1];
-      if(!q.startsWith('trashed = false and (')||!parents.length&&!name)return null;
-      return [...drive.nodes.values()].filter(n=>!n.trashed&&(!parents.length||parents.includes(n.parents[0]))&&(!name||n.name===name)&&(!type||n.mimeType===type));
+      const parents=[...q.matchAll(/'([\w-]+)' in parents/g)].map(m=>m[1]),name=[...q.matchAll(/name = '([^']+)'/g)].map(m=>m[1]),type=/mimeType = '([^']+)'/.exec(q)?.[1];
+      if(!q.startsWith('trashed = false and (')||!parents.length&&!name.length)return null;
+      return [...drive.nodes.values()].filter(n=>!n.trashed&&(!parents.length||parents.includes(n.parents[0]))&&(!name.length||name.includes(n.name))&&(!type||n.mimeType===type));
     },
     size:1000,
     async reply(request){

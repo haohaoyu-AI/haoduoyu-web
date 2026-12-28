@@ -1,9 +1,12 @@
 .reading-surface{
  font-size:16px;line-height:normal;letter-spacing:normal;text-align:left;color-scheme:light;
  --bg:#faf9f5;--paper:#fffefb;--ink:#202e29;--muted:#676e65;--line:#dfdfd5;--green:#255c4c;
- --pale:#e7eee6;--red:#a64b30;--serif:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC",SimSun,serif;
+ --pale:#e7eee6;--red:#a64b30;--fill:var(--bg);--on:#fff;--tone:#233e34;
+ --serif:"Source Han Serif SC","Noto Serif SC","Noto Serif CJK SC","Songti SC","STSong",SimSun,serif;
+ --sans:"Source Han Sans SC","Noto Sans SC","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;--read:var(--sans);
  font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);
- font-synthesis:none;-webkit-tap-highlight-color:transparent
+ /* 有的设备中文字体只有一种粗细，要加粗的地方由浏览器描粗，免得一行里只有数字和字母是粗的。 */
+ font-synthesis:weight;-webkit-tap-highlight-color:transparent
 }
 *{box-sizing:border-box}
 body,h1,h2,p{margin:0}
@@ -30,10 +33,10 @@ i{display:inline-flex}
 #import{flex:none;white-space:nowrap}
 #return-home:hover{text-decoration:underline}
 
-.primary,.line{justify-content:center;border-radius:9px;font-weight:530;min-height:42px;padding:0 19px}
+.primary,.line{justify-content:center;border-radius:9px;font-weight:500;min-height:42px;padding:0 19px}
 .line{color:var(--green);border:1px solid #b6c6b9;background:var(--paper)}
 .line .icon{margin-right:8px;width:18px;height:18px}
-.primary{background:var(--green);color:white}
+.primary{background:var(--green);color:var(--on)}
 #import{font-size:14px;padding:0 14px}
 .library-main{padding:30px 0 max(70px,env(safe-area-inset-bottom))}
 #search{
@@ -43,7 +46,7 @@ i{display:inline-flex}
 #search:focus-within{border-color:#4b7963;box-shadow:0 0 0 3px #255c4c14}
 #search i{color:#657f72}
 #search input{flex:1;min-width:0;font-size:16px;height:100%}
-input::placeholder{color:#757e74}
+input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 .rail{justify-content:space-between;margin:36px 0 20px;gap:16px}
 h2{font-size:23px;letter-spacing:.025em}
 #filters{gap:6px;flex-wrap:wrap}
@@ -64,7 +67,7 @@ h2{font-size:23px;letter-spacing:.025em}
 .jacket span{
  position:absolute;top:11%;right:13%;text-align:center;background:#f9ecd3;
  font:600 14cqw/1.18 var(--serif);color:#292a21;width:22%;padding:5% 0 4%;
- white-space:pre;overflow:hidden;border:1px solid #6f6243;outline:1px solid #faebcc
+ white-space:pre;overflow:hidden;font-synthesis:none;border:1px solid #6f6243;outline:1px solid #faebcc
 }
 .jacket .long-title{font-size:10cqw}
 .open strong,.author,.hint,.resume strong,#current{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -81,43 +84,76 @@ h2{font-size:23px;letter-spacing:.025em}
 .resume .jacket span{font-size:5px}
 .resume small{color:var(--muted);flex:none}
 .resume>span:last-child{margin-left:auto;color:var(--green);font-weight:600;flex:none}
-.reading-surface[data-theme]{--bg:#f8f4e9;overflow:hidden}
-.reading-surface[data-theme=sage]{--bg:#e5ecde;--paper:#f4f7f1}
-.reading-surface[data-theme=night]{--bg:#17221f;--ink:#d9dbce;--muted:#acc0b6;--line:#35453e;--paper:#1e302b;--green:#9fcab1;--pale:#2b453d;color-scheme:dark}
-#reader{display:grid;position:fixed;inset:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto 1fr auto;overflow:hidden;background:var(--bg)}
-.reader-bar{padding:env(safe-area-inset-top) max(4vw,16px) 0;border-bottom:1px solid var(--line);gap:14px;min-height:64px}
-.reader-bar:first-child{display:grid;grid-template-columns:1fr minmax(0,2fr) 1fr;user-select:none}
-#current{font:600 18px var(--serif);text-align:center}
-.controls{justify-content:flex-end}
+/* 阅读页的纸张。--bg 是正文那一栏，--desk 是两边露出来的桌面，--seal 是章号的方块。
+   --green 沿用老名字，意思是「能点的、要紧的」：白底里是和章号同一路的棕色，其余三种仍是绿色。 */
+.reading-surface[data-theme]{--bg:#fff;--desk:#f6f7f9;--paper:#fff;--ink:#0d141e;--muted:#5d646e;--line:#e8e9ea;--green:#8f5f26;--pale:#f7f2ea;
+ --fill:#f6f7f9;--seal:#bc8544;--stamp:#fff;--tone:#3a3c3e;overflow:hidden}
+.reading-surface[data-theme=paper]{--bg:#f8f4e9;--desk:#efe9da;--paper:#fffefb;--ink:#202e29;--muted:#676e65;--line:#e2dccb;--green:#255c4c;--pale:#e7eee6;--fill:#f8f4e9;--seal:#af7834;--tone:#233e34}
+.reading-surface[data-theme=sage]{--bg:#e5ecde;--desk:#d9e2d0;--paper:#f4f7f1;--ink:#202e29;--muted:#5c665b;--line:#cdd8c4;--green:#255c4c;--pale:#dbe6d6;--fill:#e5ecde;--seal:#4d7a63;--tone:#233e34}
+.reading-surface[data-theme=night]{--bg:#17221f;--desk:#101816;--paper:#1e302b;--ink:#d9dbce;--muted:#acc0b6;--line:#2c3b35;--green:#9fcab1;--pale:#2b453d;--fill:#17221f;--on:#17221f;--seal:#a87a43;--stamp:#fff;--tone:#33453e;color-scheme:dark}
+.reading-surface[data-font=serif]{--read:var(--serif)}
+
+/* 阅读页：正文是居中的一栏，顶栏、进度条和右边那列按钮都浮在上面，出现和收起不推动正文。 */
+#reader{display:grid;position:fixed;inset:0;grid-template:minmax(0,1fr)/minmax(0,1fr);overflow:hidden;background:var(--desk);
+ container-type:inline-size;--top:73px;--foot:64px;--column:min(1000px,100% - var(--gutter,0px)*2);--shift:0px}
+/* 放大看时正文比一栏宽，顶栏底栏跟着铺满。 */
+#reader[data-wide]{--column:100%}
+/* 右边放得下按钮但不够宽时，正文这一栏往左让一点。 */
+#reader[data-rail]{--shift:clamp(0px,1126px - 100cqw,63px)}
+.reader-bar{display:flex;align-items:center;gap:3px;min-height:73px;padding:env(safe-area-inset-top) 13px 0;background:var(--bg);border-bottom:1px solid var(--line);user-select:none}
+#reader>.reader-bar{grid-area:1/1;z-index:2;justify-self:center;width:var(--column);margin-right:var(--shift)}
+#reader>.reader-bar:first-child{align-self:start}
+.reader-bar .control,#reader .controls .control{color:var(--muted)}
+.reader-bar .icon{stroke-width:1.6}
+#current,#record-title{flex:1;min-width:0;font:400 16px/1.5 var(--sans);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#current[data-short]{font-size:0}
+#current[data-short]::before{content:attr(data-short);content:attr(data-short)/"";font-size:16px}
+.controls{justify-content:flex-end;gap:2px;flex:none}
 .control{gap:6px;padding:8px;min-width:42px;min-height:44px;justify-content:center;font-size:15px;color:var(--green);border-radius:7px}
-.control b{font:600 21px Georgia,serif}
+.control b{font:500 19px/1 var(--sans);letter-spacing:-.03em}
 .control.companion-link{white-space:nowrap;font-size:14px;font-weight:600;gap:5px;padding:0 10px;border-radius:12px;background:var(--pale)}
 .companion-link .icon{width:22px;height:22px;stroke-width:1.6}
 #back{justify-self:start}
-.pager{grid-row:4;justify-content:center;border:0;border-top:1px solid var(--line);padding:0 12px env(safe-area-inset-bottom)}
+.pager{align-self:end;justify-content:center;gap:14px;min-height:calc(64px + env(safe-area-inset-bottom));border:0;border-top:1px solid var(--line);padding:0 24px env(safe-area-inset-bottom);transition:opacity .16s}
 #seek{flex:1;min-width:45px;max-width:530px;height:38px;accent-color:var(--green);cursor:pointer}
-#percent{font:14px system-ui;text-align:center;color:var(--muted);min-width:42px}
-#review-location{grid-row:2;display:flex;justify-content:center;gap:8px;background:var(--pale);color:var(--green)}
-#review-location button{padding:6px;min-height:42px;font-size:14px}
+#percent{font-size:14px;font-variant-numeric:tabular-nums;text-align:center;color:var(--muted);min-width:42px}
+/* 「回到刚才」和从目录跳走后的「回到刚才的位置」：浮在进度条上面，不推动正文。 */
+#review-location,#reader>.contents-return{grid-area:1/1;z-index:1;align-self:end;justify-self:center;display:flex;margin:0 var(--shift) calc(var(--foot) + 8px) 0;
+ border:1px solid var(--line);border-radius:22px;background:var(--paper);color:var(--green);box-shadow:0 4px 18px #1a24331f;transition:transform .2s}
+#review-location button,#reader>.contents-return button{padding:0 16px;min-height:42px;font-size:14px;white-space:nowrap}
+#review-location button+button,#reader>.contents-return button+button{border-left:1px solid var(--line)}
+#review-location:not([hidden])~.contents-return{display:none!important}
 #return-position{font-weight:600}
-#viewport{grid-row:3;overflow:auto;overscroll-behavior:contain;outline:none}
-#text{padding:3em 0 2.6em;margin:auto;width:min(36em,88%);font:20px/1.95 var(--serif);overflow-wrap:anywhere}
-.kicker{display:block;font:14px/1.5 system-ui;color:var(--muted);margin-bottom:.7em;letter-spacing:.04em;user-select:none}
+#viewport{grid-area:1/1;z-index:0;overflow:auto;overscroll-behavior:contain;outline:none;padding-right:var(--shift);scroll-padding:var(--top) 0 var(--foot)}
+/* 一行放整数个字，每行右边才齐。字号改了，这一栏的宽度不变。 */
+#text{--size:21px;--name:calc(var(--size)*1.5);--sheet:min(1000px,100%);--wide:min(798px,var(--sheet) - clamp(44px,12cqw,202px));--side:calc((var(--sheet) - var(--wide))/2);
+ width:var(--sheet);min-height:100%;margin:0 auto;padding:calc(var(--top) + 18px) var(--side) calc(var(--foot) + 64px);
+ background:var(--bg);font:var(--size)/41px var(--read);overflow-wrap:anywhere;text-spacing-trim:space-all;text-autospace:no-autospace}
+@supports(width:round(down,10px,3px)){#text{--wide:round(down,min(798px,var(--sheet) - clamp(44px,12cqw,202px)),1em)}}
+.kicker{display:block;font:14px/1.5 var(--sans);color:var(--muted);margin:2.6em 0 0;text-align:center;letter-spacing:.02em;user-select:none}
 #text h1,#text p{-webkit-user-select:text;user-select:text}
-#text p[data-located]{box-shadow:-.45em 0 var(--bg),-.57em 0 var(--green)}
-#text h1{font-size:1.48em;line-height:1.5;font-weight:600;margin-bottom:1.35em}
-#text p{margin:0 0 .8em;white-space:pre-wrap;text-indent:2em;text-align:justify}
-#text .end{margin:2.5em auto 0;min-width:180px;font:16px system-ui}
+#text p[data-located]{box-shadow:-.45em 0 var(--bg),-.57em 0 var(--seal)}
+/* 正文 21 像素时，章名 31.5 像素、章号方块 51×47，都跟着字号一起变。 */
+#text h1{display:flex;align-items:flex-start;gap:calc(var(--name)*32/31.5);margin:0 0 calc(var(--name)*27/31.5);font-size:var(--name);line-height:calc(var(--name)*47/31.5);font-weight:400;color:var(--seal)}
+[data-font=serif] #text h1{font-weight:600}
+/* 号的原字仍在，只是不占地方；看得见的那个是画上去的。 */
+.chapter-no{flex:none;min-width:calc(var(--name)*51/31.5);height:calc(var(--name)*47/31.5);padding:0 calc(var(--name)*.16);background:var(--seal);color:var(--stamp);font-size:0;text-align:center}
+.chapter-no::before{content:attr(data-no);content:attr(data-no)/"";font-size:calc(var(--name)*var(--fit,1))}
+.chapter-name{min-width:0;margin-top:-1px}
+#text p{margin:0 0 1em;white-space:pre-wrap;text-align:justify}
+#text[data-picked] ::selection{background-color:transparent}
+#text .end{display:flex;margin:1.4em auto 0;min-width:180px;font:16px var(--sans)}
 #text.pdf .pdf-page{position:relative;margin:auto;width:max-content}
-#text.pdf{padding:15px 14px;width:max-content;max-width:none;text-align:center}
+#text.pdf{padding:calc(var(--top) + 12px) 14px calc(var(--foot) + 30px);width:max-content;max-width:none;min-height:0;background:none;text-align:center}
+#text.pdf .kicker{margin:0 0 .7em}
 #text canvas{display:block;margin:auto;box-shadow:0 1px 6px #1112}
 dialog{padding:0 24px 24px;border:1px solid var(--line);border-radius:16px;background:var(--paper);color:var(--ink);width:min(440px,94vw);max-height:85dvh}
 dialog header{display:flex;align-items:center;justify-content:space-between;min-height:70px;gap:10px}
 dialog h2{font-size:20px}
-dialog::backdrop,#busy{background:#0f272440;backdrop-filter:blur(3px)}
+dialog::backdrop,#busy{background:#1b212b3d;backdrop-filter:blur(3px)}
 dialog p{font-size:15px;line-height:1.85;margin-bottom:15px}
 dialog .primary{margin-top:20px;width:100%}
-dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg);border:1px solid var(--line)}
+dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--fill);border:1px solid var(--line)}
 .muted{color:var(--muted)}
 .chapters{margin-top:12px;max-height:53dvh;overflow:auto;overscroll-behavior:contain}
 .chapters button{display:block;width:100%;text-align:left;font-size:15px;border-radius:6px;line-height:1.6;padding:10px;overflow-wrap:anywhere}
@@ -134,11 +170,45 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 #cancel{color:var(--green);padding:10px;flex:none}
 .spinner{flex:none;width:20px;height:20px;border:2px solid var(--line);border-top-color:var(--green);border-radius:50%;animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-#toast{pointer-events:none;left:50%;bottom:max(12vh,82px);transform:translateX(-50%);background:#233e34;color:white;font-size:14px;padding:13px 19px;width:max-content;max-width:90%}
+#toast{pointer-events:none;left:50%;bottom:max(12vh,82px);transform:translateX(-50%);background:var(--tone);color:white;font-size:14px;padding:13px 19px;width:max-content;max-width:90%}
+/* 底部还浮着「回到刚才」这类按钮时，提示往上让，不盖住它们。 */
+.reading-surface:has(#reader:not([hidden]) :is(#review-location,.contents-return,#recall):not([hidden])) #toast{bottom:max(12vh,128px)}
+/* 又选了一句，浮条出来了，上一次的提示先让开。 */
+.reading-surface:has(.pick-menu:not([hidden])) #toast{visibility:hidden}
 @media (hover:hover){
  .open:hover .jacket{transform:translateY(-4px)}
  .primary:hover{filter:brightness(1.12)}
  .line:hover,.control:hover,.option-row button:hover,.chapters button:hover{background:var(--pale)}
+}
+/* 电脑：进度条平时收着，鼠标贴到底边、键盘走到时才显出来。收着时只留贴边那一条接鼠标，上面的字才选得到。 */
+#reader[data-bars=off] .pager:not(:has(:focus-visible)){opacity:0;clip-path:inset(calc(100% - 36px) 0 0);transition:opacity .16s,clip-path 0s .16s}
+@media(any-pointer:coarse){#reader[data-bars=off] .pager:not(:has(:focus-visible)){pointer-events:none}}
+/* 右边那列圆按钮。 */
+#reader[data-rail] .controls{position:fixed;bottom:max(20px,min(63px,7vh));left:calc((100cqw - var(--shift) + 1000px)/2 + clamp(7px,(100cqw - 1120px)/2,48px));
+ flex-direction:column;gap:clamp(6px,(100vh - 440px)/7,24px)}
+#reader[data-rail] .controls>*{flex:none;width:48px;height:48px;min-width:0;min-height:0;padding:0;border-radius:50%;background:var(--paper);box-shadow:0 4px 16px #1f2d4212}
+#reader .controls #toc{font-size:0;gap:0}
+[data-tutor] #reader-tutor.control,[data-tutor] #record-tutor.control{color:var(--green)}
+@media(hover:hover) and (pointer:fine){
+ #viewport,#record-view{scrollbar-gutter:stable both-edges}
+ #reader[data-wide] #viewport{scrollbar-gutter:auto}
+ #reader,#record{--gutter:8px}
+ #viewport::-webkit-scrollbar,#record-view::-webkit-scrollbar{width:8px;height:8px}
+ #viewport::-webkit-scrollbar-thumb,#record-view::-webkit-scrollbar-thumb{border-radius:8px;background:#80889459}
+ #viewport::-webkit-scrollbar-thumb:hover,#record-view::-webkit-scrollbar-thumb:hover{background:#808894a6}
+ .reader-bar .control:hover{color:var(--green)}
+}
+/* 手机、阅读小窗、小书童开着时的窄正文：正文占满，两条栏一起收、一起出来。 */
+@container(max-width:860px){
+ #reader>.reader-bar{width:100%}
+ #reader>.reader-bar,#review-location,.contents-return,#viewport,#text{--top:calc(54px + env(safe-area-inset-top));--foot:calc(54px + env(safe-area-inset-bottom))}
+ #reader>.reader-bar{min-height:var(--top);padding-left:8px;padding-right:8px;transition:transform .2s}
+ #reader>.pager{min-height:var(--foot);gap:6px}
+ #viewport{background:var(--bg);scrollbar-gutter:auto}
+ #text{--name:calc(var(--size)*1.3)}
+ #reader[data-bars=off] .pager:not(:has(:focus-visible)){opacity:1;clip-path:none;transform:translateY(100%)}
+ #reader[data-bars=off]>.reader-bar:first-child:not(:has(:focus-visible)){transform:translateY(-100%)}
+ #reader[data-bars=off]>:is(#review-location,.contents-return){transform:translateY(calc(var(--foot) - env(safe-area-inset-bottom)))}
 }
 @media(max-width:1000px){
  .grid{grid-template-columns:repeat(5,minmax(0,1fr))}
@@ -167,28 +237,21 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
  .grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:25px 18px}
  .open strong{font-size:15px;margin:10px 15px 0 0}
  .author{font-size:13px;margin-top:1px}
- .hint{font-size:11px}
  .resume{gap:8px;font-size:14px}
  .resume small{font-size:12px}
- .reader-bar{min-height:calc(54px + env(safe-area-inset-top));gap:4px;padding-left:8px;padding-right:8px}
- .reader-bar:first-child{grid-template-columns:auto minmax(0,1fr) auto}
- #back span{display:none}
- #current{font-size:16px;text-align:left}
- .kicker{font-size:12px;letter-spacing:normal}
- .pager{min-height:calc(54px + env(safe-area-inset-bottom))}
+ .kicker{font-size:13px}
  .control{min-width:39px;gap:3px}
- #text{padding-top:1.6em}
- #text h1{font-size:1.22em}
  dialog{padding:0 18px 20px}
  .option-row span{width:44px}
 }
 @media(max-width:359px){
+ .option-row button{flex:1 0 auto;font-size:14px}
  .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  #return-home .icon{width:17px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 #heading{flex:none}
-#heading small{margin-left:12px;font:400 14px system-ui;color:var(--muted);letter-spacing:0}
+#heading small{margin-left:12px;font-weight:400;font-size:14px;color:var(--muted);letter-spacing:0}
 @media(max-width:620px){
  #filters{justify-content:flex-start}
 }
@@ -203,10 +266,10 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .companion [aria-pressed=true]{background:var(--pale);color:var(--green);font-weight:600}
 .companion section{margin:16px 0}
 .companion label{display:block;font-size:14px;font-weight:600;margin:16px 0 6px}
-.companion textarea{display:block;resize:vertical;width:100%;font:400 16px/1.65 var(--serif);margin-top:6px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:inherit;padding:10px}
+.companion textarea{display:block;resize:vertical;width:100%;font:400 16px/1.65 var(--read);margin-top:6px;border:1px solid var(--line);border-radius:10px;background:var(--fill);color:inherit;padding:10px}
 .companion textarea[readonly],.companion blockquote{background:var(--pale);border:0;border-left:3px solid var(--green)}
 .companion blockquote,.companion p{white-space:pre-wrap;margin:10px 0;font-size:15px;line-height:1.7}
-.companion blockquote{font-family:var(--serif);padding:8px 12px}
+.companion blockquote{font-family:var(--read);padding:8px 12px}
 .companion article{border-bottom:1px solid var(--line);padding:10px 0 16px}
 .companion-source{color:var(--green);font-weight:600;min-height:42px;text-align:left;text-decoration:underline;text-underline-offset:4px}
 .companion .primary{margin-top:8px}
@@ -239,44 +302,58 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .copy-area{position:fixed;left:-999px;top:0}
 .text-button{color:var(--green);text-decoration:underline;text-underline-offset:3px;margin-left:12px;min-height:32px;font-size:13px}
 
-#record{position:fixed;inset:0;background:var(--bg);display:grid;grid-template-rows:auto minmax(0,1fr)}
-#record-title{font:600 18px var(--serif);text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 阅读小窗由 Windows 端决定两条栏什么时候露面，它说露就露。 */
+html[data-reading-tools] #reader#reader[data-bars]>.reader-bar{opacity:1;transform:none;pointer-events:auto}
+/* 手机全屏时，顶栏收起后正文不钻到状态栏底下。 */
+#reader::before{content:"";grid-area:1/1;z-index:1;align-self:start;height:env(safe-area-inset-top);background:var(--bg)}
+
+#record{position:fixed;inset:0;background:var(--desk,var(--bg));display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+#record>.reader-bar{justify-self:center;box-sizing:border-box;width:min(1000px,100% - var(--gutter,0px)*2)}
 #record-view{overflow:auto;overscroll-behavior:contain;outline:none}
-.record-page{width:min(720px,90%);margin:0 auto;padding:28px 0 max(60px,env(safe-area-inset-bottom))}
+.record-page{width:min(1000px,100%);min-height:100%;margin:0 auto;padding:28px max(18px,(100% - 720px)/2) max(60px,env(safe-area-inset-bottom));background:var(--bg)}
 .record-head{display:flex;gap:24px;align-items:flex-start;margin-bottom:22px}
 .record-head .jacket{flex:0 0 118px}
-.record-head h1{font:600 24px/1.4 var(--serif);overflow-wrap:anywhere}
+.record-head h1{font:600 24px/1.4 var(--read);overflow-wrap:anywhere}
 .record-head p{font-size:14px;line-height:1.7;margin-top:5px}
 .record-head a.primary{display:inline-flex;align-items:center;gap:8px;margin-top:14px;text-decoration:none}
 .record-head a.primary small{opacity:.8;font-weight:400}
 .record-page h2{font-size:19px;margin:26px 0 4px}
-.record-list h3{font:600 15px/1.5 system-ui;color:var(--muted);margin:24px 0 8px}
+.record-list h3{font-weight:600;font-size:15px;line-height:1.5;color:var(--muted);margin:24px 0 8px}
 .record-item{padding:12px 0 12px 14px;border-left:3px solid var(--line);margin:0 0 10px;cursor:pointer;border-radius:2px}
 .record-item:hover{border-left-color:var(--green)}
-.record-quote{font:17px/1.85 var(--serif);white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+.record-quote{font:17px/1.85 var(--read);white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
 .record-thought{font-size:15px;line-height:1.7;margin-top:8px;background:var(--pale);border-radius:8px;padding:8px 11px;overflow-wrap:anywhere;white-space:pre-wrap}
 .record-item small{font-size:12px}
 .away-notes h3{font-size:16px}
 .away-notes .record-item{cursor:default}
 .companion .record-list p{margin:0}
+.companion .record-item{padding-left:14px}
 .companion-kind{display:inline-block;font-size:12px;color:var(--muted)}
 
-/* 选字后的深色浮条。各种纸张底色下都用同一套深色，和正文分得开。 */
-.pick-menu{position:fixed;z-index:4;left:0;top:0;display:flex;background:#262b2a;color:#fff;border-radius:13px;padding:5px;
- box-shadow:0 6px 22px #0006;-webkit-user-select:none;user-select:none;touch-action:manipulation;max-width:calc(100vw - 16px)}
-.pick-menu button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:54px;min-height:52px;padding:5px 6px;
- font:500 12px/1.2 system-ui;border-radius:9px;white-space:nowrap}
-.pick-menu svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.pick-menu button:first-child{color:#a9e0c2}
-.pick-menu button:focus-visible{outline-offset:-3px}
-@media(hover:hover){.pick-menu button:hover{background:#ffffff1f}}
-@media(max-width:400px){.pick-menu button{min-width:0;flex:1;padding:5px 7px}}
-@media(max-width:350px){.pick-menu button{padding:5px 4px;font-size:11px}}
+/* 选字后的深色浮条。各种纸张底色下都用同一套深色，和正文分得开。尖角指着选中的字。 */
+.pick-menu{position:fixed;z-index:4;left:0;top:0;display:flex;background:#3a3c3e;color:#fff;border-radius:14px;padding:0 6px;
+ box-shadow:0 4px 16px #1b212b33;-webkit-user-select:none;user-select:none;touch-action:manipulation;max-width:calc(100vw - 16px)}
+.pick-menu::after{position:absolute;left:var(--tail,50%);width:0;height:0;margin-left:-7px;border:7px solid transparent}
+.pick-menu[data-tail=down]::after{content:"";top:100%;border-bottom-width:0;border-top-color:#3a3c3e}
+.pick-menu[data-tail=up]::after{content:"";bottom:100%;border-top-width:0;border-bottom-color:#3a3c3e}
+.pick-menu button{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:56px;height:62px;padding:12px 0 0;
+ font-weight:500;font-size:11px;line-height:14px;border-radius:10px;white-space:nowrap}
+.pick-menu svg{width:19px;height:19px;fill:none;stroke:#e6e7e8;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.pick-menu button:focus-visible{outline-offset:-5px}
+@media(hover:hover){.pick-menu button:hover{background:#ffffff17}}
+@media(pointer:coarse){.pick-menu button{font-size:12px}}
+/* 窄屏放不下六个 56 像素时，一起匀着缩。 */
+@media(max-width:400px){.pick-menu{width:max-content}.pick-menu button{min-width:0;width:56px;flex:0 1 auto}}
+@media(max-width:350px){.pick-menu{padding:0 3px}.pick-menu button{font-size:11px}}
 
 ::highlight(hdy-mark){text-decoration:underline 2px #d59a3c;background-color:#f3d79a55}
 ::highlight(hdy-thought){text-decoration:underline 2px #4f8f78;background-color:#bfe0d055}
-::highlight(hdy-pick){background-color:#bcd9ff99}
-[data-theme=night] ::highlight(hdy-pick){background-color:#3c5f8a99}
+::highlight(hdy-pick){background-color:#d9efff}
+::highlight(hdy-sel){background-color:#d9efff}
+[data-theme=paper] ::highlight(hdy-pick),[data-theme=paper] ::highlight(hdy-sel),[data-theme=sage] ::highlight(hdy-pick),[data-theme=sage] ::highlight(hdy-sel){background-color:#bcdcf0}
+[data-theme=night] ::highlight(hdy-mark){background-color:#f3d79a30}
+[data-theme=night] ::highlight(hdy-thought){background-color:#bfe0d030}
+[data-theme=night] ::highlight(hdy-pick),[data-theme=night] ::highlight(hdy-sel){background-color:#34566f}
 
 .textLayer{position:absolute;left:0;top:0;overflow:clip;line-height:1;text-align:initial;letter-spacing:normal;word-spacing:normal;
  --min-font-size:1;--text-scale-factor:calc(var(--total-scale-factor)*var(--min-font-size));--min-font-size-inv:calc(1/var(--min-font-size));
@@ -289,12 +366,12 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 
 /* 小书童：电脑在右侧，正文让出位置；手机从底部升起，上半截仍是正文。 */
 .tutor{position:fixed;z-index:3;top:0;right:0;bottom:0;width:384px;display:flex;flex-direction:column;background:var(--paper);color:var(--ink);
- border-left:1px solid var(--line);box-shadow:-6px 0 22px #1512;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+ border-left:1px solid var(--line);box-shadow:-6px 0 24px #1f2d420d;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 .tutor header{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 4px 20px}
 .tutor h2{font-size:18px}
 .tutor-grip{display:none}
 .tutor-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 20px 14px}
-.tutor blockquote{margin:4px 0 14px;padding:9px 13px;border-left:3px solid var(--green);background:var(--pale);font:16px/1.75 var(--serif);
+.tutor blockquote{margin:4px 0 14px;padding:9px 13px;border-left:3px solid var(--green);background:var(--pale);font:16px/1.75 var(--read);
  max-height:8.8em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:2px 8px 8px 2px}
 .answer{border-bottom:1px solid var(--line);padding:4px 0 14px;margin-bottom:12px}
 .answer h3{font-size:14px;color:var(--green);margin:0 0 6px;overflow-wrap:anywhere}
@@ -306,11 +383,11 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .answer-tools>button{font-size:13px;color:var(--green);min-height:36px;padding:0 2px}
 .answer-tools details{flex-basis:100%;font-size:13px;color:var(--muted)}
 .answer-tools summary{cursor:pointer;padding:7px 0}
-.answer-tools details p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;background:var(--bg);border-radius:8px;padding:9px 11px;margin-bottom:6px}
+.answer-tools details p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;background:var(--fill);border-radius:8px;padding:9px 11px;margin-bottom:6px}
 .tutor-chips{display:flex;flex-wrap:wrap;gap:8px}
-.tutor-chips button{border:1px solid var(--line);border-radius:20px;min-height:38px;padding:0 15px;font-size:14px;color:var(--green);background:var(--bg)}
+.tutor-chips button{border:1px solid var(--line);border-radius:20px;min-height:38px;padding:0 15px;font-size:14px;color:var(--green);background:var(--fill)}
 .tutor-ask{display:flex;gap:8px;align-items:flex-end;padding:10px 16px 6px;border-top:1px solid var(--line)}
-.tutor-ask textarea{flex:1;min-width:0;font-family:inherit;font-size:16px;line-height:1.5;color:inherit;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:9px 12px;resize:none;max-height:110px}
+.tutor-ask textarea{flex:1;min-width:0;font-family:inherit;font-size:16px;line-height:1.5;color:inherit;border:1px solid var(--line);border-radius:12px;background:var(--fill);padding:9px 12px;resize:none;max-height:110px}
 .tutor-ask .primary{min-width:54px;padding:0 14px}
 .tutor-foot{display:flex;align-items:center;gap:10px;padding:0 16px 10px;color:var(--muted)}
 .tutor-foot small{font-size:12px}
@@ -323,14 +400,17 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
   padding-top:0;box-shadow:0 -6px 26px #0004;animation:rise .2s ease-out}
  .tutor[data-tall]{height:min(92dvh,calc(100dvh - var(--keyboard,0px)))}
  .tutor-grip{display:block;width:100%;height:20px;position:relative;flex:none}
- .tutor-grip::before{content:"";position:absolute;left:50%;top:8px;width:40px;height:4px;margin-left:-20px;border-radius:4px;background:var(--line)}
+ .tutor-grip::before{content:"";position:absolute;left:50%;top:8px;width:40px;height:4px;margin-left:-20px;border-radius:4px;background:var(--muted);opacity:.4}
  .tutor header{padding:0 8px 2px 18px}
- .tutor-body{padding:0 18px 12px}
+ .tutor-body{padding:0 18px 14px}
  .tutor blockquote{max-height:5.4em;font-size:15px}
+ /* 小书童在下半屏时，提示放到上面，不盖住回答和输入框。 */
+ .reading-surface[data-tutor] #toast{top:calc(62px + env(safe-area-inset-top));bottom:auto!important}
 }
 @keyframes rise{from{transform:translateY(30%)}to{transform:none}}
 @media(max-width:620px){
- .record-page{width:calc(100% - 36px);padding-top:18px}
+ .reader-bar{min-height:calc(54px + env(safe-area-inset-top));padding-left:8px;padding-right:8px}
+ .record-page{padding-top:18px}
  .record-head{gap:16px}
  .record-head .jacket{flex-basis:92px}
  .record-head h1{font-size:20px}
@@ -342,14 +422,18 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .tutor-body>.muted{margin:-4px 0 12px;font-size:13px;line-height:1.7}
 #panel-body>button+p{margin-top:18px}
 
-#text.pictures{max-width:none;padding:4px 0 0;cursor:pointer}
-#text.pictures .kicker{margin:0 0 4px;text-align:center}
+#text.pictures{max-width:none;padding:calc(var(--top) + 4px) 0 0;cursor:pointer}
+/* 末页多一个「读完本书」，不能躲在底栏后面。 */
+/* 放大后图比屏幕长，下面让出底栏那么高，不然只能往下挪一点点时，最下面一条一直被底栏盖着。 */
+:where(#reader[data-wide]) #text.pictures{padding-bottom:var(--foot)}
+#text.pictures:has(.end){padding-bottom:calc(var(--foot) + 30px)}
+#text.pictures .kicker{margin:0 0 4px}
 #text.pictures .pdf-page{margin:0 auto}
 .page-words{position:static;padding:30px 24px;color:var(--ink);opacity:1}
-#recall{position:absolute;z-index:2;left:50%;transform:translateX(-50%);bottom:calc(66px + env(safe-area-inset-bottom));min-height:40px;padding:0 18px;border-radius:20px;border:1px solid var(--line);background:var(--paper);color:var(--green);font-size:14px;box-shadow:0 3px 14px #0002}
+#recall{grid-area:1/1;z-index:1;align-self:end;justify-self:center;margin:0 var(--shift) calc(66px + env(safe-area-inset-bottom)) 0;min-height:40px;padding:0 18px;border-radius:20px;border:1px solid var(--line);background:var(--paper);color:var(--green);font-size:14px;box-shadow:0 3px 14px #0002}
 #memory{border-bottom:1px solid var(--line);padding:18px 0 10px}
 .memory-line{display:block;width:100%;text-align:left}
-.memory-line q{quotes:none;font:17px/1.8 var(--serif);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+.memory-line q{quotes:none;font:17px/1.8 var(--read);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
 .memory-line small{display:block;margin-top:4px;color:var(--muted);font-size:13px}
 .memory-tools{display:flex;align-items:center;gap:16px;color:var(--muted);font-size:13px}
 .memory-tools button,#memory-on{min-height:40px;font-size:13px;color:var(--green)}
@@ -365,9 +449,9 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .speak-state{font-size:13px;color:var(--muted)}
 .own-words{margin-top:14px;padding:12px 14px;background:var(--pale);border-radius:10px}
 .own-words h3{color:var(--ink);margin-bottom:8px}
-.own-words p{font:16px/1.8 var(--serif);white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 10px}
+.own-words p{font:16px/1.8 var(--read);white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 10px}
 .own-words small{display:block;color:var(--muted);font-size:12px}
-.answer-tools>button.go-on{border:1px solid var(--line);border-radius:20px;min-height:38px;padding:0 15px;background:var(--bg)}
+.answer-tools>button.go-on{border:1px solid var(--line);border-radius:20px;min-height:38px;padding:0 15px;background:var(--fill)}
 .answer-tools>small{color:var(--muted);font-size:13px;padding:9px 0}
 .spot small{display:block;margin-top:3px;font-size:13px;color:var(--muted)}
 .material-bar{display:flex;align-items:center;gap:10px;justify-content:flex-end}
@@ -386,3 +470,102 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .found .found-done{color:var(--green);font-weight:600}
 .found .found-bad{color:var(--red)}
 #find-more{display:block;margin:30px auto 0;max-width:100%;overflow-wrap:anywhere}
+
+/* 真封面的比例和书皮差得多时，书皮跟着封面变，底边仍和旁边的对齐；图不拉伸，也不裁掉边上的书名。 */
+.jacket.shaped{aspect-ratio:var(--shape);background:var(--paper)}
+.jacket.shaped .cover{object-fit:contain}
+.open>.jacket.shaped{width:var(--wide);margin-top:var(--drop)}
+/* 小书童的回答：核心回答最醒目，要点紧跟，其余收着。 */
+.answers:empty{display:none}
+.answer{display:flex;flex-direction:column;align-items:stretch}
+.answer[data-writing]{min-height:148px}
+.answer[data-writing]:has(>.asked,>h3){min-height:184px}
+.answer-text>p{margin:0 0 7px;white-space:pre-wrap;overflow-wrap:anywhere}
+.answer-text[data-stale]{opacity:.45}
+.answer-text .answer-core{font-size:19px;line-height:1.65;font-weight:600}
+.answer-text .answer-core.long{font-size:17px;font-weight:500}
+.answer-text .answer-line{font-size:16px;line-height:1.8}
+.answer-text .answer-sound{font-size:17px;line-height:1.6;color:var(--green)}
+.answer-text .answer-point{position:relative;padding-left:16px;line-height:1.7}
+.answer-text .answer-point::before{content:"";position:absolute;left:3px;top:.72em;width:5px;height:5px;border-radius:50%;background:var(--green)}
+.answer-text .answer-item{line-height:1.7}
+.answer-item b{font-weight:600;margin-right:.6em}
+.answer-rest summary,.answer-more summary,.spots summary,.own-words summary,.tutor-past summary{cursor:pointer;color:var(--green);font-size:14px;line-height:1.6;padding:8px 0;width:max-content;max-width:100%}
+.answer-rest p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.8;margin:0}
+.asked{align-self:flex-end;max-width:88%;margin:0 0 12px;padding:8px 13px;border-radius:14px 14px 4px 14px;background:var(--pale);font-size:16px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+/* 正在写、没答成的那一行一直露在底下，写得再长也看得见。 */
+.answer-live{position:sticky;bottom:-14px;background:var(--paper);display:flex;align-items:center;gap:4px 14px;flex-wrap:wrap;min-height:44px;margin-top:4px;padding:4px 0;animation:tutor-late .16s}
+.answer[data-writing]>.answer-live{margin-top:auto}
+.answer-live:not([data-on])>.answer-wait{animation:none;opacity:1}
+.answer-live button{min-height:36px;padding:0 14px;border:1px solid var(--line);border-radius:18px;font-size:13px;color:var(--green)}
+@keyframes tutor-late{from,99%{visibility:hidden}to{visibility:visible}}
+.answer .answer-tools{margin-top:4px;gap:0 18px}
+.answer-tools>button,.answer-more>button{min-height:44px;font-size:14px;color:var(--green);padding:0 2px}
+.answer-more{flex-basis:100%;display:flex;flex-wrap:wrap;gap:0 18px;padding:2px 0 4px}
+.answer-more>button{font-size:14px}
+.answer-more>small{flex-basis:100%;color:var(--muted);font-size:12px;line-height:1.6}
+.tutor-quote{display:flex;align-items:flex-start;gap:8px;width:100%;margin:2px 0 14px;padding:7px 12px;border-left:3px solid var(--green);border-radius:2px 8px 8px 2px;background:var(--pale);
+ text-align:left;font-size:14px;line-height:1.7;color:var(--muted)}
+.tutor-quote:disabled{opacity:1}
+.tutor-quote span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tutor-quote:not(:disabled)::after{content:"";flex:none;width:7px;height:7px;margin:7px 2px 0;border:solid var(--green);border-width:0 1.6px 1.6px 0;transform:rotate(45deg)}
+.tutor-quote[data-open]{color:var(--ink)}
+.tutor-quote[data-open] span{white-space:pre-wrap;overflow-wrap:anywhere;overflow-y:auto;max-height:32vh}
+.tutor-quote[data-open]::after{margin-top:11px;transform:rotate(225deg)}
+.tutor-chips{gap:8px 6px}
+.tutor-chips:not(:empty){padding-top:2px}
+.tutor-chips button{padding:0 11px}
+.tutor-ask textarea:focus-visible{outline:0;border-color:var(--green);box-shadow:0 0 0 1px var(--green)}
+.own-words>:last-child,.own-words>:last-child>:last-child{margin-bottom:0}
+.tutor-past{margin-top:16px;border-top:1px solid var(--line)}
+.tutor-past>summary{color:var(--muted)}
+.tutor-foot:not(:has(select:not([hidden]))){padding-bottom:4px}
+.tutor-foot select{font-family:inherit;font-size:12px;min-height:30px;margin-left:-4px}
+/* 目录、书签、划线、笔记放在一个面板里。 */
+#panel[open]:has(.contents-body){display:flex;flex-direction:column;width:min(560px,96vw);height:min(780px,88dvh);max-height:88dvh;padding-bottom:0;overflow:hidden}
+#panel:has(.contents-body) header{flex:none;min-height:58px}
+#panel:has(.contents-body) h2{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#panel-body:has(.contents-body){flex:1;min-height:0;display:flex;flex-direction:column}
+.contents-tabs{flex:none;display:flex;border-bottom:1px solid var(--line)}
+.contents-tabs button{flex:1;min-width:0;min-height:44px;margin-bottom:-1px;font-size:15px;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}
+.contents-tabs button[aria-selected=true]{color:var(--green);border-bottom-color:currentColor;font-weight:600}
+.contents-tabs button:focus-visible{outline-offset:-3px}
+.contents-tabs small{margin-left:4px;font-size:12px;font-weight:400;color:var(--muted)}
+.contents-body{flex:1;min-height:0;display:flex;flex-direction:column}
+.contents-body>input{flex:none;margin-top:12px;font-size:16px}
+.contents-body .contents-list{position:relative;flex:1;min-height:0;max-height:none;margin:10px -10px 0;padding-bottom:max(18px,env(safe-area-inset-bottom));overflow:auto;overscroll-behavior:contain;overflow-anchor:none}
+.contents-row{display:flex;align-items:stretch;min-height:44px;border-radius:8px}
+.contents-row .contents-go{flex:1;min-width:0;padding:10px;font-size:15px;line-height:1.6;text-align:left;border-radius:8px;overflow-wrap:anywhere}
+.contents-row[data-level="1"]{padding-left:18px}
+.contents-row[data-level="2"]{padding-left:36px}
+.contents-row[data-level="3"]{padding-left:52px}
+.contents-row[data-level="4"],.contents-row[data-level="5"]{padding-left:66px}
+.contents-row[data-level="0"]:has(>.contents-fold) .contents-go{font-weight:600}
+.contents-go small{display:block;font-size:12px;font-weight:400;color:var(--muted)}
+.contents-go[data-here]{color:var(--green)}
+.contents-go b{display:block;font-size:14px;font-weight:600}
+.contents-row .contents-fold,.contents-row .contents-off{flex:none;width:44px;display:grid;place-items:center;padding:0;color:var(--muted);border-radius:8px}
+.contents-fold .icon{width:18px;height:18px;transition:transform .15s}
+.contents-fold[aria-expanded=true] .icon{transform:rotate(90deg)}
+.contents-off{color:var(--green)}
+#mark-spot[aria-pressed=true] .icon,.contents-off[aria-pressed=true] .icon{fill:currentColor}
+#reader #mark-spot[aria-pressed=true]{color:var(--green)}
+.contents-row .contents-off[aria-pressed=true]{color:var(--green)}
+.contents-row[data-off] .contents-go{opacity:.5}
+.contents-body p.contents-none{padding:18px 10px;margin:0;color:var(--muted);font-size:15px;line-height:1.8}
+.contents-notes h3{margin:16px 10px 2px;font-size:13px;line-height:1.6;font-weight:600;color:var(--muted);overflow-wrap:anywhere}
+.contents-note{display:block;width:100%;padding:10px;text-align:left;border-radius:8px}
+.contents-note small{display:block;margin-top:3px;font-size:12px;color:var(--muted)}
+.contents-quote,.contents-said,.contents-ai{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;white-space:pre-line}
+.contents-quote{font:16px/1.75 var(--read)}
+.contents-go .contents-quote{font-size:15px;-webkit-line-clamp:2;color:var(--muted)}
+.contents-said{margin-top:5px;padding-left:10px;border-left:2px solid var(--green);font-size:15px;line-height:1.7}
+.contents-ai{margin-top:5px;font-size:13px;line-height:1.7;color:var(--muted);-webkit-line-clamp:2}
+.contents-body .contents-edit{flex:none;align-self:center;margin:0;min-height:44px}
+@media(hover:hover){.contents-note:is(button):hover,.contents-row button:hover{background:var(--pale)}}
+.contents-return button{font-weight:600}
+.contents-return .icon{display:block;width:15px;height:15px}
+/* 问「是同一本吗」时，跟在按钮下面的一句提醒。 */
+#panel-body .same-note{margin:6px 2px 0;font-size:14px;line-height:1.6}
+#panel-body .same-note+button{margin-top:14px}
+#panel-body .same-note+.line{width:100%}

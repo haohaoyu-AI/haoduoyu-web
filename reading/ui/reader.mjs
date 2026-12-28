@@ -1,8 +1,14 @@
 import {el,button} from './common.mjs';
-import {chapterRange,clearRange,excerpt,locateQuote} from './reader-selection.mjs';
+import {icon} from './art.mjs';
+import {chapterRange,clearRange,excerpt,joinLines,locateQuote} from './reader-selection.mjs';
 import {createPickMenu} from './pick-menu.mjs';
-import {erase,paint} from './highlight.mjs';
+import {createBars} from './bars.mjs';
+import {chapterHeading} from './heading.mjs';
+import {erase,paint,supported} from './highlight.mjs';
+import {fonts,lines as spacings,readLook,sizeChoices,themes,usual,writeLook} from './look.mjs';
 import {bare,kindOf} from './notebook.mjs';
+import {createContents} from './contents.mjs';
+import {shortTitle} from './shelf.mjs';
 import {contextOf,lastPart,mentions,readSoFar,sentenceEnd,sentenceStart} from './known.mjs';
 import {guideTool,pageTool,recapTool,talkTool} from './book-tools.mjs';
 import {joinSeen,readSeen} from '../merge.mjs';
@@ -18,13 +24,22 @@ export function canLocate(doc,{chapter,paragraph,offset}){
 export function createReader({ui,sync,settings,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
-  const prefs={size:20,zoom:100,theme:'paper',line:1.95,script:'original',...settings};
+  const {rest,look:chosen}=readLook(settings),prefs={zoom:100,script:'original',...rest};
+  const phone=matchMedia('(max-width:620px)');
+  const style=key=>chosen[key]??usual(phone.matches)[key];
+  const keep=()=>saveSettings(writeLook(prefs,chosen));
   let converter;
+  async function simplify(){
+    if(!converter){
+      const {Converter}=await import('opencc-js/t2cn');
+      converter??=Converter({from:'t',to:'cn'});
+    }
+    return converter;
+  }
   async function prepare(signal){
     if(prefs.script==='cn'&&!converter){
-      const {Converter}=await import('opencc-js/t2cn');
+      await simplify();
       signal.throwIfAborted();
-      converter=Converter({from:'t',to:'cn'});
     }
   }
   const show=value=>prefs.script==='cn'&&converter?converter(value):value;
@@ -32,11 +47,22 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   // 最近一小会儿每次看到的是哪几段的哪一截。一直在屏幕上停够这么久的才算读过，一晃而过的不算。
   let watch=0,trail=[];
   const dwell=750;
-  function theme(){
-    app.dataset.theme=prefs.theme;
-    text.style.fontSize=prefs.size+'px';
-    text.style.lineHeight=String(prefs.line);
+  // 行高取整数像素，一行一行不会越差越多。
+  const lineHeight=()=>Math.round(style('size')*style('line'));
+  function dress(){
+    app.dataset.theme=style('theme');
+    app.dataset.font=style('font');
   }
+  function undress(){
+    delete app.dataset.theme;
+    delete app.dataset.font;
+  }
+  function theme(){
+    dress();
+    text.style.setProperty('--size',style('size')+'px');
+    text.style.lineHeight=lineHeight()+'px';
+  }
+  const bars=createBars({$,root,view,signal,changed(){if(current?.ready)arm();}});
   function position(){
     const {doc,index}=current;
     const range=view.scrollHeight-view.clientHeight;
@@ -68,25 +94,26 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   const textual=()=>!current.doc.renderPage&&!current.doc.pictures;
   // 从屏幕最上面那一段起往下数。段落按顺序排着，对半找，几千段的长章也不费事。
   function onScreen(){
-    const {top,bottom}=view.getBoundingClientRect(),lines=text.getElementsByTagName('p');
+    const {top,bottom}=bars.pane(),lines=text.getElementsByTagName('p');
     let from=0,to=lines.length;
     while(from<to){const mid=from+to>>1;if(lines[mid].getBoundingClientRect().bottom<=top)from=mid+1;else to=mid;}
     return {lines,first:from,top,bottom};
   }
-  function arm(wait=400){if(!watch)watch=setTimeout(look,wait);}
+  function arm(){if(!watch)watch=setTimeout(look,400);}
   // 一段露出来的是从几成到几成。
   function shown(line,top,low){
     const at=line.getBoundingClientRect(),all=at.height||1;
     return [at.top>=top-1?0:(top-at.top)/all,at.bottom<=low+1?1:(low-at.top)/all];
   }
   // 段落里连着看到了哪：接得上（最多差一行）才往下算，中间快速滑过去的就断在那里。
-  const joined=(line,from,i)=>from<=(current.reached.get(i)||0)+prefs.size*prefs.line/(line.offsetHeight||1);
+  const joined=(line,from,i)=>from<=(current.reached.get(i)||0)+lineHeight()/(line.offsetHeight||1);
   // 记下真正读过的段落：从头到尾每一截都停过。小书童只用这些，不按位置去猜。
   function look(){
     watch=0;
     if(!current?.ready||current.review||document.hidden||!textual()){trail=[];return;}
-    if($('panel').open||companion.active){trail=[];return arm(1000);}
-    const {lines,first,top,bottom}=onScreen(),low=Math.min(bottom,tutor.top()),now=performance.now(),parts=new Map(),done=[];
+    // 面板开着时接着看，关上就能从头算，不多等。
+    if($('panel').open||companion.active){trail=[];return arm();}
+    const {lines,first,top,bottom}=onScreen(),low=Math.min(bottom,tutor.top?.()??Infinity),now=performance.now(),parts=new Map(),done=[];
     for(let i=first;i<lines.length&&lines[i].getBoundingClientRect().top<low;i++)parts.set(i,shown(lines[i],top,low));
     const key=[first,...parts.values()].join();
     trail.push({now,parts,key});
@@ -108,7 +135,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   // 选着字的这一段，从头到眼前有没有跳着看。整段早就读过的也算没跳。
   function unbroken(i){
     if((readSeen(sync.read(current.book.id).seen).get(current.index)||[]).some(([from,to])=>from<=i&&i<=to))return true;
-    const line=text.querySelectorAll('p')[i],{top,bottom}=view.getBoundingClientRect();
+    const line=text.querySelectorAll('p')[i],{top,bottom}=bars.pane();
     return !!line&&joined(line,shown(line,top,bottom)[0],i);
   }
   // 现在停在哪：屏幕上最后一段看得完整的。
@@ -118,13 +145,33 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     while(last+1<lines.length&&lines[last+1].getBoundingClientRect().bottom<=bottom+1)last++;
     return {chapter:current.index,paragraph:last};
   }
-  // 排版宽度变了以后，屏幕最上面那一段还停在原处。
-  function hold(change){
-    const edge=view.getBoundingClientRect().top;
+  // 排版宽度变了以后，屏幕最上面那一段还停在原处。换字号时整段都会变高，word 为真就按最上面那个字算。
+  function hold(change,word=false){
+    const edge=bars.pane().top;
     const line=current?.ready&&Array.from(text.querySelectorAll('p')).find(p=>p.getBoundingClientRect().bottom>edge+4);
-    const before=line&&line.getBoundingClientRect().top;
+    const at=line&&word?shownFrom(line,edge):0,spot=()=>at?letter(line,at):line.getBoundingClientRect();
+    const before=line&&spot().top;
     change();
-    if(line)view.scrollTop+=line.getBoundingClientRect().top-before;
+    bars.fit();
+    if(!line)return;
+    view.scrollTop+=spot().top-before;
+    // 顶栏重新露出来、或变高了，会压住最上面的字，再往下让出那一截。
+    const under=bars.pane().top+Math.min(0,before-edge)-spot().top;
+    if(under>0)view.scrollTop-=under;
+  }
+  // 开着小书童时正文变窄，字重新换行，照着屏幕最上面那段来回挪会差出几行。记下打开前停在哪，没再翻动就关上的，照原样放回去。
+  let parked=null;
+  function beside(open){
+    const kept=parked&&parked.index===current.index&&view.scrollTop===parked.still;
+    const spot=kept?parked:{index:current.index,width:view.clientWidth,top:view.scrollTop};
+    open();
+    parked=Object.assign(spot,{still:view.scrollTop});
+  }
+  // 一段的头几行滚出去了，露在外面的从第几个字开始。
+  function shownFrom(line,edge){
+    let from=0,to=Math.max(0,line.textContent.length-1);
+    while(from<to){const mid=from+to>>1;if(letter(line,mid).top<edge-3)from=mid+1;else to=mid;}
+    return from;
   }
   function schedule(){
     $('recall').hidden=true;
@@ -146,6 +193,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     tutor.close();
     marks=[];
     erase();
+    clearTimeout(tripTimer);
+    trip=null;
+    strip.hidden=true;
     current?.controller.abort();
     current?.doc.close?.();
     current=null;
@@ -154,7 +204,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     text.replaceChildren();
     $('panel').close();
     $('panel-body').replaceChildren();
-    delete app.dataset.theme;
+    undress();
     if(restore)leave();
   }
   function completion(){
@@ -165,23 +215,25 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(!current.review)notify('全书读完了');
   }
   function renderChapter(chapter,index,total){
-    const title=el('h1',show(chapter.title));
+    const title=chapterHeading(show(chapter.title),current.doc.chapters.map(ch=>ch.title));
     const hints=prefs.selectionHints||0;
+    // 第几节放在章末，正文上面只有章名。
     const count=el('small','第 '+(index+1)+' / '+total+' 节'+(hints<3?' · 选中文字可查词、问书童':''),'kicker');
     if(hints<3){
       prefs.selectionHints=hints+1;
-      saveSettings({...prefs});
+      keep();
     }
     const body=document.createDocumentFragment();
-    body.append(count,title);
+    body.append(title);
     for(const p of chapter.paragraphs)body.append(el('p',show(p)));
     const last=index+1===total;
-    body.append(button(last?'读完本书':'下一章　→',()=>last?completion():go(index+1),'line end'));
+    body.append(count,button(last?'读完本书':'下一章　→',()=>last?completion():go(index+1),'line end'));
     text.replaceChildren(body);
   }
   async function go(index,offset=0,explicit=true,paragraph=null){
     if(!current||!Number.isInteger(index)||!current.doc.chapters[index])return;
     if(current.doc.renderPage)remember();
+    if(index!==current.index)passed(Math.sign(index-current.index));
     clearTimeout(timer);
     rendering?.abort();
     rendering=new AbortController();
@@ -202,7 +254,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     $('next').disabled=index+1===total;
     $('prev').setAttribute('aria-label','上一'+unit);
     $('next').setAttribute('aria-label','下一'+unit);
-    $('toc').lastChild.textContent=doc.renderPage?'页码':'目录';
+    $('toc').lastChild.textContent=$('toc').title=doc.renderPage?'页码':'目录';
+    showSpot();
+    bars.fit(!!doc.renderPage&&prefs.zoom>100);
     text.className=doc.renderPage?'pdf':'';
     view.scrollTo(0,0);
     if(doc.renderPage){
@@ -216,8 +270,10 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       text.classList.toggle('pictures',!!doc.pictures);
       const slow=doc.pictures&&setTimeout(()=>{count.textContent='正在取第 '+(index+1)+' 页…';},400);
       try{
-        await doc.renderPage(index,canvas,Math.min(1080,view.clientWidth-(doc.pictures?0:28))*prefs.zoom/100,signal,layer,
-          doc.pictures&&prefs.zoom===100?Math.max(200,view.clientHeight-34):0);
+        // 和文字书的白栏一样宽。图片书整页放得下，上下两条栏的地方先让出来，收起时图不跟着变。
+        const {top,bottom}=bars.room();
+        await doc.renderPage(index,canvas,Math.min(1000,view.clientWidth-(doc.pictures?0:28))*prefs.zoom/100,signal,layer,
+          doc.pictures&&prefs.zoom===100?Math.max(200,view.clientHeight-top-bottom-34):0);
         clearTimeout(slow);
         if(doc.pictures)count.textContent=(index+1)+' / '+total;
       }catch{
@@ -227,12 +283,15 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       }
       if(signal.aborted)return;
       if(index===total-1)text.append(button('读完本书',completion,'line end'));
-    }else renderChapter(doc.chapters[index],index,total);
+    }else{
+      renderChapter(doc.chapters[index],index,total);
+      if(!offset&&paragraph===null)bars.top();
+    }
     view.scrollTo(0,offset*Math.max(0,view.scrollHeight-view.clientHeight));
     if(paragraph!==null){
       const target=text.getElementsByTagName('p')[paragraph];
       target.dataset.located='';
-      const delta=target.getBoundingClientRect().top-view.getBoundingClientRect().top;
+      const delta=target.getBoundingClientRect().top-bars.pane().top;
       view.scrollTop+=delta-16;
     }
     meter();
@@ -263,8 +322,13 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     sync.reading(book.id);
     const state=sync.read(book.id);
     current={book,doc,controller,index:0,ready:false,changed:false};
+    // 屏幕上只画短书名。文字仍是完整的：Windows 小窗拿它去书架上找同一本。
+    const brief=book.short||shortTitle(book.title);
     $('current').textContent=book.title;
+    if(brief===book.title)delete $('current').dataset.short;else $('current').dataset.short=brief;
     theme();
+    bars.fit(false);
+    bars.start();
     // 隔了两天以上再打开，上面放一行小字。不弹窗，翻一下就收起。
     const fresh=!(state.chapter>0||state.offset>.02),away=state.updatedAt>0&&Date.now()-state.updatedAt>2*86400000;
     $('recall').textContent=fresh?'先看看这本书讲什么':'上次读到哪了？';
@@ -276,55 +340,160 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     view.focus({preventScroll:true});
     return go(clamp(state.chapter,doc.chapters.length-1),state.offset,false);
   }
-  function toc(){
-    const {doc,index}=current;
-    const list=el('div',null,'chapters');
-    const input=el('input');
-    input.type='search';
-    input.placeholder=doc.renderPage?'输入页码':'输入标题或序号';
-    input.setAttribute('aria-label',input.placeholder);
-    const update=()=>{
-      const q=input.value.trim().toLowerCase();
-      list.replaceChildren();
-      const matches=doc.chapters.map((ch,i)=>({ch,i})).filter(({ch,i})=>!q||String(i+1)===q||show(ch.title).toLowerCase().includes(q)||ch.title.toLowerCase().includes(q));
-      const active=matches.findIndex(m=>m.i===index);
-      let first=Math.max(0,active-60),last=first+150;
-      function range(){
-        const nodes=matches.slice(first,last).map(({ch,i})=>{
-          const btn=button(show(ch.title),()=>{$('panel').close();go(i);});
-          if(i===index)btn.setAttribute('aria-current','true');
-          return btn;
-        });
-        if(first)nodes.unshift(button('往前翻',()=>{last=first;first=Math.max(0,first-150);range();}));
-        if(last<matches.length)nodes.push(button('往后翻',()=>{first=last;last+=150;range();}));
-        list.replaceChildren(...(nodes.length?nodes:[el('p','没有找到相符的章节')]));
-        list.scrollTop=0;
-        list.querySelector('[aria-current]')?.scrollIntoView({block:'center'});
+  // 从目录、书签、划线跳走：位置照常记成进度，另外记住从哪来的，上面留一个小按钮能回去。
+  // 在外面又跳一次，记着的还是最初读的地方。离开跳到的地方三屏以上，就当接着读了，按钮自己收起。
+  let trip=null,tripTimer;
+  const strip=el('div',null,'contents-return');
+  const stay=button('',()=>settle());
+  stay.innerHTML=icon('close');
+  stay.setAttribute('aria-label','不用回去');
+  strip.hidden=true;
+  strip.append(button('回到刚才的位置',()=>void goBack()),stay);
+  view.before(strip);
+  function whereNow(){
+    const {top}=view.getBoundingClientRect(),{lines,first}=textual()?onScreen():{},line=lines?.[first];
+    return {...position(),top:view.scrollTop,left:view.scrollLeft,line:line?first:null,gap:line?line.getBoundingClientRect().top-top:0};
+  }
+  // 收起按钮，眼前的字留在原处。
+  function settle(){
+    clearTimeout(tripTimer);
+    trip=null;
+    if(strip.hidden)return;
+    const held=strip.contains(strip.getRootNode().activeElement);
+    hold(()=>{strip.hidden=true;});
+    if(held)view.focus({preventScroll:true});
+  }
+  function passed(screens){
+    if(!trip||current.review)return;
+    trip.moved+=screens;
+    clearTimeout(tripTimer);
+    if(Math.abs(trip.moved)>=3)tripTimer=setTimeout(settle,300);
+  }
+  function moveTo(scroll){
+    view.scrollTop=scroll;
+    current.top=view.scrollTop;
+    meter();
+  }
+  async function leap({chapter,paragraph=null,start=null,offset=0,quote='',spot=false}){
+    if(!current)return;
+    if(!canLocate(current.doc,{chapter,paragraph,offset}))return notify('手头这一版里找不到这个位置');
+    const active=current,from=trip?.from||whereNow();
+    $('panel').close();
+    if(!current.review){
+      trip={from,moved:0};
+      strip.hidden=false;
+    }
+    const done=await go(chapter,offset,true,spot?null:paragraph);
+    if(!done||current!==active)return;
+    const line=paragraph===null?null:text.getElementsByTagName('p')[paragraph];
+    if(line){
+      // 小按钮可能占掉一条，书签的位置按没有它的时候算。
+      if(spot){
+        strip.hidden=true;
+        const range=view.scrollHeight-view.clientHeight;
+        strip.hidden=!trip;
+        moveTo(offset*Math.max(0,range));
       }
-      range();
-    };
-    input.oninput=update;
-    input.onkeydown=e=>{
-      if(e.key==='Enter'&&/^\d+$/.test(input.value)&&doc.chapters[Number(input.value)-1]){
-        $('panel').close();
-        e.preventDefault(); e.stopPropagation();
-        go(Number(input.value)-1);
-      }
-    };
-    panel(doc.renderPage?'跳到指定页':'目录',input,list);
-    update();
+      const range=spot||!quote?null:locateQuote(text,{quote,paragraph,start})[0],at=range?.getClientRects()[0]||letter(line,start||0);
+      const {top,bottom}=onScreen(),down=at.top-top,room=bottom-top;
+      // 书签回到当时那一屏，字号换过就把那一行放到最上面。划线在很长的段落里时，露出那一句。
+      if(spot?down<0||down>room*.4:at.bottom>bottom-40)moveTo(view.scrollTop+down-(spot?16:room*.25));
+    }
+    if(!trip)return;
+    trip.moved=0;
+    if(chapter===from.chapter&&Math.abs(view.scrollTop-from.top)<view.clientHeight*.3)settle();
+  }
+  async function goBack(){
+    if(!trip||!current)return;
+    const {from}=trip,active=current;
+    clearTimeout(tripTimer);
+    trip=null;
+    strip.hidden=true;
+    view.focus({preventScroll:true});
+    if(!await go(from.chapter,from.offset,true)||current!==active)return;
+    const line=from.line===null?null:text.getElementsByTagName('p')[from.line];
+    if(line)moveTo(view.scrollTop+line.getBoundingClientRect().top-view.getBoundingClientRect().top-from.gap);
+    view.scrollLeft=from.left;
+  }
+  const contents=createContents({ui,notebook,bookIds,openNotes,show,simplify,jump:leap});
+  const toc=()=>current&&contents.open(current);
+
+  // 书签记的是这一屏最上面那一行。按一下加上，再按取消；这一屏里有书签，按钮就是亮的。
+  let marking=false,spotFrame=0,tall=0;
+  function letter(line,at=0){
+    const node=line.firstChild;
+    if(node?.nodeType!==3)return line.getBoundingClientRect();
+    const range=document.createRange(),from=Math.max(0,Math.min(at,node.length-1));
+    range.setStart(node,from);
+    range.setEnd(node,from+1);
+    return range.getClientRects()[0]||line.getBoundingClientRect();
+  }
+  function spotsHere(){
+    const here=(current?.spots||[]).filter(({source})=>source.chapter===current.index);
+    if(!here.length||!textual())return here;
+    if(!current.ready)return [];
+    const {lines,top,bottom}=onScreen();
+    return here.filter(({source})=>{
+      const line=lines[source.paragraph??0],at=line&&letter(line,source.start||0);
+      return !!at&&at.bottom>top+2&&at.top<bottom-2;
+    });
+  }
+  function showSpot(){
+    if(!marking)$('mark-spot').setAttribute('aria-pressed',String(spotsHere().length>0));
+  }
+  const spotSoon=()=>{spotFrame||=requestAnimationFrame(()=>{spotFrame=0;if(current)showSpot();});};
+  // 换字号、开小书童、收起按钮都会让这一屏的内容变。
+  const resized=new ResizeObserver(()=>{tall=view.scrollHeight;spotSoon();});
+  resized.observe(text);
+  resized.observe(view);
+  signal.addEventListener('abort',()=>resized.disconnect(),{once:true});
+  // 从半句露出来的，往后让到下一句开头，列表里看着才是一句整话。
+  function spotPlace(){
+    const short=words=>Array.from(words).slice(0,40).join('').trimEnd();
+    if(!textual()){
+      const words=Array.from(text.querySelector('.textLayer')?.childNodes||[],node=>node.nodeName==='BR'?'\n':node.textContent).join('');
+      return place({quote:short(joinLines(words).trim())});
+    }
+    const {lines,first,top,bottom}=onScreen(),shown=(i,at)=>!!lines[i]&&letter(lines[i],at).bottom<=bottom;
+    const cutOff=at=>letter(lines[paragraph],at).top<top-3;
+    let paragraph=Math.min(first,lines.length-1),start=0,words=lines[paragraph].textContent;
+    if(cutOff(0)){
+      const from=shownFrom(lines[paragraph],top);
+      const next=sentenceEnd(words,from),after=next+/^\s*/u.exec(words.slice(next))[0].length;
+      if(after<words.length&&after-from<=60&&shown(paragraph,after))start=after;
+      else if((words.length-from<=60||cutOff(from))&&shown(paragraph+1,0))words=lines[++paragraph].textContent;
+      else start=from+/^[\s，。！？；：、,.!?;:…”’」』》）)\]]*/u.exec(words.slice(from))[0].length%(words.length-from);
+    }
+    return place({paragraph,start,quote:short(words.slice(start))});
+  }
+  async function toggleSpot(){
+    if(!current?.ready||marking)return;
+    const active=current,here=spotsHere();
+    $('mark-spot').setAttribute('aria-pressed',String(!here.length));
+    marking=true;
+    try{
+      if(here.length)for(const note of here)await notebook.remove(note);
+      const added=here.length?[]:[await notebook.save({source:spotPlace(),kind:'mark',spot:true})];
+      active.spots=[...(active.spots||[]).filter(note=>!here.includes(note)),...added];
+      notify(here.length?'已取消书签':'已加书签');
+    }catch(error){notify(error.message);}
+    finally{marking=false;if(current)showSpot();}
   }
   function configure(){
     const pdf=!!current.doc.renderPage;
     const controls=el('div',null,'options');
+    // 纸张、字体、字号、行距选回默认时不记，以后跟着默认走。
+    const styled=['theme','font','size','line'],plain=usual(phone.matches);
     const row=(label,key,options)=>{
-      const group=el('div',null,'option-row');
+      const group=el('div',null,'option-row'),own=styled.includes(key);
       group.append(el('span',label));
       for(const [val,name] of options){
         const b=button(name,async()=>{
           const offset=position().offset;
           const active=current;
-          prefs[key]=val;
+          if(!own)prefs[key]=val;
+          else if(val===undefined||val===plain[key])delete chosen[key];
+          else chosen[key]=val;
           if(key==='script'){
             try {await prepare(active.controller.signal);}
             catch {
@@ -337,22 +506,26 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
             go(current.index,offset,false);
           }
           for(const choice of group.querySelectorAll('button'))choice.setAttribute('aria-pressed',String(choice===b));
-          theme();
-          if(pdf&&key==='zoom')go(current.index,offset,false);
-          else view.scrollTop=offset*Math.max(0,view.scrollHeight-view.clientHeight);
-          saveSettings({...prefs});
+          if(pdf||key==='script'){
+            theme();
+            if(key==='zoom')go(current.index,offset,false);
+            else view.scrollTop=offset*Math.max(0,view.scrollHeight-view.clientHeight);
+          }else hold(theme,true);
+          keep();
         });
-        b.setAttribute('aria-pressed',String(prefs[key]===val));
+        if(val===undefined)b.setAttribute('aria-label',name+'，'+plain[key]+' 像素');
+        b.setAttribute('aria-pressed',String(own?style(key)===(val??plain[key]):prefs[key]===val));
         group.append(b);
       }
       controls.append(group);
     };
-    row('纸张','theme',[['paper','暖白'],['sage','浅绿'],['night','夜间']]);
+    row('纸张','theme',themes);
     if(pdf)row('缩放','zoom',[100,125,150,200].map(n=>[n,n+'%']));
     else{
+      row('字体','font',fonts);
+      row('字号','size',sizeChoices(phone.matches));
+      row('行距','line',spacings);
       row('文字','script',[['original','原文'],['cn','简体']]);
-      row('字号','size',[16,18,20,24,28].map(n=>[n,String(n)]));
-      row('行距','line',[[1.6,'紧凑'],[1.95,'标准'],[2.35,'宽松']]);
     }
     panel('阅读设置',controls);
   }
@@ -367,10 +540,16 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   // 每一章画一次线：自己的划线和想法、微信读书里的划线。原文对不上的就不画，仍留在笔记里。
   async function decorate(){
     const active=current,{index,doc,book}=active;
-    if(doc.renderPage)return;
+    // 按页看的书只有书签要看，读一次就够，有变动再读。
+    if(doc.renderPage&&active.spots&&!active.stale)return showSpot();
     let own;
+    active.stale=false;
     try{own=await notebook.of(bookIds(book));}catch{return;}
-    if(current!==active||active.index!==index||!active.ready)return;
+    if(current!==active)return;
+    active.spots=own.filter(note=>kindOf(note)==='bookmark'&&note.source.bookId===book.id);
+    own=own.filter(note=>kindOf(note)!=='bookmark');
+    showSpot();
+    if(doc.renderPage||active.index!==index||!active.ready)return;
     const lines=text.querySelectorAll('p');
     marks=own.filter(note=>note.source.quote&&note.source.chapter===index&&!note.source.from)
       .map(note=>({note,quote:note.source.quote,ranges:locateQuote(text,note.source)}));
@@ -385,7 +564,10 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     paint({mark:marks.filter(m=>m.away?!m.away.thought:kindOf(m.note)!=='thought').flatMap(m=>m.ranges),
       thought:marks.filter(m=>m.away?.thought||m.note&&kindOf(m.note)==='thought').flatMap(m=>m.ranges)});
   }
-  notebook.watch(()=>{if(current?.ready)void decorate();});
+  notebook.watch(()=>{
+    if(current)current.stale=true;
+    if(current?.ready)void decorate();
+  });
   const chapterText=()=>{
     const {doc,index}=current;
     return {label:doc.renderPage?'本页概括':'本章概括',
@@ -425,12 +607,16 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       pageTool(()=>gathered(book)),
       guideTool({author:book.author,titles:textual()?chapters.map(c=>c.title):[],
         opening:async()=>textual()?chapters.slice(0,3).flatMap(c=>c.paragraphs).join('\n').slice(0,1500):doc.pageText?doc.pageText(0):''})];
-    hold(()=>tutor.open({kind:'book',source,start,tools,background:()=>recent(3000)}));
+    // 还没读过什么的书，另外几样都说不出来，导读放最前面。
+    if(textual()&&!known().length)tools.unshift(tools.pop());
+    beside(()=>hold(()=>tutor.open({kind:'book',source,start,tools,background:()=>recent(3000)}),true));
     still=view.scrollTop;
   }
   // 打开侧栏会改变排版宽度。以选中的这句为准，前后停在同一处，手机上露在面板上方。
   function consult(pick,kind){
-    if(!current?.ready||signal.aborted)return;
+    if(current?.ready&&!signal.aborted)beside(()=>aside(pick,kind));
+  }
+  function aside(pick,kind){
     const range=chapterRange(text)?.cloneRange()||pick.ranges?.[0];
     const before=range?.getBoundingClientRect().top;
     const done=readSeen(sync.read(current.book.id).seen).get(current.index)||[],lines=Array.from(text.querySelectorAll('p'),p=>p.textContent);
@@ -439,10 +625,11 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     clearRange(text);
     if(!range)return;
     paint({pick:pick.ranges||[range]});
-    const now=range.getBoundingClientRect(),room=tutor.top?.()??view.getBoundingClientRect().bottom;
+    bars.fit();
+    const now=range.getBoundingClientRect(),room=tutor.top?.()??Infinity;
     view.scrollTop+=now.top-before;
-    const after=range.getBoundingClientRect(),limit=Math.min(view.getBoundingClientRect().bottom,room)-14;
-    if(after.bottom>limit)view.scrollTop+=Math.min(after.bottom-limit,Math.max(0,after.top-view.getBoundingClientRect().top-14));
+    const {top,bottom}=bars.pane(),after=range.getBoundingClientRect(),limit=Math.min(bottom,room)-14;
+    if(after.bottom>limit)view.scrollTop+=Math.min(after.bottom-limit,Math.max(0,after.top-top-14));
   }
   async function act(name,pick){
     if(!current?.ready)return;
@@ -465,13 +652,30 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       notify(name==='keep'?'已摘抄，在「笔记」里能看到':'已划线');
     }catch(error){notify(error.message);}
   }
-  const menu=createPickMenu({ui,text,scroller:view,act,pick:range=>excerpt(text,range),
+  // 选区只盖住字，行与行之间露出纸。浏览器自带的会连行距一起染；不支持时仍用它。
+  document.addEventListener('selectionchange',()=>{
+    const range=current?.ready&&textual()&&supported()&&chapterRange(text);
+    if(range)paint({sel:[range.cloneRange()]});else erase('sel');
+    text.toggleAttribute('data-picked',!!range);
+  },{signal});
+  const menu=createPickMenu({ui,text,scroller:view,act,pane:()=>bars.pane(true),pick:range=>excerpt(text,range),
     enabled:()=>!!current?.ready&&!root.hidden&&!$('panel').open&&!companion.active});
   // 图片书点左右两边翻页，中间不动。放大后要拖着看，就不接点按。
   view.addEventListener('click',event=>{
     if(!current?.ready||!current.doc.pictures||event.target.closest('button')||view.scrollWidth>view.clientWidth)return;
     const {left,width}=view.getBoundingClientRect(),at=(event.clientX-left)/width;
     if(at<.35||at>.65)go(current.index+(at<.35?-1:1)*(current.doc.rtl?-1:1));
+  });
+  // 点一下正文中间，收起或叫出顶栏和底栏。正选着字、开着菜单时这一下是用来取消的，不算。
+  let finger='mouse',calm=true,wait;
+  view.addEventListener('pointerdown',event=>{finger=event.pointerType;calm=!menu.open&&!chapterRange(text);clearTimeout(wait);},{capture:true,passive:true});
+  view.addEventListener('click',event=>{
+    if(!current?.ready||!calm||menu.open||chapterRange(text)||event.target.closest('button,a'))return;
+    const mouse=finger==='mouse',{left,width}=view.getBoundingClientRect(),at=(event.clientX-left)/width,edge=current.doc.pictures&&view.scrollWidth<=view.clientWidth?.35:.12;
+    if(mouse&&(!bars.small()||event.detail>1)||at<edge||at>1-edge)return;
+    // 鼠标双击是选词，等一等再动。
+    if(mouse)wait=setTimeout(()=>{if(current?.ready&&!menu.open&&!chapterRange(text))bars.toggle();},280);
+    else bars.toggle();
   });
   // 点一下画过线的地方，弹出同一条菜单。
   text.addEventListener('click',event=>{
@@ -505,6 +709,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   $('recall').onclick=()=>openBook($('recall').dataset.start);
   $('reader-notes').onclick=()=>current&&openNotes(current.book);
   $('tune').onclick=configure;
+  $('mark-spot').onclick=()=>void toggleSpot();
   $('toc').onclick=toc;
   $('prev').onclick=()=>go(current.index-1);
   $('next').onclick=()=>go(current.index+1);
@@ -516,7 +721,11 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   };
   view.onscroll=()=>{
     if(!current?.ready||current.top===view.scrollTop)return;
+    // 换字号会带着位置跳，那不是读过去的。
+    if(tall===view.scrollHeight)passed((view.scrollTop-current.top)/(view.clientHeight||1));
+    tall=view.scrollHeight;
     current.top=view.scrollTop;
+    spotSoon();
     meter();
     schedule();
     arm();
@@ -554,14 +763,18 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   },{signal});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();else arm();},{signal});
   window.addEventListener('pagehide',remember,{signal});
+  phone.addEventListener('change',()=>{if(current)hold(theme);},{signal});
   window.addEventListener('resize',()=>{
     clearTimeout(reflow);
     if(current?.doc.renderPage)reflow=setTimeout(()=>{if(current)go(current.index,position().offset,false);},150);
     else if(current?.ready){meter();arm();}
   },{signal});
-  return {open,exit,prepare,locate,go,active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
-    // 小书童关上时排版宽度会变。盯住屏幕最上面那一段，变完停回原处，再去掉临时标出的那句。
+  return {open,exit,prepare,locate,go,dress,undress,active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
+    // 小书童关上时排版宽度会变。盯住屏幕最上面那个字，变完停回原处，再去掉临时标出的那句。
     around(change){
-      hold(()=>{change();erase('pick');});
+      const back=current&&parked?.index===current.index&&view.scrollTop===parked.still&&view.clientWidth!==parked.width?parked:null;
+      parked=null;
+      hold(()=>{change();erase('pick');},true);
+      if(back&&view.clientWidth===back.width)view.scrollTop=back.top;
     },destroy:()=>exit(false)};
 }
