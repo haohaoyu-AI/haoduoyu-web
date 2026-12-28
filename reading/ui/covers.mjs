@@ -1,21 +1,44 @@
 // 封面按先后找四处：微信读书里对得上的那张 → 东京核对过的地址（covers.json） → 书里自带的 → 都没有就留着站内画的书皮。
+// 进度并到哪一条是另一回事：核对过的是别的一条，或者是本人为了接进度手动合的，微信读书那张就排到最后。
 // 只为看得见的卡片取，一次三张，滚走就不取了。取到的缩小存在本机，下次直接用；坏地址记下来，过几天再试。
 const days=86400000,rule=1;       // rule：认封面的规则改了就加一，说过「没有」的书会重看一遍
 const widest=420,shelfShape=5/7;
 // 微信读书给导入的书配的通用底图，上面没有书名，不如站内的书皮。
 const usable=url=>typeof url==='string'&&/^https?:\/\//.test(url)&&url.length<=220&&!url.includes('/book_cover_default')?url:'';
 
+// covers.json 是从云盘读来的，格式对不上的一律当作没有。
+const kind='haoduoyu-reading-covers',bookId=/^local-[0-9a-f]{64}$/,readId=/^[\w-]{1,80}$/;
+const plainObject=value=>value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+/** 收下 covers.json，只留用得着的两块。sure 是真的由核对工具写的，里面说的「同一版、另一版」才作数。 */
+export function readTable(value){
+  const {kind:name,version,books,reads}=plainObject(value);
+  return {sure:name===kind&&version===1,books:plainObject(books),reads:plainObject(reads)};
+}
+/** 看图核对的结果，书架用它决定能不能自动合。Map：书编号 → {read 同一版的那条,skip 另一版的那条}。 */
+export function verdicts(table){
+  const out=new Map(),idOf=value=>['string','number'].includes(typeof value)&&readId.test(value)?String(value):'';
+  if(table?.sure!==true)return out;
+  for(const [id,row] of Object.entries(plainObject(table.books))){
+    if(!bookId.test(id))continue;
+    // only 写着 cover 的，只是封面不用那一张，书还是同一本，合不合照书名作者来。
+    const {read,skip,only}=plainObject(row),away=only==='cover'?'':idOf(skip),same=idOf(read);
+    if(away||same&&same!==away)out.set(id,{...(away?{skip:away}:{}),...(same&&same!==away?{read:same}:{})});
+  }
+  return out;
+}
+
 /** 这本书依次去哪几处找。空串代表书里自带的那张。known 是 covers.json 的内容。 */
 export function places(book,known={}){
-  const read=book.read,own=known.books?.[book.id]||{},out=[];
+  const read=book.read,id=String(read?.id||''),own=plainObject(known.books?.[book.id]),proved=String(own.read||''),out=[];
   // 名字对得上、版本其实不同的，东京看图核对过，会写明别用哪一条的封面。
-  const away=read&&String(own.skip||'')!==String(read.id)?usable(known.reads?.[read.id])||usable(read.cover):'';
-  // 自己传进微信读书的书（CB_ 开头），那张封面就是从文件里取的，书名却常漏写「完全版」。手头有正文时先看手头这一份，免得配错版本。
-  const guess=/^CB_/.test(read?.id||'')&&!book.bodyless;
-  if(away&&!guess)out.push(away);
+  const away=read&&String(own.skip||'')!==id?usable(known.reads?.[id])||usable(read.cover):'';
+  // 这几种先看手头这一份，免得配错版本：自己传进微信读书的书（CB_ 开头，书名常漏写「完全版」）；
+  // 核对过的同一版是另外一条；没核对过、由本人点的合并。
+  const late=!book.bodyless&&(/^CB_/.test(id)||proved&&proved!==id||book.chosen&&proved!==id);
+  if(away&&!late)out.push(away);
   if(usable(own.url))out.push(own.url);
   if(!book.bodyless)out.push('');
-  if(away&&guess)out.push(away);
+  if(away&&late)out.push(away);
   return [...new Set(out)];
 }
 // 画好的一张图是不是像封面。几乎一个颜色的是空白页；没标明是封面的那些，大片留白多半是书名页或正文。
@@ -198,7 +221,7 @@ export function createCovers({store,request,range,signal}){
   }
   return Object.assign(cover,{
     /** 收下 covers.json 的内容。读不懂的当作没有。 */
-    learn(value){known=value&&typeof value==='object'?{books:value.books||{},reads:value.reads||{}}:{};},
+    learn(value){known={books:plainObject(value?.books),reads:plainObject(value?.reads)};},
     /** 云盘清单看过了（没连上也算），可以去书里翻封面了。 */
     settle(){open();},
     /** 又连上网了，刚才没取到的再试一次。 */

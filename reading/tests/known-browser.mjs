@@ -10,7 +10,9 @@ export async function readThrough(page,screens=40){
     await page.waitForTimeout(1350);
     const more=await page.evaluate(last=>{
       const view=document.querySelector('#viewport'),end=view.scrollTop+view.clientHeight>=view.scrollHeight-2;
-      if(!end&&!last)view.scrollTop+=view.clientHeight*.7;
+      // 人只会翻过看见的那些：被两条栏和小按钮盖住的要扣掉。
+      const {top,bottom}=window.edges?.()||{top:0,bottom:view.clientHeight};
+      if(!end&&!last)view.scrollTop+=Math.min(view.clientHeight*.7,(bottom-top)*.9);
       return !end;
     },i+1===screens);
     if(!more)return;

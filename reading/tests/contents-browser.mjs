@@ -78,11 +78,12 @@ async function walk(width,height,mobile){
   await row('第四卷 遠行').click();
   await title('第三十七章 補網');
   assert.ok(await back.isVisible());
-  const covered=await page.evaluate(()=>{
-    const strip=document.querySelector('.contents-return').getBoundingClientRect(),view=document.querySelector('#viewport').getBoundingClientRect();
-    return strip.bottom>view.top+.5&&strip.top<view.bottom;
+  // 小按钮浮在正文下沿：不碰章节标题，不压底栏，也不横跨整行。
+  const strip=await page.evaluate(()=>{
+    const box=n=>document.querySelector(n).getBoundingClientRect(),a=box('.contents-return'),view=box('#viewport'),foot=box('.pager'),head=box('#text h1');
+    return {low:a.top>view.top+view.height/2,clear:a.top>head.bottom,foot:foot.height&&getComputedStyle(document.querySelector('.pager')).visibility!=='hidden'?a.bottom<=foot.top+.5:true,narrow:a.width<view.width*.95&&a.height<70};
   });
-  assert.equal(covered,false,'小按钮不盖住正文');
+  assert.deepEqual(strip,{low:true,clear:true,foot:true,narrow:true},'小按钮待在正文下沿，不挡标题和底栏');
   await shot('跳走以后');
   await page.getByRole('button',{name:'不用回去'}).click();
   assert.equal(await back.isVisible(),false);
@@ -121,7 +122,7 @@ async function walk(width,height,mobile){
   await panel.getByText('没有找到相符的章节').waitFor();
   await search.fill('4');
   await search.press('Enter');
-  await page.waitForFunction(()=>document.querySelector('#text small')?.textContent.startsWith('第 4 / '));
+  await title('第四章 補網');
   // 跳走以后接着读上几屏，按钮自己收起，眼前的字不挪。
   assert.ok(await back.isVisible());
   await toc();await row('第三卷 舊網').click();await title('第三卷 舊網');
@@ -202,13 +203,13 @@ async function walk(width,height,mobile){
   assert.equal(await notes.locator('article').count(),2,'书签不混进笔记面板');
   await notes.getByRole('button',{name:'关闭',exact:true}).click();
   // 跳着翻不算读过；跳到哪，进度就记到哪。
-  await toc();await panel.getByPlaceholder('输入标题或序号').fill('50');await panel.getByPlaceholder('输入标题或序号').press('Enter');
+  await toc();await panel.getByPlaceholder('输入标题或序号').fill('70');await panel.getByPlaceholder('输入标题或序号').press('Enter');
   await page.waitForTimeout(150);
   await page.click('#prev');
   await page.waitForTimeout(1000);
-  const place=(await stored('progress')).find(p=>p.chapter===48);
+  const place=(await stored('progress')).find(p=>p.chapter===68);
   assert.ok(place,'跳到的地方记成进度');
-  assert.doesNotMatch(place.seen||'',/(^|;)49:/,'一晃而过的不算读过');
+  assert.doesNotMatch(place.seen||'',/(^|;)69:/,'一晃而过的不算读过');
   await page.click('#back');
   await page.locator('#library').waitFor();
   assert.match(await page.locator('.book',{hasText:'海上長卷'}).locator('.hint').innerText(),/笔记 2$/,'书签不算笔记条数');

@@ -63,6 +63,13 @@ export function searchRows(rows,chapters,words,simple=same){
     return rows.keys[i].includes(key)||number!==null&&numberIn(row.title)===number?[{i,nth:false}]:nth?[{i,nth:true}]:[];
   });
 }
+/** 打了一个数，回车去哪。书里有「第 99 章」就去那章，没有才去第 99 节；好几卷都从第一章数起的，也按第几节。 */
+export function chapterFor(rows,chapters,number){
+  let named=rows.filter(row=>numberIn(row.title)===number);
+  // 第三卷和第三章都是 3，说的多半是章。
+  if(named.length>1)named=named.filter(row=>!/^第[^章回话話节節集]*[卷部篇]/u.test(row.title.normalize('NFKC')));
+  return new Set(named.map(row=>row.chapter)).size===1?named[0].chapter:chapters[number-1]?number-1:undefined;
+}
 
 // 几千条也只画眼前的：六十条一段，没到的先占住高度，滚近了再填。tall 是一条大约多高。
 export function longList(box,make,tall){
@@ -202,6 +209,8 @@ export function createContents({ui,notebook,bookIds,openNotes,jump,show,simplify
         return;
       }
       results=searchRows(rows,chapters,typed,simple);
+      // 章名对得上的在前，按「第几节」对上的在后。
+      if(!paged)results=[...results.filter(r=>!r.nth),...results.filter(r=>r.nth)];
       const page=/^\d{1,6}$/.test(typed)&&chapters[Number(typed)-1]?Number(typed)-1:-1;
       if(paged&&page>=0&&!results.some(r=>rows[r.i].chapter===page))results.unshift({page});
       if(results.length)long.set(results);
@@ -217,7 +226,8 @@ export function createContents({ui,notebook,bookIds,openNotes,jump,show,simplify
     };
     input.onkeydown=e=>{
       if(e.key!=='Enter'||e.isComposing)return;
-      const typed=input.value.trim(),to=/^\d+$/.test(typed)?chapters[Number(typed)-1]&&Number(typed)-1:results.length===1?rows[results[0].i].chapter:undefined;
+      const typed=input.value.trim(),number=/^\d+$/.test(typed)&&Number(typed);
+      const to=number!==false?rows&&!paged?chapterFor(rows,chapters,number):chapters[number-1]&&number-1:results.length===1?rows[results[0].i].chapter:undefined;
       e.preventDefault();
       e.stopPropagation();
       if(to!==undefined)go(to);else input.blur();

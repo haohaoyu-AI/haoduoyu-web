@@ -39,7 +39,7 @@ async function walk(width,height,mobile){
     read('CB_31','海岛漫游 01',at(0)),read('CB_32','海岛漫游 02',at(0)),read('2003','没有正文的书',at('old')),
     read('CB_33','通用底图的书','https://weread-1.file.myqcloud.com/app/assets/bookcover/book_cover_default_imported_02.png')]),'away');
   // 01 东京看图核对过，用微信读书那张；02 是另一个版本，写明不用；远山集不在微信读书里，地址是搜来的。
-  drive.file('map','covers.json',JSON.stringify({books:{[id(books['远山集'])]:{url:at(2)},[id(books['海岛漫游 01'])]:{url:at(0)},[id(books['海岛漫游 02'])]:{skip:'CB_32'}},reads:{2003:at(1)}}),'away');
+  drive.file('map','covers.json',JSON.stringify({kind:'haoduoyu-reading-covers',version:1,books:{[id(books['远山集'])]:{url:at(2)},[id(books['海岛漫游 01'])]:{url:at(0),read:'CB_31'},[id(books['海岛漫游 02'])]:{skip:'CB_32'}},reads:{2003:at(1)}}),'away');
   const asked=[],plain=drive.other;
   drive.other=request=>{
     const name=/fake\/(\w+)\.png/.exec(request.url)?.[1];
@@ -55,7 +55,8 @@ async function walk(width,height,mobile){
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(m.type()==='error'&&/Content Security|Uncaught/.test(m.text()))errors.push(m.text());});
   page.on('request',r=>{sent.push(r);if(!r.url().startsWith(origin)&&!r.url().startsWith('data:'))errors.push('站外请求 '+r.url());});
-  const card=title=>page.locator('.book',{has:page.locator('strong',{hasText:new RegExp('^'+title+'$')})});
+  // 海岛漫游 02 和微信读书里那条是两个版本，两张卡片书名一样，按能不能读分开认。
+  const card=title=>page.locator('.book',{has:page.locator('.open[aria-label="'+(['没有正文的书','通用底图的书'].includes(title)?'看《'+title+'》的划线':'阅读《'+title+'》')+'"]')});
   // 这张卡片现在是哪张图：取左侧中间一点的颜色，对上合成封面的底色。没有真封面返回 -1。
   const which=async title=>card(title).locator('.jacket').evaluate((jacket,base)=>{
     const image=jacket.querySelector('.cover');
