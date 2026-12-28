@@ -60,12 +60,19 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
   async function pass(){
     const db=await openRows(scope);
     try{
-      const {events,file,drive,since}=await call('sync');
+      const {events,file,drive:there,since}=await call('sync');
       const table=new Map();
-      for(const r of await records(db,file,drive))if(r&&typeof r.id==='string')table.set(r.id,r);
-      foldAll(table,events.filter(validEvent));
+      // 云盘那份读不出来，先用本机上次存的。本机的改动照样传，只是不能说已经同步好了。
+      let drive=there,known;
+      try{known=await records(db,file,drive);}
+      catch(error){if(signal.aborted)throw error;drive=false;known=await records(db,null,false);}
+      for(const r of known)if(r&&typeof r.id==='string')table.set(r.id,r);
       const rows=new Map((await work(db,'rows','readonly',s=>s.getAll())).map(r=>[r.id,r]));
+      // 上次存的那份可能比本机知道的还旧。旧的不拿来比，也不拿来盖，等云盘恢复再说。
+      if(!drive)for(const [id,row] of rows)if(table.has(id)&&table.get(id).stamp!==row.stamp)table.delete(id);
+      foldAll(table,events.filter(validEvent));
       const items=await local(),removed=gone(scope),outgoing=[],left=new Set();
+      let long=0;
       for(const id of removed)if(!items.has('n:'+id))items.set('n:'+id,{at:Date.now(),data:null});
       for(const [id,item] of items){
         item.mark=await mark(item.data);
@@ -78,7 +85,7 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
         const kept=!same&&drive&&!record&&row?.mark===item.mark&&!row.sent;          // 云盘那份不见了，把原来那版补回去
         const event=same||{id,stamp:kept?row.stamp:uuid(),past:kept?[]:[...new Set([...(row?[...(row.past||[]),row.stamp]:[]),
           ...(row?.sent?[...row.sent.event.past,row.sent.event.stamp]:[])].filter(Boolean))].slice(-80),at:kept?row.at||item.at:Math.max(item.at||1,(row?.at||0)+1),data:item.data};
-        if(JSON.stringify(event).length>200000||!validEvent(event)){left.add(id);continue;}   // 传不了的留在本机，也不拿旧的盖它
+        if(JSON.stringify(event).length>200000||!validEvent(event)){left.add(id);long++;continue;}   // 传不了的留在本机，也不拿旧的盖它
         rows.set(id,{...(row||{id,stamp:event.stamp,at:0,mark:''}),sent:{event,mark:item.mark}});
         if(!same)await work(db,'rows','readwrite',s=>s.put(rows.get(id)));
         outgoing.push(event);
@@ -99,19 +106,21 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
       if(signal.aborted)return;
       foldAll(table,sent);
       for(const event of outgoing.slice(sent.length))left.add(event.id);
-      const moved=await adopt(db,table,rows,items,removed,left);
+      const moved=await adopt(db,table,rows,items,removed,left,drive);
       if(problem){if(moved)changed();throw problem;}
       state.waiting=0;
-      Object.assign(state,{held:events.length+outgoing.length?since||new Date().toISOString():null,at:Date.now(),problem:drive===false?'drive':''});
+      Object.assign(state,{held:events.length+outgoing.length?since||new Date().toISOString():null,at:Date.now(),problem:drive===false?'drive':long?'long':''});
       if(moved)changed();
     }finally{db.close();}
   }
   // 合并好的写回本机。正在编辑或正在读的那一条先不动，等放下了再换。
-  async function adopt(db,table,rows,items,removed,left){
+  async function adopt(db,table,rows,items,removed,left,drive){
     let moved=0,put=0;
     for(const [id,record] of table){
       if(left.has(id))continue;
-      const item=items.get(id),row=rows.get(id),target=await mark(record.data);
+      const item=items.get(id),row=rows.get(id);
+      if(!drive&&row?.stamp&&row.stamp!==record.stamp&&!record.past.includes(row.stamp))continue;
+      const target=await mark(record.data);
       // 进度要连来历一起记：网站会清掉被接着改的旧进度，下一次改动得自己说清楚是从哪几版来的，不然会被当成各读各的。
       // 记在旁边的另一处位置也在来历里，本机收下以后就算见过，之后选掉它才作数。
       const past=isNote(id)?null:record.past;
@@ -152,7 +161,8 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
     if(running){again=true;return running;}
     clearTimeout(timer);due=0;last=Date.now();
     const once=async()=>{
-      try{await pass();failed=0;}
+      // 云盘读不出来也算没成，过一会儿自己再看。
+      try{await pass();if(state.problem==='drive')soon(Math.min(600000,20000*2**failed++));else failed=0;}
       catch(error){
         if(signal.aborted)return;
         state.problem=error?.full?'full':'offline';

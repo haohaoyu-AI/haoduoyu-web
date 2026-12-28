@@ -259,10 +259,33 @@ try{
   assert.ok((await raw(f)).some(n=>n.thought==='没传上去的改动'));
   console.log('✓ 上传不成时照样收，过一会儿自己再传');
 
+  // 云盘读不出来：不说已经同步，本机的照样传、照样在；恢复后不用重开，自己补上。
+  await desk();
+  const real=drive.reply,line=async d=>{await d.page.click('#shelf-companion');const text=await d.page.locator('.sync-line').innerText();await d.shut();return text;};
+  drive.reply=async()=>new Response(null,{status:500});
+  const j=await device(1000,800);
+  await j.page.clock.install();
+  await j.home();
+  assert.match(await line(j),/云盘暂时读不出来，还没有同步好/);
+  assert.equal((await raw(j)).length,0);
+  await f.edit('没传上去的改动','云盘坏着时写的');await f.shut();
+  await f.home();
+  assert.match(await line(f),/云盘暂时读不出来/);
+  assert.deepEqual((await raw(f)).map(n=>n.thought).sort(),['云盘坏着时写的','另一台新改的'],'本机的还在，没有被上次存的旧版盖掉');
+  const count=(await f.notes()).length;
+  drive.reply=real;
+  await j.page.clock.runFor(45000);
+  for(let i=0;i<60&&!(await raw(j)).some(n=>n.thought==='云盘坏着时写的');i++)await j.page.waitForTimeout(150);
+  assert.deepEqual((await raw(j)).map(n=>n.thought).sort(),(await raw(f)).map(n=>n.thought).sort(),'自己补齐');
+  assert.equal(await line(j),'手机和电脑已同步。');
+  await desk();await f.home();await f.page.waitForTimeout(1500);
+  assert.equal((await f.notes()).length,count,'没有多出旧的那份');
+  console.log('✓ 云盘读不出来时照实说，恢复后自己补上');
+
   // 书童问的、送过素材的：甲写，乙改，再回到甲，都还在。没有这两样的旧数据传回来，本机的也不会被抹掉。
   const talk={source:{bookId:'weread-1001',title:'潮汐笔记',author:'小舟',chapter:0,chapterTitle:'第一章 退潮',offset:0,paragraph:null,quote:''},
     thought:'甲说的原话',ai:'',kind:'thought',question:'老周为什么不急？',review:true,material:'saved',delivery:'saved'};
-  const id=crypto.randomUUID(),mine=async d=>(await raw(d)).find(n=>n.id===id);
+  const id='old-334-'+crypto.randomUUID(),mine=async d=>(await raw(d)).find(n=>n.id===id);
   const settled=async(d,ok,why)=>{for(let i=0;i<60&&!ok(await mine(d));i++)await d.page.waitForTimeout(150);const n=await mine(d);assert.ok(ok(n),why+' '+JSON.stringify(n));return n;};
   const g=await device(1000,800),h=await device(390,844);
   await g.page.evaluate(async({talk,id})=>{

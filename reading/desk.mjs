@@ -44,14 +44,16 @@ function nameFor(source,files,taken){
   return files[key];
 }
 // 只动自己写过、而且没人改过的那一段。known 是自己写过的样子：上次写好的，和上次准备写、不知道写成没有的。
+// gone：书房里删了，由程序撤下来的。书房里又留下了（另一台正好改过），就写回去。
+// off：书房里也删了，但那一段早就被主人自己删掉或改过，以后不再碰。
 function place(text,{id,body},{hash:last,next=[]},source){
   const known=[last,...next];
   const from=text?.indexOf(open(id))??-1,to=text?.indexOf(shut(id))??-1;
   const now=from>=0&&to>from?text.slice(from+open(id).length,to).trim():null;
-  if(now!==null)return !known.includes(hash(now))?text:body?text.slice(0,from)+open(id)+'\n'+body+'\n'+text.slice(to):
-    text.slice(0,from).trimEnd()+'\n\n'+text.slice(to+shut(id).length).trimStart();
-  if(!body||last!==null&&!next.includes('gone'))return text;
-  return (text??head(source)).trimEnd()+'\n\n'+open(id)+'\n'+body+'\n'+shut(id)+'\n';
+  if(now!==null)return !known.includes(hash(now))?{text,off:true}:{text:body?text.slice(0,from)+open(id)+'\n'+body+'\n'+text.slice(to):
+    text.slice(0,from).trimEnd()+'\n\n'+text.slice(to+shut(id).length).trimStart()};
+  if(last!==null&&!known.includes('gone'))return {text,off:true};
+  return {text:body?(text??head(source)).trimEnd()+'\n\n'+open(id)+'\n'+body+'\n'+shut(id)+'\n':text};
 }
 /**
  * 每本书一篇。read(文件名) 给出现有内容或 null。主人在 Obsidian 里改过的留着不动，删掉的不再补回来。
@@ -77,13 +79,14 @@ export async function excerpts(file,read,site){
   }
   const out=new Map(),plan={};
   for(const [name,{source,notes}] of books){
-    const todo=notes.filter(n=>wrote[n.id].next||wrote[n.id].hash!==(n.body?hash(n.body):'gone')).sort((a,b)=>a.created-b.created);
+    const todo=notes.filter(n=>wrote[n.id].next||(n.body?wrote[n.id].hash!==hash(n.body):!['gone','off'].includes(wrote[n.id].hash))).sort((a,b)=>a.created-b.created);
     if(!todo.length)continue;
     const before=await read(name);
     let text=before;
     for(const entry of todo){
-      const {file,hash:last,next}=wrote[entry.id],to=entry.body?hash(entry.body):'gone';
-      text=place(text,entry,wrote[entry.id],source);
+      const {file,hash:last,next}=wrote[entry.id],placed=place(text,entry,wrote[entry.id],source);
+      const to=entry.body?hash(entry.body):placed.off?'off':'gone';
+      text=placed.text;
       plan[entry.id]={file,hash:last,next:[...new Set([...(next||[]),to])].slice(-20)};
       wrote[entry.id]={file,hash:to};
     }
