@@ -350,7 +350,7 @@ try{
   up=f.sent();await f.edit('第三稿','新页面写的');await f.shut();await up;
   await j.home();await j.edit('第三稿','旧页面写的');await j.shut();
   await j.page.waitForTimeout(3500);
-  const texts=async d=>(await raw(d)).map(n=>n.thought).filter(t=>/页面写的|第三稿/.test(t)).sort();
+  const texts=async d=>(await d.notes()).filter(n=>/页面写的|第三稿/.test(n)).map(n=>n.split(':').at(-1)).sort();
   assert.deepEqual(await texts(j),['旧页面写的'],'旧页面没有收');
   await f.home();await f.page.waitForTimeout(800);
   assert.deepEqual(await texts(f),['新页面写的'],'旧页面没有传出来');
