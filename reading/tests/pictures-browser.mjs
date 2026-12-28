@@ -56,17 +56,6 @@ try{
     assert.ok(used.length<=80,'请求次数 '+used.length);
     assert.ok(bytes(used)<33*560000+1048576,'传输 '+bytes(used));
     if(mobile){await p.touchscreen.tap(20,height/2);await shown(30);await p.touchscreen.tap(width-20,height/2);await shown(31);}
-    // 开着小书童再收起，这一页还是原来的大小、原来的地方。
-    const sheet=()=>p.locator('#text canvas').evaluate(n=>{const {left,top,width,height}=n.getBoundingClientRect();return [left,top,width,height].map(Math.round);});
-    const before=await sheet();
-    await p.click('#reader-tutor');
-    await p.locator('.tutor:not([hidden])').waitFor();
-    await p.waitForTimeout(350);
-    await p.screenshot({path:dir+'/'+width+'-漫画小书童.png'});
-    await p.locator('.tutor').getByRole('button',{name:'关闭小书童'}).click();
-    await p.waitForTimeout(350);
-    assert.deepEqual(await sheet(),before,'收起小书童后图挪了');
-    await shown(31);
     await p.waitForTimeout(950);
     const heap=await p.evaluate(()=>{globalThis.gc?.();return performance.memory.usedJSHeapSize;});
     assert.ok(heap<60*1048576,'脚本内存 '+heap);

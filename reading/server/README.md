@@ -18,11 +18,10 @@
 | --- | --- |
 | `GET /api/reading/state` | `{items}`，包含已从书架撤下的书，按最近更新排序 |
 | `PUT /api/reading/state/:id` | 成功返回 `{item}`。版本冲突返回 409 和 `{item}`，其中为服务器当前记录 |
-| `GET /api/reading/drive` | `{enabled,books,problems,weread,covers}`。`books` 每项含 `id, name, format, size`；`problems` 每项含 `name, problem`；`weread`、`covers` 各含 `version, size` 或为 `null` |
+| `GET /api/reading/drive` | `{enabled,books,problems,weread}`。`books` 每项含 `id, name, format, size`；`problems` 每项含 `name, problem`；`weread` 含 `version, size` 或为 `null` |
 | `GET /api/reading/drive/:id` | 原文件流，`X-Reading-Size` 是总字节数。文件变了、移走或删掉返回 404，Drive 暂时不能读取时返回 503 |
 | `GET /api/reading/weread` | 微信读书记录 `微信读书/books.json` 的内容 |
-| `GET /api/reading/covers` | 封面表 `微信读书/covers.json` 的内容，最大 1 MiB。云盘里没有时返回 404 |
-| `GET /api/reading/cover/:地址` | 代取微信读书封面。地址用 base64url 编码，只认微信读书的图片域名。502 是这个地址给不出图，503 是一时没连上 |
+| `GET /api/reading/cover/:地址` | 代取微信读书封面。地址用 base64url 编码，只认微信读书的图片域名 |
 
 状态编号以 `lib-`、`drive-` 或 `local-` 开头，后面至少一个字符。全长不超过 90 个字符，只用小写字母、数字和连字符。使用书库返回的编号或文件摘要，避免将私人书名拼进编号。
 
@@ -41,33 +40,11 @@ PUT 只接收 `application/json`，最多 4096 字节，等待请求体最多 8 
 沿用录音回听已有的只读服务账号（Secret `DRIVE_ARCHIVE_AUDIO`），只申请 `drive.readonly`，不加新密钥。启用前要把「好多鱼书房」文件夹以「查看者」共享给这个账号。没有配置或还没共享时，`GET drive` 返回 `enabled:false`，书架照常打开。
 
 - 按名字找文件夹，并核对它和录音文件夹属于同一个主人。别人共享来的同名文件夹不算；找到两个时返回 503，不猜。
-- 列根目录和一层子文件夹。`微信读书` 子文件夹只取 `books.json` 和 `covers.json`，里面的 Markdown 不当成书。
+- 列根目录和一层子文件夹。`微信读书` 子文件夹只取 `books.json`，里面的 Markdown 不当成书。
 - TXT 上限 16 MiB，PDF 和整本取的 EPUB 上限 128 MiB。EPUB 另可带 `Range: bytes=起-止` 只取一段，每段最多 24 MiB，文件最大 512 MiB，图片书靠它翻页。其他格式和有问题的文件列进 `problems`。
 - 书的编号是 `local-` 加 Drive 给出的 SHA-256，与本机导入同一个文件得到的编号相同。
 - 清单在内存里留五分钟。取书前重新核对文件的位置、大小和摘要，内容变了就不给旧的。半截文件会中断，浏览器收完还会再核对一次摘要。
 - 日志里不写书名、文件编号和密钥。
-
-## 封面表
-
-`covers.json` 由东京的「书房封面」工具写（在私有的运维仓库里），网站只读。没有这个文件、太大或读不懂时，书架当作没有，用书里自带的封面。
-
-```json
-{"kind":"haoduoyu-reading-covers","version":1,
- "books":{"local-<sha256>":{"url":"https://…","from":"weread","read":"看图核对过是同一版的微信书编号"},
-          "local-<另一本>":{"skip":"看着是另一版的微信书编号"},
-          "local-<再一本>":{"skip":"封面不用它的微信书编号","only":"cover"}},
- "reads":{"<微信书编号>":"换过的新地址"}}
-```
-
-书架还用它决定能不能和微信读书的那条自动合：
-
-- `read` 等于那条，书名、作者、卷号也对得上，才合。自己传进微信读书的书（`CB_` 开头）书名常漏写「完全版」，没有核对结果就只问，不合。
-- `skip` 那条绝不自动合，问的时候注明「封面看着是另一版」。
-- `skip` 旁边写着 `"only":"cover"` 的，只是封面不用那一张，合不合照书名作者来。`only` 只认 `cover`，别的值当作没写。
-- `kind` 和 `version` 对不上、编号格式不对的，核对结果当作没有。表可能比书单晚到，到之前先分开。
-- 本人点过「是」或「不是」的，永远按本人的。
-
-自己传进微信读书的书，封面地址是 `https://res.weread.qq.com/wrepub/CB_…_parsecover`，每次跳到腾讯云上一个十分钟过期的临时地址。`cover.mjs` 只为这一种地址跟一次跳转，目标必须是写死的那个域名、同一个编号；别的跳转一律不跟。
 
 ## 同步
 

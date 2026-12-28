@@ -3,10 +3,8 @@ import assert from 'node:assert/strict';
 import {createSync,empty} from '../ui/store.mjs';
 const id='lib-24264';
 const row=(chapter,revision)=>({...empty(id),chapter,progress:chapter*2,revision,saved:true});
-const disk=records=>({get:async()=>structuredClone([...records.values()]),put:async([[_,key,value]])=>records.set(key,structuredClone(value)),
-  swap:async(_,key,make)=>records.set(key,structuredClone(make(structuredClone(records.get(key)))))});
 function make(remote,records=new Map()){
-  const store=disk(records);
+  const store={get:async()=>[...records.values()],put:async([[_,key,value]])=>records.set(key,structuredClone(value))};
   return createSync({remote,store,notify:()=>{},redraw:()=>{}});
 }
 test('书架刷新在开书后返回，后续滚动不会借用新版本覆盖另一端',async()=>{
@@ -78,7 +76,7 @@ test('真正的冲突保留两份进度，只有明确选本机才会提交新�
 });
 test('仅本机书架在关闭重开后保留进度，且不向未接入的同步库读写',async()=>{
   const records=new Map();
-  const store=disk(records);
+  const store={get:async()=>[...records.values()],put:async([[_,key,value]])=>records.set(key,structuredClone(value))};
   let requests=0;
   const start=()=>createSync({store,cloud:false,remote:async()=>{requests++;},notify:assert.fail,redraw:()=>{}});
   const a=start();
@@ -96,7 +94,7 @@ test('仅本机书架在关闭重开后保留进度，且不向未接入的同�
   assert.equal(requests,0);
 });
 test('正在读的书不挪位置，但记下另一台读到哪、最远处和读过的段落；选掉过的不塞回来',async()=>{
-  const sync=createSync({cloud:false,store:disk(new Map()),remote:assert.fail,notify:assert.fail,redraw:()=>{}});
+  const sync=createSync({cloud:false,store:{get:async()=>[],put:async()=>{}},remote:assert.fail,notify:assert.fail,redraw:()=>{}});
   sync.change(id,{chapter:2,offset:0,seen:'2:0-3'});
   sync.reading(id);
   const other={chapter:6,offset:0,progress:60,at:9,stamp:'stamp-bb'},place={chapter:2,offset:0,progress:20,updatedAt:9,other,reach:{chapter:6,offset:0},seen:'6:0-5'};
@@ -109,36 +107,4 @@ test('正在读的书不挪位置，但记下另一台读到哪、最远处和�
   sync.reading(null);
   assert.equal(sync.adopt(id,{...place,chapter:5},true),true);
   assert.equal(sync.read(id).chapter,5);
-});
-// 同一个浏览器的两个窗口：旧窗口开着书停在第 2 章，新窗口收下另一台读到的第 6 章。
-async function twoWindows(at=Date.now()){
-  const records=new Map(),start=()=>createSync({cloud:false,store:disk(records),remote:assert.fail,notify:assert.fail,redraw:()=>{}});
-  const old=start();
-  await old.init();
-  old.change(id,{chapter:2,offset:0,progress:20,saved:true});
-  old.reading(id);
-  const fresh=start();
-  await fresh.init();
-  assert.equal(fresh.adopt(id,{chapter:6,offset:0,progress:60,updatedAt:at+1000,from:'stamp-66',seen:'6:0-5'}),true);
-  return {old,fresh,records};
-}
-test('两个窗口：旧窗口停着没翻页，不拿旧位置盖掉另一台读到的',async()=>{
-  const {old,records}=await twoWindows();
-  assert.equal((await old.latest())[0].chapter,6,'同步时用新的');
-  old.keep(id,{seen:'2:0-3'});
-  await 0;
-  assert.deepEqual([records.get(id).chapter,records.get(id).seen],[6,'2:0-3;6:0-5']);
-  assert.equal(old.read(id).chapter,2,'眼前的不跳');
-});
-test('两个窗口：旧窗口又翻一页，另一台的位置记在旁边，只记一次',async()=>{
-  const {old,records}=await twoWindows(Date.now()+600000);   // 那一台的钟快十分钟
-  old.change(id,{chapter:2,offset:.5,progress:25});
-  await 0;
-  const saved=records.get(id);
-  assert.deepEqual([saved.chapter,saved.offset,saved.other.chapter,saved.other.stamp],[2,.5,6,'stamp-66']);
-  assert.equal((await old.latest())[0].offset,.5,'后翻的算数');
-  old.change(id,{other:null});
-  old.change(id,{chapter:3,offset:0});
-  await 0;
-  assert.deepEqual([records.get(id).chapter,records.get(id).other],[3,null],'选过就不再问');
 });

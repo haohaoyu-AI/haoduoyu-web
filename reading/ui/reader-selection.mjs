@@ -68,21 +68,6 @@ function pageExcerpt(layer,range){
   return {quote:text,paragraph:null,start:null,sentence:sentenceAt(flat,before.length,before.length+text.length),context:''};
 }
 
-// 一行里被选中的部分。段落只有一个文字节点；章名的号和字分在两处，按整行的位置来算。
-function cut(line,range){
-  const walker=document.createTreeWalker(line,NodeFilter.SHOW_TEXT);
-  let value='',part='',from=0;
-  while(walker.nextNode()){
-    const node=walker.currentNode;
-    if(range.intersectsNode(node)){
-      const piece=slice(node,range);
-      if(piece&&!part)from=value.length+(node===range.startContainer?range.startOffset:0);
-      part+=piece;
-    }
-    value+=node.data;
-  }
-  return {value,part,from};
-}
 // 只取实际显示的章名和正文。按文字节点裁切，兼容反选、整段和末端正好落在下一段开头。
 export function excerpt(text,range){
   if(!range)return;
@@ -91,15 +76,17 @@ export function excerpt(text,range){
   let quote='',paragraph=null,start=null,index=-1,sentence='',context='';
   for(const line of text.querySelectorAll('h1,p')){
     if(line.tagName==='P')index++;
-    if(!line.firstChild||!range.intersectsNode(line))continue;
-    const {value,part,from}=cut(line,range);
+    const node=line.firstChild;
+    if(!node||!range.intersectsNode(node))continue;
+    const part=slice(node,range);
     if(!part)continue;
+    const from=node===range.startContainer?range.startOffset:0;
     if(!quote&&index>=0){paragraph=index;start=from;}
     if(quote){
       sentence='';
       quote+='\n';
-    }else sentence=sentenceAt(value,from,from+part.length);
-    if(index>=0)context+=(context?'\n':'')+value;
+    }else sentence=sentenceAt(node.data,from,from+part.length);
+    if(index>=0)context+=(context?'\n':'')+node.data;
     quote+=part;
     if(quote.length>quoteLimit&&size(quote)>quoteLimit)return {tooLong:true};
   }
@@ -136,45 +123,19 @@ export function locateQuote(text,source){
 }
 // 从整本书的正文里找一句划线在哪一章哪一段。去掉空白和标点再比，微信读书和手头版本的排版常有小差别。
 const bare=value=>value.replace(/[\p{P}\p{S}\s]/gu,'');
-// 一本书要找几百句时，去掉标点的正文只做一遍，留着反复用。
-export function quoteFinder(chapters){
-  const pages=[],hinted=new Map();
-  const titles=chapters.map(chapter=>bare(chapter.title));
-  // 一章拼成一长串，每段后面加一个换行。starts 记每段从第几个字开始。
-  function page(i){
-    if(!pages[i]){
-      const starts=[];
-      let text='';
-      for(const line of chapters[i].paragraphs){starts.push(text.length);text+=bare(line)+'\n';}
-      pages[i]={text,starts};
+export function findInBook(chapters,quote,hint=''){
+  const target=bare(quote).slice(0,60);
+  if(target.length<4)return null;
+  const title=bare(hint);
+  const order=chapters.map((_,i)=>i);
+  if(title)order.sort((a,b)=>Number(bare(chapters[b].title).includes(title))-Number(bare(chapters[a].title).includes(title)));
+  for(const chapter of order){
+    const list=chapters[chapter].paragraphs;
+    for(let i=0;i<list.length;i++){
+      if(bare(list[i]).includes(target))return {chapter,paragraph:i};
+      // 划线跨了两段时，只拿前半句再认一次。
+      if(target.length>24&&bare(list[i]).endsWith(target.slice(0,Math.min(target.length,24)))) return {chapter,paragraph:i};
     }
-    return pages[i];
   }
-  // 章名对得上的几章先找，其余按先后。
-  function order(title){
-    if(!hinted.has(title))hinted.set(title,new Set(title?titles.flatMap((name,i)=>name.includes(title)?[i]:[]):[]));
-    return hinted.get(title);
-  }
-  const line=(i,at)=>{
-    const {starts}=page(i);
-    let from=0,to=starts.length-1;
-    while(from<to){const mid=from+to+1>>1;if(starts[mid]<=at)from=mid;else to=mid-1;}
-    return {chapter:i,paragraph:from};
-  };
-  return {ready:page,find(quote,hint=''){
-    const target=bare(quote).slice(0,60),half=target.slice(0,24),opening=bare(quote.split('\n')[0]);
-    if(target.length<4)return null;
-    const first=order(bare(hint));
-    function scan(look){
-      for(const i of first){const at=look(page(i).text);if(at>=0)return line(i,at);}
-      for(let i=0;i<chapters.length;i++)if(!first.has(i)){const at=look(page(i).text);if(at>=0)return line(i,at);}
-      return null;
-    }
-    // 整句找不到时放宽：划线跨了两段，或两个版本后半句不一样，前二十四个字对得上也算；第一段很短的，认那一整段的结尾。
-    return scan(text=>{
-      const whole=text.indexOf(target),end=target.length>24?text.indexOf(half+'\n'):-1;
-      return whole<0||end<0?Math.max(whole,end):Math.min(whole,end);
-    })||(target.length>24?scan(text=>text.indexOf(half)):null)||(opening.length>=8&&opening.length<target.length?scan(text=>text.indexOf(opening+'\n')):null);
-  }};
+  return null;
 }
-export const findInBook=(chapters,quote,hint='')=>quoteFinder(chapters).find(quote,hint);

@@ -1,4 +1,4 @@
-import {apart,furthest,joinSeen} from '../merge.mjs';
+import {joinSeen} from '../merge.mjs';
 function done(tx){
   return new Promise((resolve,reject)=>{
     tx.oncomplete=resolve;
@@ -19,12 +19,6 @@ export async function openStore(scope){
     async put(entries) {
       const tx=db.transaction([...new Set(entries.map(([table])=>table))],'readwrite');
       for (const [table,key,value] of entries)tx.objectStore(table).put(value,key);
-      await done(tx);
-    },
-    // 读出来、改好、写回去，中间不让别的窗口插进来。
-    async swap(table,key,make){
-      const tx=db.transaction(table,'readwrite'),store=tx.objectStore(table),req=store.get(key);
-      req.onsuccess=()=>store.put(make(req.result),key);
       await done(tx);
     },
     async get(table,key){
@@ -56,21 +50,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
   const items=new Map(), sending=new Map();
   let active=null, stopped=false;
   const read=id=>items.get(id)||empty(id);
-  // 同一个浏览器开着两个窗口时，本机存着的可能是另一个窗口收下的、别的设备读到的位置，这个窗口还不知道。
-  // 只是停着没动，就不拿眼前的旧位置盖它；真的又读了一页，就把那一处记在旁边，下次打开时由本人选。
-  function beside(id,old,turned){
-    const now=items.get(id);
-    if(!old)return now;
-    const seen=joinSeen(now.seen,old.seen),reach=furthest(now.reach,old.reach),more={...(seen?{seen}:{}),...(reach?{reach}:{})};
-    if(!turned&&old.updatedAt>now.updatedAt)return {...old,...more};
-    const met=old.from&&old.from!==now.from?{from:old.from,
-      ...(apart(old,now)?{other:{chapter:old.chapter,offset:old.offset,progress:old.progress,at:old.updatedAt,stamp:old.from}}:{})}:{};
-    // 别的设备钟走得快时，也要排在它后面。
-    const next={...now,...more,...met,updatedAt:Math.max(now.updatedAt,turned?old.updatedAt+1:0)};
-    items.set(id,next);
-    return next;
-  }
-  function accept(item,mine){
+  function accept(item){
     if(stopped)return;
     // 「读到过的最远处」只在本机记，云端回执里没有，换进来时别弄丢。
     const reach=item.reach||items.get(item.id)?.reach;
@@ -79,7 +59,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     const seen=joinSeen(items.get(item.id)?.seen,item.seen);
     if(seen)item={...item,seen};
     items.set(item.id,item);
-    void (mine?store.swap('progress',item.id,old=>beside(item.id,old,mine==='turned')):store.put([['progress',item.id,item]])).catch(()=>notify('设备空间不足，本机进度未保存'));
+    void store.put([['progress',item.id,item]]).catch(()=>notify('设备空间不足，本机进度未保存'));
   }
   function conflict(row,local){
     const recovery=payload(local.recovery||local);
@@ -140,13 +120,13 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
       notify('进度有变化，请重新打开这本书选择进度');
       return false;
     }
-    accept({...read(id),...values,updatedAt:Date.now(),pending:true},'turned');
+    accept({...read(id),...values,updatedAt:Date.now(),pending:true});
     void flush(id);
     moved(id);
     return true;
   }
   // 添一笔读过的段落，不算动过进度，修改时间不变。
-  const keep=(id,values)=>stopped||accept({...read(id),...values},'kept');
+  const keep=(id,values)=>stopped||accept({...read(id),...values});
   function retry(){for(const id of items.keys())if(read(id).pending)void flush(id);}
   function choose(id,local){
     const {recovery,...cloud}=read(id);
@@ -158,15 +138,6 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     for(const row of await store.get('progress'))items.set(row.id,row);
     if(!cloud)return;
     try{await refresh();}catch{notify('暂时无法同步，正在使用本机进度');}
-  }
-  // 同步时以本机存着的为准，另一个窗口刚写的也算。没在读的书顺便换成新的。
-  async function latest(){
-    const rows=new Map(items);
-    for(const row of await store.get('progress'))if(row.updatedAt>read(row.id).updatedAt){
-      rows.set(row.id,row);
-      if(row.id!==active&&!stopped)items.set(row.id,row);
-    }
-    return [...rows.values()];
   }
   // 别的设备读到的位置。正在读的这本不挪，免得眼前的字突然跳走。
   function adopt(id,place,fresh){
@@ -182,5 +153,5 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     accept({...old,...place,saved:true,pending:false});
     return true;
   }
-  return {all:()=>[...items.values()],latest,adopt,active:()=>active,init,change,keep,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
+  return {all:()=>[...items.values()],adopt,active:()=>active,init,change,keep,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
 }

@@ -66,27 +66,6 @@ test('勾选的摘抄先成一条碎碎念，再只引用本人的话；断在�
   assert.equal(await carry(note),'saved');
   assert.equal((await refs(note.id)).length,1,'改过以后也不重复');
 
-  // 本人先在工作台引用过其中一小句：整条照样送得进去，那一小句留着；再送不重复。后面又添了字也不重复。
-  const third=make(),organize=async choices=>{
-    const {version}=await app.db.prepare('SELECT version FROM matrix_note_entries WHERE id=?').bind(third.id).first();
-    const answer=await worker.fetch(new Request(app.origin+'/api/v1/ideas/organize',{method:'POST',body:JSON.stringify({id:third.id,version,request_id:randomUUID(),choices}),
-      headers:{Origin:app.origin,Cookie:cookie,'X-CSRF-Token':csrf,'X-Public-Business':'1','Content-Type':'application/json'}}),env);
-    assert.equal(answer.status,200);
-  };
-  const failing=globalThis.fetch;
-  globalThis.fetch=(url,init)=>String(url).includes('ideas/')?Promise.reject(new TypeError('断线')):failing(url,init);
-  assert.equal(await carry(third),'pending','只存成了碎碎念');
-  globalThis.fetch=failing;
-  const {text:body}=await entry(third.id),at=body.indexOf('海不会跑。');
-  await organize([{kind:'writing',start:at,end:at+5}]);
-  assert.equal(await carry(third),'saved');
-  const both=await refs(third.id);
-  assert.deepEqual(both.map(r=>body.slice(r.start,r.end)),['海不会跑。',body.slice(0,body.indexOf('\n\nAI 整理\n'))]);
-  assert.equal(await carry(third),'saved');
-  await app.db.prepare("UPDATE matrix_note_entries SET text=?,version=version+1 WHERE id=?").bind(body.replace('\n\nAI 整理','\n工作台里补的一句。\n\nAI 整理'),third.id).run();
-  assert.equal(await carry(third),'saved');
-  assert.equal((await refs(third.id)).length,2,'不会再多一条');
-
   // 以前就存进过碎碎念的，直接引用。后来在工作台删掉的，不替本人恢复。
   await app.db.prepare("UPDATE matrix_note_entries SET deleted_at='2026-12-28T00:00:00.000Z' WHERE id=?").bind(second.id).run();
   assert.equal(await carry(second),'gone');

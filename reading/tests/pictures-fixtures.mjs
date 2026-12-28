@@ -18,13 +18,13 @@ export function picture(n,padding=0,w=60,h=90){
     ...(padding?[chunk('teSt',randomBytes(padding))]:[]),chunk('IEND',Buffer.alloc(0))]);
 }
 // spread：网页和图片交替摆放；否则网页全在前面。
-export function comicEpub({pages=200,padding=0,title='海岛漫游 1',author='小舟',spread=true,rtl=false,linked=false,html,extra={},w,h}={}){
+export function comicEpub({pages=200,padding=0,title='海岛漫游 1',author='小舟',spread=true,rtl=false,html,extra={},w,h}={}){
   const id=n=>String(n).padStart(4,'0');
   const page=html||(n=>`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${n}</title></head><body><div><img src="../images/${id(n)}.png" alt=""/></div></body></html>`);
   const list=Array.from({length:pages},(_,i)=>i+1);
   const files={mimetype:[strToU8('application/epub+zip'),{level:0}],
     'META-INF/container.xml':strToU8('<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>'),
-    'OPS/book.opf':strToU8(`<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>${title}</dc:title><dc:creator>${author}</dc:creator></metadata><manifest>${linked?'<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>':''}${
+    'OPS/book.opf':strToU8(`<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>${title}</dc:title><dc:creator>${author}</dc:creator></metadata><manifest>${
       list.map(n=>`<item id="p${n}" href="html/${id(n)}.xhtml" media-type="application/xhtml+xml"/><item id="i${n}" href="images/${id(n)}.png" media-type="image/png"/>`).join('')
     }</manifest><spine${rtl?' page-progression-direction="rtl"':''}>${list.map(n=>`<itemref idref="p${n}"/>`).join('')}</spine></package>`)};
   const text=n=>{files[`OPS/html/${id(n)}.xhtml`]=strToU8(page(n));},image=n=>{files[`OPS/images/${id(n)}.png`]=[new Uint8Array(picture(n,padding,w,h)),{level:0}];};

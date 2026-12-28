@@ -426,8 +426,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced,revi
     dialog.append(body);
     dialog.showModal();
     run(async signal=>{
-      // 书签在目录里看和取消，不混进笔记。
-      try{all=(await notes(scope,signal)).filter(note=>kindOf(note)!=='bookmark');}
+      try{all=await notes(scope,signal);}
       catch{if(!signal.aborted)warning.textContent='本机笔记暂时无法读取，请先复制草稿';}
       if(signal.aborted)return;
       tabs.hidden=quick;

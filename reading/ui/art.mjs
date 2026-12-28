@@ -2,7 +2,6 @@ const paths={
   search:'M20 20l-5-5 M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0',
   upload:'M12 16V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5',
   back:'M4 12h16M10 5l-7 7 7 7',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',close:'M5 5l14 14M5 19 19 5',
-  mark:'M7 3h10a1 1 0 0 1 1 1v17l-6-4.6L6 21V4a1 1 0 0 1 1-1z',fold:'M9 6l6 6-6 6',
   list:'M3 6h1m4 0h13M3 12h1m4 0h13M3 18h1m4 0h13',shelf:'M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-5-7 5z',
   add:'M12 4v16M4 12h16',tutor:'M6 10V8a6 6 0 0 1 12 0v2M10 8v1m4-1v1M2 11q5 0 10 3 5-3 10-3v8q-5 0-10 3-5-3-10-3z',note:'M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h5',cloud:'M7 18a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 10a4 4 0 0 1-.5 8z',check:'M4 12l5 5 11-11',book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14'
 };
@@ -53,7 +52,7 @@ export function jacket(book) {
   wrap.className='jacket';
   wrap.setAttribute('aria-hidden','true');
   wrap.innerHTML=artCache.get(n)+'<span></span>';
-  const letters=Array.from(book.short||book.title);
+  const letters=Array.from(book.title);
   wrap.lastChild.textContent=(letters.length>8?[...letters.slice(0,7),'…']:letters).join('\n');
   if (letters.length>5) wrap.lastChild.className='long-title';
   return wrap;
