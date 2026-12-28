@@ -114,7 +114,7 @@ export function createTutor({ui,chat,notebook,library,jump,around=change=>change
         list.append(node);
         return;
       }
-      places.append(el('small',count>1?'记下读过的部分里有 '+count+' 段提到'+(count>spots.length?'，列出最早和最近的 '+spots.length+' 处':''):'记下读过的部分里只有这一处'));
+      places.append(el('small',count>1?'读过的部分里有 '+count+' 段提到'+(count>spots.length?'，列出最早和最近的 '+spots.length+' 处':''):'读过的部分里只有这一处'));
       for(const spot of spots){
         const go=button('',()=>jump(spot),'spot');
         go.append(el('b',spot.title),el('span',spot.text));

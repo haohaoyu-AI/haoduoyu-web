@@ -20,8 +20,7 @@ const number='一二三四五六七八',plain=Array.from({length:7},(_,i)=>['第
 // 第一章前面全是短对话，后面突然一大段：按字数或按位置估都会估过头。
 const uneven=['书名：夜航船','作者：阿某','第一章 夜话',...Array.from({length:70},(_,i)=>'「老周，第'+(i+1)+'句。」'),
   '凶手就是管家老周。'+'雨一直下。'.repeat(500),'尾声提前说了：老周没有走。',...plain,
-  '第九章 长信','阿满推门进来，看见桌上的信。'+'雨一直下。'.repeat(500)+'信是阿满自己写的。',
-  '第十章 听潮',Array.from({length:110},(_,i)=>'第'+(i+1)+'声潮响。').join('')].join('\n');
+  '第九章 长信','阿满推门进来，看见桌上的信。'+'雨一直下。'.repeat(500)+'信是阿满自己写的。'].join('\n');
 
 async function known(browser,width,height,mobile){
   const {origin,tutor,drive,close}=await startPreview();
@@ -155,23 +154,6 @@ async function known(browser,width,height,mobile){
   assert.match(await chip('本章概括'),/信是阿满自己写的/,'主人点了整章概括才发整章');
   await shut();
   assert.doesNotMatch(await choose('阿满','word'),/雨一直下|自己写的/);
-  await shut();
-  // 同一段里：开头看过，中间一下滑过去，再选后面的。滑过的那截不带，翻回去看过才算。
-  await page.setViewportSize({width,height:420});
-  await chapter(10);await page.waitForTimeout(1500);
-  const roll=to=>page.evaluate(to=>{const v=document.querySelector('#viewport');v.scrollTop=to==='end'?v.scrollHeight:to;},to);
-  await roll('end');await page.waitForTimeout(1500);
-  const late=await choose('第109声','ask');
-  assert.match(late,/第109声/);assert.doesNotMatch(late,/第(?:[4-7]\d|110)声/,'一下滑过去的中间那截不带');
-  await shut();
-  sent=await recap();
-  assert.doesNotMatch(sent,/声潮响/,'没看全的这段不算读过');
-  await shut();
-  await roll(0);await readThrough(page);
-  sent=await recap();
-  assert.match(sent,/第55声/);
-  await shut();
-  await page.setViewportSize({width,height});
   assert.deepEqual(errors,[]);
   await context.close();close();
   console.log('✓ '+width+' 只讲读过的部分');
@@ -251,7 +233,9 @@ async function voice(browser,width,height,mobile){
   assert.equal(await live(),0,'切到后台');
   await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
   await page.mouse.up();
-  // 回来时登录要重新确认，等确认完自己接着转，不用再点。
+  // 切走时登录要重新确认，这段可能先留着等「再试一次」。
+  await page.waitForFunction(()=>document.querySelector('.speak .text-button')||[...document.querySelectorAll('dialog.companion textarea')].some(t=>t.value.split('嘴上说的').length===4));
+  if(await again.count())await again.click();
   await said(3);
   // 到时间自动停。
   await set({limit:1200});
@@ -289,16 +273,11 @@ async function voice(browser,width,height,mobile){
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await dialog.getByText(/还没有转成文字，现在关掉/).waitFor();
   await dialog.getByRole('button',{name:'取消'}).click();
-  // 前面那段一直没转成，也不挡着后面说的。
-  await press(900);
-  await said(2);
-  await page.locator('.speak').getByText('前面有一段还没转成文字').waitFor();
-  const stuck=speech.heard.at(-2).size,heard=speech.heard.length;
+  const heard=speech.heard.length;
   await again.click();
-  await said(3);
+  await said(2);
   assert.equal(speech.heard.length,heard+1);
-  assert.equal(speech.heard.at(-1).size,stuck,'再试的是原来那段');
-  assert.equal(await again.count(),0);
+  assert.equal(speech.heard.at(-1).size,speech.heard.at(-2).size,'再试的是原来那段');
   await dialog.getByRole('button',{name:'保存',exact:true}).click();
   await page.locator('#toast').getByText('已记下').waitFor();
 

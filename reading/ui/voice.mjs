@@ -37,28 +37,23 @@ export function speakButton({signal,csrf,check,onText}){
     if(again){again.type='button';again.onclick=()=>void send();}
     status.replaceChildren(text,...(again?[' ',again]:[]));
   };
-  // 刚说的这段先转；以前没转成的留着，点「再试一次」才一起重来，不挡后面的话。
-  async function send(list=[...kept]){
+  async function send(){
     if(busy||signal.aborted)return;
     busy=true;hold.disabled=true;tell('正在转成文字…');
     let last='';
     try{
-      for(const part of list){
-        // 刚从后台回来，登录正在重新确认：等几秒，不用本人再点一次。
-        for(let n=0;n<30&&!csrf()&&!signal.aborted;n++)await new Promise(done=>setTimeout(done,200));
+      while(kept.length){
         const token=await check(signal)?csrf():null;
         if(!token)throw new Error('暂时无法确认登录，这段还没有发出');
-        let text;
-        try{text=await transcribe(part.blob,part.length,token,signal);}
-        catch(error){if(signal.aborted||!error.friendly)throw error;last=error.message;continue;}      // 这一段没转成，接着转下一段
+        const text=await transcribe(kept[0].blob,kept[0].length,token,signal);
         if(signal.aborted)return;
-        kept.splice(kept.indexOf(part),1);
+        kept.shift();
         if(text)onText(text);
-        else last||='没有听到说话，再说一次';
+        last=text?'':'没有听到说话，再说一次';
       }
     }catch(error){last=error.message;}
     finally{busy=false;hold.disabled=false;}
-    tell(last||(kept.length?'前面有一段还没转成文字':''));
+    tell(last);
   }
   function rest(){hold.removeAttribute('data-on');hold.textContent='按住说话';}
   // 每次按下各管各的麦克风。松手、取消、切走、关掉、到时间都走 end：先停录，再马上关麦。
@@ -99,9 +94,8 @@ export function speakButton({signal,csrf,check,onText}){
       const length=Math.min(55000,ended-began);
       if(signal.aborted)return;
       if(length<600||!chunks.length)return say(hint);
-      const part={blob:new Blob(chunks,{type:recorder.mimeType||type||'audio/webm'}),length};
-      kept.push(part);
-      void send([part]);
+      kept.push({blob:new Blob(chunks,{type:recorder.mimeType||type||'audio/webm'}),length});
+      void send();
     };
     hold.dataset.on='';hold.textContent='松开就写成字';tell('正在听…');
   }
