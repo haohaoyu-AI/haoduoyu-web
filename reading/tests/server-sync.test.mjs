@@ -11,8 +11,8 @@ function fixture(t){
   const drive=simulatedDrive(),DB=database();
   const env={DB,DRIVE_ARCHIVE_AUDIO:secret+' '.repeat(++turn),DRIVE_ARCHIVE_SYNC_TOKEN:token,DAILY_NOTES_OWNER_ID:ownerId};
   t.mock.method(globalThis,'fetch',(url,init)=>drive.reply(new Request(url,init)));
-  const call=(path='sync',body,{method='PUT',owner=ownerId,extra=env}={})=>handleReading(new Request('https://fixture.invalid/api/reading/'+path,
-    body===undefined?{}:{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}),extra,{ownerId:owner});
+  const call=(path='sync',body,{method='PUT',owner=ownerId,extra=env,mark='2'}={})=>handleReading(new Request('https://fixture.invalid/api/reading/'+path,
+    body===undefined?{headers:{'x-reading-sync':mark}}:{method,headers:{'content-type':'application/json','x-reading-sync':mark},body:JSON.stringify(body)}),extra,{ownerId:owner});
   const desk=(body,headers={},extra=env)=>handleDesk(new Request('https://fixture.invalid/api/reading/desk',{method:'POST',body:JSON.stringify(body),
     headers:{'content-type':'application/json','x-reading-desk':'1',authorization:'Bearer '+token,...headers}}),extra);
   return {drive,DB,env,call,desk};
@@ -20,6 +20,14 @@ function fixture(t){
 const note=(n,stamp,past=[],thought='想法'+n)=>({id:'n:note-000'+n,stamp,past,at:1000+n,data:{thought,source:{quote:'潮平'}}});
 const place=(stamp,past=[])=>({id:'p:local-'+'a'.repeat(64),stamp,past,at:5,data:{chapter:1,offset:.5}});
 
+test('还停在旧版的页面不收也不发，什么都不存',async t=>{
+  const {call,DB}=fixture(t);
+  for(const mark of ['','1'])for(const body of [undefined,{events:[note(1,'stamp-01')]}]){
+    const r=await call('sync',body,{mark});
+    assert.equal(r.status,409);assert.deepEqual(await r.json(),{error:'PAGE_OUTDATED'});
+  }
+  assert.equal(DB.raw.prepare('SELECT count(*) AS n FROM matrix_idempotency').get().n,0);
+});
 test('没配好、不是主人、方法不对时都不开放',async t=>{
   const {call,env,desk}=fixture(t);
   for(const extra of [{...env,DRIVE_ARCHIVE_SYNC_TOKEN:''},{...env,DB:undefined},{...env,DRIVE_ARCHIVE_AUDIO:undefined},{...env,DAILY_NOTES_OWNER_ID:'别人'}])

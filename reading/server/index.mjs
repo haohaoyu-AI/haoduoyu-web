@@ -2,6 +2,7 @@ import {json, missing} from './http.mjs';
 import {handleCover} from './cover.mjs';
 import {handleDrive} from './drive.mjs';
 import {handleSync} from './sync.mjs';
+import {handleFinder} from './finder.mjs';
 
 const columns = 'id, saved, chapter, offset, progress, updated_at AS updatedAt, revision';
 const toItem = row => ({...row, saved: row.saved === 1});
@@ -83,11 +84,12 @@ export async function handleReading(request, env, context) {
   if (typeof owner !== 'string' || !owner.trim() || owner.includes('\0'))
     return json({error: 'OWNER_REQUIRED'}, 403);
   const {pathname, search} = new URL(request.url);
-  const route = /^\/api\/reading\/(state|drive|weread|records|sync|cover)(?:\/([A-Za-z0-9_-]{1,300}))?$/.exec(pathname);
+  const route = /^\/api\/reading\/(state|drive|weread|records|sync|wishes|cover)(?:\/([A-Za-z0-9_-]{1,300}))?$/.exec(pathname);
   if (!route || search) return missing();
   const [, area, id] = route;
-  if (area === 'cover' ? !id : ['weread', 'records', 'sync'].includes(area) ? id : area === 'drive' && id && !/^local-[0-9a-f]{64}$/.test(id)) return missing();
+  if (area === 'cover' ? !id : ['weread', 'records', 'sync', 'wishes'].includes(area) ? id : area === 'drive' && id && !/^local-[0-9a-f]{64}$/.test(id)) return missing();
   if (area === 'sync') return handleSync(request, env, owner);
+  if (area === 'wishes') return handleFinder(request, env, owner);
   const method = area === 'state' && id ? 'PUT' : 'GET';
   if (request.method !== method) return json({error: 'METHOD_NOT_ALLOWED'}, 405, {Allow: method});
   if (area === 'cover') return handleCover(request, id);
