@@ -123,19 +123,45 @@ export function locateQuote(text,source){
 }
 // 从整本书的正文里找一句划线在哪一章哪一段。去掉空白和标点再比，微信读书和手头版本的排版常有小差别。
 const bare=value=>value.replace(/[\p{P}\p{S}\s]/gu,'');
-export function findInBook(chapters,quote,hint=''){
-  const target=bare(quote).slice(0,60);
-  if(target.length<4)return null;
-  const title=bare(hint);
-  const order=chapters.map((_,i)=>i);
-  if(title)order.sort((a,b)=>Number(bare(chapters[b].title).includes(title))-Number(bare(chapters[a].title).includes(title)));
-  for(const chapter of order){
-    const list=chapters[chapter].paragraphs;
-    for(let i=0;i<list.length;i++){
-      if(bare(list[i]).includes(target))return {chapter,paragraph:i};
-      // 划线跨了两段时，只拿前半句再认一次。
-      if(target.length>24&&bare(list[i]).endsWith(target.slice(0,Math.min(target.length,24)))) return {chapter,paragraph:i};
+// 一本书要找几百句时，去掉标点的正文只做一遍，留着反复用。
+export function quoteFinder(chapters){
+  const pages=[],hinted=new Map();
+  const titles=chapters.map(chapter=>bare(chapter.title));
+  // 一章拼成一长串，每段后面加一个换行。starts 记每段从第几个字开始。
+  function page(i){
+    if(!pages[i]){
+      const starts=[];
+      let text='';
+      for(const line of chapters[i].paragraphs){starts.push(text.length);text+=bare(line)+'\n';}
+      pages[i]={text,starts};
     }
+    return pages[i];
   }
-  return null;
+  // 章名对得上的几章先找，其余按先后。
+  function order(title){
+    if(!hinted.has(title))hinted.set(title,new Set(title?titles.flatMap((name,i)=>name.includes(title)?[i]:[]):[]));
+    return hinted.get(title);
+  }
+  const line=(i,at)=>{
+    const {starts}=page(i);
+    let from=0,to=starts.length-1;
+    while(from<to){const mid=from+to+1>>1;if(starts[mid]<=at)from=mid;else to=mid-1;}
+    return {chapter:i,paragraph:from};
+  };
+  return {ready:page,find(quote,hint=''){
+    const target=bare(quote).slice(0,60),half=target.slice(0,24),opening=bare(quote.split('\n')[0]);
+    if(target.length<4)return null;
+    const first=order(bare(hint));
+    function scan(look){
+      for(const i of first){const at=look(page(i).text);if(at>=0)return line(i,at);}
+      for(let i=0;i<chapters.length;i++)if(!first.has(i)){const at=look(page(i).text);if(at>=0)return line(i,at);}
+      return null;
+    }
+    // 整句找不到时放宽：划线跨了两段，或两个版本后半句不一样，前二十四个字对得上也算；第一段很短的，认那一整段的结尾。
+    return scan(text=>{
+      const whole=text.indexOf(target),end=target.length>24?text.indexOf(half+'\n'):-1;
+      return whole<0||end<0?Math.max(whole,end):Math.min(whole,end);
+    })||(target.length>24?scan(text=>text.indexOf(half)):null)||(opening.length>=8&&opening.length<target.length?scan(text=>text.indexOf(opening+'\n')):null);
+  }};
 }
+export const findInBook=(chapters,quote,hint='')=>quoteFinder(chapters).find(quote,hint);

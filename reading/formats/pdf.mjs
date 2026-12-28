@@ -1,5 +1,6 @@
 import './old-browser.mjs'
 import { titleText } from './text.mjs'
+import { pageToc } from './toc.mjs'
 
 const assets = new URL('./pdfjs/', import.meta.url)
 const aborted = () => new DOMException('已取消阅读。', 'AbortError')
@@ -71,6 +72,40 @@ export async function openPdf(bytes, fallback, signal) {
     await page.render({ canvas, viewport: page.getViewport({ scale: width / original.width }), annotationMode: pdf.AnnotationMode.DISABLE }).promise
     return { canvas, letters: (await pageText(0).catch(() => '')).replace(/\s/gu, '').length }
   }
+  // PDF 自带的书签大纲。点开目录才读，一次只问几条，翻页不用排在它后面等。没有或读不出就按页码。
+  let table
+  async function readOutline() {
+    const rows = [], links = [], known = new Map()
+    const flat = (items, level) => {
+      for (const item of items) {
+        if (rows.length >= 5000) return
+        rows.push({ item, level })
+        if (item.items?.length && level < 8) flat(item.items, level + 1)
+      }
+    }
+    flat(await document.getOutline() || [], 0)
+    async function pageOf(dest) {
+      if (typeof dest === 'string') dest = await document.getDestination(dest)
+      const at = dest?.[0]
+      if (Number.isInteger(at)) return at
+      if (!at || !Number.isInteger(at.num)) return undefined
+      const key = at.num + ' ' + at.gen
+      if (!known.has(key)) known.set(key, document.getPageIndex(at))
+      return known.get(key)
+    }
+    let next = 0
+    async function work() {
+      while (next < rows.length && !closing) {
+        const i = next++
+        const chapter = await pageOf(rows[i].item.dest).catch(() => undefined)
+        const ok = Number.isInteger(chapter) && chapter >= 0 && chapter < document.numPages
+        links[i] = { title: titleText(rows[i].item.title), level: rows[i].level, chapter, empty: !ok }
+      }
+    }
+    await Promise.all(Array.from({ length: 4 }, work))
+    return closing ? null : pageToc(links, document.numPages)
+  }
+  const loadToc = () => table ??= readOutline().catch(() => null)
 
   async function renderPage(index, canvas, cssWidth, renderSignal, layer) {
     if (closing) throw aborted()
@@ -138,7 +173,7 @@ export async function openPdf(bytes, fallback, signal) {
       letters += (await pageText(i).catch(() => '')).replace(/\s/gu, '').length
       signal?.throwIfAborted()
     }
-    return { title, author, chapters, renderPage, pageText, firstPage, scanned: letters < 20, close }
+    return { title, author, chapters, renderPage, pageText, firstPage, loadToc, scanned: letters < 20, close }
   } catch (error) {
     await close()
     signal?.throwIfAborted()

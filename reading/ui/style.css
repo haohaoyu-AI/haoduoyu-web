@@ -437,3 +437,49 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .tutor-past>summary{color:var(--muted)}
 .tutor-foot:not(:has(select:not([hidden]))){padding-bottom:4px}
 .tutor-foot select{font-size:12px;min-height:30px;margin-left:-4px}
+/* 目录、书签、划线、笔记放在一个面板里。 */
+#panel[open]:has(.contents-body){display:flex;flex-direction:column;width:min(560px,96vw);height:min(780px,88dvh);max-height:88dvh;padding-bottom:0;overflow:hidden}
+#panel:has(.contents-body) header{flex:none;min-height:58px}
+#panel:has(.contents-body) h2{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#panel-body:has(.contents-body){flex:1;min-height:0;display:flex;flex-direction:column}
+.contents-tabs{flex:none;display:flex;border-bottom:1px solid var(--line)}
+.contents-tabs button{flex:1;min-width:0;min-height:44px;margin-bottom:-1px;font-size:15px;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}
+.contents-tabs button[aria-selected=true]{color:var(--green);border-bottom-color:currentColor;font-weight:600}
+.contents-tabs button:focus-visible{outline-offset:-3px}
+.contents-tabs small{margin-left:4px;font-size:12px;font-weight:400;color:var(--muted)}
+.contents-body{flex:1;min-height:0;display:flex;flex-direction:column}
+.contents-body>input{flex:none;margin-top:12px;font-size:16px}
+.contents-body .contents-list{position:relative;flex:1;min-height:0;max-height:none;margin:10px -10px 0;padding-bottom:max(18px,env(safe-area-inset-bottom));overflow:auto;overscroll-behavior:contain;overflow-anchor:none}
+.contents-row{display:flex;align-items:stretch;min-height:44px;border-radius:8px}
+.contents-row .contents-go{flex:1;min-width:0;padding:10px;font-size:15px;line-height:1.6;text-align:left;border-radius:8px;overflow-wrap:anywhere}
+.contents-row[data-level="1"]{padding-left:18px}
+.contents-row[data-level="2"]{padding-left:36px}
+.contents-row[data-level="3"]{padding-left:52px}
+.contents-row[data-level="4"],.contents-row[data-level="5"]{padding-left:66px}
+.contents-row[data-level="0"]:has(>.contents-fold) .contents-go{font-weight:600}
+.contents-go small{display:block;font-size:12px;font-weight:400;color:var(--muted)}
+.contents-go[data-here]{color:var(--green)}
+.contents-go b{display:block;font-size:14px;font-weight:600}
+.contents-row .contents-fold,.contents-row .contents-off{flex:none;width:44px;display:grid;place-items:center;padding:0;color:var(--muted);border-radius:8px}
+.contents-fold .icon{width:18px;height:18px;transition:transform .15s}
+.contents-fold[aria-expanded=true] .icon{transform:rotate(90deg)}
+.contents-off{color:var(--green)}
+#mark-spot[aria-pressed=true] .icon,.contents-off[aria-pressed=true] .icon{fill:currentColor}
+.contents-row .contents-off[aria-pressed=true]{color:var(--green)}
+.contents-row[data-off] .contents-go{opacity:.5}
+.contents-body p.contents-none{padding:18px 10px;margin:0;color:var(--muted);font-size:15px;line-height:1.8}
+.contents-notes h3{margin:16px 10px 2px;font-size:13px;line-height:1.6;font-weight:600;color:var(--muted);overflow-wrap:anywhere}
+.contents-note{display:block;width:100%;padding:10px;text-align:left;border-radius:8px}
+.contents-note small{display:block;margin-top:3px;font-size:12px;color:var(--muted)}
+.contents-quote,.contents-said,.contents-ai{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;white-space:pre-line}
+.contents-quote{font:16px/1.75 var(--serif)}
+.contents-go .contents-quote{font-size:15px;-webkit-line-clamp:2;color:var(--muted)}
+.contents-said{margin-top:5px;padding-left:10px;border-left:2px solid var(--green);font-size:15px;line-height:1.7}
+.contents-ai{margin-top:5px;font-size:13px;line-height:1.7;color:var(--muted);-webkit-line-clamp:2}
+.contents-body .contents-edit{flex:none;align-self:center;margin:0;min-height:44px}
+@media(hover:hover){.contents-note:is(button):hover,.contents-row button:hover{background:var(--pale)}}
+/* 跳走后的小按钮自己占一条，不盖住正文。 */
+.contents-return{grid-row:2;display:flex;align-items:center;justify-content:center;gap:2px;font-size:14px;color:var(--green)}
+.contents-return button{min-height:38px;padding:0 12px;font-weight:600}
+.contents-return .icon{display:block;width:15px;height:15px}
+#review-location:not([hidden])~.contents-return{display:none}

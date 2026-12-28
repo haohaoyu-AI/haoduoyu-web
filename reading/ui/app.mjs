@@ -5,7 +5,7 @@ import {buildShelf,notesOf,progressOf} from './shelf.mjs';
 import {createCovers} from './covers.mjs';
 import {createChat} from './chat.mjs';
 import {createCompanion} from './companion.mjs';
-import {createNotebook} from './notebook.mjs';
+import {createNotebook,kindOf} from './notebook.mjs';
 import {createCloud} from './cloud.mjs';
 import {createFinder} from './finder.mjs';
 import {isNote} from '../merge.mjs';
@@ -150,7 +150,7 @@ function linesOf(book,notes=ownNotes){
   if(book.read)for(const chapter of chaptersOf(book.read))for(const item of chapter.items)
     add(short(item.text),item.notes.map(n=>short(n.text)).join('\n'),item.date||'',chapter.title,
       {...recordSource(book,{text:item.text},chapter),bookId:'weread-'+book.read.id},chapter.index);
-  for(const note of notes)if(ids.includes(note.source.bookId))
+  for(const note of notes)if(ids.includes(note.source.bookId)&&kindOf(note)!=='bookmark')
     add(short(note.source.quote),short(note.thought),today(note.created||note.updated||Date.now()),note.source.chapterTitle||'',note.source,note.source.chapter||0);
   return out;
 }
@@ -253,7 +253,7 @@ function draw(){
 }
 async function countOwn(){
   try{
-    const next=new Map(),all=await notebook.all();
+    const next=new Map(),all=(await notebook.all()).filter(note=>kindOf(note)!=='bookmark');
     for(const note of all)next.set(note.source.bookId,(next.get(note.source.bookId)||0)+1);
     own=next;
     ownNotes=all;
@@ -673,7 +673,9 @@ async function bootstrap(){
   $('cancel').onclick=()=>opening?.abort();
   if(!onBack)window.addEventListener('popstate',()=>{
     if(!locked&&page.hidden){
-      if(companion.back()||tutor.close())history.pushState({reading:true},'',location.pathname+'#read');
+      const shut=reader.active()&&$('panel').open&&!opening;
+      if(shut)$('panel').close();
+      if(shut||companion.back()||tutor.close())history.pushState({reading:true},'',location.pathname+'#read');
       else if(!record.hidden)leaveRecord();
       else {opening?.abort();reader.exit();}
     }

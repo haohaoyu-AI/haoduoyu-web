@@ -22,14 +22,14 @@ function folder(){
 }
 test('每本书一篇，带书名、章节、北京日期、原文和回原文的链接；AI 写的标明',async()=>{
   const f=folder(),r=await f.run(item(1,excerpt()),item(2,excerpt({ai:'大意是潮水涨平。',question:'什么意思'})),
-    item(3,{...excerpt(),kind:'mark'}),item(4,{...excerpt(),kind:'thought',thought:'私下的想法'}));
+    item(3,{...excerpt(),kind:'mark'}),item(5,{...excerpt(),kind:'mark',spot:true}),item(4,{...excerpt(),kind:'thought',thought:'私下的想法'}));
   assert.deepEqual(r.wrote,['潮汐笔记.md']);
   const text=f.files.get('潮汐笔记.md');
   assert.match(text,/^---\n书名: "潮汐笔记"\n作者: "小舟"/);
   assert.match(text,/### 第一章 退潮 · 2026-12-29\n\n> 潮平两岸阔\n> 风正一帆悬/);
   assert.match(text,/\*\*AI 写的\*\*（问：什么意思）\n\n大意是潮水涨平。/);
   assert.ok(text.includes('https://reading.invalid/reading/#note=note-0001'));
-  assert.ok(!text.includes('note-0003')&&!text.includes('私下的想法'),'划线和想法不进摘抄');
+  assert.ok(!/note-000[35]/.test(text)&&!text.includes('私下的想法'),'划线、书签和想法不进摘抄');
   assert.deepEqual((await f.run()).wrote,[],'没有新的就不写');
 });
 test('主人在 Obsidian 里改过的不动，删掉的不补，自己加的字都在；没碰过的跟着更新或移走',async()=>{
