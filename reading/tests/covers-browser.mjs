@@ -1,4 +1,4 @@
-// node tests/covers-browser.mjs [截图目录]  封面：四处来源的先后、坏图坏地址、断网、只取看得见的、导入和 PDF、比例不同的画面。书和图都是现编的。
+// node tests/covers-browser.mjs [截图目录]  封面：四处来源的先后、坏图坏地址、断网、只取看得见的、导入和 PDF、比例不同的画面、装在工作台里。书和图都是现编的。
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
@@ -200,7 +200,43 @@ async function many(){
   await context.close();
   close();
 }
+// 工作台把书房装在弹层的 shadow DOM 里，滚的是里面那一层。封面照样只取看得见的，也守同一条图片规矩。
+async function inside(){
+  const {origin,drive,close}=await startPreview();
+  for(let i=0;i<40;i++)drive.file('m'+i,'海岛第'+(100+i)+'本 - 小舟.epub',coverBook({title:'海岛第'+(100+i)+'本',art:photo(i%6)}));
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage(),errors=[];
+  page.setDefaultTimeout(9000);
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Content Security/.test(m.text()))errors.push(m.text());});
+  await page.route(origin+'/host',route=>route.fulfill({contentType:'text/html',headers:{'Content-Security-Policy':"default-src 'self'; style-src 'self'; img-src 'self' data:"},body:'<!doctype html><meta name="viewport" content="width=device-width"><dialog></dialog>'}));
+  await page.goto(origin+'/host');
+  await page.evaluate(async()=>{
+    const dialog=document.querySelector('dialog'),host=document.createElement('div'),root=host.attachShadow({mode:'open'}),link=document.createElement('link');
+    Object.assign(dialog.style,{position:'fixed',inset:'0',width:'100%',height:'100%',maxWidth:'none',maxHeight:'none',margin:'0',padding:'0',border:'0'});
+    host.style.height='100%';
+    dialog.append(host);dialog.showModal();
+    link.rel='stylesheet';link.href='/reading/style.css';
+    await new Promise(done=>{link.onload=done;root.append(link);});
+    const markup=document.createElement('template');
+    markup.innerHTML=await (await fetch('/reading/')).text();
+    root.append(markup.content.querySelector('#reading-app'));
+    window.room=(await import('/reading/app.js')).mountReading(root,()=>{});
+  });
+  await page.locator('.book .jacket.real').nth(3).waitFor();
+  await page.waitForTimeout(900);
+  const got=()=>new Set(drive.calls.filter(c=>c.range).map(c=>c.url.pathname)).size,first=got();
+  assert.ok(first>=4&&first<=16,'弹层里只取看得见的 '+first);
+  await page.screenshot({path:dir+'/390-装在工作台里.png'});
+  await page.locator('.book').last().evaluate(node=>node.scrollIntoView({block:'end'}));
+  await page.waitForFunction(()=>[...document.querySelector('dialog>div').shadowRoot.querySelectorAll('.book')].slice(-10).some(b=>b.querySelector('.jacket.real')));
+  await page.evaluate(()=>window.room.destroy());
+  assert.deepEqual(errors,[]);
+  console.log('装在工作台里：第一屏取了',first,'本');
+  await context.close();
+  close();
+}
 try{
   for(const size of [[390,844,true],[820,1180,true],[1360,900,false]]){await walk(...size);console.log('封面走查通过',size[0]);}
   await many();
+  await inside();
 }finally{await browser.close();}
