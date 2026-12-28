@@ -208,8 +208,10 @@ async function protectedRead(db,request,route,query,initialRevision,publicActor=
       let workspaceOwner=false;
       try {workspaceOwner=actor.id===dailyNotesOwner(env)&&actor.id===memosOwner(env);}
       catch(error) {if(!['NOTES_CONFIG','MEMOS_CONFIG'].includes(error.code))throw error;}
-      return new Response(await backupStream(store,before,{todoUserId:actor.id,workspaceOwner},async()=>await revision(db)===before),
+      // 记下来：要重读时 abandon 会先取消它，放掉已攒的内容。
+      attemptResponse=new Response(await backupStream(store,before,{todoUserId:actor.id,workspaceOwner},async()=>await revision(db)===before),
         {headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="haoduoyu-matrix-backup.json"'}});
+      return attemptResponse;
     }
     if(route==='/export') {
       if(!publicActor) requireAdmin(actor);
