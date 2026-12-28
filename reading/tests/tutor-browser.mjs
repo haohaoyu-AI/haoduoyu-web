@@ -471,6 +471,51 @@ test('对着整本书连着问两句再关掉：正在写的那句接着取，�
   await box.getByText('甲写的').waitFor();
   assert.deepEqual([s.sent.length,s.sent.filter(q=>q.question.startsWith('讲什么')).length],[2,1],'第一句只问过一次');
 });
+test('同样的话打过两遍、第一遍没答成：再打开接着取，两张都写上，一次不多问；隔久了重试的也直接摆出来',async t=>{
+  const quota={state:'failed',why:'cli-quota'},results=[quota,{state:'taken'}],s=service(results),{page,box,later,button}=await setup(t,s);
+  const sent=async n=>{for(let i=0;s.sent.length<n&&i<200;i++)await page.waitForTimeout(30);assert.equal(s.sent.length,n);};
+  const whole=()=>page.evaluate(source=>tutor.open({kind:'book',source:{...source,quote:'',paragraph:null},tools:[],background:async()=>'读过的部分'}),source);
+  const ask=async text=>{await box.getByLabel('接着问').fill(text);await box.getByLabel('接着问').press('Enter');};
+  const shut=()=>box.getByRole('button',{name:'关闭小书童'}).click();
+  await whole();
+  await ask('讲什么？');await sent(1);await button('再试一次').waitFor();
+  await ask('讲什么？');await sent(2);await page.waitForTimeout(200);
+  await shut();await whole();
+  await box.getByText('正在想…').first().waitFor();
+  results[1]=done('讲潮水');
+  await box.getByText('讲潮水').nth(1).waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(s.sent.length,2,'什么都没点，不多问');
+  await shut();
+  // 没答成，隔了十几分钟才重试，写到一半关掉：还是直接摆出来，再问别的排在后面。
+  results.push(quota,{state:'taken'});
+  await whole();
+  await ask('谁写的？');await sent(3);await button('再试一次').waitFor();
+  await later(660000);
+  await button('再试一次').click();await sent(4);await page.waitForTimeout(200);
+  await shut();await whole();
+  await box.getByText('正在想…').waitFor();
+  assert.ok(await box.locator('.answer',{hasText:'谁写的？'}).isVisible());
+  results[3]=done('甲写的');
+  await box.getByText('甲写的').waitFor();
+  assert.equal(s.sent.length,4);
+});
+test('接着取的时候设备授权刚好变了：再试一次还是取原来那句，不换成新的一问',async t=>{
+  const results=[{state:'taken'}],s=service(results),{page,box,button}=await setup(t,s);
+  const open=context=>page.evaluate(([source,context])=>tutor.open({source,context}),[source,context]);
+  await open('潮平两岸阔，风正一帆悬。');
+  for(let i=0;!s.sent.length&&i<200;i++)await page.waitForTimeout(30);
+  await page.waitForTimeout(200);
+  await box.getByRole('button',{name:'关闭小书童'}).click();
+  let once=true;
+  await page.route('https://reader.test/api/v1/buddy/chat/reader?id=*',route=>once?(once=false,route.fulfill({status:409,json:{error:{code:'CHAT_GRANT'}}})):route.fallback());
+  await open('客路青山外，行舟绿水前。潮平两岸阔，风正一帆悬。');
+  await box.getByText('设备授权有变化，请再点一次').waitFor();
+  results[0]=done('船走得很稳');
+  await button('再试一次').click();
+  await box.getByText('船走得很稳').waitFor();
+  assert.equal(s.sent.length,1);
+});
 test('348 留下的记录：第一句停下过、打字问的正在写，换成新版再打开，不重问也不停掉',async t=>{
   const results=[{state:'taken'},{state:'taken'}],s=service(results),{page,box,open}=await setup(t,s);
   const sent=async n=>{for(let i=0;s.sent.length<n&&i<200;i++)await page.waitForTimeout(30);assert.equal(s.sent.length,n);};

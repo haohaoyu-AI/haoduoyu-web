@@ -47,7 +47,7 @@ export function createFinder({ui,call,refresh}){
   // 有等着的、或者不知道送到没有才看。头一分钟勤一点，十分钟后不再看，下次打开面板再说。
   function wait(){
     clearTimeout(timer);
-    if(ui.signal.aborted||!unsure&&!finds?.some(find=>find.waiting)&&!saving(finds||[]).length||Date.now()>until)return;
+    if(ui.signal.aborted||!unsure&&state.textContent!==stay&&!finds?.some(find=>find.waiting)&&!saving(finds||[]).length||Date.now()>until)return;
     timer=setTimeout(()=>{if(document.hidden)return wait();void load();},until-Date.now()>9*60000?5000:20000);
   }
   // 看到了网站上现在的样子，说说那一次的结果。送到了就把写好的书名清掉，没送到就留着。
@@ -103,13 +103,16 @@ export function createFinder({ui,call,refresh}){
       newest=++turn;
       settle(next);
       result(body,next);
-      if(before&&!state.textContent)say(before);
     }catch(error){
       if(error?.many)say(full);
       else if(cut)say('没有送出去，请检查网络再试一次。');                              // 点的时候就没有网，不会送到
       else await verify(body);
     }finally{
       busy=false;
+      // 这一本刚送过，先前说它没送到的那句不算了；别的几本照样说。
+      const title=finds?.find(find=>find.id===body.save?.id)?.books.find(book=>book.ref===body.save.ref)?.title,
+        rest=before.replace('《'+title+'》刚才没有送到，再点一次就好。','');
+      if(rest&&!state.textContent.includes(rest))say(rest+state.textContent);
       const more=queued.shift();
       if(more&&!unsure&&!ui.signal.aborted)return void send(more,state.textContent);
       queued.length=0;
@@ -150,7 +153,7 @@ export function createFinder({ui,call,refresh}){
   }
   function draw(){
     // 没变就不重画，免得正要点的按钮跳走。排队超过五分钟的说法会变，也算进去。
-    const now=JSON.stringify([finds,queued,finds.map(find=>[late(find.at),stale(find)])]);
+    const now=JSON.stringify([finds,queued,finds.map(find=>[late(find.at),stale(find),find.books.map(book=>book.save?.waiting&&late(book.save.at))])]);
     if(now===drawn)return;
     drawn=now;
     list.replaceChildren(...finds.map(find=>{

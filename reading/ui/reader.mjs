@@ -165,15 +165,15 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   let parked=null;
   const unmoved=()=>parked?.index===current.index&&view.scrollTop===parked.still;
   const reading=()=>unmoved()?parked.at:position();
-  // 一会儿要按比例放回来的：正文变窄过，就照眼前这种排法算。
+  // 换简体、缩放要按比例放回来：正文变窄过，就照眼前这种排法算。
   const spotNow=()=>parked&&view.clientWidth!==parked.width?position():reading();
   const wordTop=({line,from})=>(from?letter(line,from):line.getBoundingClientRect()).top;
   function beside(open){
     let spot=parked;
     if(!unmoved()){
       const {lines,first,top}=onScreen(),line=lines[first],word=line&&{line,from:shownFrom(line,top)};
-      spot={index:current.index,width:view.clientWidth,top:view.scrollTop,at:position(),word,wordTop:word&&wordTop(word),
-        mark:textual()&&line?spotPlace():null};
+      spot={index:current.index,width:view.clientWidth,top:view.scrollTop,at:position(),word,wordTop:word&&wordTop(word),edge:top,
+        mark:!textual()||line?spotPlace():null,held:spotsHere().map(note=>note.id)};
     }
     open();
     parked=Object.assign(spot,{still:view.scrollTop});
@@ -327,7 +327,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     return true;
   }
   function bookmark(){
-    return current.review||{bookId:current.book.id,...spotNow(),paragraph:null};
+    // beside 是眼前这种宽窄下的比例，回来时宽窄没变就用它，关掉小书童变宽了就用原来的。
+    return current.review||{bookId:current.book.id,...reading(),paragraph:null,beside:{width:view.clientWidth,offset:position().offset}};
   }
   function locate(source,previous){
     if(!current||source.bookId!==current.book.id||!canLocate(current.doc,source))return false;
@@ -455,8 +456,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(!here.length||!textual())return here;
     if(!current.ready)return [];
     const {lines,top,bottom}=onScreen(),mark=unmoved()&&parked.mark;
-    return here.filter(({source})=>{
-      if(mark&&source.paragraph===mark.paragraph&&source.start===mark.start)return true;
+    return here.filter(({id,source})=>{
+      // 开着小书童没翻动，打开前那一屏里的也算在眼前。
+      if(mark&&(parked.held.includes(id)||source.paragraph===mark.paragraph&&source.start===mark.start))return true;
       const line=lines[source.paragraph??0],at=line&&letter(line,source.start||0);
       return !!at&&at.bottom>top+2&&at.top<bottom-2;
     });
@@ -714,11 +716,12 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       ['ask','copy',...(plain?['unmark']:hit.away?['mark']:[]),'think','keep','word']);
   });
   $('return-position').onclick=()=>{
-    if(current?.review)void returnTo(current.review);
+    const spot=current?.review;
+    if(spot)void returnTo(spot.bookId===current.book.id&&spot.beside?.width===view.clientWidth?{...spot,offset:spot.beside.offset}:spot);
   };
   $('continue-here').onclick=()=>{
     if(!current?.ready||!current.review)return;
-    current.review=null;
+    current.review=parked=null;
     $('review-location').hidden=true;
     text.querySelector('[data-located]')?.removeAttribute('data-located');
     view.focus({preventScroll:true});
@@ -791,12 +794,15 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   phone.addEventListener('change',()=>{if(current)restyle(false);},{signal});
   window.addEventListener('resize',()=>{
     clearTimeout(reflow);
-    // 转屏幕、收放键盘挤动的，不算本人翻动。
-    if(current&&parked?.index===current.index)parked.still=view.scrollTop;
+    // 转屏幕、收放键盘挤动的，不算本人翻动。正回看别处时不算停在原处。
+    if(current&&!current.review&&parked?.index===current.index)parked.still=view.scrollTop;
     if(current?.doc.renderPage)reflow=setTimeout(async()=>{
       if(!current)return;
       const kept=unmoved()&&parked;
-      if(await go(current.index,position().offset,false)&&kept&&kept===parked){kept.still=view.scrollTop;meter();}
+      if(!await go(current.index,position().offset,false)||!kept)return;
+      // 重画的工夫关掉了小书童，也放回打开前的地方。
+      if(kept===parked){kept.still=view.scrollTop;meter();}
+      else if(!parked)view.scrollTop=kept.at.offset*Math.max(0,view.scrollHeight-view.clientHeight);
     },150);
     else if(current?.ready){meter();arm();}
   },{signal});
@@ -809,6 +815,11 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       // 按页看的书认不出最上面是哪个字，照比例放。
       if(back&&!back.word)view.scrollTop=back.at.offset*Math.max(0,view.scrollHeight-view.clientHeight);
       else if(back&&!back.restyled&&view.clientWidth===back.width)view.scrollTop=back.top;
-      else if(back?.word?.line.isConnected)view.scrollTop+=wordTop(back.word)-back.wordTop;
+      else if(back?.word?.line.isConnected){
+        view.scrollTop+=wordTop(back.word)-back.wordTop;
+        // 顶栏比打开时高了，让出多的那一截。
+        const under=bars.pane().top-Math.max(back.edge,back.wordTop);
+        if(under>0)view.scrollTop-=under;
+      }
     },destroy:()=>exit(false)};
 }

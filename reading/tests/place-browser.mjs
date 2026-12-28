@@ -126,10 +126,26 @@ async function begin(name,body,width,height,{phone,file='合成的书.txt',mimeT
   await page.setInputFiles('#file',{name:file,mimeType,buffer});
   await page.locator('#reader:not([hidden]) #text > *').first().waitFor();
   await page.waitForTimeout(500);
-  return {page,saved:()=>progress(page,'local-'+createHash('sha256').update(buffer).digest('hex'))};
+  page.book='local-'+createHash('sha256').update(buffer).digest('hex');
+  return {page,saved:()=>progress(page,page.book)};
 }
 const rows=page=>page.evaluate(()=>{const area=document.querySelector('.tutor:not([hidden])'),low=area&&area.offsetWidth>=innerWidth?area.getBoundingClientRect().top:innerHeight;
   const s=[...document.querySelectorAll('.textLayer span')].find(s=>s.textContent===window.mine),b=s.getBoundingClientRect();return {scroll:document.querySelector('#viewport').scrollTop,seen:b.top>=0&&b.bottom<=low};});
+// 选「老周」查词，再点第一条出处，跳到同一章前面。
+const who=async page=>{
+  await page.evaluate(()=>{for(const p of document.querySelectorAll('#text p')){const k=p.textContent.indexOf('老周');if(k<0)continue;const r=document.createRange();r.setStart(p.firstChild,k);r.setEnd(p.firstChild,k+2);
+    if(r.getBoundingClientRect().top<120)continue;const s=getSelection();s.removeAllRanges();s.addRange(r);p.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));return;}});
+  await page.locator('.pick-menu:not([hidden]) [data-act=word]').click();await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(500);
+};
+const source=async page=>{await page.locator('.tutor').getByRole('button',{name:'这是谁 / 哪里'}).click();await page.locator('.tutor .spots .spot').first().click();await page.waitForTimeout(900);};
+const part=(page,share)=>page.locator('#viewport').evaluate((v,share)=>Math.round((v.scrollHeight-v.clientHeight)*share),share);
+// 键盘弹出再收起。
+const keyboard=async(page,width,height)=>{for(const h of [Math.round(height*.6),height]){await page.setViewportSize({width,height:h});await page.waitForTimeout(700);}};
+const spots=page=>page.evaluate(async id=>{
+  const out=[];for(const {name} of await indexedDB.databases()){const db=await new Promise(done=>{indexedDB.open(name).onsuccess=e=>done(e.target.result);});
+    for(const s of db.objectStoreNames)for(const r of await new Promise(done=>{db.transaction(s).objectStore(s).getAll().onsuccess=e=>done(e.target.result);}))if(r?.spot&&!r.deleted&&r.source.bookId===id)out.push([r.source.paragraph,r.source.start,+r.source.offset.toFixed(4)]);db.close();}
+  return out;},page.book);
+const hit=async page=>{await page.locator('#mark-spot').click();await page.waitForTimeout(500);},lit=page=>page.locator('#mark-spot').getAttribute('aria-pressed');
 cases.push(
   async is=>{
     // 末章很短，一屏放得下，开着小书童点读完、拖进度条都要记下来。
@@ -149,11 +165,9 @@ cases.push(
     const {page,saved}=await begin('变窄',long('变窄'),940,760);
     await go(page,await page.locator('#viewport').evaluate(v=>Math.round((v.scrollHeight-v.clientHeight)*.6)));
     const start=await at(page),spot=await top(page),before=await saved();
-    await page.evaluate(()=>{for(const p of document.querySelectorAll('#text p')){const k=p.textContent.indexOf('老周');if(k<0)continue;const r=document.createRange();r.setStart(p.firstChild,k);r.setEnd(p.firstChild,k+2);
-      if(r.getBoundingClientRect().top<120)continue;const s=getSelection();s.removeAllRanges();s.addRange(r);p.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));return;}});
-    await page.locator('.pick-menu:not([hidden]) [data-act=word]').click();await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(500);
+    await who(page);
     const seen=await top(page),held=await at(page);
-    await page.locator('.tutor').getByRole('button',{name:'这是谁 / 哪里'}).click();await page.locator('.tutor .spots .spot').first().click();await page.waitForTimeout(900);
+    await source(page);
     is(Math.abs(await at(page)-held)>60,`宽网页 940：点出处跳走了 ${held} → ${await at(page)}`);
     await page.click('#return-position');await page.waitForTimeout(900);
     is(near(await top(page),seen),`宽网页 940：回到刚才读到的地方，眼前还是那几行 ${JSON.stringify([seen,await top(page)])}`);
@@ -210,20 +224,93 @@ cases.push(
   },
   async is=>{
     // 开着小书童按顶栏书签：记的是打开前最上面那一行。
-    const {page}=await begin('书签',long('书签'),390,760,{phone:true}),marks=()=>page.evaluate(async()=>{
-      const out=[];for(const {name} of await indexedDB.databases()){const db=await new Promise(done=>{indexedDB.open(name).onsuccess=e=>done(e.target.result);});
-        for(const s of db.objectStoreNames)for(const r of await new Promise(done=>{db.transaction(s).objectStore(s).getAll().onsuccess=e=>done(e.target.result);}))if(r?.spot&&!r.deleted)out.push([r.source.paragraph,r.source.start,+r.source.offset.toFixed(4)]);db.close();}
-      return out;}),lit=()=>page.locator('#mark-spot').getAttribute('aria-pressed'),hit=async()=>{await page.locator('#mark-spot').click();await page.waitForTimeout(500);};
+    const {page}=await begin('书签',long('书签'),390,760,{phone:true}),marks=()=>spots(page);
     await go(page,900);
-    await hit();const plain=await marks();is(plain.length===1&&await lit()==='true','书签：没开小书童时加上了');
-    await hit();is(!(await marks()).length,'书签：再按一次就取消');
+    await hit(page);const plain=await marks();is(plain.length===1&&await lit(page)==='true','书签：没开小书童时加上了');
+    await hit(page);is(!(await marks()).length,'书签：再按一次就取消');
     const start=await at(page);
     await ask(page);is(await at(page)!==start,'书签：开着小书童，正文让开了');
-    await hit();
-    is(same(await marks(),plain)&&await lit()==='true',`书签：开着小书童加的也是那一行 ${JSON.stringify([plain,await marks()])}`);
-    await hit();is(!(await marks()).length&&await lit()==='false','书签：开着再按一次取消得掉');
-    await hit();await shut(page);
-    is(same(await marks(),plain)&&await lit()==='true','书签：关上以后按钮还亮着');
+    await hit(page);
+    is(same(await marks(),plain)&&await lit(page)==='true',`书签：开着小书童加的也是那一行 ${JSON.stringify([plain,await marks()])}`);
+    await hit(page);is(!(await marks()).length&&await lit(page)==='false','书签：开着再按一次取消得掉');
+    await hit(page);await shut(page);
+    is(same(await marks(),plain)&&await lit(page)==='true','书签：关上以后按钮还亮着');
+        // 书签在这一屏中间：开着小书童把它推出去了，按钮还亮着，按一下是取消它，不多加一条。
+    await hit(page);await go(page,1200);await hit(page);await go(page,940);
+    is(await lit(page)==='true'&&(await marks()).length===1,'书签：往回翻一点，那条还在这一屏');
+    await ask(page);
+    is(await lit(page)==='true','书签：开着小书童被推出屏幕，按钮还亮着');
+    await hit(page);is(!(await marks()).length&&await lit(page)==='false','书签：这时按一下是取消那一条');
+    await page.close();
+  },
+  async is=>{
+    // 横过来的平板：点出处跳走以后算翻动过。键盘弹一下再关，也不拉回原处。
+    for(const [name,after] of [['出处后收放键盘',false],['出处后从这里继续读',true]]){
+      const {page,saved}=await begin(name,long(name),1024,768,{phone:true});
+      await page.waitForTimeout(1200);                                  // 停够了，章首才算读过，出处里有它
+      await go(page,await part(page,.6));
+      const start=await at(page);
+      await who(page);await source(page);
+      if(after){await page.click('#continue-here');await page.waitForTimeout(1000);}
+      const there=await at(page);
+      await keyboard(page,1024,768);
+      await shut(page);await page.waitForTimeout(1000);
+      is(there<400&&Math.abs(await at(page)-there)<100,`平板 1024 ${name}：关上还在跳到的地方 ${JSON.stringify([start,there,await at(page)])}`);
+      if(after)is((await saved()).offset<.05,`平板 1024 ${name}：进度记在这里 ${JSON.stringify(await saved())}`);
+      await page.close();
+    }
+  },
+  async is=>{
+    // 前半长段、后半短句，正文宽窄一变比例就差得远。先关再回、先回再关，都是原处。
+    const said='老周把船系在码头边的木桩上，抬头看见云从西山那边压过来，镇上的人都在收晾着的鱼干，孩子们光脚跑过石板路。';
+    for(const first of ['先关','先回']){
+      const {page}=await begin(first+'后',['第一回　潮水',...Array.from({length:45},(_,i)=>`第${i+1}段，`+said.repeat(3+i%3)),...Array.from({length:150},(_,i)=>`「${i+1}，老周，${['来了','不急','再等等','灯还亮着'][i%4]}。」`),first].join('\n'),1000,760);
+      await go(page,await part(page,.66));
+      const start=await at(page);
+      await who(page);await source(page);
+      const back=async()=>{await page.click('#return-position');await page.waitForTimeout(900);};
+      if(first==='先关'){await shut(page);await back();}else{await back();await shut(page);}
+      await page.waitForTimeout(600);
+      is(Math.abs(await at(page)-start)<4,`宽网页 1000：${first}小书童、点回到刚才，都在原处 ${start} → ${await at(page)}`);
+      await page.close();
+    }
+  },
+  async is=>{
+    // PDF 开着小书童按书签，记的是让开以前的地方；重画的工夫关上，也回原处。
+    const {page}=await begin('PDF 书签',tallPdf(2,1200,60),390,760,{phone:true,file:'合成的书签.pdf',mimeType:'application/pdf'});
+    await page.waitForFunction(()=>document.querySelectorAll('.textLayer span').length>20);
+    await page.locator('#tune').click();await page.locator('#panel .option-row',{hasText:'缩放'}).getByRole('button',{name:'200%'}).click();
+    await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(900);
+    await go(page,300);
+    const start=await at(page),low=async()=>{
+      await page.evaluate(()=>{const s=[...document.querySelectorAll('.textLayer span')].filter(s=>{const b=s.getBoundingClientRect();return s.textContent.startsWith('Row')&&b.top>80&&b.bottom<innerHeight-120;}).at(-1),r=document.createRange();
+        r.setStart(s.firstChild,0);r.setEnd(s.firstChild,5);const g=getSelection();g.removeAllRanges();g.addRange(r);s.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));});
+      await page.locator('.pick-menu:not([hidden]) [data-act=ask]').click();await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(600);
+    };
+    await hit(page);const plain=await spots(page);await hit(page);
+    await low();is(await at(page)!==start,'PDF 书签：正文让开了');
+    await hit(page);is(same(await spots(page),plain),`PDF 书签：记的是让开以前的地方 ${JSON.stringify([plain,await spots(page)])}`);
+    await shut(page);
+    for(const gap of [100,150,165,180,240]){
+      await go(page,300);await low();
+      await page.setViewportSize({width:390,height:480});await page.waitForTimeout(700);
+      await page.setViewportSize({width:390,height:760});await page.waitForTimeout(gap);
+      await page.evaluate(()=>document.querySelector('.tutor [aria-label="关闭小书童"]').click());await page.waitForTimeout(900);
+      is(Math.abs(await at(page)-start)<4,`PDF：收起键盘 ${gap} 毫秒就关上，也回原处 ${await at(page)}`);
+    }
+    await page.close();
+  },
+  async is=>{
+    // 开着往下读一段再问一句，关上后顶栏变高，最上面那行让出来，不盖住半行。
+    const {page}=await begin('顶栏',long('顶栏',120),1100,760);
+    for(const by of [640,665,690,700,715,740]){
+      await go(page,await part(page,.3));
+      await ask(page);await go(page,await at(page)+by);await ask(page);
+      const word=await top(page);await shut(page);
+      const seen=await page.evaluate(({line,word})=>{const r=document.createRange(),node=document.querySelectorAll('#text p')[line].firstChild;r.setStart(node,word);r.setEnd(node,word+1);
+        const bar=document.querySelector('#reader>.reader-bar:first-child');return r.getClientRects()[0].top-(getComputedStyle(bar).opacity!=='0'?bar.getBoundingClientRect().bottom:0);},word);
+      is(seen>-4,`宽网页 1100：往下读 ${by} 再问一句，关上后最上面那行没被盖住 ${Math.round(seen)}`);
+    }
     await page.close();
   });
 try{

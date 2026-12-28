@@ -234,8 +234,14 @@ export function createChat({scope,check,signal}){
       if(age>=245000)pause=Math.min(pause*2,30000);
     }
   }
-  async function send(fields,text,key,{tell,stop,grow,pace}){
+  async function send(fields,text,key,{tell,stop,grow,pace,only}){
     let entry=receipt.read(key);
+    // 只是接着取的，轮到时回执已经没有了，就由本人决定，不替他再问。
+    if(!entry&&only){
+      const old=await answers(scope,{key}).catch(()=>null);
+      if(old)return {...old,cached:true};
+      throw fault('上次没有等到回答',{again:true});
+    }
     const watch=()=>{
       const one={key,entry,watched:true};
       running.set(entry.id,one);
@@ -278,7 +284,7 @@ export function createChat({scope,check,signal}){
   }
   // fields：书名、章节、摘录、问题。再问同一句时优先用答过的；fresh 只在本人点「重新回答」时用。
   // grow(目前全文)：还没写完时反复调用。pace：quick 短问快答，deep 想深一点。
-  async function ask(raw,{stop=signal,tell=()=>{},fresh=false,grow=()=>{},pace='quick'}={}){
+  async function ask(raw,{stop=signal,tell=()=>{},fresh=false,grow=()=>{},pace='quick',only=false}={}){
     const fields=Object.fromEntries(Object.entries(raw).map(([name,value])=>[name,plain(value)]));
     const text=readingQuestion(fields);
     if(!text)throw fault('这段太长了，少选一点再问');
@@ -288,7 +294,7 @@ export function createChat({scope,check,signal}){
       if(old)return {...old,cached:true};
     }
     // 服务端同一时间只接一句，本页先排好队。取消这一句不影响后面的。
-    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,pace:pace==='deep'?'deep':'quick'});});
+    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,only,pace:pace==='deep'?'deep':'quick'});});
     if(!receipt.read(key))tell('排队中…');
     else{
       const leave=()=>wanted.delete(key);

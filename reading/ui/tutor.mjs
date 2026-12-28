@@ -190,7 +190,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
           live.dataset.on='';
           say('正在想…');
           once();
-          answer=await chat.ask(fields,{stop:stopped,fresh,pace,
+          answer=await chat.ask(fields,{stop:stopped,fresh,pace,only:back,
             tell:message=>{
               if(stopped.aborted)return;
               sent||=!message.startsWith('排队');
@@ -216,7 +216,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         if(stopped.aborted||error?.why==='stopped')return rest(shown?'停在这里，没有写完':'已停下',button('重来',()=>void run(fresh)),shown);
         // 过了四分钟还查不到，由本人决定要不要重新问，页面自己不重发。
         rest((error?.friendly?error.message:'网络不稳，没有取到回答，请再试一次')+part,
-          !error?.lost?button('再试一次',()=>void run(fresh)):error.forget?button('重新问一次',()=>{error.forget();void run(fresh);}):null,shown);
+          !error?.lost?button('再试一次',()=>void run(fresh,back&&!error?.again)):error.forget?button('重新问一次',()=>{error.forget();void run(fresh);}):null,shown);
       }finally{
         busy=false;
         signal.removeEventListener('abort',quit);
@@ -450,7 +450,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         return;
       }
       // 刚问出去就关掉的、还在写的，直接摆出来接着取，其余收在下面。
-      const out=held.filter(i=>!i.text&&Date.now()-i.born<600000&&(live.has(i)||i===held.at(-1))),done=held.filter(i=>!out.includes(i));
+      const out=held.filter(i=>!i.text&&(live.has(i)||i===held.at(-1)&&Date.now()-i.born<600000)),done=held.filter(i=>!out.includes(i));
       if(done.length){
         const old=el('details',null,'tutor-past'),asked=done.filter(i=>i.mine).length;
         old.append(el('summary','以前问过的 '+asked+' 条'));

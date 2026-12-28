@@ -264,6 +264,42 @@ async function rough(width,height,mobile){
     await row('水经注甲').getByText('正在存…').waitFor();
     assert.equal(await state.innerText(),'');
   });
+  await step('连着点三本：前两本都没送到就都说到；照提示再点、送到了的，那句收走',async()=>{
+    await go('水经注');await group('水经注').waitFor();
+    await answer((await jobs())[0],{down:[],books:[item('w:3','水经注甲'),item('w:4','水经注乙'),item('w:5','水经注丙')]});
+    await open();
+    const save=title=>row(title).getByRole('button',{name:'存入书房'}).click();
+    net.late=700;net.way=2;
+    for(const title of ['水经注甲','水经注乙','水经注丙'])await save(title);
+    await row('水经注丙').getByText('正在存…').waitFor({timeout:15000});
+    await page.waitForTimeout(300);
+    assert.equal(await state.innerText(),'《水经注甲》刚才没有送到，再点一次就好。《水经注乙》刚才没有送到，再点一次就好。');
+    // 乙又没送到，甲还在送的时候照提示再点乙。
+    net.way=1;
+    await save('水经注乙');await save('水经注甲');
+    await state.getByText('没有收到回信').waitFor();
+    net.late=6000;
+    await state.getByText('《水经注乙》刚才没有送到，再点一次就好。').waitFor();
+    await save('水经注乙');
+    await row('水经注乙').getByText('正在存…').waitFor({timeout:15000});
+    await page.waitForTimeout(300);
+    assert.equal(await state.innerText(),'');
+  });
+  await step('没有等着的书时网站报错一次，那句话也自己收走；存一本等久了，说还在排队',async()=>{
+    await go('水经注');await group('水经注').waitFor();
+    await answer((await jobs())[0],{down:[],books:[item('w:3','水经注')]});
+    age(.01);
+    net.read=1;
+    await open();
+    await state.getByText('这会儿连不上，下面是上次看到的样子。').waitFor();
+    await page.waitForFunction(()=>!document.querySelector('#panel p[role=status]').textContent,null,{timeout:9000});
+    await row('水经注').getByRole('button',{name:'存入书房'}).click();
+    await row('水经注').getByText('正在存…').waitFor();
+    await page.evaluate(()=>{const now=Date.now;window.unshift=()=>{Date.now=now;};Date.now=()=>now()+360000;});
+    await open();
+    await row('水经注').getByText('还在排队，那边暂时没有来取，不用重复点').waitFor();
+    await page.evaluate(()=>window.unshift());
+  });
   await step('从书架搜索框回来看结果，不又找一遍；自己点「去找」照旧',async()=>{
     await go('夜航船');await group('夜航船').waitFor();
     await answer((await jobs())[0],{down:[],books:[item('w:3','夜航船')]});

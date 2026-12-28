@@ -226,11 +226,12 @@ export function createCovers({store,request,range,signal}){
     if(data)return paint(jacket,data);
     if(data===undefined&&!signal.aborted){spots.set(jacket,book);watcher.observe(jacket);}
   }
+  function ready(){if(!told){told=true;for(const jacket of seen)want(jacket);}}
   return Object.assign(cover,{
     /** 收下 covers.json 的内容。读不懂的当作没有。 */
-    learn(value){known={books:plainObject(value?.books),reads:plainObject(value?.reads)};told||=value?.sure===true;},
+    learn(value){known={books:plainObject(value?.books),reads:plainObject(value?.reads)};if(value?.sure===true)ready();},
     /** 云盘清单看过了（没连上也算），可以去书里翻封面了。 */
-    settle(){open();if(!told){told=true;for(const jacket of seen)want(jacket);}},
+    settle(){open();ready();},
     /** 又连上网了，刚才没取到的再试一次。 */
     retry(){tired.clear();for(const jacket of seen)want(jacket);},
     /** PDF 打开过一次后，第一页像封面就留下来当封面。 */
