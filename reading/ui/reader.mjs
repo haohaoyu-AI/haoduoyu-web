@@ -295,6 +295,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(signal.aborted)return;
     current.ready=true;
     current.top=view.scrollTop;
+    // 字一露出来就选了的，这时补上浮条。
+    menu.look();
     void decorate();
     if(explicit)schedule();
     arm();

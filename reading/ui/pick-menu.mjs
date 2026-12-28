@@ -92,12 +92,12 @@ export function createPickMenu({ui,text,scroller,pick,act,enabled=()=>true,pane=
   bar.addEventListener('pointerdown',event=>{event.preventDefault();held=true;});
   bar.addEventListener('mousedown',event=>event.preventDefault());
   const options={signal:ui.signal,passive:true};
-  document.addEventListener('selectionchange',()=>{
+  function look(){
     if(down)return;
-    // 刚翻到这一章、还差一点排好时就选了字，过一会儿再看，不漏掉。
-    if(!enabled()&&!bar.hidden)hide();
+    if(!enabled()){if(!bar.hidden)hide();return;}
     if(!current?.fixed)later(finger?260:120);
-  },options);
+  }
+  document.addEventListener('selectionchange',look,options);
   scroller.addEventListener('pointerdown',event=>{finger=event.pointerType!=='mouse';down=!finger;if(current?.fixed)hide();},options);
   window.addEventListener('pointerup',()=>{if(down){down=false;later(30);}},options);
   for(const type of ['pointerup','pointercancel'])window.addEventListener(type,()=>{if(held){held=false;later(300);}},options);
@@ -105,5 +105,6 @@ export function createPickMenu({ui,text,scroller,pick,act,enabled=()=>true,pane=
   scroller.addEventListener('scroll',()=>{if(!bar.hidden)place();},options);
   window.addEventListener('resize',()=>{if(!bar.hidden)place();},options);
   bar.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();hide();clearRange(text);scroller.focus({preventScroll:true});}});
-  return {hide,show:(value,where,names)=>show({...value,fixed:true},where,names),get open(){return !bar.hidden;}};
+  // look：能选字了再看一眼，之前选好的不漏掉。
+  return {hide,look,show:(value,where,names)=>show({...value,fixed:true},where,names),get open(){return !bar.hidden;}};
 }
