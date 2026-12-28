@@ -64,6 +64,34 @@ test('写到一半断了，下次跑之前又改、改回去或删掉，都跟�
   const g=folder();await g.half(v('stamp-01',[],'第一版'));await g.run(v('stamp-02',['stamp-01'],null));
   assert.ok(!g.files.get(name).includes('第一版'));
 });
+test('一处删、另一处改，书房留下来的那条也回到摘抄里；主人自己删过、改过的不补不动',async()=>{
+  const name='潮汐笔记.md',v=(stamp,past,thought)=>item(1,thought===null?null:excerpt({thought}),past,stamp);
+  // 手机删了、已经收走；电脑离线时改过同一条，后来才联网。
+  const f=folder();
+  await f.run(v('stamp-01',[],'第一版'));f.files.set(name,f.files.get(name)+'\n我自己写的一段。\n');
+  await f.run(v('stamp-02',['stamp-01'],null));
+  assert.ok(!f.files.get(name).includes('第一版'));
+  await f.run(v('stamp-03',['stamp-01'],'电脑上改的'));
+  assert.ok(f.files.get(name).includes('电脑上改的')&&f.files.get(name).includes('我自己写的一段。'));
+  await f.run(v('stamp-04',['stamp-01','stamp-02','stamp-03'],'后来又改'));
+  assert.deepEqual([f.files.get(name).includes('后来又改'),f.files.get(name).includes('电脑上改的')],[true,false],'以后再改也跟得上');
+  assert.deepEqual((await f.run()).wrote,[]);
+  // 写回去的半路断了，再来一次也只有一份。
+  const h=folder();
+  await h.run(v('stamp-01',[],'第一版'));await h.run(v('stamp-02',['stamp-01'],null));
+  await h.half(v('stamp-03',['stamp-01'],'电脑上改的'));await h.run(v('stamp-03',['stamp-01'],'电脑上改的'));
+  assert.equal(h.files.get(name).match(/电脑上改的/g).length,1);
+  // 主人先在 Obsidian 里删掉或改过，书房再删、再留下：删的不补，改的不动。
+  for(const mine of [text=>text.replace(/<!-- 书房 note-0001 -->[^]*<!-- 书房完 note-0001 -->\n/,''),text=>text.replace('第一版','第一版，我补的')]){
+    const g=folder();
+    await g.run(v('stamp-01',[],'第一版'));
+    const own=mine(g.files.get(name));g.files.set(name,own);
+    await g.run(v('stamp-02',['stamp-01'],null));
+    assert.deepEqual((await g.run()).wrote,[]);
+    await g.run(v('stamp-03',['stamp-01'],'电脑上改的'));await g.run(v('stamp-04',['stamp-01','stamp-02','stamp-03'],'后来又改'));
+    assert.equal(g.files.get(name),own);
+  }
+});
 test('同名不同作者分开放，文件名里的怪字符去掉，正文冒充标记也认不错',async()=>{
   const f=folder();
   await f.run(item(1,excerpt()),item(2,excerpt({},{author:'别人'})),item(3,excerpt({},{title:'a/b:c?'})),
