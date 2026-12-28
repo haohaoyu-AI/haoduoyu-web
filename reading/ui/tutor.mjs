@@ -67,7 +67,9 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
    * held 是以前答过的，直接放出来，不提问。near 是紧跟在哪张卡后面。
    */
   function card(spec,{held,near,into=list,show=false}={}){
-    const {signal}=session,here=now,{id,kind,label,title='',mine='',shape='core',pace='quick',build,below,keep:instead,after}=spec;
+    const {signal}=session,here=now,{id,kind,label,title='',mine='',shape='core',pace='quick',below,keep:instead,after}=spec;
+    // 再打开时有的已经没法重新备料（别处划过的那条），就照当时发出去的原样。
+    const build=spec.build||(held?.sending&&(()=>held.sending));
     const thread=spec.loose?'':here.thread;
     const item={id,kind,of:spec.of,label,title,mine,shape,born:id==='first'?0:Date.now(),text:'',...held,old:!!held};
     here.items.push(item);
@@ -426,8 +428,13 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
     async function begin(){
       const held=[];
       // 不是本人打字问的，写到一半关掉的，还取得回来才摆出来接着取。带的上文后来会变长，重新问就成了另一问。
-      for(const item of (now.thread?await store.talk(now.thread):[]).toSorted((a,b)=>a.born-b.born))
-        if(item.text||item.mine||item.sending&&await store.pending(item.sending))held.push(item);
+      const all=(now.thread?await store.talk(now.thread):[]).toSorted((a,b)=>a.born-b.born);
+      let going=false;
+      for(const item of all){
+        const alive=!item.text&&!!item.sending&&await store.pending(item.sending);
+        going||=alive;
+        if(item.text||item.mine||alive)held.push(item);
+      }
       if(signal.aborted)return;
       const back=(item,into)=>{
         const base=item.of&&now.cards.get(item.of),name=item.id==='first'?'first':item.kind;
@@ -436,7 +443,9 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         card({...spec,id:item.id,kind:item.kind,of:item.of,label:item.label,title:item.title,mine:item.mine,shape:item.shape},{held:item,near:base?.node,into});
       };
       if(!whole){
-        if(!held.some(i=>i.id==='first'))card(make.first());
+        const first=all.find(i=>i.id==='first');
+        // 别的还在写，就先不重问没答成的第一句：一重问会把正在写的停掉。
+        if(!held.some(i=>i.id==='first')){if(first&&going)held.unshift(first);else card(make.first());}
         for(const item of held)back(item);
         return;
       }

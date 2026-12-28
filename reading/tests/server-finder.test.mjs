@@ -56,6 +56,9 @@ test('搜一次、列出来、点了才存、存好有回执；重送不多一�
   assert.equal((await f.finds({drop:id})).length,0);
   assert.equal(f.DB.raw.prepare('SELECT count(*) AS n FROM matrix_idempotency').get().n,0,'清掉就不留');
 });
+// 时间往回拨：created_at 是点的时候，got 是找到的时候。
+const old=(f,ms,where='')=>f.DB.raw.prepare("UPDATE matrix_idempotency SET created_at=?,response_json=CASE WHEN json_extract(response_json,'$.got') IS NULL THEN response_json ELSE json_set(response_json,'$.got',?) END"+where)
+  .run(...Array(2).fill(new Date(Date.now()-ms).toISOString()));
 test('一次最多排三本；坏数据不收；旧的自动清掉',async()=>{
   const f=fixture();
   for(const body of [{},{find:{id:'x',text:'a'}},{find:{id:randomUUID(),text:'  '}},{find:{id:randomUUID(),text:'长'.repeat(81)}},{find:{id:randomUUID(),text:'a\nb'}},
@@ -67,10 +70,9 @@ test('一次最多排三本；坏数据不收；旧的自动清掉',async()=>{
     assert.equal((await f.answer(jobs[0],reply)).status,400,JSON.stringify(reply));
   assert.equal((await f.desk({action:'answer',key:'s:'+randomUUID()+':w:1',at:'x',reply:{done:'failed',reason:'别的'}})).status,400);
   for(const job of jobs)await f.answer(job,{books:[],down:[]});
-  f.DB.raw.prepare("UPDATE matrix_idempotency SET created_at='2026-01-01T00:00:00.000Z'").run();
+  old(f,30*86400000);
   assert.deepEqual((await f.finds({find:{id:randomUUID(),text:'新的'}})).map(x=>x.text),['新的']);
 });
-const old=(f,ms,where='')=>f.DB.raw.prepare('UPDATE matrix_idempotency SET created_at=?'+where).run(new Date(Date.now()-ms).toISOString());
 test('回信断了又点一次：同名还在等的只排一条；有了结果以后可以再找',async()=>{
   const f=fixture(),first=randomUUID();
   await f.finds({find:{id:first,text:'假书'}});
@@ -86,23 +88,38 @@ test('回信断了又点一次：同名还在等的只排一条；有了结果�
   await f.answer(jobs[0],{books:[book('w:1')],down:[]});
   assert.equal((await f.finds({find:{id:randomUUID(),text:'假书'}})).filter(x=>x.text==='假书').length,2,'有了结果以后是新的一次');
 });
-test('过期没人接的不占名额，新的进来就自动让位',async()=>{
-  const f=fixture(),find=text=>({find:{id:randomUUID(),text}});
+test('那边好几天没来取：排着的不占名额，也不丢，恢复后照样找',async()=>{
+  const f=fixture(),find=text=>({find:{id:randomUUID(),text}}),names=rows=>rows.map(x=>x.text).sort().join();
   for(const text of ['甲','乙','丙'])await f.finds(find(text));
   assert.equal((await f.call(find('丁'))).status,429,'三天以内照旧最多三本');
   old(f,4*86400000);
-  assert.deepEqual((await f.finds(find('丁'))).map(x=>x.text),['丁']);
-  assert.deepEqual((await f.take()).map(j=>j.text),['丁']);
-  // 过期的和新的混在一起，只数新的。
-  await f.finds(find('戊'));
-  old(f,4*86400000," WHERE response_json LIKE '%丁%'");
-  await f.finds(find('己'));await f.finds(find('庚'));
-  assert.equal((await f.call(find('辛'))).status,429);
-  assert.deepEqual((await f.take()).map(j=>j.text).sort(),['己','庚','戊'].sort());
-  // 同名的那条已经过期，再点要真的重新排。
+  assert.equal(names(await f.finds(find('丁'))),names([...'甲乙丙丁'].map(text=>({text}))));
+  assert.equal(names(await f.take()),names([...'甲乙丙丁'].map(text=>({text}))),'答应过先留着的，都还在排');
+  // 只数这三天的。
+  await f.finds(find('戊'));await f.finds(find('己'));
+  assert.equal((await f.call(find('庚'))).status,429);
+  // 同名的还在排，不多排一条。
+  await f.finds(find('甲'));
+  assert.equal((await f.take()).filter(j=>j.text==='甲').length,1);
+});
+test('三天从找到那时算起；过期的清掉，里面还有等着存的先留着',async()=>{
+  const f=fixture(),find=text=>f.finds({find:{id:randomUUID(),text}});
+  await find('甲');
   old(f,4*86400000);
-  const [one]=await f.finds(find('戊'));
-  assert.ok(Date.now()-Date.parse(one.at)<60000);assert.equal((await f.take()).length,1);
+  await f.answer((await f.take())[0],{books:[book('w:1')],down:[]});
+  let rows=await find('乙');
+  const one=rows.find(x=>x.text==='甲');
+  assert.ok(one,'刚找到的不因为排得久就被清掉');
+  assert.ok(Date.now()-Date.parse(one.got)<60000);
+  // 点了存、那边又几天没来取：这次找到的过期了，等着存的那本还在排。
+  await f.finds({save:{id:one.id,ref:'w:1'}});
+  await f.answer((await f.take()).find(j=>j.text==='乙'),{books:[book('w:2')],down:[]});
+  old(f,4*86400000);
+  rows=await find('丙');
+  assert.deepEqual(rows.map(x=>x.text).sort(),['甲','丙'].sort(),'乙没人要存，过期就清');
+  assert.deepEqual((await f.take()).map(j=>j.key.slice(0,2)).sort(),['f:','s:']);
+  await f.answer((await f.take()).find(j=>j.key.startsWith('s:')),{done:'saved'});
+  assert.deepEqual((await find('丁')).map(x=>x.text).sort(),['丙','丁'].sort(),'存好以后就按过期清掉');
 });
 test('上次一本也没找到，再找一次就换掉那条；找到过书的留着',async()=>{
   const f=fixture(),find=()=>f.finds({find:{id:randomUUID(),text:'假书'}});

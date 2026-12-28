@@ -33,8 +33,8 @@ const put = (store, actor, key, value) => store.queue('INSERT INTO idempotency(a
 function shown(rows) {
   const saves = new Map(rows.filter(row => row.key.startsWith('s:')).map(row => [row.key, row]));
   return rows.filter(row => row.key.startsWith('f:')).map(row => {
-    const id = row.key.slice(2), {text, books = [], down = []} = JSON.parse(row.response_json);
-    return {id, text, at: row.created_at, waiting: row.status === 202, down, books: books.map(book => {
+    const id = row.key.slice(2), {text, got, books = [], down = []} = JSON.parse(row.response_json);
+    return {id, text, at: row.created_at, got, waiting: row.status === 202, down, books: books.map(book => {
       const save = saves.get('s:' + id + ':' + book.ref);
       return {...book, save: save ? save.status === 202 ? {waiting: true, at: save.created_at} : JSON.parse(save.response_json).reply : null};
     })};
@@ -51,19 +51,21 @@ async function change(request, env, owner) {
     await mutate(env.DB, async store => {
       const rows = await rowsOf(store, actor), finds = rows.filter(row => row.key.startsWith('f:'));
       if (finds.some(row => row.key === 'f:' + find.id)) return {};                 // 重送的同一次
-      const limit = new Date(Date.now() - days * 86400000).toISOString(), same = [];
+      const limit = new Date(Date.now() - days * 86400000).toISOString(), old = new Set();
+      const saving = id => rows.some(row => row.status === 202 && row.key.startsWith('s:' + id + ':'));
       let waiting = 0;
-      // 过期的不算数，下面一起清掉。同名还在等的就是同一次：多半是回信断了又点，不多排一条。
+      // 找到以后过了三天的清掉，里面还有等着存的先留着。同名还在等的就是同一次：多半是回信断了又点，不多排一条。
       for (const row of finds) {
-        if (row.created_at < limit) continue;
-        const was = JSON.parse(row.response_json);
+        const was = JSON.parse(row.response_json), id = row.key.slice(2);
         if (row.status === 202) {
           if (was.text === text) return {};
-          waiting++;
-        } else if (was.text === text && !was.books?.length) same.push(row);         // 上次一本也没找到，这次的换掉它
+          if (row.created_at >= limit) waiting++;                                  // 排了三天还没人接的不占名额，也不删
+        } else if (saving(id)) continue;
+        else if ((was.got || row.created_at) < limit) old.add(id);
+        else if (was.text === text && !was.books?.length) old.add(id);              // 上次一本也没找到，这次的换掉它
       }
       if (waiting >= 3) throw fail(429, 'FINDER_BUSY', '前面几本还没找完');
-      const old = finds.filter((row, i) => row.created_at < limit || i < finds.length - keep + 1 || same.includes(row)).map(row => row.key.slice(2));
+      for (const row of finds.slice(0, Math.max(0, finds.length - keep + 1))) old.add(row.key.slice(2));
       for (const id of old) forget(store, actor, id);
       put(store, actor, 'f:' + find.id, {text});
       return {};
@@ -120,7 +122,7 @@ export async function handleFinderDesk(request, env) {
       const row = await store.get('SELECT response_json FROM idempotency WHERE actor=? AND key=? AND status=202 AND created_at=?', actor, key, at);
       done = Boolean(row);
       if (row) store.queue('UPDATE idempotency SET response_json=?,status=200 WHERE actor=? AND key=?',
-        JSON.stringify(finding ? {text: JSON.parse(row.response_json).text, ...reply} : {reply}), actor, key);
+        JSON.stringify(finding ? {text: JSON.parse(row.response_json).text, ...reply, got: now()} : {reply}), actor, key);
       return {};
     });
     return json({done});

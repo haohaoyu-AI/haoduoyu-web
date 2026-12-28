@@ -130,7 +130,7 @@ async function walk(width,height,mobile){
 }
 // 网不好、那边没人接、三处都没连上、缺了几篇：每样都照实说，不多排，不给走不通的路。
 async function rough(width,height,mobile){
-  const {origin,env,close}=await startPreview();
+  const {origin,drive,env,close}=await startPreview();
   const context=await browser.newContext({viewport:{width,height},isMobile:mobile,hasTouch:mobile});
   const page=await context.newPage(),errors=[],box=page.locator('#panel'),state=box.locator('p[role=status]'),input=box.getByLabel('要找的书');
   page.setDefaultTimeout(9000);
@@ -138,7 +138,9 @@ async function rough(width,height,mobile){
   const desk=async body=>(await fetch(origin+'/api/reading/finder',{method:'POST',body:JSON.stringify(body),
     headers:{'content-type':'application/json','x-reading-desk':'1',authorization:'Bearer '+env.DRIVE_ARCHIVE_SYNC_TOKEN}})).json();
   const jobs=async()=>(await desk({action:'take'})).jobs,answer=(job,reply)=>desk({action:'answer',key:job.key,at:job.at,reply});
-  const age=days=>env.DB.raw.prepare("UPDATE matrix_idempotency SET created_at=? WHERE actor LIKE 'reading-find:%'").run(new Date(Date.now()-days*86400000).toISOString());
+  // 时间往回拨。找到的时候记在 got 里，一起拨。
+  const age=days=>{const at=new Date(Date.now()-days*86400000).toISOString();
+    env.DB.raw.prepare("UPDATE matrix_idempotency SET created_at=?,response_json=CASE WHEN json_extract(response_json,'$.got') IS NULL THEN response_json ELSE json_set(response_json,'$.got',?) END WHERE actor LIKE 'reading-find:%'").run(at,at);};
   const wipe=()=>env.DB.raw.exec("DELETE FROM matrix_idempotency WHERE actor LIKE 'reading-find:%'");
   const open=async()=>{if(await box.evaluate(d=>d.open))await box.getByRole('button',{name:'关闭',exact:true}).click();
     await page.click('#import');await box.getByRole('button',{name:'让小书童去找'}).click();await input.waitFor();await page.waitForTimeout(300);};
@@ -146,10 +148,10 @@ async function rough(width,height,mobile){
   const group=text=>box.locator('.answer').filter({has:page.getByRole('heading',{name:text,exact:true})}),row=title=>box.locator('.found',{hasText:'《'+title+'》'});
   const shot=async name=>{assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'横向溢出 '+name);await page.screenshot({path:dir+'/'+width+'-坏网-'+name+'.png'});};
   const item=(ref,title,more)=>({ref,title,author:'张某',language:'中文',format:'epub',size:0,source:'wikisource',edition:'共 12 篇，转成简体',have:false,...more});
-  // reply 掐断写的回信（其实送到了），way 连送都没送到，read 连看也看不了，slow 让下一次看列表晚到。
-  const net={reply:0,way:0,read:0,slow:0},said=[];
+  // reply 掐断写的回信（其实送到了），way 连送都没送到，read 连看也看不了，slow 让下一次看列表晚到，late 让下一次写晚走。
+  const net={reply:0,way:0,read:0,slow:0,late:0},said=[];
   await page.route('**/api/reading/wishes',async r=>{
-    if(r.request().method()==='PUT'){if(net.way>0){net.way--;return r.abort();}if(net.reply>0){net.reply--;await r.fetch();return r.abort();}return r.continue();}
+    if(r.request().method()==='PUT'){if(net.late){const wait=net.late;net.late=0;await new Promise(done=>setTimeout(done,wait));}if(net.way>0){net.way--;return r.abort();}if(net.reply>0){net.reply--;await r.fetch();return r.abort();}return r.continue();}
     if(net.read>0){net.read--;return r.abort();}
     if(net.slow){const wait=net.slow;net.slow=0;const old=await r.fetch();await new Promise(done=>setTimeout(done,wait));return r.fulfill({response:old});}
     return r.continue();
@@ -162,7 +164,7 @@ async function rough(width,height,mobile){
   // 每一步都从空的开始，哪步坏了记下来，后面的照跑。
   const bad=[];
   const step=async(name,run)=>{
-    Object.assign(net,{reply:0,way:0,read:0,slow:0});wipe();said.length=0;
+    Object.assign(net,{reply:0,way:0,read:0,slow:0,late:0});wipe();said.length=0;
     try{await open();await run();}
     catch(error){bad.push(name);console.log('✗ '+width+' '+name+'：'+String(error.message).split('\n').slice(0,4).join(' '));}
   };
@@ -178,9 +180,12 @@ async function rough(width,height,mobile){
   await step('真的没送到，核对过才说，再点就好',async()=>{
     net.way=1;
     await go('山海经');
-    await state.getByText('刚才没有送到，再点一次就好。').waitFor();
+    await state.getByText('《山海经》刚才没有送到，再点一次就好。').waitFor();
     assert.equal(await input.inputValue(),'山海经');
     assert.equal((await jobs()).length,0);
+    // 关掉再开，要找的字还在，照着说的点一次就行。
+    await open();
+    assert.equal(await input.inputValue(),'山海经');
     await box.getByRole('button',{name:'去找'}).click();
     await group('山海经').getByText(/^正在找/).waitFor();
     assert.equal((await jobs()).length,1);
@@ -214,6 +219,54 @@ async function rough(width,height,mobile){
     await row('水经注疏').getByText('正在存…').waitFor({timeout:5000});
     assert.deepEqual((await jobs()).map(j=>j.key.split(':').slice(2).join(':')),['w:4']);
   });
+  await step('存书没送到说不清，那边又没存成：只说原因在下面，不说没送到',async()=>{
+    await go('水经注');await group('水经注').waitFor();
+    await answer((await jobs())[0],{down:[],books:[item('w:3','水经注')]});
+    await open();
+    net.reply=1;net.read=2;
+    await row('水经注').getByRole('button',{name:'存入书房'}).click();
+    await state.getByText(/^还没连上，不知道刚才送到没有/).waitFor();
+    await answer((await jobs())[0],{done:'failed',reason:'locked'});
+    await row('水经注').getByText('这份加了密，打不开，没有存').waitFor({timeout:12000});
+    assert.equal(await state.innerText(),'这本还没存成，原因写在它下面。');
+  });
+  await step('网慢时连着点两本，都送过去',async()=>{
+    await go('水经注');await group('水经注').waitFor();
+    await answer((await jobs())[0],{down:[],books:[item('w:3','水经注甲'),item('w:4','水经注乙'),item('w:5','水经注丙')]});
+    await open();
+    net.late=900;
+    await row('水经注甲').getByRole('button',{name:'存入书房'}).click();
+    await row('水经注乙').getByRole('button',{name:'存入书房'}).click();
+    await row('水经注乙').getByText('正在送过去…').waitFor();
+    await row('水经注乙').getByText('正在存…').waitFor();
+    await row('水经注甲').getByText('正在存…').waitFor();
+    assert.equal((await jobs()).length,2);
+    // 前一本没送到，后一本不硬送，按钮还给本人。
+    await answer((await jobs()).find(j=>j.key.endsWith('w:4')),{done:'failed',reason:'busy'});
+    await open();
+    await row('水经注乙').getByRole('button',{name:'再试一次'}).waitFor();
+    net.late=900;net.way=1;net.read=2;
+    await row('水经注乙').getByRole('button',{name:'再试一次'}).click();
+    await row('水经注丙').getByRole('button',{name:'存入书房'}).click();
+    await row('水经注丙').getByRole('button',{name:'存入书房'}).waitFor({timeout:9000});
+  });
+  await step('别的设备存好的，打开这里就去把书架也刷新',async()=>{
+    await go('水经注');await group('水经注').waitFor();
+    await answer((await jobs())[0],{down:[],books:[item('w:3','水经注')]});
+    await open();
+    await row('水经注').getByRole('button',{name:'存入书房'}).click();
+    await row('水经注').getByText('正在存…').waitFor();
+    await box.getByRole('button',{name:'关闭',exact:true}).click();
+    // 重新打开书房，这一页没见过「正在存」。
+    await page.reload();await page.locator('#import:enabled').waitFor();await page.waitForTimeout(500);
+    drive.file('water','水经注 - 张某.epub',sampleEpub({'备注.txt':'水经注，和别的合成书字节不同'}));
+    await answer((await jobs())[0],{done:'saved'});
+    await open();
+    await row('水经注').getByText('已存进书房，关掉面板就能在书架上看到').waitFor();
+    await box.getByRole('button',{name:'关闭',exact:true}).click();
+    await page.getByRole('button',{name:/^阅读《水经注/}).waitFor({timeout:4000});
+    await page.evaluate(()=>{const panel=document.querySelector('#panel');new MutationObserver(()=>window.heard(panel.querySelector('p[role=status]')?.textContent||'')).observe(panel,{childList:true,characterData:true,subtree:true});});
+  });
   await step('刚打开就点，晚到的旧列表不盖掉「正在存」；缺了几篇照实说',async()=>{
     await go('水经注');await group('水经注').waitFor();
     await answer((await jobs())[0],{down:[],books:[item('w:3','水经注'),item('w:4','水经注疏')]});
@@ -232,7 +285,16 @@ async function rough(width,height,mobile){
     await row('水经注').first().getByText('已存进书房，关掉面板就能在书架上看到').waitFor();
     await shot('缺了几篇');
   });
-  await step('三本一直没人接，过期以后还能找新的；刚说的话不被擦掉',async()=>{
+  await step('前面几本找完了，「还没找完」那句自己收走',async()=>{
+    for(const text of ['甲书','乙书','丙书']){await go(text);await group(text).waitFor();}
+    await go('丁书');
+    await state.getByText('前面几本还没找完，等一等再找下一本。').waitFor();
+    for(const job of await jobs())await answer(job,{down:[],books:[item('w:9',job.text)]});
+    await group('甲书').locator('.found').waitFor({timeout:9000});
+    assert.equal(await state.innerText(),'');
+    assert.equal(await input.inputValue(),'丁书');
+  });
+  await step('三本一直没人接，过几天还能找新的，排着的也还在；刚说的话不被擦掉',async()=>{
     for(const text of ['甲书','乙书','丙书']){await go(text);await group(text).waitFor();}
     await go('丁书');
     await state.getByText('前面几本还没找完，等一等再找下一本。').waitFor();
@@ -241,7 +303,7 @@ async function rough(width,height,mobile){
     age(4);
     await box.getByRole('button',{name:'去找'}).click();
     await group('丁书').getByText(/^正在找/).waitFor({timeout:3000});
-    assert.deepEqual((await jobs()).map(j=>j.text),['丁书']);
+    assert.deepEqual((await jobs()).map(j=>j.text).sort(),['甲书','乙书','丙书','丁书'].sort());
   });
   await step('三处都没连上，只说没连上，给再试；再试换掉那一条',async()=>{
     await go('丁书');await group('丁书').waitFor();

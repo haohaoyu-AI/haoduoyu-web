@@ -333,8 +333,9 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={},checked
     // 文件名和书里写的不一样、内容却可能就是那一条的，也算争同一条，别让另一个文件悄悄占去。
     const torn=same.length||id?[]:found.filter(({rival,id})=>rival&&id!==skip);
     if(torn.length===1)rivals.add(torn[0].id);
-    const all=found.filter(({ask,id})=>ask||id===proved),exact=all.filter(({exact,id})=>exact&&id!==skip||id===proved);
-    // 有一字不差的，就只问那一本。看着是另一版的排在后面。
+    const all=found.filter(({ask,id})=>ask||id===proved),like=!seen&&byId.has(proved)&&same.length===1?same[0].id:'';
+    const exact=all.filter(({exact,id})=>exact&&id!==skip||id===proved||id===like);
+    // 有一字不差的，就只问那一本；核对的和更像的不是同一条，两条都问。看着是另一版的排在后面。
     const maybe=(exact.length?exact:all).map(one=>one.id);
     if(maybe.length)guesses.set(book,maybe.sort((a,b)=>(a===skip)-(b===skip)));
   }

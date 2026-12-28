@@ -231,6 +231,11 @@ test('正式出版的书，核对的是甲、名字却更像乙：不并给乙�
   const [first]=buildShelf({drive:[plainBook],weread:other,meta:{[id]:{title:'山海集',author:'小舟'}},checked:verdicts(table({[id]:{read:'21'}}))});
   assert.equal(first.read,undefined);
   assert.ok(first.maybe.some(r=>r.id==='22'));
+  // 自己传过一份（书名就是文件名，没有作者），又读过正式出版的：核对的是自己传的那份，两条都给挑。
+  const own=[read('CB_1','山海集 - 小舟.epub',''),read('22','山海集','小舟')],pick=links=>buildShelf({drive:[plainBook],weread:own,meta:{},checked:verdicts(table({[id]:{read:'CB_1'}})),links}).find(b=>b.id===id);
+  assert.deepEqual(pick({}).maybe.map(r=>r.id).sort(),['22','CB_1']);
+  for(const id2 of ['22','CB_1'])assert.equal(pick({[id]:id2}).read.id,id2);
+  assert.deepEqual(pick({[id]:''}).maybe,[]);
 });
 test('核对过是同一版的，一边漏写了版次也合；书名、作者、卷号有一样对不上就不合',()=>{
   const go=(name,inner,title,{author='小舟',by='小舟',read:proved='CB_1'}={})=>{

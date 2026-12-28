@@ -85,6 +85,8 @@ export function createChat({scope,check,signal}){
   let live=false,loaded=0,warmed=0,near=false;
   // 这一页问出去还没答完的：编号对应 {key,entry,watched}。watched 为假就是没人在看了。
   const running=new Map();
+  // 正排着队要接着取的，别当成没人看的停掉。
+  const wanted=new Set();
   try{preferred=localStorage.getItem(preference)||'';}catch{/* 只在本次选择 */}
   // 回执只记编号、模型和时间，不存原文和问题。
   const receipt={
@@ -146,10 +148,10 @@ export function createChat({scope,check,signal}){
   // 没人看的先停。这一页关掉的，和同一个浏览器里以前的页面留下、十几秒没人看过的，都算。
   async function clear(){
     if(!live)return false;
-    const left=[...running].filter(([,one])=>!one.watched).map(([id,one])=>[id,one.key]);
+    const left=[...running].filter(([,one])=>!one.watched&&!wanted.has(one.key)).map(([id,one])=>[id,one.key]);
     for(const key of receipt.keys()){
       const entry=receipt.read(key);
-      if(entry&&!running.has(entry.id)&&Date.now()-entry.start<240000&&Date.now()-(entry.seen??entry.start)>12000)left.push([entry.id,key]);
+      if(entry&&!running.has(entry.id)&&!wanted.has(key)&&Date.now()-entry.start<240000&&Date.now()-(entry.seen??entry.start)>12000)left.push([entry.id,key]);
     }
     return (await Promise.all(left.map(([id,key])=>cancel(id,key)))).some(Boolean);
   }
@@ -288,6 +290,12 @@ export function createChat({scope,check,signal}){
     // 服务端同一时间只接一句，本页先排好队。取消这一句不影响后面的。
     const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,pace:pace==='deep'?'deep':'quick'});});
     if(!receipt.read(key))tell('排队中…');
+    else{
+      const leave=()=>wanted.delete(key);
+      wanted.add(key);
+      stop.addEventListener('abort',leave,{once:true});
+      turn.then(leave,leave);
+    }
     queue=turn;
     // 排着队时停下，马上就算停，不等前面那句写完。
     return Promise.race([turn,new Promise((_,stopped)=>{
