@@ -52,7 +52,7 @@ export function jacket(book) {
   wrap.className='jacket';
   wrap.setAttribute('aria-hidden','true');
   wrap.innerHTML=artCache.get(n)+'<span></span>';
-  const letters=Array.from(book.title);
+  const letters=Array.from(book.short||book.title);
   wrap.lastChild.textContent=(letters.length>8?[...letters.slice(0,7),'…']:letters).join('\n');
   if (letters.length>5) wrap.lastChild.className='long-title';
   return wrap;

@@ -134,7 +134,7 @@ function showResume(){
   const link=button('',()=>choose(recent),'resume');
   const art=jacket(recent);
   covers(recent,art);
-  link.append(art,el('strong',recent.title),el('small',displayPercent(recent.now.progress)+'%'),el('span','接着读 ›'));
+  link.append(art,el('strong',recent.short),el('small',displayPercent(recent.now.progress)+'%'),el('span','接着读 ›'));
   box.append(link);
 }
 // 旧划线：每天一条，从自己划过的句子里挑。只在本机算，没有 AI，不提醒，可以换、可以关。
@@ -190,7 +190,7 @@ function showMemory(){
   box.replaceChildren();
   if(!line)return;
   const open=button('',()=>void locate(line.source),'memory-line');
-  open.append(el('q',line.text),el('small','《'+line.title+'》'+(line.date?' · '+line.date:'')));
+  open.append(el('q',line.text),el('small','《'+line.book.short+'》'+(line.date?' · '+line.date:'')));
   const tools=el('div',null,'memory-tools');
   tools.append(el('span','旧划线'));
   if(lines.length>1)tools.append(button('换一条',()=>keepMemory({day,skip:skip+1}),'text-button'));
@@ -203,11 +203,13 @@ function card(book){
   open.dataset.book=book.id;
   const art=jacket(book),marks=count(book);
   covers(book,art);
-  open.append(art,el('strong',book.title),el('span',book.author||'作者不详','author'));
+  open.append(art,el('strong',book.short),el('span',book.author||'作者不详','author'));
   const {progress}=book.now;
   const hint=[progress===100?'读完':progress>0?displayPercent(progress)+'%':'',marks?'笔记 '+marks:''].filter(Boolean).join(' · ');
   open.append(el('small',hint||(book.bodyless?'':book.format.toUpperCase()),'hint'));
   open.setAttribute('aria-label',(book.bodyless?'看《':'阅读《')+book.title+'》'+(book.bodyless?'的划线':''));
+  // 书架上只显示短书名，鼠标停一下能看到完整的。
+  if(book.short!==book.title)open.title=book.title;
   node.append(open);
   if(book.maybe?.length)node.append(button('和微信读书里的是同一本？',()=>askSame(book),'same'));
   return node;
@@ -270,6 +272,7 @@ function comeBack(){
   page.hidden=false;
   reading=null;
   draw();
+  reader.undress();
   scroll.scrollTo(0,oldScroll);
   if(lastFocus)Array.from(root.querySelectorAll('.open')).find(b=>b.dataset.book===lastFocus)?.focus({preventScroll:true});
   void countOwn().then(draw);
@@ -290,7 +293,8 @@ function showRecord(book,quote){
   page.hidden=true;
   record.hidden=false;
   if(!onBack)document.title=book.title+' · 好多鱼书房';
-  $('record-title').textContent=book.title;
+  reader.dress();
+  $('record-title').textContent=book.short;
   const mine=bookIds(book).reduce((n,id)=>n+(own.get(id)||0),0);
   recordView.replaceChildren(recordPage(book,{cover:covers,own:mine,onOwn:()=>openNotes(book),
     onItem:(item,chapter,node)=>recordMenu.show({quote:item.text,item,chapter,sentence:item.text,context:''},()=>node.getClientRects(),
@@ -390,7 +394,7 @@ async function obtain(book,signal){
       alive();
       parts.push(value);
       got+=value.byteLength;
-      if(total>1048576)$('busy-label').textContent='正在从云盘取《'+book.title+'》 '+Math.min(99,Math.floor(100*got/total))+'%';
+      if(total>1048576)$('busy-label').textContent='正在从云盘取《'+book.short+'》 '+Math.min(99,Math.floor(100*got/total))+'%';
     }
     return new Blob(parts,{type:response.headers.get('Content-Type')||''});
   });
@@ -456,7 +460,7 @@ async function open(book,file,source){
   const controller=new AbortController(), {signal}=controller;
   $('toast').hidden=true;
   opening=controller;
-  $('busy-label').textContent=file?'正在导入本机…':'正在打开《'+book.title+'》';
+  $('busy-label').textContent=file?'正在导入本机…':'正在打开《'+book.short+'》';
   $('busy').hidden=false;
   const background=!switching?page:record.hidden?$('reader'):record;
   background.inert=true;

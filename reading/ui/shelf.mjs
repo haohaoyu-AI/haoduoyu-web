@@ -75,6 +75,65 @@ export function match(book,read){
 const volume=text=>/\d+|[上中下](?:[册卷部]|$)|第[一二三四五六七八九十百]+[册卷部集话話]/u.exec(String(text).normalize('NFKC'))?.[0]||'';
 const neat=(inner,file)=>!inner||/^未命名|^unknown$/iu.test(inner)||volume(file)&&!inner.normalize('NFKC').includes(volume(file))?file:extended(inner,file)&&file.length<inner.length?file:inner;
 
+// 书名后面常跟着一长串宣传语，屏幕上只显示前面的书名。第几卷、上下册、完全版这些分得清版本的话留着。
+// 只管显示：匹配、编号、笔记里存的书名和按钮上读出来的书名都用原来的。
+const praise=/豆瓣|评分|推荐|力荐|口碑|畅销|热销|热卖|必读|获奖|大奖|得主|原著|同名|附赠|赠送|限量|重磅|销量|万册|万读者|榜首|上榜|年度|评价|盛赞|作序|全新|最新|首次|独家|代表作|神作|力作|作者|读者|感动|入选|茅盾文学奖|诺贝尔/u;
+const figure='[\\d〇零一二三四五六七八九十百两]+';
+const volumeOnly=new RegExp('^(?:(?:套装|全套|全|共)*第?\\s*'+figure+'(?:\\s*[-—–~～至]\\s*'+figure+')?\\s*[卷册部集辑季话編编篇]|(?:卷|vol\\.?)\\s*'+figure+'|(?:套装|全套|共)*[上中下]{1,3}(?:[卷册部篇集编]|$)|全集|合集|选集)$','iu');
+const versionOnly=text=>text.length<=10&&!praise.test(text)&&/(?:版|版本|单行本|全本|足本|译本|注本|评本|绘本|未删节?|精装|平装|修订|增订|套装)$/u.test(text);
+const kept=text=>text.split(/[，,、。；;：:·・|｜/！!？?\s]+/u).filter(piece=>volumeOnly.test(piece)||versionOnly(piece));
+const open='（(【[〔',shut='）)】]〕';
+export function shortTitle(title){
+  const whole=String(title||'').trim();
+  // 开头就是括号的，是「[组名][书名]卷01」那种文件名，不动。
+  if(!whole||open.includes(whole[0]))return whole;
+  let out='',plainText='',done=false;
+  const spare=[];
+  // 括号外面的字：冒号后面太长或是宣传语的不要；逗号、空格后面的，是宣传语才不要。
+  const flush=()=>{
+    let text=plainText;
+    plainText='';
+    if(done){spare.push(...kept(text));return;}
+    const first=out?0:1;
+    const colon=/[：:]|——/u.exec(text.slice(first));
+    if(colon){
+      const at=first+colon.index,tail=text.slice(at+colon[0].length);
+      if(tail.trim().length>14||praise.test(tail)){spare.push(...kept(tail));text=text.slice(0,at);done=true;}
+    }
+    for(const gap of text.matchAll(/[\s，,。！!|｜]+/gu)){
+      const tail=text.slice(gap.index+gap[0].length);
+      if(out+text.slice(0,gap.index)&&praise.test(tail)&&!praise.test(text.slice(0,gap.index))){
+        // 紧挨着的下一截不是宣传语，就先留着，从真正的那一截断开。
+        if(!praise.test(tail.split(/[\s，,。！!|｜]+/u)[0])&&!/[，,。！!]/u.test(gap[0]))continue;
+        spare.push(...kept(tail));
+        text=text.slice(0,gap.index);
+        done=true;
+        break;
+      }
+    }
+    out+=text;
+  };
+  for(let i=0;i<whole.length;i++){
+    if(!open.includes(whole[i])){plainText+=whole[i];continue;}
+    let depth=1,end=i+1;
+    while(end<whole.length&&depth){if(open.includes(whole[end]))depth++;else if(shut.includes(whole[end]))depth--;end++;}
+    const inside=whole.slice(i+1,depth?end:end-1).trim();
+    flush();
+    // 说清版本的短括号原样留下，长的和夸书的只挑出版本。
+    if(!done&&inside.length<=16&&!praise.test(inside)&&!depth)out+=whole.slice(i,end);
+    else{
+      const parts=kept(inside);
+      if(!done&&parts.length)out+='（'+parts.join('，')+'）';
+      else spare.push(...parts);
+    }
+    i=end-1;
+  }
+  flush();
+  out=out.replace(/[\s，,。；;：:、·—–-]+$/u,'');
+  const extra=[...new Set(spare)].filter(piece=>!out.includes(piece));
+  return (out||whole)+(out&&extra.length?'（'+extra.join('，')+'）':'');
+}
+
 // local：本机导入的书。drive：云盘清单。weread：微信读书记录。meta：打开过一次后知道的真实书名作者。
 // links：本人确认过的结果，{书编号:微信读书编号或 ''（不是同一本）}。
 export function buildShelf({local=[],drive=[],weread=[],meta={},links={}}){
@@ -139,6 +198,10 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={}}){
   for(const read of reads)if(!used.has(String(read.id)))
     shelf.push({id:'weread-'+read.id,title:read.title,author:read.author||'',read,bodyless:true});
   for(const book of shelf)if(book.maybe)book.maybe=book.maybe.filter(r=>!used.has(String(r.id)));
+  // 去掉宣传语后两本变得一样，就都照原来的显示。只有划线的和能读的本来就分得清，各比各的。
+  const brief=new Map(),key=book=>(book.bodyless?'划线 ':'')+shortTitle(book.title);
+  for(const book of shelf)brief.set(key(book),(brief.get(key(book))||new Set()).add(book.title));
+  for(const book of shelf)book.short=brief.get(key(book)).size>1?book.title:shortTitle(book.title);
   return shelf;
 }
 const day=text=>/^\d{4}-\d\d-\d\d$/.test(text||'')?Date.parse(text+'T00:00:00+08:00'):0;

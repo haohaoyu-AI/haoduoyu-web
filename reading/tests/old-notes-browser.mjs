@@ -59,7 +59,8 @@ try{
     await tap(i);
     assert.equal(await menu.locator('[data-act=unmark]').count(),0,note.id+' 不该能一键删');
     await page.locator('#text h1').evaluate(()=>getSelection().removeAllRanges());
-    await page.touchscreen.tap(3,Math.round((await page.locator('#viewport').boundingBox()).y+4));
+    // 点正文左边的空白。顶栏浮在正文上面，要点在它下面。
+    await page.touchscreen.tap(3,Math.round((await page.locator('#reader>.reader-bar').first().evaluate(n=>Math.max(0,n.getBoundingClientRect().bottom)))+8));
     await menu.waitFor({state:'detached'}).catch(()=>{});
   }
   await tap(3);
