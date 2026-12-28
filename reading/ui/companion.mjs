@@ -23,8 +23,15 @@ function field(label,value,placeholder,limit){
   return {group,input};
 }
 
+// 同步到哪一步，只在「全部笔记」最下面说一句。正常时不占地方。
+const syncLine=s=>!s?'':s.problem==='full'?'云盘还没取走之前的改动，新的先存在这台设备。':
+  s.problem==='offline'?'还没连上，改动先存在这台设备，联网后自动补传。':
+  s.problem==='drive'?'云盘暂时读不出来，还没有同步好，这里可能不全。本机的改动都在，恢复后自动补上。':
+  s.problem==='long'?'有一条太长，没能同步，只留在这台设备。':
+  s.held&&Date.now()-Date.parse(s.held)>3600000?'改动已存在网站，等着写进云盘。':
+  s.at?'手机和电脑已同步。':'';
 // 笔记面板：写想法、看这本书的笔记、看全部笔记。问书童在 tutor.mjs，不在这里。
-export function createCompanion({ui,scope,locate,check,chat,notebook}){
+export function createCompanion({ui,scope,locate,check,chat,notebook,synced}){
   const dialog=el('dialog',null,'companion');
   dialog.setAttribute('aria-label','笔记');
   ui.app.append(dialog);
@@ -107,6 +114,8 @@ export function createCompanion({ui,scope,locate,check,chat,notebook}){
       }
       const more=!whole&&extra?.();
       if(more)listing.append(more);
+      const line=whole&&syncLine(synced?.());
+      if(line)listing.append(el('p',line,'muted sync-line'));
       if(!listing.childElementCount)listing.append(el('p','还没有笔记。在书里选中文字，点「划线」或「写想法」就会留在这里。','muted'));
     }
     dialog.scrollTop=0;
@@ -171,6 +180,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook}){
     if(note.thought)item.append(el('p','我的想法 · '+note.thought));
     if(note.question)item.append(el('p','我的问题 · '+note.question));
     if(note.ai)item.append(el('p','AI 写的 · '+note.ai));
+    if(note.twin)item.append(el('p','两台设备同时改过同一条，这是另一份。留哪份由你定。','muted'));
     if(note.pendingChat)item.append(el('p','有一个回答还没取回，点「编辑」自动取回。','muted'));
     const edit=button('编辑',()=>guard(()=>write(note)),'line');
     const remove=button('删除',()=>confirmAction('删除这条笔记？删除后无法恢复。','确认删除',()=>run(async signal=>{
