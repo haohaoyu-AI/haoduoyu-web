@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {strToU8,zipSync} from 'fflate';
-import {epubCover,looksRight,most,sizeOf} from '../formats/cover.mjs';
+import {epubCover,most} from '../formats/cover.mjs';
+import {looksRight,sizeOf,tooBig} from '../formats/image.mjs';
 import {places,plausible} from '../ui/covers.mjs';
 import {comicEpub,picture} from './pictures-fixtures.mjs';
 import {coverBook,photo} from './covers-fixtures.mjs';
@@ -77,6 +78,7 @@ test('只看开头就知道图多大：PNG、JPEG、GIF、WebP',()=>{
   for(const bad of [Buffer.alloc(40),Buffer.from('<html>'.repeat(9)),Buffer.from('ffd8ffd9'.padEnd(80,'0'),'hex')])assert.equal(sizeOf(bad),null);
   assert.ok(looksRight({width:300,height:420}));
   assert.ok(!looksRight({width:30000,height:42000},true));
+  assert.deepEqual([{width:12000,height:14000},{width:4000,height:6000},null].map(tooBig),[true,false,false],'几百 KB 也能撑开成一亿多像素，先看尺寸');
 });
 
 const id='local-'+'1'.repeat(64),url=n=>'https://cdn.weread.qq.com/fake/'+n+'.jpg';

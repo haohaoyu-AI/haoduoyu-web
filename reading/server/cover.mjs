@@ -35,6 +35,24 @@ export function coverJump(from, to) {
   } catch { return null; }
 }
 
+// 对方没写长度时也只收到上限为止，再多就断开，返回 null。
+async function take(body) {
+  const reader = body?.getReader(), parts = [];
+  let size = 0;
+  if (!reader) return null;
+  for (;;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) { await reader.cancel(); return null; }
+    parts.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) { bytes.set(part, at); at += part.byteLength; }
+  return bytes;
+}
+
 // 502 是这个地址现在给不出图，页面记下来隔几天再试；503 是一时没连上。
 const unavailable = status => json({error: 'COVER_UNAVAILABLE'}, status);
 export async function handleCover(request, id) {
@@ -55,8 +73,8 @@ export async function handleCover(request, id) {
       await response.body?.cancel();
       return unavailable(response.status >= 500 || response.status === 429 ? 503 : 502);
     }
-    const bytes = new Uint8Array(await response.arrayBuffer()), type = imageType(bytes);
-    if (!type || bytes.byteLength > limit) return unavailable(502);
+    const bytes = await take(response.body), type = bytes && imageType(bytes);
+    if (!type) return unavailable(502);
     return new Response(bytes, {headers: {...privateHeaders, 'Content-Type': type}});
   } catch { return unavailable(503); }
 }

@@ -54,6 +54,10 @@ async function walk(name,width,height,{mobile=false,inside=false}={}){
     return {line:line.textContent.slice(0,12),at:line.textContent.length,top:0};
   });
 
+  // Windows 阅读小窗按这些名字认页面、打开书、加自己的样式。改名要和桌面端一起改。
+  const known=async names=>assert.deepEqual(await measure((names,{$})=>names.filter(name=>!$(name)),names),[],'桌面端要用的都在');
+  await known(['#return-home','#library:not([hidden])','#query','#busy[hidden] #busy-label','#books .open[aria-label^="阅读《"]','#reader[hidden]']);
+
   // 书架：一百多本都在；同一套的漫画看得见是第几卷。
   await page.locator('#heading small',{hasText:/^115 本$/}).waitFor();
   await shot('书架');
@@ -89,6 +93,8 @@ async function walk(name,width,height,{mobile=false,inside=false}={}){
   // 长书：打 99 去的是第九十九章，它在书里排第一百多节。
   await read(longBook);
   await goTo('99','第九十九章');
+  await known(['#library[hidden]','#reader:not([hidden])>.reader-bar:first-child .controls','#reader>.reader-bar.pager','#toc','#viewport','#text:not(.pdf)','#record-view']);
+  assert.equal(await page.locator('#current').textContent(),longBook);
   const strip=page.getByRole('button',{name:'不用回去'});
   await strip.click();
   if(!mobile){
@@ -114,12 +120,22 @@ async function walk(name,width,height,{mobile=false,inside=false}={}){
   assert.equal(after.line,before.line);
   assert.ok(Math.abs(after.at-before.at)<=30,'换字号后还在同一处 '+JSON.stringify([before,after]));
   await shot('大字');
+  // 选字菜单、小书童、笔记面板开着时，桌面端的 Esc 要让给它们。
+  await measure((_,{root,$$})=>{
+    const line=$$('#text p').find(p=>p.getBoundingClientRect().top>200).firstChild;
+    (root.getSelection?.()||getSelection()).setBaseAndExtent(line,0,line,4);
+  });
+  await page.locator('.pick-menu:not([hidden]) [data-act=ask]').click();
+  await page.locator('.tutor:not([hidden]) header .control').click();
+  await page.locator('#reader-notes').click();
+  await page.locator('dialog.companion[open]').getByRole('button',{name:'关闭',exact:true}).click();
   await page.click('#mark-spot');
   assert.equal(await page.locator('#mark-spot').getAttribute('aria-pressed'),'true');
   const place=await title(),line=(await firstWord()).line;
   await page.waitForTimeout(1200);
   await back();
   assert.ok(await page.locator('#library').isVisible());
+  await known(['#resume button']);
   if(!mobile)assert.equal(await focused(),'阅读《'+longBook+'》');
 
   // 键盘按了筛选，书架重画以后还停在这个筛选上。

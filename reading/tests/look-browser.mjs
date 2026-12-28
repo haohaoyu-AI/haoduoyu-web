@@ -296,6 +296,21 @@ async function look(browser,width,height,mobile){
     await page.evaluate(()=>{document.querySelector('#toast').hidden=true;});
   }
 
+  // 开着小书童往下翻过再关：最上面那个字还露着，没被重新出来的顶栏压住。
+  if(!narrow){
+    await page.locator('#viewport').evaluate(v=>{v.scrollTop=(v.scrollHeight-v.clientHeight)*.3;});
+    await page.click('#reader-tutor');
+    await page.locator('.tutor:not([hidden])').waitFor();
+    await page.mouse.move(200,height/2);
+    await page.mouse.wheel(0,300);
+    await page.waitForTimeout(500);
+    const eye=await word(page);
+    await page.locator('.tutor').getByRole('button',{name:'关闭小书童'}).click();
+    await page.waitForTimeout(400);
+    const now=await word(page,eye),top=await page.evaluate(()=>window.edges().top);
+    assert.ok(now>=top-1.5&&(now-eye.y<=1.5||now<=top+12),'翻过再关，最上面的字还在 '+JSON.stringify({width,eye,now,top}));
+  }
+
   // 选一句问书童再关上：那句在屏幕上的位置、滚到哪，都和问之前一样。正文变窄的宽度最容易差。
   if(!narrow){
     for(const words of ['第2章第5段','第2章第21段']){
@@ -349,6 +364,6 @@ async function look(browser,width,height,mobile){
 
 const old=process.env.CHROME_OLD,browser=await chromium.launch(old?{executablePath:old,args:['--no-sandbox']}:{});
 try{
-  for(const size of [[1360,900],[1091,902],[900,800],[420,700],[390,844,true],[320,640,true]])await look(browser,...size);
+  for(const size of [[1360,900],[1091,902],[900,800],[420,700],[390,844,true],[320,640,true]])if(!process.env.ONLY||process.env.ONLY.split(',').includes(String(size[0])))await look(browser,...size);
 }finally{await browser.close();}
 process.exit(0);
