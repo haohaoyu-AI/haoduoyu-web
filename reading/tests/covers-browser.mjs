@@ -5,7 +5,7 @@ import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
 import {sha} from './server-drive-fixture.mjs';
 import {readBooks} from './sample-shelf.mjs';
-import {coverBook,photo} from './covers-fixtures.mjs';
+import {coverBook,photo,wide} from './covers-fixtures.mjs';
 import {samplePdf} from './formats-fixtures.mjs';
 
 const dir=process.argv[2]||'artifacts/covers';
@@ -15,6 +15,10 @@ const at=n=>'https://cdn.weread.qq.com/fake/'+n+'.png',id=bytes=>'local-'+sha(Bu
 const base=[[31,78,95],[140,59,46],[61,90,60],[74,63,107],[176,118,42],[35,48,63]];
 // 第一页是整张彩图的 PDF，和第一页全是字的 PDF。
 const colourPdf=Buffer.from(Buffer.from(samplePdf()).toString('latin1').replace('0.98 0.97 0.94 rg 0 0 360 480 re f','0.12 0.31 0.37 rg 0 0 360 480 re f').replace('0.15 0.35 0.35 rg 32 330 296 1 re f','0.95 0.84 0.64 rg 9 90 330 1 re f'),'latin1');
+
+// 几十 KB 就能撑开成一亿多像素的图。
+const huge=wide(12000,14000);
+assert.ok(huge.length<200000);
 
 async function walk(width,height,mobile){
   const {origin,drive,close}=await startPreview();
@@ -35,7 +39,7 @@ async function walk(width,height,mobile){
   drive.file('txt','灯下随笔这本书的名字特别长一直写到第二行还没有写完 - 小舟.txt','第一章\n'+'灯下写几行字。'.repeat(40));
   drive.file('colour','渔船图样.pdf',colourPdf);
   const read=(id,title,cover)=>({id,title,author:'小舟',cover,state:'在读',progress:9,minutes:9,days:1,last:'2026-12-02',marks:[],thoughts:[]});
-  drive.file('books','books.json',JSON.stringify([...readBooks,read('2001','坏地址有自带',at('gone')),read('2002','坏图没自带',at('junk')),
+  drive.file('books','books.json',JSON.stringify([...readBooks,read('2001','坏地址有自带',at('gone')),read('2002','坏图没自带',at('junk')),read('2004','大得出奇',at('huge')),
     read('CB_31','海岛漫游 01',at(0)),read('CB_32','海岛漫游 02',at(0)),read('2003','没有正文的书',at('old')),
     read('CB_33','通用底图的书','https://weread-1.file.myqcloud.com/app/assets/bookcover/book_cover_default_imported_02.png')]),'away');
   // 01 东京看图核对过，用微信读书那张；02 是另一个版本，写明不用；远山集不在微信读书里，地址是搜来的。
@@ -46,6 +50,7 @@ async function walk(width,height,mobile){
     asked.push(request.url);
     if(name===undefined)return plain(request);
     if(name==='gone'||name==='old')return new Response(null,{status:404});
+    if(name==='huge')return new Response(huge);
     if(name==='junk')return new Response(Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(400,7)]));
     return new Response(photo(Number(name),250,357));
   };
@@ -56,7 +61,7 @@ async function walk(width,height,mobile){
   page.on('console',m=>{if(m.type()==='error'&&/Content Security|Uncaught/.test(m.text()))errors.push(m.text());});
   page.on('request',r=>{sent.push(r);if(!r.url().startsWith(origin)&&!r.url().startsWith('data:'))errors.push('站外请求 '+r.url());});
   // 海岛漫游 02 和微信读书里那条是两个版本，两张卡片书名一样，按能不能读分开认。
-  const card=title=>page.locator('.book',{has:page.locator('.open[aria-label="'+(['没有正文的书','通用底图的书'].includes(title)?'看《'+title+'》的划线':'阅读《'+title+'》')+'"]')});
+  const card=title=>page.locator('.book',{has:page.locator('.open[aria-label="'+(['没有正文的书','通用底图的书','大得出奇'].includes(title)?'看《'+title+'》的划线':'阅读《'+title+'》')+'"]')});
   // 这张卡片现在是哪张图：取左侧中间一点的颜色，对上合成封面的底色。没有真封面返回 -1。
   const which=async title=>card(title).locator('.jacket').evaluate((jacket,base)=>{
     const image=jacket.querySelector('.cover');
@@ -80,7 +85,7 @@ async function walk(width,height,mobile){
   };
   const all=async()=>{
     for(const [title,n] of [['潮间带',1],['方方的画册',2],['细长的折页',3],['远山集',2],['海岛漫游 01',0],['海岛漫游 02',4],['坏地址有自带',3],['没有正文的书',1]])await wait(title,n);
-    for(const title of ['只有字的书','坏图没自带','通用底图的书']){
+    for(const title of ['只有字的书','坏图没自带','通用底图的书','大得出奇']){
       await bring(title);
       await page.waitForTimeout(150);
       assert.equal(await card(title).locator('.jacket.real').count(),0,title);
