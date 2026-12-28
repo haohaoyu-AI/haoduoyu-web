@@ -236,6 +236,11 @@ test('正式出版的书，核对的是甲、名字却更像乙：不并给乙�
   assert.deepEqual(pick({}).maybe.map(r=>r.id).sort(),['22','CB_1']);
   for(const id2 of ['22','CB_1'])assert.equal(pick({[id]:id2}).read.id,id2);
   assert.deepEqual(pick({[id]:''}).maybe,[]);
+  // 同一本还放了一份 PDF：像 22 的不止一份，也不悄悄并给 PDF，两份都问。
+  const pdf='local-'+'f'.repeat(64),pair=(links={},rows={[id]:{read:'CB_1'}})=>Object.fromEntries(buildShelf({drive:[plainBook,{...plainBook,id:pdf,name:'山海集 - 小舟.pdf',format:'pdf'}],weread:own,meta:{},checked:verdicts(table(rows)),links}).filter(b=>!b.bodyless).map(b=>[b.id===id?'epub':'pdf',b.read?'并 '+b.read.id:'问 '+b.maybe.map(r=>r.id).sort()]));
+  assert.deepEqual(pair(),{epub:'问 22,CB_1',pdf:'问 22,CB_1'});
+  assert.deepEqual(pair({[pdf]:'22'}),{epub:'问 CB_1',pdf:'并 22'},'主人选过的照旧');
+  assert.deepEqual(pair({},{[id]:{read:'CB_1'},[pdf]:{read:'22'}}),{epub:'问 CB_1',pdf:'并 22'},'看图核对过的照旧');
 });
 test('核对过是同一版的，一边漏写了版次也合；书名、作者、卷号有一样对不上就不合',()=>{
   const go=(name,inner,title,{author='小舟',by='小舟',read:proved='CB_1'}={})=>{

@@ -250,6 +250,44 @@ async function rough(width,height,mobile){
     await row('水经注丙').getByRole('button',{name:'存入书房'}).click();
     await row('水经注丙').getByRole('button',{name:'存入书房'}).waitFor({timeout:9000});
   });
+  await step('连着点两本，第一本没送到：说清是哪一本，第二本送到了也不擦掉',async()=>{
+    await go('水经注');await group('水经注').waitFor();
+    await answer((await jobs())[0],{down:[],books:[item('w:3','水经注甲'),item('w:4','水经注乙')]});
+    await open();
+    net.late=900;net.way=1;
+    await row('水经注甲').getByRole('button',{name:'存入书房'}).click();
+    await row('水经注乙').getByRole('button',{name:'存入书房'}).click();
+    await row('水经注乙').getByText('正在存…').waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await state.innerText(),'《水经注甲》刚才没有送到，再点一次就好。');
+    await row('水经注甲').getByRole('button',{name:'存入书房'}).click();
+    await row('水经注甲').getByText('正在存…').waitFor();
+    assert.equal(await state.innerText(),'');
+  });
+  await step('从书架搜索框回来看结果，不又找一遍；自己点「去找」照旧',async()=>{
+    await go('夜航船');await group('夜航船').waitFor();
+    await answer((await jobs())[0],{down:[],books:[item('w:3','夜航船')]});
+    age(.01);
+    await box.getByRole('button',{name:'关闭',exact:true}).click();
+    await page.fill('#query','夜航船');
+    await page.click('#find-more');
+    await state.getByText('这本找过了，就在下面。').waitFor();
+    assert.deepEqual([await group('夜航船').count(),(await jobs()).length],[1,0]);
+    await go('夜航船');
+    await group('夜航船').getByText(/^正在找/).waitFor();
+    assert.equal((await jobs()).length,1);
+    await box.getByRole('button',{name:'关闭',exact:true}).click();
+    await page.fill('#query','');
+  });
+  await step('网站一时报错：说明白下面是上次看到的，连上了自己收走；夹着看不见的字也送得到',async()=>{
+    await go('夜航\u0002船');
+    await group('夜航船').getByText(/^正在找/).waitFor();
+    net.read=2;
+    await open();
+    await state.getByText('这会儿连不上，下面是上次看到的样子。').waitFor();
+    await group('夜航船').waitFor();
+    await page.waitForFunction(()=>!document.querySelector('#panel p[role=status]').textContent,null,{timeout:16000});
+  });
   await step('别的设备存好的，打开这里就去把书架也刷新',async()=>{
     await go('水经注');await group('水经注').waitFor();
     await answer((await jobs())[0],{down:[],books:[item('w:3','水经注')]});

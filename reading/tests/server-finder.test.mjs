@@ -121,6 +121,20 @@ test('三天从找到那时算起；过期的清掉，里面还有等着存的�
   await f.answer((await f.take()).find(j=>j.key.startsWith('s:')),{done:'saved'});
   assert.deepEqual((await find('丁')).map(x=>x.text).sort(),['丙','丁'].sort(),'存好以后就按过期清掉');
 });
+test('攒到十二次就清最早的，但里面还有等着存的不清，那一本照样能存好',async()=>{
+  const f=fixture(),ids=[];
+  for(let i=0;i<12;i++){
+    ids.push(randomUUID());await f.finds({find:{id:ids[i],text:'第'+i+'本'}});
+    await f.answer((await f.take())[0],{books:[book('w:'+i)],down:[]});
+    f.DB.raw.prepare('UPDATE matrix_idempotency SET created_at=? WHERE key=?').run(new Date(Date.now()-(20-i)*60000).toISOString(),'f:'+ids[i]);
+  }
+  await f.finds({save:{id:ids[0],ref:'w:0'}});
+  const rows=await f.finds({find:{id:randomUUID(),text:'又一本'}});
+  assert.equal(rows.length,12);
+  assert.deepEqual([rows.some(x=>x.id===ids[0]),rows.some(x=>x.id===ids[1])],[true,false],'清的是没人要存的里面最早的');
+  const job=(await f.take()).find(j=>j.key==='s:'+ids[0]+':w:0');
+  assert.deepEqual(await (await f.answer(job,{done:'saved'})).json(),{done:true});
+});
 test('上次一本也没找到，再找一次就换掉那条；找到过书的留着',async()=>{
   const f=fixture(),find=()=>f.finds({find:{id:randomUUID(),text:'假书'}});
   await find();

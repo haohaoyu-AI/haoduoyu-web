@@ -334,6 +334,7 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={},checked
     const torn=same.length||id?[]:found.filter(({rival,id})=>rival&&id!==skip);
     if(torn.length===1)rivals.add(torn[0].id);
     const all=found.filter(({ask,id})=>ask||id===proved),like=!seen&&byId.has(proved)&&same.length===1?same[0].id:'';
+    if(like&&like!==skip)rivals.add(like);          // 还没问清，也别让另一个文件悄悄占去
     const exact=all.filter(({exact,id})=>exact&&id!==skip||id===proved||id===like);
     // 有一字不差的，就只问那一本；核对的和更像的不是同一条，两条都问。看着是另一版的排在后面。
     const maybe=(exact.length?exact:all).map(one=>one.id);

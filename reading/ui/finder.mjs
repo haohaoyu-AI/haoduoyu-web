@@ -29,8 +29,8 @@ export function createFinder({ui,call,refresh}){
   // shelved 是已经为它刷过书架的，queued 是正忙时又点的「存入书房」。
   const shelved=new Set(),queued=[];
   const showing=()=>list.isConnected&&ui.$('panel').open,say=text=>{if(!ui.signal.aborted)state.textContent=text;};
-  const cutOff='暂时连不上，请再打开一次',later='上一次还在送，稍等再点。',full='前面几本还没找完，等一等再找下一本。';
-  const clean=text=>text.normalize('NFC').replace(/\s+/g,' ').trim().slice(0,80).trim();
+  const cutOff='暂时连不上，请再打开一次',stay='这会儿连不上，下面是上次看到的样子。',later='上一次还在送，稍等再点。',full='前面几本还没找完，等一等再找下一本。';
+  const clean=text=>text.normalize('NFC').replace(/[\u0000-\u0008\u000e-\u001f\u007f]/g,'').replace(/\s+/g,' ').trim().slice(0,80).trim();
   function settle(next){
     const before=new Set(saving(finds||[])),done=next.flatMap(find=>find.books.filter(book=>before.has(find.id+book.ref)&&!book.save?.waiting));
     finds=next;
@@ -56,7 +56,7 @@ export function createFinder({ui,call,refresh}){
     unsure=null;
     if(ok&&body.find){last=null;if(clean(input.value)===body.find.text)input.value='';}
     const group=body.save&&next.find(find=>find.id===body.save.id),failed=group?.books.some(book=>book.ref===body.save.ref&&book.save);
-    say(ok?'':body.save&&!group?'这次找到的已经清掉了，要的话再找一次。':failed?'这本还没存成，原因写在它下面。':(body.find?'《'+body.find.text+'》':'')+'刚才没有送到，再点一次就好。');
+    say(ok?'':body.save&&!group?'这次找到的已经清掉了，要的话再找一次。':failed?'这本还没存成，原因写在它下面。':(body.find?'《'+body.find.text+'》':group?'《'+group.books.find(book=>book.ref===body.save.ref)?.title+'》':'')+'刚才没有送到，再点一次就好。');
   }
   async function load(){
     const mine=++turn;
@@ -65,9 +65,9 @@ export function createFinder({ui,call,refresh}){
       if(ui.signal.aborted||busy||mine<newest)return;
       newest=mine;
       if(unsure)result(unsure,next);
-      else if(state.textContent===cutOff||state.textContent===full&&next.filter(find=>find.waiting&&!old(find.at)).length<3)say('');
+      else if([cutOff,stay].includes(state.textContent)||state.textContent===full&&next.filter(find=>find.waiting&&!old(find.at)).length<3)say('');
       settle(next);
-    }catch{if(!ui.signal.aborted&&!busy){if(!finds&&!unsure)say(cutOff);wait();}}
+    }catch{if(!ui.signal.aborted&&!busy){if(!unsure&&!state.textContent)say(finds?stay:cutOff);if(finds)draw();wait();}}
   }
   // 没收到回信，也可能已经送到了：先看网站上有没有，再说结果。
   async function verify(body){
@@ -85,7 +85,8 @@ export function createFinder({ui,call,refresh}){
     unsure=body;
     say('还没连上，不知道刚才送到没有。连上以后会自己核对。');
   }
-  async function send(body){
+  // before 是前一本没送到时说的话，这一本顺利也不擦掉它。
+  async function send(body,before=''){
     if(busy){
       if(!body.save)return say(later);
       if(!queued.some(one=>one.save.ref===body.save.ref&&one.save.id===body.save.id))queued.push(body);
@@ -102,6 +103,7 @@ export function createFinder({ui,call,refresh}){
       newest=++turn;
       settle(next);
       result(body,next);
+      if(before&&!state.textContent)say(before);
     }catch(error){
       if(error?.many)say(full);
       else if(cut)say('没有送出去，请检查网络再试一次。');                              // 点的时候就没有网，不会送到
@@ -109,7 +111,7 @@ export function createFinder({ui,call,refresh}){
     }finally{
       busy=false;
       const more=queued.shift();
-      if(more&&!unsure&&!ui.signal.aborted)return void send(more);
+      if(more&&!unsure&&!ui.signal.aborted)return void send(more,state.textContent);
       queued.length=0;
       if(finds)draw();
       if(finds)wait();
@@ -122,11 +124,12 @@ export function createFinder({ui,call,refresh}){
     if(last?.text!==text||finds?.some(find=>find.id===last.id))last={id:crypto.randomUUID(),text};
     return send({find:last});
   }
-  function find(text){
+  // entering 是从书架的搜索框带着字进来的，多半是回来看结果，找到过就不自动再找。
+  function find(text,entering){
     const want=clean(text);
     if(!want)return;
     // 刚找过同一本就不再找一遍。
-    if(finds?.some(find=>find.text===want&&!stale(find)&&(find.waiting||!late(find.at)&&find.books.length)))return say('这本刚找过，就在下面。');
+    if(finds?.some(find=>find.text===want&&!stale(find)&&(find.waiting||(entering||!late(find.got||find.at))&&find.books.length)))return say('这本找过了，就在下面。');
     void seek(want);
   }
   function line(find,book){
@@ -162,6 +165,7 @@ export function createFinder({ui,call,refresh}){
       if(down&&find.books.length)box.append(el('small',down+'这次没连上，可能不全。','muted'));
       else if(down)box.append(el('p',find.down.length===all.length?'三处这次都没连上，还不知道有没有这本。':
         down+'这次没连上，那边有没有还不知道。'+names(all.filter(name=>!find.down.includes(name)))+'里没有。','muted'),again('再试一次'));
+      if(!find.waiting&&!find.books.length&&!find.down.includes('drive'))box.append(el('small','云盘里的 PDF 和 TXT 没有找。','muted'));
       if(stale(find)&&find.books.some(canSave))box.append(el('p','这是几天前找的，要存的话再找一次。','muted'),again('再找一次'));
       return box;
     }));
@@ -176,7 +180,7 @@ export function createFinder({ui,call,refresh}){
     if(!busy&&!unsure)say('');
     ui.panel('小书童找书',el('p','在你自己的云盘、维基文库和古登堡计划里找，后两个都是公版书。找到后你点了才存，不花钱。','muted'),form,state,list);
     until=Date.now()+10*60000;
-    void load().then(()=>{if(text)find(text);});
+    void load().then(()=>{if(text)find(text,true);});
   }
   ui.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
   window.addEventListener('online',()=>{if(unsure)void load();},{signal:ui.signal});

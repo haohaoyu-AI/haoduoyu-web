@@ -65,7 +65,8 @@ async function change(request, env, owner) {
         else if (was.text === text && !was.books?.length) old.add(id);              // 上次一本也没找到，这次的换掉它
       }
       if (waiting >= 3) throw fail(429, 'FINDER_BUSY', '前面几本还没找完');
-      for (const row of finds.slice(0, Math.max(0, finds.length - keep + 1))) old.add(row.key.slice(2));
+      // 最多留十二次，从最早的清起；里面还有等着存的一样先留着。
+      for (const row of finds.filter(row => !saving(row.key.slice(2))).slice(0, Math.max(0, finds.length - keep + 1))) old.add(row.key.slice(2));
       for (const id of old) forget(store, actor, id);
       put(store, actor, 'f:' + find.id, {text});
       return {};
