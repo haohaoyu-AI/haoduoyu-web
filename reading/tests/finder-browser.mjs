@@ -128,6 +128,160 @@ async function walk(width,height,mobile){
   await context.close();close();
   console.log('✓ '+width+' × '+height+' 找书走通');
 }
+// 网不好、那边没人接、三处都没连上、缺了几篇：每样都照实说，不多排，不给走不通的路。
+async function rough(width,height,mobile){
+  const {origin,env,close}=await startPreview();
+  const context=await browser.newContext({viewport:{width,height},isMobile:mobile,hasTouch:mobile});
+  const page=await context.newPage(),errors=[],box=page.locator('#panel'),state=box.locator('p[role=status]'),input=box.getByLabel('要找的书');
+  page.setDefaultTimeout(9000);
+  page.on('pageerror',e=>errors.push(e.message));
+  const desk=async body=>(await fetch(origin+'/api/reading/finder',{method:'POST',body:JSON.stringify(body),
+    headers:{'content-type':'application/json','x-reading-desk':'1',authorization:'Bearer '+env.DRIVE_ARCHIVE_SYNC_TOKEN}})).json();
+  const jobs=async()=>(await desk({action:'take'})).jobs,answer=(job,reply)=>desk({action:'answer',key:job.key,at:job.at,reply});
+  const age=days=>env.DB.raw.prepare("UPDATE matrix_idempotency SET created_at=? WHERE actor LIKE 'reading-find:%'").run(new Date(Date.now()-days*86400000).toISOString());
+  const wipe=()=>env.DB.raw.exec("DELETE FROM matrix_idempotency WHERE actor LIKE 'reading-find:%'");
+  const open=async()=>{if(await box.evaluate(d=>d.open))await box.getByRole('button',{name:'关闭',exact:true}).click();
+    await page.click('#import');await box.getByRole('button',{name:'让小书童去找'}).click();await input.waitFor();await page.waitForTimeout(300);};
+  const go=async text=>{await input.fill(text);await box.getByRole('button',{name:'去找'}).click();};
+  const group=text=>box.locator('.answer').filter({has:page.getByRole('heading',{name:text,exact:true})}),row=title=>box.locator('.found',{hasText:'《'+title+'》'});
+  const shot=async name=>{assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'横向溢出 '+name);await page.screenshot({path:dir+'/'+width+'-坏网-'+name+'.png'});};
+  const item=(ref,title,more)=>({ref,title,author:'张某',language:'中文',format:'epub',size:0,source:'wikisource',edition:'共 12 篇，转成简体',have:false,...more});
+  // reply 掐断写的回信（其实送到了），way 连送都没送到，read 连看也看不了，slow 让下一次看列表晚到。
+  const net={reply:0,way:0,read:0,slow:0},said=[];
+  await page.route('**/api/reading/wishes',async r=>{
+    if(r.request().method()==='PUT'){if(net.way>0){net.way--;return r.abort();}if(net.reply>0){net.reply--;await r.fetch();return r.abort();}return r.continue();}
+    if(net.read>0){net.read--;return r.abort();}
+    if(net.slow){const wait=net.slow;net.slow=0;const old=await r.fetch();await new Promise(done=>setTimeout(done,wait));return r.fulfill({response:old});}
+    return r.continue();
+  });
+  await page.goto(origin+'/reading/');
+  await page.locator('#import:enabled').waitFor();
+  await page.exposeFunction('heard',text=>said.push(text));
+  await page.evaluate(()=>{const panel=document.querySelector('#panel');new MutationObserver(()=>window.heard(panel.querySelector('p[role=status]')?.textContent||'')).observe(panel,{childList:true,characterData:true,subtree:true});});
+
+  // 每一步都从空的开始，哪步坏了记下来，后面的照跑。
+  const bad=[];
+  const step=async(name,run)=>{
+    Object.assign(net,{reply:0,way:0,read:0,slow:0});wipe();said.length=0;
+    try{await open();await run();}
+    catch(error){bad.push(name);console.log('✗ '+width+' '+name+'：'+String(error.message).split('\n').slice(0,4).join(' '));}
+  };
+  await step('送到了但回信断了，先核对，再说正在找',async()=>{
+    net.reply=1;
+    await go('夜航船');
+    await page.waitForTimeout(400);
+    await group('夜航船').getByText(/^正在找/).waitFor({timeout:5000});
+    assert.equal(await input.inputValue(),'','送到了就清空');
+    assert.ok(!said.some(text=>/没有送/.test(text)),'明明送到了却说：'+said);
+    assert.equal((await jobs()).length,1);
+  });
+  await step('真的没送到，核对过才说，再点就好',async()=>{
+    net.way=1;
+    await go('山海经');
+    await state.getByText('刚才没有送到，再点一次就好。').waitFor();
+    assert.equal(await input.inputValue(),'山海经');
+    assert.equal((await jobs()).length,0);
+    await box.getByRole('button',{name:'去找'}).click();
+    await group('山海经').getByText(/^正在找/).waitFor();
+    assert.equal((await jobs()).length,1);
+  });
+  await step('核对也连不上时说不知道，那边已经找好了再点也不多排',async()=>{
+    net.reply=1;net.read=2;
+    await go('水经注');
+    await state.getByText(/^还没连上，不知道刚才送到没有/).waitFor();
+    await shot('不知道送到没有');
+    await answer((await jobs())[0],{down:[],books:[item('w:3','水经注')]});
+    await box.getByRole('button',{name:'去找'}).click();
+    await row('水经注').waitFor();
+    assert.equal((await jobs()).length,0,'同一本没有再排一次');
+    assert.equal(await group('水经注').count(),1);
+  });
+  await step('网一通自己对上，不用再点',async()=>{
+    net.reply=1;net.read=2;
+    await go('水经注');
+    await state.getByText(/^还没连上，不知道刚才送到没有/).waitFor();
+    await group('水经注').getByText(/^正在找/).waitFor({timeout:12000});
+    assert.equal(await state.innerText(),'','核对上了就不再说没连上');
+    assert.equal(await input.inputValue(),'');
+    assert.equal((await jobs()).length,1);
+  });
+  await step('存书的回信断了，核对出来就是正在存',async()=>{
+    await go('水经注');await group('水经注').waitFor();
+    await answer((await jobs())[0],{down:[],books:[item('w:3','水经注'),item('w:4','水经注疏')]});
+    await open();
+    net.reply=1;
+    await row('水经注疏').getByRole('button',{name:'存入书房'}).click();
+    await row('水经注疏').getByText('正在存…').waitFor({timeout:5000});
+    assert.deepEqual((await jobs()).map(j=>j.key.split(':').slice(2).join(':')),['w:4']);
+  });
+  await step('刚打开就点，晚到的旧列表不盖掉「正在存」；缺了几篇照实说',async()=>{
+    await go('水经注');await group('水经注').waitFor();
+    await answer((await jobs())[0],{down:[],books:[item('w:3','水经注'),item('w:4','水经注疏')]});
+    await open();
+    net.slow=1500;
+    await open();
+    await row('水经注').first().getByRole('button',{name:'存入书房'}).click();
+    await row('水经注').first().getByText('正在存…').waitFor();
+    await page.waitForTimeout(1700);
+    assert.equal(await row('水经注').first().getByRole('button').count(),0,'旧列表把「正在存」盖回去了');
+    await row('水经注疏').getByRole('button',{name:'存入书房'}).click();
+    await row('水经注疏').getByText('正在存…').waitFor();
+    for(const job of await jobs())await answer(job,{done:'saved',missing:job.key.endsWith('w:4')?2:undefined});
+    await open();
+    await row('水经注疏').getByText('已存进书房，缺 2 篇，篇名写在书的最后一页').waitFor({timeout:3000});
+    await row('水经注').first().getByText('已存进书房，关掉面板就能在书架上看到').waitFor();
+    await shot('缺了几篇');
+  });
+  await step('三本一直没人接，过期以后还能找新的；刚说的话不被擦掉',async()=>{
+    for(const text of ['甲书','乙书','丙书']){await go(text);await group(text).waitFor();}
+    await go('丁书');
+    await state.getByText('前面几本还没找完，等一等再找下一本。').waitFor();
+    await page.waitForTimeout(5500);
+    assert.match(await state.innerText(),/前面几本还没找完/);
+    age(4);
+    await box.getByRole('button',{name:'去找'}).click();
+    await group('丁书').getByText(/^正在找/).waitFor({timeout:3000});
+    assert.deepEqual((await jobs()).map(j=>j.text),['丁书']);
+  });
+  await step('三处都没连上，只说没连上，给再试；再试换掉那一条',async()=>{
+    await go('丁书');await group('丁书').waitFor();
+    await answer((await jobs())[0],{down:['drive','wikisource','gutenberg'],books:[]});
+    await open();
+    await group('丁书').getByText('三处这次都没连上，还不知道有没有这本。').waitFor({timeout:3000});
+    assert.ok(!/没有找到|换个写法/.test(await group('丁书').innerText()));
+    await shot('三处都没连上');
+    await group('丁书').getByRole('button',{name:'再试一次'}).click();
+    await group('丁书').getByText(/^正在找/).waitFor();
+    assert.equal(await group('丁书').count(),1);
+    // 只有一处没连上：那处不知道，和别处没有，分开说。
+    await answer((await jobs())[0],{down:['wikisource'],books:[]});
+    await open();
+    await group('丁书').getByText('维基文库这次没连上，那边有没有还不知道。你的云盘、古登堡计划里没有。').waitFor();
+    await shot('一处没连上');
+    await group('丁书').getByRole('button',{name:'再试一次'}).click();
+    await group('丁书').getByText(/^正在找/).waitFor();
+  });
+  await step('几天前找到的，那边已经不留了，让再找一次',async()=>{
+    await go('丁书');await group('丁书').waitFor();
+    await answer((await jobs())[0],{down:[],books:[item('w:5','丁书')]});
+    age(4);
+    await open();
+    await group('丁书').getByText('这是几天前找的，要存的话再找一次。').waitFor({timeout:3000});
+    assert.equal(await row('丁书').getByRole('button').count(),0);
+    await shot('几天前找的');
+    await group('丁书').getByRole('button',{name:'再找一次'}).click();
+    await group('丁书').getByText(/^正在找/).waitFor();
+    assert.equal(await group('丁书').count(),1);
+  });
+  assert.deepEqual(bad,[],'没走通的步骤');
+  assert.deepEqual(errors,[]);
+  await context.close();close();
+  console.log('✓ '+width+' × '+height+' 断网、过期、没连上都说得清');
+}
 const sizes=[[1360,900,false],[390,844,true],[320,640,true]];
-for(const size of sizes.filter(s=>!process.env.WIDTH||s[0]===+process.env.WIDTH))await walk(...size);
-await browser.close();
+try{
+  for(const size of sizes.filter(s=>!process.env.WIDTH||s[0]===+process.env.WIDTH)){
+    if(process.env.PART!=='rough')await walk(...size);
+    if(process.env.PART!=='walk'&&size[0]!==320)await rough(...size);
+  }
+}finally{await browser.close();}

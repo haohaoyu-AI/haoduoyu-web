@@ -386,3 +386,4 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--bg)
 .found .found-done{color:var(--green);font-weight:600}
 .found .found-bad{color:var(--red)}
 #find-more{display:block;margin:30px auto 0;max-width:100%;overflow-wrap:anywhere}
+.find-state:not(:empty){margin-top:12px}
