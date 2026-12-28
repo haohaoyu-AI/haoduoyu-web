@@ -3,6 +3,8 @@ import {notes} from './companion-store.mjs';
 
 export const kinds={mark:'划线',thought:'想法',excerpt:'摘抄'};
 export const kindOf=note=>note.kind||(note.thought?'thought':note.ai?'excerpt':'mark');
+// 只有新版明确标成「划线」、里面什么都没写的，才能在正文里一键删。旧版笔记没有类别，一律回笔记面板确认后再删。
+export const bare=note=>note?.kind==='mark'&&!note.thought&&!note.ai&&!note.question&&!note.pendingChat&&note.delivery!=='pending';
 export function createNotebook({scope,signal}){
   const listeners=new Set();
   const changed=()=>{for(const fn of listeners)fn();};
