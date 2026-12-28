@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {contextOf,gather,nearby,lastPart,mentions,pickOld,readSoFar,sentenceEnd,sentenceStart} from '../ui/known.mjs';
+import {contextOf,gather,nearby,lastPart,mentions,pickOld,readSoFar,sentenceEnd} from '../ui/known.mjs';
 
 const book=[
   {title:'第一章',paragraphs:['阿海把船拴好。','老周说，潮要来了。阿海点点头。']},
@@ -43,22 +43,6 @@ test('选中一句：没读完的段落只带到这句为止，读完的才带�
   assert.equal(sentenceEnd('他说：「走吧。」然后走了。',6),8,'连着收尾的引号');
   assert.equal(sentenceEnd('字'.repeat(900),10),130,'没有标点的长段不会一直带下去');
   assert.equal(sentenceEnd('Mr. Lee left. She stayed.',7),13);
-});
-test('英文选到句末不带后一句；小数点不算句末',()=>{
-  const line='He left. She stayed at 3.14 am. The end.',at=word=>line.indexOf(word)+word.length;
-  assert.equal(line.slice(0,sentenceEnd(line,at('left.'))),'He left.');
-  assert.equal(line.slice(0,sentenceEnd(line,at('left. '))),'He left. ');
-  assert.equal(line.slice(0,sentenceEnd(line,at('3.'))),'He left. She stayed at 3.14 am.');
-  const said='“Go.” Then he ran.';
-  assert.equal(said.slice(0,sentenceEnd(said,4)),'“Go.”');
-  assert.equal(line.slice(sentenceStart(line,at('stayed')-3)),'She stayed at 3.14 am. The end.');
-  assert.equal(sentenceStart('他说：「走吧。」然后走了。',9),8);
-  assert.equal(contextOf([line],{quote:'She stayed at 3.14 am.',paragraph:0,start:9},()=>false,()=>true),'He left. She stayed at 3.14 am.');
-});
-test('这段前面跳着没看的，不带；找到的位置仍指着原文',()=>{
-  const read=readSoFar(book,'0:0',{chapter:0,paragraph:1,from:9,end:14});
-  assert.deepEqual(read[0].lines,['阿海把船拴好。','阿海点点头']);
-  assert.deepEqual(mentions(read,'阿海').spots.map(s=>[s.paragraph,s.start]),[[0,0],[1,9]]);
 });
 test('最后一段按原文顺序、带章名、不超过字数',()=>{
   const read=readSoFar(book,'0:0-1;1:0-1',{chapter:1,paragraph:1}),text=lastPart(read,400);

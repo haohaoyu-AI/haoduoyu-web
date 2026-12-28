@@ -3,7 +3,7 @@ import {chapterRange,clearRange,excerpt,locateQuote} from './reader-selection.mj
 import {createPickMenu} from './pick-menu.mjs';
 import {erase,paint} from './highlight.mjs';
 import {bare,kindOf} from './notebook.mjs';
-import {contextOf,lastPart,mentions,readSoFar,sentenceEnd,sentenceStart} from './known.mjs';
+import {contextOf,lastPart,mentions,readSoFar,sentenceEnd} from './known.mjs';
 import {guideTool,pageTool,recapTool,talkTool} from './book-tools.mjs';
 import {joinSeen,readSeen} from '../merge.mjs';
 const clamp=(n,max=1)=>Math.max(0,Math.min(n,max));
@@ -29,8 +29,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   }
   const show=value=>prefs.script==='cn'&&converter?converter(value):value;
   let current,rendering,timer,reflow,touch,marks=[];
-  // 最近一小会儿每次看到的是哪几段的哪一截。一直在屏幕上停够这么久的才算读过，一晃而过的不算。
-  let watch=0,trail=[];
+  // 每一段的开头、结尾从什么时候起一直在屏幕上。停够这么久才算读过，一晃而过的不算。
+  let watch=0,since=new Map();
   const dwell=750;
   function theme(){
     app.dataset.theme=prefs.theme;
@@ -74,42 +74,25 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     return {lines,first:from,top,bottom};
   }
   function arm(wait=400){if(!watch)watch=setTimeout(look,wait);}
-  // 一段露出来的是从几成到几成。
-  function shown(line,top,low){
-    const at=line.getBoundingClientRect(),all=at.height||1;
-    return [at.top>=top-1?0:(top-at.top)/all,at.bottom<=low+1?1:(low-at.top)/all];
-  }
-  // 段落里连着看到了哪：接得上（最多差一行）才往下算，中间快速滑过去的就断在那里。
-  const joined=(line,from,i)=>from<=(current.reached.get(i)||0)+prefs.size*prefs.line/(line.offsetHeight||1);
-  // 记下真正读过的段落：从头到尾每一截都停过。小书童只用这些，不按位置去猜。
+  // 记下真正读过的段落：开头露出来停过，结尾也露出来停过。小书童只用这些，不按位置去猜。
   function look(){
     watch=0;
-    if(!current?.ready||current.review||document.hidden||!textual()){trail=[];return;}
-    if($('panel').open||companion.active){trail=[];return arm(1000);}
-    const {lines,first,top,bottom}=onScreen(),low=Math.min(bottom,tutor.top()),now=performance.now(),parts=new Map(),done=[];
-    for(let i=first;i<lines.length&&lines[i].getBoundingClientRect().top<low;i++)parts.set(i,shown(lines[i],top,low));
-    const key=[first,...parts.values()].join();
-    trail.push({now,parts,key});
-    // 留到够久的那一次为止，更早的不用了。
-    trail.splice(0,Math.max(0,trail.findLastIndex(t=>now-t.now>=dwell)));
-    const long=now-trail[0].now>=dwell;
-    if(long)for(const i of parts.keys()){
-      const all=trail.map(t=>t.parts.get(i));
-      if(all.includes(undefined))continue;
-      const from=Math.max(...all.map(p=>p[0])),to=Math.min(...all.map(p=>p[1]));
-      if(to>from&&joined(lines[i],from,i))current.reached.set(i,Math.max(current.reached.get(i)||0,to));
-      if(current.reached.get(i)>=1)done.push(i);
+    if(!current?.ready||current.review||document.hidden||!textual())return since.clear();
+    if($('panel').open||companion.active){since.clear();return arm(1000);}
+    const {lines,first,top,bottom}=onScreen(),low=Math.min(bottom,tutor.top()),now=performance.now(),showing=new Map(),done=[];
+    for(let i=first;i<lines.length;i++){
+      const at=lines[i].getBoundingClientRect();
+      if(at.top>=low)break;
+      if(at.top>=top-1)showing.set('from'+i,since.get('from'+i)??now);
+      if(at.bottom<=low+1)showing.set('to'+i,since.get('to'+i)??now);
+      if(now-showing.get('from'+i)>=dwell)current.begun.add(i);
+      if(now-showing.get('to'+i)>=dwell&&current.begun.has(i))done.push(i);
     }
-    if(!long||trail[0].key!==key)arm();
+    since=showing;
+    if([...showing.values()].some(t=>now-t<dwell))arm();
     const old=sync.read(current.book.id).seen||'',seen=joinSeen(old,done.length?current.index+':'+done.join():'');
     // 停着看不算动过进度，时间不变，免得只是打开看一眼就盖过另一台。
     if(seen!==old)sync.keep(current.book.id,{seen});
-  }
-  // 选着字的这一段，从头到眼前有没有跳着看。整段早就读过的也算没跳。
-  function unbroken(i){
-    if((readSeen(sync.read(current.book.id).seen).get(current.index)||[]).some(([from,to])=>from<=i&&i<=to))return true;
-    const line=text.querySelectorAll('p')[i],{top,bottom}=view.getBoundingClientRect();
-    return !!line&&joined(line,shown(line,top,bottom)[0],i);
   }
   // 现在停在哪：屏幕上最后一段看得完整的。
   function stop(){
@@ -139,7 +122,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     clearTimeout(reflow);
     clearTimeout(watch);
     watch=0;
-    trail=[];
+    since.clear();
     sync.reading(null);
     rendering?.abort();
     menu.hide();
@@ -190,8 +173,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     current.index=index;
     current.shortOffset=offset;
     current.ready=false;
-    current.reached=new Map();
-    trail=[];
+    current.begun=new Set();
+    since.clear();
     touch=null;
     menu.hide();
     marks=[];
@@ -269,8 +252,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const fresh=!(state.chapter>0||state.offset>.02),away=state.updatedAt>0&&Date.now()-state.updatedAt>2*86400000;
     $('recall').textContent=fresh?'先看看这本书讲什么':'上次读到哪了？';
     $('recall').dataset.start=fresh?'开书导读':'上次读到哪';
-    // 还没记下读过哪些段落的（刚升级时正读着的书），点了也讲不出来，先不放。
-    $('recall').hidden=!!source||doc.pictures&&!fresh||!fresh&&(!away||textual()&&!state.seen);
+    $('recall').hidden=!!source||doc.pictures&&!fresh||!fresh&&!away;
     if(source)return locate(source,previous||{bookId:book.id,paragraph:null,
       chapter:clamp(state.chapter,doc.chapters.length-1),offset:state.offset});
     view.focus({preventScroll:true});
@@ -395,13 +377,13 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   const read=(upto=stop())=>readSoFar(current.doc.chapters,sync.read(current.book.id).seen,upto);
   function who(pick){
     if(!textual())return null;
-    const {book,index}=current,paragraph=pick.paragraph??0,line=current.doc.chapters[index].paragraphs[paragraph]||'',whole=unbroken(paragraph);
+    const {book,index}=current,paragraph=pick.paragraph??0,line=current.doc.chapters[index].paragraphs[paragraph]||'';
     return {find:name=>{
       // 界面可能换成了简体，原文里要按原来的字找。
       const plain=text.querySelectorAll('p')[paragraph]?.textContent||'',from=Math.max(0,Number.isInteger(pick.start)?pick.start:plain.indexOf(name));
       const original=line.slice(from,from+name.length);
       // 选着字的这一段不一定看完了，只取到这句话为止。
-      const upto={chapter:index,paragraph,from:whole?0:sentenceStart(line,from),end:sentenceEnd(line,from+name.length)};
+      const upto={chapter:index,paragraph,end:sentenceEnd(line,from+name.length)};
       const same=original&&show(original)===name?original:name;
       return mentions(read(upto),same);
     },jump:spot=>{
@@ -434,7 +416,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const range=chapterRange(text)?.cloneRange()||pick.ranges?.[0];
     const before=range?.getBoundingClientRect().top;
     const done=readSeen(sync.read(current.book.id).seen).get(current.index)||[],lines=Array.from(text.querySelectorAll('p'),p=>p.textContent);
-    const context=pick.context&&contextOf(lines,pick,i=>done.some(([from,to])=>from<=i&&i<=to),unbroken);
+    const context=pick.context&&contextOf(lines,pick,i=>done.some(([from,to])=>from<=i&&i<=to),i=>current.begun.has(i));
     tutor.open({source:place(pick),kind,sentence:pick.sentence,context:context||'',chapter:chapterText(),who:who(pick)});
     clearRange(text);
     if(!range)return;
