@@ -1,25 +1,46 @@
-// 只看读过的部分：从开头到读到过的最远处。人物小卡、「上次读到哪」都从这里取文字，后面的一个字也不带出去。
-// 全在本机算，不联网。
-const total=lines=>lines.reduce((n,line)=>n+line.length,0);
-/** 读过的段落，按章给出。limit：{chapter,offset}；upto：正在看的那段（选中的字一定算读过）。 */
-export function readSoFar(chapters,limit,upto=null){
-  const out=[],last=Math.max(limit?.chapter??-1,upto?.chapter??-1);
-  for(let i=0;i<=Math.min(last,chapters.length-1);i++){
-    const lines=chapters[i].paragraphs;
-    let count=lines.length;
-    // 正在看的那段之前的都算：往前翻过的，说出来也不算剧透。
-    if(i>=(limit?.chapter??-1)&&!(i<(upto?.chapter??-1))){
-      count=0;
-      if(i===limit?.chapter){
-        // 位置记的是这一章的几分之几。读到一半的那段不算。
-        const room=total(lines)*Math.min(1,Math.max(0,limit.offset||0));
-        for(let seen=0;count<lines.length&&seen+lines[count].length<=room+1;count++)seen+=lines[count].length;
-      }
-      if(i===upto?.chapter)count=Math.max(count,(upto.paragraph??-1)+1);
-    }
-    if(count)out.push({chapter:i,title:chapters[i].title,lines:lines.slice(0,count)});
+// 只看真正读过的部分：在屏幕上停留过、又不超过现在停的地方。跳过去的章节不算，后面看过一眼的也不算。
+// 人物小卡、「上次读到哪」都从这里取文字。没有记录就少带，不按位置去猜。全在本机算，不联网。
+import {readSeen} from '../merge.mjs';
+
+/**
+ * 读过的段落，按章给出。seen：停留过的段落（写法见 merge.mjs）。stop：{chapter,paragraph} 现在停在哪一段，这段也算在内。
+ * stop.end：正选着字的那段不一定看完了，只取到第几个字。at 是每一行在原章里的第几段。
+ */
+export function readSoFar(chapters,seen,stop){
+  const out=[],map=readSeen(seen);
+  if(!stop)return out;
+  if(stop.end)map.set(stop.chapter,[...(map.get(stop.chapter)||[]),[stop.paragraph,stop.paragraph]]);
+  for(const i of [...map.keys()].sort((a,b)=>a-b)){
+    if(i>stop.chapter||!chapters[i])continue;
+    const lines=chapters[i].paragraphs,last=Math.min(lines.length-1,i===stop.chapter?stop.paragraph:Infinity),at=new Set();
+    for(const [from,to] of map.get(i))for(let k=from;k<=Math.min(to,last);k++)at.add(k);
+    const order=[...at].sort((a,b)=>a-b);
+    if(order.length)out.push({chapter:i,title:chapters[i].title,at:order,
+      lines:order.map(k=>stop.end&&i===stop.chapter&&k===stop.paragraph?lines[k].slice(0,stop.end):lines[k])});
   }
   return out;
+}
+/** 第 at 个字所在的那句话到哪结束。已经选到句末的，不再带上后一句。没有标点的长段最多再带 120 字。 */
+export function sentenceEnd(line,at){
+  const done=/[。！？!?…][”’」』）"]*$/u.test(line.slice(0,at)),rest=line.slice(at);
+  if(done)return at+/^[”’」』）"]*/u.exec(rest)[0].length;
+  const end=/[。！？!?…]+[”’」』）"]*|\.(?=\s|$)/u.exec(rest);
+  return Math.min(end?at+end.index+end[0].length:line.length,at+120);
+}
+/**
+ * 选中一句时，带上它前后的话。整段都读过才给整段；没读完的只到这句话为止，后面的不带。
+ * lines 是页面上的各段，from 是从哪段第几个字选起，read(段) 说这段读完没有，begun(段) 说这段是不是从头看下来的。
+ */
+export function contextOf(lines,{paragraph,start,quote},read,begun){
+  if(!Number.isInteger(paragraph)||!Number.isInteger(start)||!lines[paragraph])return '';
+  const parts=quote.split('\n'),last=paragraph+parts.length-1,out=[];
+  for(let i=paragraph;i<=last;i++){
+    const line=lines[i]||'';
+    if(read(i)){out.push(line);continue;}
+    const from=i>paragraph||begun(i)?0:line.slice(0,start).search(/[^。！？!?…]*$/u);
+    out.push(line.slice(from,i<last?undefined:sentenceEnd(line,(i>paragraph?0:start)+parts.at(-1).length)));
+  }
+  return out.join('\n');
 }
 /** 读过的最后一段文字，最多 max 个字，按原文顺序，带章名。 */
 export function lastPart(read,max=6000){
@@ -33,7 +54,9 @@ export function lastPart(read,max=6000){
       taken.unshift(line.length>room?line.slice(-room):line);
       room-=line.length+1;
     }
-    if(taken.length)parts.unshift('【'+read[i].title+'】\n'+taken.join('\n'));
+    // 中间跳过没看的地方标一下，免得前后被当成连着的。
+    const at=read[i].at?.slice(-taken.length);
+    if(taken.length)parts.unshift('【'+read[i].title+'】\n'+taken.map((line,k)=>(at&&at[k]>(k?at[k-1]+1:0)?'……\n':'')+line).join('\n'));
   }
   return parts.join('\n');
 }
@@ -48,8 +71,8 @@ export function mentions(read,name,{first=3,last=5,room=220}={}){
   const word=name.trim(),all=[];
   if(!word)return {count:0,spots:[]};
   const same=/^[\x20-\x7e]+$/.test(word)?new RegExp('(?<![A-Za-z])'+word.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?![A-Za-z])','iu'):null;
-  for(const {chapter,title,lines} of read)for(const [paragraph,line] of lines.entries()){
-    const at=same?line.search(same):line.indexOf(word);
+  for(const {chapter,title,lines,at:order} of read)for(const [i,line] of lines.entries()){
+    const paragraph=order?order[i]:i,at=same?line.search(same):line.indexOf(word);
     if(at>=0)all.push({chapter,title,paragraph,start:at,text:around(line,at,word.length,room),quote:line.slice(at,at+word.length)});
   }
   const spots=all.length<=first+last?all:[...all.slice(0,first),...all.slice(-last)];

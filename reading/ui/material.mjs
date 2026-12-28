@@ -1,6 +1,6 @@
 // 摘抄送进工作台已有的「我的素材」。不新建写作模块，也不碰写作流程：
 // 先按原来的办法存成一条碎碎念（编号就是笔记编号，不会重复），再引用其中本人划的和写的那部分。
-// 每一步都能重来：碎碎念查得到回执，同一段引用服务端只记一次。
+// 每一步都能重来：碎碎念查得到回执，引用过的先查出来，不再引用第二次。
 import {publish} from './companion-publish.mjs';
 
 export const material='写作素材';
@@ -32,11 +32,13 @@ export async function toMaterial({note,text,csrf,signal,keep}){
       if(result!=='pending')await keep({delivery:result});
       if(result!=='saved')return result;
     }
-    const {status,data}=await call('note-entries/'+note.id,signal);
-    if(status===404||data?.deleted)return 'gone';
-    if(status!==200||typeof data?.text!=='string')return refused(status);
-    const cut=data.text.indexOf('\n\nAI 整理\n'),end=cut<0?data.text.length:cut;
-    const sent=await call('ideas/organize',signal,{id:note.id,version:data.version,request_id:crypto.randomUUID(),choices:[{kind:'writing',start:0,end}]},csrf);
+    // 先看它是不是已经在素材里。在工作台改过那条碎碎念以后，服务端认不出是同一段，这里不查就会再多一条。
+    const {status,data}=await call('ideas/organize?note='+note.id,signal),row=data?.note;
+    if(status===404)return 'gone';
+    if(status!==200||typeof row?.text!=='string')return refused(status);
+    if(data.references?.some(r=>r.kind==='writing'))return 'saved';
+    const cut=row.text.indexOf('\n\nAI 整理\n'),end=cut<0?row.text.length:cut;
+    const sent=await call('ideas/organize',signal,{id:note.id,version:row.version,request_id:crypto.randomUUID(),choices:[{kind:'writing',start:0,end}]},csrf);
     return sent.status===200&&(sent.data?.refs?.length||sent.data?.skipped)?'saved':refused(sent.status);
   }catch(error){
     if(signal.aborted)throw error;

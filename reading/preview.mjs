@@ -34,7 +34,7 @@ export function syntheticEnvironment(origin) {
 // 假云盘、假问答都只活在这个进程里。书、划线和回答全是现编的。
 export async function startPreview(port=0,{cloud=true,answer}={}) {
   let origin, test;
-  const drive=simulatedDrive(),tutor=simulatedTutor(answer),speech={heard:[],fail:0},entries={saved:new Map(),refs:[]};
+  const drive=simulatedDrive(),tutor=simulatedTutor(answer),speech={heard:[],fail:0,wait:0},entries={saved:new Map(),refs:[],refuse:()=>0};
   if(cloud){
     await fillShelf(drive);
     const real=globalThis.fetch;
@@ -56,7 +56,13 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
         for await(const chunk of req)chunks.push(chunk);
         const body=chunks.length?JSON.parse(Buffer.concat(chunks)):null,id=path.split('/').at(-1);
         const ok=data=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({data}));
-        if(path.endsWith('organize')){entries.refs.push(body);return ok({refs:['r'+entries.refs.length],skipped:0});}
+        if(path.endsWith('organize')){
+          if(body){entries.refs.push(body);return ok({refs:['r'+entries.refs.length],skipped:0});}
+          const row=entries.saved.get(new URL(req.url,origin).searchParams.get('note'));
+          return row&&!row.gone?ok({note:row,references:entries.refs.filter(r=>r.id===row.id).map(()=>({kind:'writing'}))}):res.writeHead(404).end();
+        }
+        const refused=req.method==='PUT'&&entries.refuse(body.text);
+        if(refused)return res.writeHead(refused).end();
         if(req.method==='PUT')entries.saved.set(id,{id,version:1,text:body.text});
         const row=entries.saved.get(id);
         return path.includes('/operations/')?ok(row?{found:true,...row}:{found:false}):row?ok(row):res.writeHead(404).end();
@@ -67,6 +73,7 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
         for await(const chunk of req)size+=chunk.length;
         speech.heard.push({size,type:req.headers['content-type'],length:Number(req.headers['x-audio-duration-ms']),csrf:!!req.headers['x-csrf-token']});
         const failed=speech.fail>0&&speech.fail--;
+        if(speech.wait)await new Promise(done=>setTimeout(done,speech.wait));
         return res.writeHead(failed?502:200,{'Content-Type':'application/json'}).end(JSON.stringify(failed?{error:{message:'转写服务暂时忙'}}:{data:{text:'这是嘴上说的一句。'}}));
       }
       if (path.startsWith('/api/reading/')) {

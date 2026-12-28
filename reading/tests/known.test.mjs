@@ -1,29 +1,53 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {gather,nearby,lastPart,mentions,pickOld,readSoFar} from '../ui/known.mjs';
+import {contextOf,gather,nearby,lastPart,mentions,pickOld,readSoFar,sentenceEnd} from '../ui/known.mjs';
 
 const book=[
   {title:'第一章',paragraphs:['阿海把船拴好。','老周说，潮要来了。阿海点点头。']},
   {title:'第二章',paragraphs:['灯塔亮了。','守塔的是老周的弟弟。','阿海后来才知道，凶手就是他。']},
   {title:'第三章',paragraphs:['结局在这里。']}
 ];
-test('只到读过的最远处，读到一半的那段和后面的都不带',()=>{
-  assert.deepEqual(readSoFar(book,null),[]);
-  assert.deepEqual(readSoFar(book,{chapter:1,offset:0}).map(c=>c.lines.length),[2]);
-  const half=readSoFar(book,{chapter:1,offset:.6});
-  assert.deepEqual(half.map(c=>c.lines.length),[2,2]);
-  assert.ok(!JSON.stringify(half).includes('凶手'));
-  assert.deepEqual(readSoFar(book,{chapter:1,offset:1}).map(c=>c.lines.length),[2,3]);
-  // 正在看的那段算读过，后一段仍不算。
-  assert.deepEqual(readSoFar(book,{chapter:0,offset:.1},{chapter:1,paragraph:1}).map(c=>[c.chapter,c.lines.length]),[[0,2],[1,2]]);
-  assert.deepEqual(readSoFar(book,{chapter:9,offset:1}).length,3);
+const size=read=>read.map(c=>[c.chapter,c.lines.length]);
+test('只算真正停留过的段落，且不超过现在停的地方',()=>{
+  assert.deepEqual(readSoFar(book,'',{chapter:2,paragraph:0}),[],'没有记录就是没有，不按位置去猜');
+  assert.deepEqual(readSoFar(book,'0:0-1',null),[]);
+  assert.deepEqual(size(readSoFar(book,'0:0-1;1:0-1',{chapter:1,paragraph:2})),[[0,2],[1,2]]);
+  // 往后看过又翻回来：停在哪就到哪，后面看过的也不带。
+  assert.deepEqual(size(readSoFar(book,'0:0-1;1:0-2;2:0',{chapter:1,paragraph:0})),[[0,2],[1,1]]);
+  assert.deepEqual(readSoFar(book,'1:0-2',{chapter:0,paragraph:1}),[]);
+  // 跳过去的那一章不算，段落编号仍是原章里的。
+  const skipped=readSoFar(book,'0:1;2:0',{chapter:2,paragraph:0});
+  assert.deepEqual(skipped.map(c=>[c.chapter,c.at]),[[0,[1]],[2,[0]]]);
+  assert.deepEqual(readSoFar(book,'0:0-900;77:1',{chapter:80,paragraph:0}).map(c=>c.at),[[0,1]],'记录比书长也不出错');
 });
-test('翻回前面看时，后面读过的章节仍算读过，中间不会漏',()=>{
-  const read=readSoFar(book,{chapter:2,offset:1},{chapter:0,paragraph:0});
-  assert.deepEqual(read.map(c=>c.lines.length),[2,3,1]);
+test('前面短、后面长的一章，也只到停留过的那段',()=>{
+  const uneven=[{title:'夜',paragraphs:[...Array(70).fill('「嗯。」'),'凶手就是管家。'+'雨'.repeat(4000),'尾声。']}];
+  const text=JSON.stringify(readSoFar(uneven,'0:0-66',{chapter:0,paragraph:66}));
+  assert.ok(!text.includes('凶手'));
+  assert.equal(readSoFar(uneven,'0:0-66',{chapter:0,paragraph:66})[0].lines.length,67);
+});
+test('正选着字的那段只取到这句话为止',()=>{
+  const read=readSoFar(book,'0:0-1',{chapter:1,paragraph:2,end:7});
+  assert.deepEqual(read.at(-1).lines,['阿海后来才知道']);
+  assert.ok(!JSON.stringify(read).includes('凶手'));
+});
+test('选中一句：没读完的段落只带到这句为止，读完的才带整段',()=>{
+  const lines=['阿满推门进来。他看见桌上的信，愣住了。信是他自己写的。','第二段在后面。结局在这里。'],never=()=>false,always=()=>true;
+  const pick=(quote,paragraph=0)=>({quote,paragraph,start:lines[paragraph].indexOf(quote.split('\n')[0])});
+  assert.equal(contextOf(lines,pick('桌上的信'),never,always),'阿满推门进来。他看见桌上的信，愣住了。');
+  assert.equal(contextOf(lines,pick('桌上的信'),never,never),'他看见桌上的信，愣住了。','没从头看下来的，前面也不带');
+  assert.equal(contextOf(lines,pick('桌上的信'),always,always),lines[0]);
+  assert.equal(contextOf(lines,pick('愣住了。'),never,always),'阿满推门进来。他看见桌上的信，愣住了。','选到句末不带后一句');
+  assert.equal(contextOf(lines,pick('信是他自己写的。\n第二段'),never,always),lines[0]+'\n第二段在后面。');
+  assert.equal(contextOf(lines,{quote:'章名',paragraph:null,start:null},always,always),'');
+  assert.equal(sentenceEnd('他说：「走吧。」然后走了。',6),8,'连着收尾的引号');
+  assert.equal(sentenceEnd('字'.repeat(900),10),130,'没有标点的长段不会一直带下去');
+  assert.equal(sentenceEnd('Mr. Lee left. She stayed.',7),13);
 });
 test('最后一段按原文顺序、带章名、不超过字数',()=>{
-  const read=readSoFar(book,{chapter:1,offset:.6}),text=lastPart(read,400);
+  const read=readSoFar(book,'0:0-1;1:0-1',{chapter:1,paragraph:1}),text=lastPart(read,400);
+  assert.ok(!text.includes('……'));
+  assert.match(lastPart(readSoFar(book,'1:0,2',{chapter:1,paragraph:2}),400),/灯塔亮了。\n……\n阿海后来/,'中间没看的地方标出来');
   assert.ok(text.indexOf('【第一章】')<text.indexOf('【第二章】'));
   assert.ok(text.endsWith('守塔的是老周的弟弟。'));
   const long=[{title:'长',lines:Array(50).fill('字'.repeat(300))}];
@@ -31,7 +55,7 @@ test('最后一段按原文顺序、带章名、不超过字数',()=>{
   assert.ok(lastPart([{title:'长',lines:['字'.repeat(9000)]}],1000).length<1100);
 });
 test('名字在哪出现过：给总数、最早和最近几处，能指回原文；英文按整词找',()=>{
-  const read=readSoFar(book,{chapter:1,offset:1}),{count,spots}=mentions(read,'老周');
+  const read=readSoFar(book,'0:1;1:0-2',{chapter:1,paragraph:2}),{count,spots}=mentions(read,'老周');
   assert.equal(count,2);
   assert.deepEqual(spots.map(s=>[s.chapter,s.paragraph,s.start]),[[0,1,0],[1,1,4]]);
   assert.equal(mentions(read,'王五').count,0);assert.equal(mentions(read,'  ').count,0);

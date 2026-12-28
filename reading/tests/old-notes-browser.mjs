@@ -1,5 +1,5 @@
 // node tests/old-notes-browser.mjs  升级后旧笔记的回归：先 node build.mjs。全是合成数据。
-// 旧版笔记没有类别。只写了问题、回答还没取回、入库结果待核对的，都不能被正文里的「删划线」绕过确认删掉。
+// 旧版笔记没有类别，也没有建立时间。只写了问题、回答还没取回、入库结果待核对的，都不能被正文里的「删划线」绕过确认删掉。
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
@@ -24,7 +24,7 @@ try{
     db.close();
     return all;
   },add);
-  const old=(id,paragraph,quote,more)=>({id,revision:1,created:1,updated:1,thought:'',ai:'',question:'',
+  const old=(id,paragraph,quote,more)=>({id,revision:1,updated:1,thought:'',ai:'',question:'',
     source:{bookId:book,title:'潮汐笔记',author:'小舟',chapter:0,chapterTitle:'第一章 退潮',offset:0,paragraph,quote},...more});
   await page.locator('#books').getByRole('button',{name:'阅读《潮汐笔记》',exact:true}).tap();
   const fresh=page.getByRole('button',{name:'从头看'}),title=page.getByRole('heading',{name:'第一章 退潮'});

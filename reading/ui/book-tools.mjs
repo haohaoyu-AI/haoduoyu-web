@@ -18,9 +18,9 @@ export const guideTool=({author,titles=[],opening=async()=>''})=>({label:'开书
   const names=titles.filter(Boolean).slice(0,60).join('、').slice(0,1500),first=(await opening()).slice(0,1500);
   return {chapterTitle:'',quote:['作者：'+(author||'没有写明'),names&&'目录：'+names,first&&'开头：\n'+first].filter(Boolean).join('\n'),question:bookPrompts.guide};
 }});
-export const recapTool=part=>({label:'上次读到哪',build:async()=>{
+export const recapTool=(part,none='还没有读过的文字可以说')=>({label:'上次读到哪',build:async()=>{
   const quote=await part();
-  if(!quote.trim())throw stop('还没有读过的文字可以说');
+  if(!quote.trim())throw stop(none);
   return {quote,question:bookPrompts.recap};
 }});
 // 先由书童问，再由本人说。回答在「写想法」里写或说，有草稿、不会丢；原话先存好，再谈整理。

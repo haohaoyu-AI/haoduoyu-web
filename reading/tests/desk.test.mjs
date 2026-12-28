@@ -10,9 +10,12 @@ const excerpt=(more={},from={})=>({source:source(from),thought:'',ai:'',kind:'ex
 function folder(){
   const files=new Map();
   let records=null;
-  return {files,async run(...items){
-    const merged=mergeRecords(records,items),{out,file}=await excerpts(merged.file,async name=>files.get(name)??null,site);
+  // half：摘抄写好了，正式的记录没写成就断了，只留下动手前存的打算。
+  return {files,async run(...items){return this.go(false,items);},async half(...items){return this.go(true,items);},async go(half,items){
+    const merged=mergeRecords(records,items),{out,plan,file}=await excerpts(merged.file,async name=>files.get(name)??null,site);
+    if(out.size)records=recordsText({...merged.was,...plan});
     for(const [name,{text}] of out)files.set(name,text);
+    if(half)return;
     records=recordsText(file);
     return {...merged,wrote:[...out.keys()]};
   }};
@@ -43,6 +46,51 @@ test('主人在 Obsidian 里改过的不动，删掉的不补，自己加的字�
   assert.ok(!text.includes('第三句')&&!text.includes('第四句'));
   assert.ok(text.includes('我自己写的一段。')&&text.includes('第五句'));
   assert.deepEqual((await f.run()).wrote,[]);
+});
+test('写到一半断了，下次跑之前又改、改回去或删掉，都跟得上；主人这时改过的仍不动',async()=>{
+  const name='潮汐笔记.md',v=(stamp,past,thought)=>item(1,thought===null?null:excerpt({thought}),past,stamp);
+  const start=async()=>{const f=folder();await f.run(v('stamp-01',[],'第一版'));await f.half(v('stamp-02',['stamp-01'],'第二版'));assert.ok(f.files.get(name).includes('第二版'));return f;};
+  for(const [thought,want] of [['第三版','第三版'],['第一版','第一版'],[null,null]]){
+    const f=await start(),three=v('stamp-03',['stamp-01','stamp-02'],thought);
+    await f.half(three);await f.run(three);
+    assert.deepEqual(f.files.get(name).match(/第.版/g),want&&[want]);
+    assert.deepEqual((await f.run()).wrote,[]);
+  }
+  const f=await start();
+  f.files.set(name,f.files.get(name).replace('第二版','第二版，我又补了一句'));
+  await f.run(v('stamp-03',['stamp-01','stamp-02'],'第三版'));
+  assert.ok(f.files.get(name).includes('我又补了一句')&&!f.files.get(name).includes('第三版'));
+  // 第一次就断的：没写成的补上，写成了又删的移走。
+  const g=folder();await g.half(v('stamp-01',[],'第一版'));await g.run(v('stamp-02',['stamp-01'],null));
+  assert.ok(!g.files.get(name).includes('第一版'));
+});
+test('一处删、另一处改，书房留下来的那条也回到摘抄里；主人自己删过、改过的不补不动',async()=>{
+  const name='潮汐笔记.md',v=(stamp,past,thought)=>item(1,thought===null?null:excerpt({thought}),past,stamp);
+  // 手机删了、已经收走；电脑离线时改过同一条，后来才联网。
+  const f=folder();
+  await f.run(v('stamp-01',[],'第一版'));f.files.set(name,f.files.get(name)+'\n我自己写的一段。\n');
+  await f.run(v('stamp-02',['stamp-01'],null));
+  assert.ok(!f.files.get(name).includes('第一版'));
+  await f.run(v('stamp-03',['stamp-01'],'电脑上改的'));
+  assert.ok(f.files.get(name).includes('电脑上改的')&&f.files.get(name).includes('我自己写的一段。'));
+  await f.run(v('stamp-04',['stamp-01','stamp-02','stamp-03'],'后来又改'));
+  assert.deepEqual([f.files.get(name).includes('后来又改'),f.files.get(name).includes('电脑上改的')],[true,false],'以后再改也跟得上');
+  assert.deepEqual((await f.run()).wrote,[]);
+  // 写回去的半路断了，再来一次也只有一份。
+  const h=folder();
+  await h.run(v('stamp-01',[],'第一版'));await h.run(v('stamp-02',['stamp-01'],null));
+  await h.half(v('stamp-03',['stamp-01'],'电脑上改的'));await h.run(v('stamp-03',['stamp-01'],'电脑上改的'));
+  assert.equal(h.files.get(name).match(/电脑上改的/g).length,1);
+  // 主人先在 Obsidian 里删掉或改过，书房再删、再留下：删的不补，改的不动。
+  for(const mine of [text=>text.replace(/<!-- 书房 note-0001 -->[^]*<!-- 书房完 note-0001 -->\n/,''),text=>text.replace('第一版','第一版，我补的')]){
+    const g=folder();
+    await g.run(v('stamp-01',[],'第一版'));
+    const own=mine(g.files.get(name));g.files.set(name,own);
+    await g.run(v('stamp-02',['stamp-01'],null));
+    assert.deepEqual((await g.run()).wrote,[]);
+    await g.run(v('stamp-03',['stamp-01'],'电脑上改的'));await g.run(v('stamp-04',['stamp-01','stamp-02','stamp-03'],'后来又改'));
+    assert.equal(g.files.get(name),own);
+  }
 });
 test('同名不同作者分开放，文件名里的怪字符去掉，正文冒充标记也认不错',async()=>{
   const f=folder();
