@@ -21,60 +21,85 @@ async function transcribe(blob,length,csrf,signal){
     throw new Error(controller.signal.aborted?'转文字太久没有回来':'没有传上去，请检查网络');
   }finally{clearTimeout(timer);signal.removeEventListener('abort',stop);}
 }
-/** onText 收到转好的原话。返回要放进页面的一小块：按钮和一句状态。 */
+/** onText 收到转好的原话。返回要放进页面的一小块：按钮和一句状态。pending() 说明还有没有没写成字的话。 */
 export function speakButton({signal,csrf,check,onText}){
   const box=el('div',null,'speak'),hold=el('button','按住说话','line speak-hold'),status=el('span','','speak-state');
   hold.type='button';
   status.setAttribute('role','status');
   box.append(hold,status);
-  let down=false,busy=false,kept=null;
-  const say=text=>{status.replaceChildren(text);};
+  // now：正按着的这一次。latest：最近按的一次，只有它能改提示。kept：录好了还没写成字的，按先后排着。
+  let now=null,latest=null,busy=false;
+  const kept=[],hint='按住不放，说完再松开';
+  // 还有没转成的话时，不管提示什么，后面都留着「再试一次」。
+  const tell=(text='')=>{
+    if(signal.aborted)return;
+    const again=kept.length&&!busy&&!now?el('button','再试一次','text-button'):'';
+    if(again){again.type='button';again.onclick=()=>void send();}
+    status.replaceChildren(text,...(again?[' ',again]:[]));
+  };
   async function send(){
-    busy=true;hold.disabled=true;say('正在转成文字…');
+    if(busy||signal.aborted)return;
+    busy=true;hold.disabled=true;tell('正在转成文字…');
+    let last='';
     try{
-      const token=await check(signal)?csrf():null;
-      if(!token)throw new Error('暂时无法确认登录，这段还没有发出');
-      const text=await transcribe(kept.blob,kept.length,token,signal);
-      if(signal.aborted)return;
-      kept=null;
-      if(text)onText(text);
-      say(text?'':'没有听到说话，再说一次');
-    }catch(error){
-      if(signal.aborted)return;
-      const again=el('button','再试一次','text-button');
-      again.type='button';
-      again.onclick=()=>void send();
-      status.replaceChildren(error.message+' ',again);
-    }finally{busy=false;hold.disabled=false;}
+      while(kept.length){
+        const token=await check(signal)?csrf():null;
+        if(!token)throw new Error('暂时无法确认登录，这段还没有发出');
+        const text=await transcribe(kept[0].blob,kept[0].length,token,signal);
+        if(signal.aborted)return;
+        kept.shift();
+        if(text)onText(text);
+        last=text?'':'没有听到说话，再说一次';
+      }
+    }catch(error){last=error.message;}
+    finally{busy=false;hold.disabled=false;}
+    tell(last);
   }
+  function rest(){hold.removeAttribute('data-on');hold.textContent='按住说话';}
+  // 每次按下各管各的麦克风。松手、取消、切走、关掉、到时间都走 end：先停录，再马上关麦。
+  // 松手时麦克风可能还没开好，那一次已经作废，等它开好就立刻关掉，不会录到下一次里。
   async function start(){
-    if(down||busy||signal.aborted)return;
-    down=true;kept=null;say('');
+    if(now||busy||signal.aborted||document.hidden)return;
+    const turn=now=latest={over:false,end(){
+      if(turn.over)return;
+      turn.over=true;
+      if(now===turn)now=null;
+      turn.finish?.();
+    }};
+    tell();
+    const say=text=>{if(latest===turn)tell(text);};
     let stream;
     try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});}
-    catch{down=false;return say('没有拿到麦克风，请在浏览器里允许');}
+    catch{turn.end();return say('没有拿到麦克风，请在浏览器里允许');}
     const off=()=>{for(const track of stream.getTracks())track.stop();};
-    if(!down||signal.aborted){off();return say(signal.aborted?'':'按住不放，说完再松开');}
-    const type=types.find(t=>MediaRecorder.isTypeSupported(t)),recorder=new MediaRecorder(stream,{audioBitsPerSecond:32000,...(type?{mimeType:type}:{})});
-    const chunks=[],began=performance.now();
+    if(turn.over||signal.aborted||document.hidden){off();turn.end();return say(hint);}
+    let recorder;
+    const chunks=[],type=types.find(t=>MediaRecorder.isTypeSupported(t)),began=performance.now();
+    try{
+      recorder=new MediaRecorder(stream,{audioBitsPerSecond:32000,...(type?{mimeType:type}:{})});
+      recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
+      recorder.start(1000);
+    }catch{off();turn.end();return say('这台设备录不了音，请直接打字');}
     let ended=0;
-    const limit=setTimeout(()=>finish(),55000);
-    recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
+    const limit=setTimeout(()=>turn.end(),55000);
+    turn.finish=()=>{
+      ended=performance.now();
+      clearTimeout(limit);
+      if(recorder.state!=='inactive')recorder.stop();
+      off();
+      rest();
+    };
     recorder.onstop=()=>{
-      clearTimeout(limit);off();hold.removeAttribute('data-on');hold.textContent='按住说话';
-      const length=Math.min(55000,(ended||performance.now())-began);
+      turn.end();                                                                  // 麦克风自己断了，也走同一条
+      const length=Math.min(55000,ended-began);
       if(signal.aborted)return;
-      if(length<600||!chunks.length)return say('按住不放，说完再松开');
-      kept={blob:new Blob(chunks,{type:recorder.mimeType||type||'audio/webm'}),length};
+      if(length<600||!chunks.length)return say(hint);
+      kept.push({blob:new Blob(chunks,{type:recorder.mimeType||type||'audio/webm'}),length});
       void send();
     };
-    finish=()=>{down=false;ended||=performance.now();if(recorder.state!=='inactive')recorder.stop();};
-    signal.addEventListener('abort',finish,{once:true});
-    recorder.start(1000);
-    hold.dataset.on='';hold.textContent='松开就写成字';say('正在听…');
+    hold.dataset.on='';hold.textContent='松开就写成字';tell('正在听…');
   }
-  let finish=()=>{down=false;};
-  const end=()=>{if(down)finish();};
+  const end=()=>now?.end();
   hold.addEventListener('pointerdown',event=>{
     if(event.button||busy)return;
     event.preventDefault();
@@ -88,5 +113,9 @@ export function speakButton({signal,csrf,check,onText}){
   hold.addEventListener('keyup',event=>{if([' ','Enter'].includes(event.key)){event.preventDefault();end();}});
   hold.addEventListener('blur',end);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)end();},{signal});
+  window.addEventListener('pagehide',end,{signal});
+  signal.addEventListener('abort',end,{once:true});
+  box.working=()=>!!now||busy;
+  box.pending=()=>now||busy?'刚才说的还在转成文字':kept.length?'刚才说的还没有转成文字':'';
   return box;
 }

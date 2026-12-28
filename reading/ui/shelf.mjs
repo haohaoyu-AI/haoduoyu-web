@@ -39,7 +39,10 @@ function extended(a,b){
   return short.length>1&&long.startsWith(short)&&/^[\p{P}\p{S}\s]/u.test(long.slice(short.length));
 }
 // 开头的 [小组名] 不是书名。「[某组][海岛(完全版)]卷01」和「海岛完全版 - 卷01」比的是同一个样子。
-const core=title=>plain(String(title||'').normalize('NFKC').replace(/^\s*\[[^\]]*\]\s*(?=\[)/u,''));
+// 剩下的只有卷号，或两边开头的括号里写的不一样时，那就不是组名，「[海岛][01]」和「[山岛][01]」是两本。
+const parts=title=>{const text=String(title||'').normalize('NFKC'),[,group,rest]=/^\s*\[([^\]]*)\]\s*(\[.*)$/su.exec(text)||[];
+  return group&&/[^\d卷第册部集话vol]/iu.test(plain(rest))?{group:plain(group),rest:plain(rest),all:plain(text)}:{group:'',rest:plain(text),all:plain(text)};};
+const sameCore=(a,b)=>{const [x,y]=[parts(a),parts(b)];return x.group&&y.group&&x.group!==y.group?x.all===y.all:x.rest===y.rest;};
 // 分卷书：两边都写了第几卷就得一样，是不是完全版也得一样。单行本 01 和完全版 01 是两本。
 const number=title=>{
   const text=String(title||'').normalize('NFKC'),found=/(?:卷|vol\.?)\s*(\d+)|第\s*(\d+)\s*[卷册部集话]/iu.exec(text)||/(?:^|[\s_-])(\d{1,3})(?=$|[\s([_-])/u.exec(text);
@@ -64,8 +67,8 @@ export function match(book,read){
   // 文件名写得最细，分卷和版本以它为准；书里写的常常漏掉。
   const named=book.file||titles.find(number)||titles[0];
   if(otherVolume(named,read.title))return '';
-  if(author&&titles.some(t=>core(t)===core(read.title))||split(book,read))return 'same';
-  return titles.some(t=>core(t)===core(read.title)||stem(t)&&stem(t)===stem(read.title)||extended(t,read.title))?'maybe':'';
+  if(author&&titles.some(t=>sameCore(t,read.title))||split(book,read))return 'same';
+  return titles.some(t=>sameCore(t,read.title)||stem(t)&&stem(t)===stem(read.title)||extended(t,read.title))?'maybe':'';
 }
 // 书里的书名只是在文件名后面加了宣传语时，书架上用短的那个。
 // 分卷书的文件名写了第几卷、书里没写时，也用文件名。
@@ -112,7 +115,7 @@ export function buildShelf({local=[],drive=[],weread=[],meta={},links={}}){
     const same=found.filter(([how])=>how==='same');
     if(same.length===1)claim(book,same[0][1]);
     else{
-      const all=found.filter(([how])=>how),exact=all.filter(([,id])=>core(byId.get(id).title)===core(book.file||book.title));
+      const all=found.filter(([how])=>how),exact=all.filter(([,id])=>sameCore(byId.get(id).title,book.file||book.title));
       // 有一字不差的，就只问那一本。
       const maybe=exact.length?exact:all;
       if(maybe.length)guesses.set(book.id,maybe.map(([,id])=>id));

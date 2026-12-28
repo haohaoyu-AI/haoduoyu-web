@@ -595,7 +595,7 @@ async function bootstrap(){
     }catch{return false;}
   }
   notebook=createNotebook({scope:session.scope,signal:ui.signal});
-  notebook.watch(()=>{void countOwn();if(!settling)cloud?.soon();});
+  notebook.watch(()=>{void countOwn().then(draw);if(!settling)cloud?.soon();});
   chat=createChat({scope:session.scope,check,signal:ui.signal});
   tutor=createTutor({ui,chat,notebook,library:elsewhere,jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
   companion=createCompanion({ui,review,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});

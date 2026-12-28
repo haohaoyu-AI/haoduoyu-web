@@ -36,7 +36,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced,revi
   const dialog=el('dialog',null,'companion');
   dialog.setAttribute('aria-label','笔记');
   ui.app.append(dialog);
-  let draft,warning,work,session,source,ids,extra,all,editor,listing,status,tabs,prompt,dirty,busy,picking;
+  let draft,warning,work,session,source,ids,extra,all,editor,listing,status,tabs,prompt,dirty,busy,picking,speaking;
   const drafts=draftStore(scope,()=>{
     if(!warning)return;
     warning.textContent='本机草稿存储不可用，可能无法恢复。请先复制文字。';
@@ -49,7 +49,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced,revi
     clearTimeout(refreshTimer);
     work?.abort();
     session?.abort();
-    draft=warning=work=session=source=ids=extra=all=editor=listing=status=tabs=prompt=null;
+    draft=warning=work=session=source=ids=extra=all=editor=listing=status=tabs=prompt=speaking=null;
     dirty=busy=false;
     picking=null;
     dialog.close();
@@ -57,8 +57,10 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced,revi
   }
   function back(){
     if(!dialog.open)return false;
+    const said=!prompt&&unsaid();
     if(prompt)cancelPrompt();
     else if(busy&&dirty)return true;
+    else if(said)confirmAction(said+'，现在关掉，这段话就没有了。'+(dirty?'打的字会留作草稿。':''),'仍然关闭',close);
     else if(busy)close();
     else if(dirty){
       confirmAction('还没有保存，是否放弃这次修改？','放弃修改',()=>{draft.remove();close();});
@@ -67,6 +69,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced,revi
     else close();
     return true;
   }
+  const unsaid=()=>speaking?.pending()||'';
   dialog.onkeydown=e=>{
     if(e.key==='Escape'&&!e.isComposing){e.preventDefault();e.stopPropagation();if(!e.repeat)back();}
   };
@@ -125,7 +128,9 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced,revi
     dialog.scrollTop=0;
   }
   function guard(action){
-    if(dirty)confirmAction('当前草稿还没保存，放弃后继续吗？','放弃并继续',()=>{draft.remove();action();});
+    const said=unsaid();
+    if(said)confirmAction(said+'，现在离开，这段话就没有了。','仍然离开',action);
+    else if(dirty)confirmAction('当前草稿还没保存，放弃后继续吗？','放弃并继续',()=>{draft.remove();action();});
     else action();
   }
   function send(note,verify){
@@ -184,7 +189,8 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced,revi
       bar.append(button('选几条送进素材',()=>{picking=new Set();tab(which);},'text-button'));
       return bar;
     }
-    const go=button('送进素材',()=>confirmAction('把选中的 '+picking.size+' 条送进工作台「我的素材 · '+material+'」？会带上书名和章节，同时各存成一条生活碎碎念。','送去',()=>carry(which)),'primary');
+    const go=button('送进素材',()=>confirmAction('把选中的 '+picking.size+' 条送进工作台「我的素材 · '+material+'」？会带上书名和章节，同时各存成一条生活碎碎念。'+
+      (all.some(n=>picking.has(n.id)&&n.ai)?'AI 写的部分也会存进那条碎碎念，标明是 AI 整理的，但不算进素材。':''),'送去',()=>carry(which)),'primary');
     picking.show=()=>{go.textContent=picking.size?'送进素材（'+picking.size+'）':'勾选要送的';go.disabled=!picking.size;};
     picking.show();
     bar.append(go,button('不送了',()=>{picking=null;tab(which);},'line'));
@@ -200,31 +206,46 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced,revi
       picking.show();
     };
     label.append(box,'送这条');
+    const why=picking.failed?.get(note.id);
+    if(why)label.append(el('small','没送成：'+why,'muted'));
     return label;
   }
+  // 一条送不成就说明原因、接着送下一条；登录失效、太频繁、连着两条没有回音才停下。没送成的都还勾着。
   function carry(which){
-    const chosen=all.filter(n=>picking.has(n.id)).reverse();
+    const chosen=all.filter(n=>picking.has(n.id)).reverse(),failed=picking.failed=new Map();
     run(async signal=>{
-      let done=0,why='';
-      for(const first of chosen){
-        tell('正在送第 '+(done+1)+' 条，共 '+chosen.length+' 条…');
+      let done=0,lost=0,why='';
+      for(const [i,first] of chosen.entries()){
+        tell('正在送第 '+(i+1)+' 条，共 '+chosen.length+' 条…');
         if(!await check(signal)){why='无法确认当前登录';break;}
         let note=first;
         const keep=async change=>{
-          note=await notes(scope,signal,{note:{...note,...change}});
+          try{note=await notes(scope,signal,{note:{...note,...change}});}
+          catch(error){
+            // 刚好从另一台收到改动。拿最新的那份再记，不然会忘了已经送过。
+            const latest=signal.aborted?null:(await notes(scope,signal)).find(n=>n.id===note.id);
+            if(!latest)throw error;
+            note=await notes(scope,signal,{note:{...latest,...change}});
+          }
           all=all.map(n=>n.id===note.id?note:n);
         };
-        const result=await toMaterial({note,text:entryText(note,citation(note.source)),csrf:ui.readingCsrf(),signal,keep});
+        let result='pending';
+        try{
+          result=await toMaterial({note,text:entryText(note,citation(note.source)),csrf:ui.readingCsrf(),signal,keep});
+          if(!signal.aborted&&result==='saved')await keep({material:'saved'});
+        }catch{/* 这一条留着，下次先核对再说 */result='pending';}
         if(signal.aborted)return;
-        if(result!=='saved'){why=refusals[result]||refusals.pending;break;}
-        await keep({material:'saved'});
-        picking.delete(note.id);
-        done++;
+        if(result==='saved'){picking.delete(note.id);done++;lost=0;continue;}
+        failed.set(note.id,refusals[result]||refusals.pending);
+        lost=result==='pending'?lost+1:0;
+        if(result==='denied'||result==='limited'||lost>1){why=failed.get(note.id);break;}
       }
       notebook.changed();
-      if(!why)picking=null;
+      if(!picking.size)picking=null;
       tab(which);
-      tell((done?'已送进素材 '+done+' 条。':'')+(why?why+'，剩下的还勾着，可以再点一次，不会重复。':''));
+      const rest=chosen.length-done-failed.size;
+      tell([done&&'已送进素材 '+done+' 条。',failed.size&&failed.size+' 条没送成，原因写在那条下面，还勾着，可以再点一次，不会重复。',
+        rest&&why+'，还有 '+rest+' 条没送，也还勾着。'].filter(Boolean).join(''));
     });
   }
   function card(note){
@@ -290,6 +311,7 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced,revi
   }
   function write(savedNote,restored){
     draft=drafts.edit(restored);
+    speaking=null;
     work?.abort();
     work=new AbortController();
     const {signal}=work,note={...savedNote};
@@ -332,15 +354,23 @@ export function createCompanion({ui,scope,locate,check,chat,notebook,synced,revi
       tab(mine(saved)?'本书笔记':'全部笔记');
       tell('已保存');
     });
-    const save=button('保存',()=>store(),'primary');
+    // 说的话还没写成字就先不存，免得只存下打的那几个字。实在转不成，由本人决定只存打好的。
+    const finish=then=>{
+      const said=unsaid();
+      if(!said)return store(then);
+      if(speaking.working())return tell(said+'，写好了再保存');
+      confirmAction(said+'。只保存打好的字吗？这段话就没有了。','只保存打好的字',()=>store(then));
+    };
+    const save=button('保存',()=>finish(),'primary');
     // 原话先存好，再请书童整理；不点就只留原话。
-    const tidyUp=note.review&&!note.ai&&review&&button('保存，再整理成读后感',()=>thought.input.value.trim()?store(review):tell('先写或说几句'),'line');
+    const tidyUp=note.review&&!note.ai&&review&&button('保存，再整理成读后感',()=>thought.input.value.trim()||unsaid()?finish(review):tell('先写或说几句'),'line');
     // 嘴上说的原样接在「我的想法」后面，不经 AI 改写。
-    if(canSpeak())thought.group.append(speakButton({signal,check,csrf:()=>ui.readingCsrf(),onText:said=>{
+    if(canSpeak())thought.group.append(speaking=speakButton({signal,check,csrf:()=>ui.readingCsrf(),onText:said=>{
       const input=thought.input;
       input.value=(input.value.trim()?input.value.trimEnd()+'\n':'')+said;
       input.dispatchEvent(new Event('input',{bubbles:true}));
       input.scrollTop=input.scrollHeight;
+      tell('');
     }}));
     editor.append(thought.group,answer,...(tidyUp?[tidyUp]:[]),save);
     keepVisible(thought.input,save,signal);

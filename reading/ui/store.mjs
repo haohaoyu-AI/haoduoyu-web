@@ -1,3 +1,4 @@
+import {joinSeen} from '../merge.mjs';
 function done(tx){
   return new Promise((resolve,reject)=>{
     tx.oncomplete=resolve;
@@ -54,6 +55,9 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     // 「读到过的最远处」只在本机记，云端回执里没有，换进来时别弄丢。
     const reach=item.reach||items.get(item.id)?.reach;
     if(reach)item={...item,reach};
+    // 读过哪些段落只会越来越多，两台读过的合起来算。
+    const seen=joinSeen(items.get(item.id)?.seen,item.seen);
+    if(seen)item={...item,seen};
     items.set(item.id,item);
     void store.put([['progress',item.id,item]]).catch(()=>notify('设备空间不足，本机进度未保存'));
   }
@@ -121,6 +125,8 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     moved(id);
     return true;
   }
+  // 添一笔读过的段落，不算动过进度，修改时间不变。
+  const keep=(id,values)=>stopped||accept({...read(id),...values});
   function retry(){for(const id of items.keys())if(read(id).pending)void flush(id);}
   function choose(id,local){
     const {recovery,...cloud}=read(id);
@@ -134,11 +140,18 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     try{await refresh();}catch{notify('暂时无法同步，正在使用本机进度');}
   }
   // 别的设备读到的位置。正在读的这本不挪，免得眼前的字突然跳走。
-  function adopt(id,place){
-    if(stopped||id===active)return false;
+  function adopt(id,place,fresh){
+    if(stopped)return false;
+    if(id===active){
+      // 眼前不挪，但别的设备读到哪、最远读到哪要先记下，下次打开时才问得出来。
+      const now=read(id),far=now.reach,to=place.reach,other=fresh&&place.other,seen=joinSeen(now.seen,place.seen),further=to&&(!far||to.chapter+to.offset>far.chapter+far.offset);
+      if(other||further||seen!==(now.seen||''))
+        accept({...now,...(seen?{seen}:{}),...(other?{other}:{}),...(further?{reach:to}:{})});
+      return false;
+    }
     const {other:_,...old}=read(id);
     accept({...old,...place,saved:true,pending:false});
     return true;
   }
-  return {all:()=>[...items.values()],adopt,active:()=>active,init,change,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
+  return {all:()=>[...items.values()],adopt,active:()=>active,init,change,keep,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
 }

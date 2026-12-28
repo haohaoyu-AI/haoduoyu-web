@@ -61,6 +61,11 @@ test('勾选的摘抄先成一条碎碎念，再只引用本人的话；断在�
   assert.equal(await carry(second),'saved');
   assert.equal((await refs(second.id)).length,1);
 
+  // 送过以后在工作台里改了那条碎碎念，本机又忘了送过：查得到已经引用过，不会再多一条。
+  await app.db.prepare("UPDATE matrix_note_entries SET text=?,version=version+1 WHERE id=?").bind(row.text.replace('慢一点更好。','慢一点，稳一点。'),note.id).run();
+  assert.equal(await carry(note),'saved');
+  assert.equal((await refs(note.id)).length,1,'改过以后也不重复');
+
   // 以前就存进过碎碎念的，直接引用。后来在工作台删掉的，不替本人恢复。
   await app.db.prepare("UPDATE matrix_note_entries SET deleted_at='2026-12-28T00:00:00.000Z' WHERE id=?").bind(second.id).run();
   assert.equal(await carry(second),'gone');

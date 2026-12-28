@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
+import {readThrough} from './known-browser.mjs';
 
 const dir=process.argv[2]||'artifacts/helpers';
 await mkdir(dir,{recursive:true});
@@ -54,6 +55,10 @@ async function walk(width,height,mobile){
   await page.getByRole('button',{name:'从这里继续读'}).click();
 
   // 人物和地名：只列读过的部分，能点回去；读过的部分没有就直说。
+  await page.click('#toc');
+  await page.locator('#panel').getByText('第一章 退潮').click();
+  await page.getByRole('heading',{name:'第一章 退潮'}).waitFor();
+  await readThrough(page);
   await page.click('#toc');
   await page.locator('#panel').getByText('第三章 旧网').click();
   await page.getByRole('heading',{name:'第三章 旧网'}).waitFor();
@@ -142,8 +147,7 @@ async function walk(width,height,mobile){
   await page.click('#toc');
   await page.locator('#panel').getByText('第四章 来信').click();
   await page.getByRole('heading',{name:'第四章 来信'}).waitFor();
-  await page.evaluate(()=>{const v=document.querySelector('#viewport');v.scrollTop=v.scrollHeight;});
-  await page.waitForTimeout(950);
+  await readThrough(page);
   await page.click('#reader-tutor');
   await box.getByRole('button',{name:'读完聊两句'}).click();
   await box.getByRole('button',{name:'说说我的想法'}).waitFor();
@@ -172,12 +176,24 @@ async function walk(width,height,mobile){
   await page.locator('.companion article',{hasText:'嘴上说的'}).getByLabel('送这条').check();
   assert.ok(await page.getByRole('button',{name:'不送了'}).evaluate(b=>{const r=b.getBoundingClientRect(),d=b.closest('dialog').getBoundingClientRect();return r.right<=d.right&&r.width>40;}),'按钮在框里');
   await shot('勾选素材');
-  await page.getByRole('button',{name:'送进素材（1）'}).click();
+  // 勾两条，先送的那条存不进去：说明原因，后一条照样送；再点一次只补没送成的。
+  await page.locator('.companion article',{hasText:'其实是稳'}).getByLabel('送这条').check();
+  await page.getByRole('button',{name:'送进素材（2）'}).click();
+  await page.getByText(/AI 写的部分也会存进那条碎碎念/).waitFor();
   assert.equal(entries.saved.size,0,'确认前不送');
+  entries.refuse=text=>text.includes('嘴上说的')?413:0;
   await page.getByRole('button',{name:'送去',exact:true}).click();
-  await page.getByText('已送进素材 1 条。').waitFor();
-  assert.equal(entries.saved.size,1);
-  assert.equal(entries.refs.length,1);
+  await page.getByText(/^已送进素材 1 条。1 条没送成/).waitFor();
+  assert.deepEqual([entries.saved.size,entries.refs.length],[1,1]);
+  assert.match([...entries.saved.values()][0].text,/其实是稳/);
+  await page.locator('.companion article',{hasText:'嘴上说的'}).getByText('没送成：这一条太长，存不进碎碎念').waitFor();
+  assert.ok(await page.locator('.companion article',{hasText:'嘴上说的'}).getByLabel('送这条').isChecked());
+  await shot('一条没送成');
+  entries.refuse=()=>0;
+  await page.getByRole('button',{name:'送进素材（1）'}).click();
+  await page.getByRole('button',{name:'送去',exact:true}).click();
+  await page.getByText('已送进素材 1 条。',{exact:true}).waitFor();
+  assert.deepEqual([entries.saved.size,entries.refs.length],[2,2],'送过的没有再送');
   assert.equal(entries.refs[0].choices[0].kind,'writing');
   await page.locator('.companion article',{hasText:'嘴上说的'}).getByText('已送进素材').waitFor();
   await page.locator('dialog.companion').getByRole('button',{name:'关闭',exact:true}).click();
