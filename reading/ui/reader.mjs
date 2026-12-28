@@ -144,14 +144,21 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     while(last+1<lines.length&&lines[last+1].getBoundingClientRect().bottom<=bottom+1)last++;
     return {chapter:current.index,paragraph:last};
   }
-  // 排版宽度变了以后，屏幕最上面那一段还停在原处。
-  function hold(change){
+  // 排版宽度变了以后，屏幕最上面那一段还停在原处。换字号时整段都会变高，word 为真就按最上面那个字算。
+  function hold(change,word=false){
     const edge=bars.pane().top;
     const line=current?.ready&&Array.from(text.querySelectorAll('p')).find(p=>p.getBoundingClientRect().bottom>edge+4);
-    const before=line&&line.getBoundingClientRect().top;
+    const at=line&&word?shownFrom(line,edge):0,spot=()=>at?letter(line,at):line.getBoundingClientRect();
+    const before=line&&spot().top;
     change();
     bars.fit();
-    if(line)view.scrollTop+=line.getBoundingClientRect().top-before;
+    if(line)view.scrollTop+=spot().top-before;
+  }
+  // 一段的头几行滚出去了，露在外面的从第几个字开始。
+  function shownFrom(line,edge){
+    let from=0,to=Math.max(0,line.textContent.length-1);
+    while(from<to){const mid=from+to>>1;if(letter(line,mid).top<edge-3)from=mid+1;else to=mid;}
+    return from;
   }
   function schedule(){
     $('recall').hidden=true;
@@ -338,7 +345,10 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   function settle(){
     clearTimeout(tripTimer);
     trip=null;
-    if(!strip.hidden)hold(()=>{strip.hidden=true;});
+    if(strip.hidden)return;
+    const held=strip.contains(strip.getRootNode().activeElement);
+    hold(()=>{strip.hidden=true;});
+    if(held)view.focus({preventScroll:true});
   }
   function passed(screens){
     if(!trip||current.review)return;
@@ -435,8 +445,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const cutOff=at=>letter(lines[paragraph],at).top<top-3;
     let paragraph=Math.min(first,lines.length-1),start=0,words=lines[paragraph].textContent;
     if(cutOff(0)){
-      let from=0,to=words.length-1;
-      while(from<to){const mid=from+to>>1;if(cutOff(mid))from=mid+1;else to=mid;}
+      const from=shownFrom(lines[paragraph],top);
       const next=sentenceEnd(words,from),after=next+/^\s*/u.exec(words.slice(next))[0].length;
       if(after<words.length&&after-from<=60&&shown(paragraph,after))start=after;
       else if((words.length-from<=60||cutOff(from))&&shown(paragraph+1,0))words=lines[++paragraph].textContent;
@@ -484,9 +493,11 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
             go(current.index,offset,false);
           }
           for(const choice of group.querySelectorAll('button'))choice.setAttribute('aria-pressed',String(choice===b));
-          theme();
-          if(pdf&&key==='zoom')go(current.index,offset,false);
-          else view.scrollTop=offset*Math.max(0,view.scrollHeight-view.clientHeight);
+          if(pdf||key==='script'){
+            theme();
+            if(key==='zoom')go(current.index,offset,false);
+            else view.scrollTop=offset*Math.max(0,view.scrollHeight-view.clientHeight);
+          }else hold(theme,true);
           keep();
         });
         if(val===undefined)b.setAttribute('aria-label',name+'，'+plain[key]+' 像素');

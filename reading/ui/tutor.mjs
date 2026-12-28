@@ -36,11 +36,14 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
     session?.abort();
     session=now=null;
     cut=()=>{};
+    const held=box.contains(box.getRootNode().activeElement);
     around(()=>{
       box.hidden=true;
       box.replaceChildren();
       delete ui.app.dataset.tutor;
     });
+    // 焦点原来在面板里，还给正文，方向键接着能翻章。
+    if(held)(ui.$('reader')?.hidden===false?ui.$('viewport'):ui.$('record-view'))?.focus({preventScroll:true});
     return true;
   }
   const passage=()=>{

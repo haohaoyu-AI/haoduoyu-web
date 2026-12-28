@@ -228,6 +228,9 @@ function askSame(book){
 }
 function draw(){
   if(locked||!sync||page.hidden)return;
+  // 整个书架会重画。键盘正停在哪本书、哪个按钮上，画完还停在那里。
+  const held=root.activeElement,area=held&&['resume','memory','filters','books'].map($).find(box=>box.contains(held));
+  const nth=area&&Array.from(area.querySelectorAll('button')).indexOf(held),kept=held?.dataset?.book;
   arrange();
   const result=collect(),q=query.value.trim();
   $('heading').replaceChildren(q?'搜索结果':'书架',el('small',result.length+' 本'));
@@ -252,6 +255,10 @@ function draw(){
   list.hidden=!problems.length||!!q||filter!=='全部';
   list.replaceChildren(...(list.hidden?[]:[el('h3','云盘里还有 '+problems.length+' 个文件打不开'),
     ...problems.map(item=>{const line=el('p',item.name);line.append(el('small',reasons[item.problem]||reasons.file));return line;})]));
+  if(area&&!held.isConnected){
+    const all=Array.from(area.querySelectorAll('button'));
+    (kept?all.find(b=>b.dataset.book===kept):all[nth])?.focus({preventScroll:true});
+  }
 }
 async function countOwn(){
   try{
@@ -463,7 +470,7 @@ async function open(book,file,source){
   opening=controller;
   $('busy-label').textContent=file?'正在导入本机…':'正在打开《'+book.short+'》';
   $('busy').hidden=false;
-  const background=!switching?page:record.hidden?$('reader'):record;
+  const background=!switching?page:record.hidden?$('reader'):record,from=root.activeElement;
   background.inert=true;
   $('cancel').focus();
   function finishOpening(){
@@ -471,6 +478,8 @@ async function open(book,file,source){
     opening=null;
     background.inert=false;
     $('busy').hidden=true;
+    // 没打开成，或者按了取消，键盘还在刚才那本书上。
+    if(!background.hidden)from?.focus?.({preventScroll:true});
   }
   let doc;
   try{
@@ -540,6 +549,7 @@ async function open(book,file,source){
   }catch(err){
     doc?.close?.();
     if(!signal.aborted&&!locked){
+      finishOpening();
       const reason=err.name==='QuotaExceededError'?'本机空间不足，无法导入':err.name==='TimeoutError'?'读取超时，请稍后重试':
         err instanceof TypeError?'暂时无法读取，请检查网络或文件格式':err.message;
       if(source){
