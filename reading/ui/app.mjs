@@ -6,8 +6,6 @@ import {createCovers} from './covers.mjs';
 import {createChat} from './chat.mjs';
 import {createCompanion} from './companion.mjs';
 import {createNotebook} from './notebook.mjs';
-import {createCloud} from './cloud.mjs';
-import {isNote} from '../merge.mjs';
 import {createPickMenu} from './pick-menu.mjs';
 import {createTutor} from './tutor.mjs';
 import {findInBook} from './reader-selection.mjs';
@@ -25,11 +23,9 @@ for(const mark of root.querySelectorAll('[data-icon]'))mark.innerHTML=icon(mark.
 const query=$('query');
 const page=$('library');
 const record=$('record'), recordView=$('record-view');
-let session, store, sync, reader, companion, tutor, chat, notebook, covers, cloud, recordMenu, opening, locked=false, settling=false;
+let session, store, sync, reader, companion, tutor, chat, notebook, covers, recordMenu, opening, locked=false;
 let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, shelf=[], reading=null, own=new Map();
 let lastFocus, oldScroll=0;
-// 从 Obsidian 的摘抄点「回到原文」进来的。
-const wanted=!onBack&&/^#note=([\w-]{8,80})$/.exec(location.hash)?.[1];
 
 function destroy(){
   if(locked)return;
@@ -87,14 +83,6 @@ async function request(path,options={},consume){
     clearTimeout(timer);
     for(const source of sources)source.removeEventListener('abort',cancel);
   }
-}
-async function callCloud(path,body){
-  const options=body?{method:'PUT',slow:true,body:JSON.stringify(body)}:{slow:true};
-  return request(path,options,async response=>{
-    if(!response.ok)throw Object.assign(new Error('暂时没有同步上'),{full:response.status===507});
-    const result=await response.json();
-    return path==='records'?{version:response.headers.get('x-reading-version'),records:result.records}:result;
-  });
 }
 async function remote(path,options){
   return request(path,options,async response=>{
@@ -207,7 +195,7 @@ function comeBack(){
   if(lastFocus)Array.from(root.querySelectorAll('.open')).find(b=>b.dataset.book===lastFocus)?.focus({preventScroll:true});
   void countOwn().then(draw);
 }
-function fromReader(){comeBack();cloud?.soon(1200);}
+function fromReader(){comeBack();}
 const choose=book=>book.bodyless?showRecord(book):open(book);
 // 没有正文的书：先看封面、进度、划线和想法，再决定去不去微信读书接着读。
 const recordSource=(book,item,chapter)=>({bookId:book.id,title:book.title,author:book.author||'',chapter:Math.max(0,chapter?.index||0),
@@ -360,16 +348,6 @@ async function keep(id,blob){
     await store.put([['blobs',id,blob],['prefs','kept',kept]]);
   }catch{/* 空间不够就不留，下次再从云盘取 */}
 }
-// 两台设备各读各的，都留着，打开时由本人挑一次。
-function chooseDevice(row){
-  return new Promise(resolve=>{
-    let picked=null;
-    $('panel').addEventListener('close',()=>resolve(picked),{once:true});
-    const day=at=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
-    const choice=(place,at,main)=>button('第 '+(place.chapter+1)+' 节 · '+day(at),()=>{picked=place;$('panel').close();},main?'primary':'line');
-    panel('从哪里接着读？',el('p','两台设备都读过这本，位置不一样。'),choice(row,row.updatedAt,true),choice(row.other,row.other.at,false));
-  });
-}
 function choosePosition(row){
   return new Promise(resolve=>{
     let useLocal=null;
@@ -433,12 +411,6 @@ async function open(book,file,source){
       signal.throwIfAborted();
       if(which===null){doc.close?.();return;}
       sync.choose(book.id,which);
-    }
-    if(pending.other&&!source){
-      const place=await chooseDevice(pending);
-      signal.throwIfAborted();
-      if(!place){doc.close?.();return;}
-      sync.change(book.id,{chapter:place.chapter,offset:place.offset,progress:place.progress,other:null});
     }
     if(doc.scanned&&!doc.pictures&&!await acceptScan(book,signal)){doc.close?.();return false;}
     const first=!sync.read(book.id).updatedAt&&!source;
@@ -512,7 +484,7 @@ async function bootstrap(){
   if(locked)return store.close();
   const settings=await store.get('prefs','reader');
   if(locked)return;
-  sync=createSync({store,remote,notify,redraw:draw,cloud:session.sync!==false,moved:()=>cloud?.soon(document.hidden?0:90000)});
+  sync=createSync({store,remote,notify,redraw:draw,cloud:session.sync!==false});
   let generation=0;
   ui.readingCsrf=()=>locked||document.hidden||app.dataset.checking?null:session.csrf;
   async function check(signal){
@@ -528,10 +500,10 @@ async function bootstrap(){
     }catch{return false;}
   }
   notebook=createNotebook({scope:session.scope,signal:ui.signal});
-  notebook.watch(()=>{void countOwn();if(!settling)cloud?.soon();});
+  notebook.watch(()=>{void countOwn();});
   chat=createChat({scope:session.scope,check,signal:ui.signal});
   tutor=createTutor({ui,chat,notebook,around:change=>reader?.active()?reader.around(change):change()});
-  companion=createCompanion({ui,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});
+  companion=createCompanion({ui,scope:session.scope,locate,check,chat,notebook});
   covers=createCovers({store,request,signal:ui.signal});
   reader=createReader({ui,sync,settings,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
@@ -561,12 +533,6 @@ async function bootstrap(){
   if(locked)return;
   await sync.init();
   await countOwn();
-  if(locked)return;
-  if(session.records&&!session.sync)cloud=createCloud({scope:session.scope,signal:ui.signal,places:sync,call:callCloud,
-    busy:id=>isNote(id)&&companion.active,
-    // 别的设备的改动写回来了：重画书架和正文里的线，不再触发一次上传。
-    changed:()=>{settling=true;try{notebook.changed();}finally{settling=false;}void countOwn().then(draw);}});
-  const synced=cloud?.run();
   if(locked)return;
   for(const node of [query,$('shelf-companion'),$('import')])node.disabled=false;
   $('shelf-companion').onclick=()=>companion.open();
@@ -630,7 +596,6 @@ async function bootstrap(){
       if(session.scope!==current.scope)return lock();
       session=current;
       delete app.dataset.checking;
-      void cloud?.look();
       await Promise.all([loadDrive(ticket),sync.refresh().catch(()=>notify('暂时无法更新进度'))]);
     }catch{
       // 登录失效时 request 已经锁上。走到这里只是网络不通，继续看本机已有的内容，写入等联网。
@@ -639,7 +604,7 @@ async function bootstrap(){
       notify('网络不通，先看本机已有的内容');
     }
   }
-  function cover(){cloud?.flush();generation++;app.dataset.checking='true';}
+  function cover(){generation++;app.dataset.checking='true';}
   const options={signal:ui.signal};
   document.addEventListener('visibilitychange',()=>document.hidden?cover():recheck(),options);
   window.addEventListener('pagehide',cover,options);
@@ -647,15 +612,6 @@ async function bootstrap(){
   window.addEventListener('online',recheck,options);
   draw();
   await loadDrive(generation,true);
-  if(wanted)await openNote(wanted,synced);
-}
-async function openNote(id,synced){
-  const find=async()=>(await notebook.all()).find(note=>note.id===id);
-  let note=await find();
-  if(!note){await synced;note=await find();}
-  if(locked||page.hidden)return;
-  if(!note)return notify('没有找到这条摘抄，可能已经在书房里删掉了');
-  await locate(note.source);
 }
 if(!onBack&&location.hash)history.replaceState(null,'',location.pathname);
 if(!onBack&&typeof BroadcastChannel==='function'){

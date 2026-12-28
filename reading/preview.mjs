@@ -4,8 +4,8 @@ import {Readable} from 'node:stream';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
+import {DatabaseSync} from 'node:sqlite';
 import {openReadingDB} from './tests/server-db.mjs';
-import {database} from './tests/d1.mjs';
 import {handleReadingAPI} from './gateway.mjs';
 import {digest} from '../src/security.mjs';
 import {secret,simulatedDrive} from './tests/server-drive-fixture.mjs';
@@ -16,9 +16,11 @@ const types = {html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/ja
 const policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; worker-src 'self'; "+
   "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 export function syntheticEnvironment(origin) {
-  const DB = database(), db = DB.raw;
+  const db = new DatabaseSync(':memory:');
   db.exec(`CREATE TABLE matrix_users(id TEXT PRIMARY KEY);
-    CREATE TABLE matrix_sessions(token_hash TEXT, user_id TEXT, expires_at TEXT);`);
+    CREATE TABLE matrix_sessions(token_hash TEXT, user_id TEXT, expires_at TEXT);
+    CREATE TABLE matrix_control(id INTEGER, initialized INTEGER, revision INTEGER);
+    INSERT INTO matrix_control VALUES (1,1,1);`);
   const token = randomBytes(32).toString('hex');
   const owner = '01111111-1111-4111-8111-111111111111';
   const createSession = (id, key) => {
@@ -26,6 +28,10 @@ export function syntheticEnvironment(origin) {
     db.prepare('INSERT INTO matrix_sessions VALUES (?,?,?)').run(digest(key),id,new Date(Date.now()+365*86400000).toISOString());
   };
   createSession(owner,token);
+  const DB = {prepare(sql){
+    const stmt=db.prepare(sql);
+    return {bind(...args){return {all:()=>stmt.all(...args)};},all:()=>stmt.all()};
+  },batch:stmts=>stmts.map(stmt=>({results:stmt.all()}))};
   const books = openReadingDB();
   const env = {DB, READING_DB: books, SITE_ORIGIN:origin, DAILY_NOTES_OWNER_ID:owner, LOGIN_REQUIRED:'1', READING_ENABLED:'1'};
   return {env,cookie:'matrix_session='+token,createOther(key){createSession(randomUUID(),key);},
@@ -73,9 +79,9 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
   await new Promise((resolve,reject)=>server.once('error',reject).listen(port,'127.0.0.1',resolve));
   origin='http://127.0.0.1:'+server.address().port;
   test=syntheticEnvironment(origin);
-  if(cloud)Object.assign(test.env,{DRIVE_ARCHIVE_AUDIO:secret,DRIVE_ARCHIVE_SYNC_TOKEN:'synthetic-only-'.repeat(3)});
+  if(cloud)test.env.DRIVE_ARCHIVE_AUDIO=secret;
   delete test.env.READING_DB;
-  return {origin,drive,tutor,env:test.env,cookie:test.cookie,close(){server.closeAllConnections();server.close();test.close();}};
+  return {origin,drive,tutor,close(){server.closeAllConnections();server.close();test.close();}};
 }
 if (import.meta.url === pathToFileURL(process.argv[1]||'').href) {
   const {origin} = await startPreview(Number(process.env.PORT||8797));

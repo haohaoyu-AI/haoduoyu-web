@@ -8,22 +8,19 @@ import {comicEpub,pageColor} from './pictures-fixtures.mjs';
 
 const dir=process.argv[2]||'artifacts/pictures';
 await mkdir(dir,{recursive:true});
+const {origin,drive,close}=await startPreview();
 const pages=240,author='小舟';
 // 同一卷的两个版本：书里写的书名一样，文件名不同。
-const books=[['comic-a','海岛漫游 01 旧版.epub',comicEpub({pages,padding:510000,author,w:600,h:900})],
-  ['comic-b','海岛漫游 01 新版.epub',comicEpub({pages:180,padding:210000,author,extra:{'OPS/note.txt':[new Uint8Array(9),{level:0}]}})],
-  ['comic-r','右翻的漫画.epub',Buffer.from(comicEpub({pages:40,padding:200000,title:'右翻的漫画',author,rtl:true}))]];
-const size=books[0][2].length;
+drive.file('comic-a','海岛漫游 01 旧版.epub',comicEpub({pages,padding:510000,author,w:600,h:900}));
+drive.file('comic-b','海岛漫游 01 新版.epub',comicEpub({pages:180,padding:210000,author,extra:{'OPS/note.txt':[new Uint8Array(9),{level:0}]}}));
+drive.file('comic-r','右翻的漫画.epub',Buffer.from(comicEpub({pages:40,padding:200000,title:'右翻的漫画',author,rtl:true})));
+const size=drive.nodes.get('comic-a').body.length;
 assert.ok(size>116*1048576,'合成的这本 '+size);
 const browser=await chromium.launch({args:['--enable-precise-memory-info']});
-let origin,drive,close;
 const media=()=>drive.calls.filter(c=>c.url.searchParams.get('alt')==='media'&&c.url.pathname.includes('comic'));
 const bytes=calls=>calls.reduce((n,c)=>{const [,a,b]=/(\d+)-(\d+)/.exec(c.range||'')||[];return n+(b?b-a+1:size);},0);
 try{
   for(const [width,height,mobile] of [[1360,900,false],[390,844,true]]){
-    // 读到哪会在设备之间同步，每个宽度各用一份新的，才都从第一页开始。
-    ({origin,drive,close}=await startPreview());
-    for(const book of books)drive.file(...book);
     const context=await browser.newContext({viewport:{width,height},isMobile:mobile,hasTouch:mobile,deviceScaleFactor:mobile?3:1});
     const p=await context.newPage(),errors=[];
     p.setDefaultTimeout(9000);
@@ -102,7 +99,7 @@ try{
     await p.screenshot({path:dir+'/'+width+'-漫画书架.png'});
     assert.deepEqual(errors,[]);
     console.log('✓ '+width+'：'+Math.round(size/1048576)+' MB、'+pages+' 页，翻 31 页共 '+used.length+' 次请求、'+Math.round(bytes(used)/1048576)+' MB，脚本内存 '+Math.round(heap/1048576)+' MB');
-    await context.close();close();close=null;
+    await context.close();
   }
-}finally{await browser.close();close?.();}
+}finally{await browser.close();close();}
 process.exit(0);

@@ -93,18 +93,3 @@ test('仅本机书架在关闭重开后保留进度，且不向未接入的同�
   assert.equal(b.read(id).saved,true);
   assert.equal(requests,0);
 });
-test('正在读的书不挪位置，但记下另一台读到哪、最远处和读过的段落；选掉过的不塞回来',async()=>{
-  const sync=createSync({cloud:false,store:{get:async()=>[],put:async()=>{}},remote:assert.fail,notify:assert.fail,redraw:()=>{}});
-  sync.change(id,{chapter:2,offset:0,seen:'2:0-3'});
-  sync.reading(id);
-  const other={chapter:6,offset:0,progress:60,at:9,stamp:'stamp-bb'},place={chapter:2,offset:0,progress:20,updatedAt:9,other,reach:{chapter:6,offset:0},seen:'6:0-5'};
-  assert.equal(sync.adopt(id,place,true),false);
-  const now=sync.read(id);
-  assert.deepEqual([now.chapter,now.other.chapter,now.reach.chapter,now.seen],[2,6,6,'2:0-3;6:0-5']);
-  sync.change(id,{other:null});
-  sync.adopt(id,place,false);
-  assert.equal(sync.read(id).other,null);
-  sync.reading(null);
-  assert.equal(sync.adopt(id,{...place,chapter:5},true),true);
-  assert.equal(sync.read(id).chapter,5);
-});

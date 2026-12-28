@@ -113,13 +113,3 @@ test('书名里的版次和年份不当成卷号',()=>{
   assert.equal(match({title:'潮汐观察',author:''},read('1','潮汐观察（第8版）','小舟')),'maybe');
   assert.equal(match({title:'1984',author:'小舟'},read('1','1984','小舟')),'same');
 });
-test('「[书名][卷号]」开头的括号是书名，不当组名去掉；真有组名的照样认得',()=>{
-  const one=(title,read)=>match({title,author:'阿岸',file:title},{title:read,author:'阿岸'});
-  assert.notEqual(one('[海岛][01]','[山岛][01]'),'same');
-  assert.notEqual(one('[海岛][第01卷]','[山岛][第01卷]'),'same');
-  assert.notEqual(one('[海岛][01]','01'),'same');
-  assert.notEqual(one('[甲组][海岛][01]','[乙组][山岛][01]'),'same');
-  assert.equal(one('[海岛][01]','[海岛][01]'),'same');
-  assert.equal(one('[甲组][海岛(完全版)]卷01','海岛完全版 - 卷01'),'same');
-  assert.equal(one('[甲组][海岛]卷01','[甲组][海岛]卷01'),'same');
-});

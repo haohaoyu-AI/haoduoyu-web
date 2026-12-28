@@ -5,8 +5,6 @@ import {json, missing, privateHeaders} from './http.mjs';
 
 export const bookFolder = '好多鱼书房';
 export const wereadFolder = '微信读书';
-// 东京的收件程序把合并好的进度、划线和笔记写在这里，网站只读。
-export const recordsFolder = '阅读记录';
 const files = 'https://www.googleapis.com/drive/v3/files';
 const folderType = 'application/vnd.google-apps.folder';
 const fields = 'id,name,mimeType,parents,trashed,size,version,sha256Checksum,owners(permissionId),capabilities(canDownload)';
@@ -74,19 +72,18 @@ async function findFolder(drive) {
 let held = null;
 async function scan(env, drive) {
   const folder = await findFolder(drive);
-  if (!folder) return {folder: null, parents: new Set(), books: [], problems: [], paths: new Map(), weread: null, records: null};
+  if (!folder) return {folder: null, parents: new Set(), books: [], problems: [], paths: new Map(), weread: null};
   const top = await listAll(drive, "'" + folder + "' in parents");
   const here = new Set([folder]);
   const folders = top.filter(f => f.mimeType === folderType && fileOf(f, here));
-  const special = folders.filter(f => f.name === wereadFolder), kept = folders.filter(f => f.name === recordsFolder);
+  const special = folders.filter(f => f.name === wereadFolder);
   // 三十个文件夹一次查，最多查一百五十个；再多就在书架上说明，不悄悄漏掉。
-  const all = folders.filter(f => ![wereadFolder, recordsFolder].includes(f.name)), shelves = all.slice(0, 150);
+  const all = folders.filter(f => f.name !== wereadFolder), shelves = all.slice(0, 150);
   const groups = Array.from({length: Math.ceil(shelves.length / 30)}, (_, i) => shelves.slice(i * 30, i * 30 + 30));
   const parents = new Set([folder, ...shelves.map(f => f.id)]);
-  const [nested, notes, saved] = await Promise.all([
+  const [nested, notes] = await Promise.all([
     Promise.all(groups.map(group => listAll(drive, group.map(f => "'" + f.id + "' in parents").join(' or ')))).then(found => found.flat()),
-    special.length === 1 ? listAll(drive, "'" + special[0].id + "' in parents and name = 'books.json'") : [],
-    kept.length === 1 ? listAll(drive, "'" + kept[0].id + "' in parents and name = 'records.json'") : []
+    special.length === 1 ? listAll(drive, "'" + special[0].id + "' in parents and name = 'books.json'") : []
   ]);
   const books = new Map(), problems = all.slice(150).map(f => ({name: clean(f.name), problem: 'folders'})), paths = new Map();
   for (const file of [...top, ...nested]) {
@@ -101,9 +98,7 @@ async function scan(env, drive) {
   const record = notes.filter(f => fileOf(f, new Set([special[0].id])) && sha(f.sha256Checksum) &&
     f.capabilities?.canDownload === true && Number(f.size) > 0 && Number(f.size) <= wereadLimit);
   if (notes.some(f => Number(f.size) > wereadLimit)) problems.push({name: '微信读书记录', problem: 'record'});
-  const own = saved.filter(f => fileOf(f, new Set([kept[0].id])) && sha(f.sha256Checksum) && f.capabilities?.canDownload === true);
   const found = {folder, parents, books: [...books.values()], problems, paths,
-    records: own.length === 1 ? {file: own[0].id, folder: kept[0].id} : null,
     weread: record.length === 1 ? {file: record[0].id, folder: special[0].id,
       version: record[0].sha256Checksum, size: Number(record[0].size)} : null};
   held = {raw: env.DRIVE_ARCHIVE_AUDIO, until: Date.now() + 5 * 60000, found};
@@ -170,29 +165,6 @@ async function download(drive, id, place, expected, type, range) {
     'X-Reading-Size': String(size), ...(part ? {'Content-Range': span} : {})}});
 }
 
-// 合并好的记录现在是哪一版。每次都问云盘，不用内存里的旧答案，免得另一台设备刚存的看不到。
-async function latest(env, drive) {
-  const known = held?.raw === env.DRIVE_ARCHIVE_AUDIO && held.until > Date.now() ? held.found : null;
-  // 第一次写进去之前还没有这个文件，那时每次都重新找。
-  const list = known?.records ? known : await scan(env, drive);
-  if (!list.records) return null;
-  const {file, folder} = list.records, place = {folder: list.folder, parents: new Set([folder])};
-  const info = await drive.json(files + '/' + file + '?fields=' + fields);
-  if (!fileOf(info, place.parents) || !sha(info.sha256Checksum)) { held = null; throw unavailable(); }
-  return {file, place, version: info.sha256Checksum, size: Number(info.size)};
-}
-export async function recordsVersion(env, signal) {
-  const found = await latest(env, await bookDrive(env, AbortSignal.any([signal, AbortSignal.timeout(12000)])));
-  return found && {version: found.version, size: found.size};
-}
-async function streamRecords(env, drive) {
-  const found = await latest(env, drive);
-  if (!found) return missing();
-  const reply = await download(drive, found.file, found.place, found.version, 'application/json; charset=utf-8');
-  if (reply.status === 200) reply.headers.set('X-Reading-Version', found.version);
-  return reply;
-}
-
 export async function handleDrive(request, env, area, id) {
   if (!driveReady(env)) return id || area === 'weread' ? missing() : json({enabled: false, books: [], problems: [], weread: null});
   // 查目录和等响应头限 20 秒，正文另计，慢网下大书也能收完。浏览器取消会一起停。
@@ -202,7 +174,6 @@ export async function handleDrive(request, env, area, id) {
   stop.signal.addEventListener('abort', cancel, {once: true});
   try {
     const drive = await bookDrive(env, body.signal);
-    if (area === 'records') return await streamRecords(env, drive);
     if (!id && area === 'drive') {
       const {folder, books, problems, weread} = await scan(env, drive);
       return json({enabled: Boolean(folder), books, problems, weread: weread && {version: weread.version, size: weread.size}});
