@@ -820,6 +820,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
         // 顶栏比打开时高了，让出多的那一截。
         const under=bars.pane().top-Math.max(back.edge,back.wordTop);
         if(under>0)view.scrollTop-=under;
+        // 滚动数可能刚好没变，不会有滚动事件，照现在的排法记一次。
+        meter();
+        schedule();
       }
     },destroy:()=>exit(false)};
 }

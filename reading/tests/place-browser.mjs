@@ -28,14 +28,15 @@ const top=page=>page.evaluate(()=>{
 });
 const at=page=>page.locator('#viewport').evaluate(v=>v.scrollTop);
 // 本机记着的进度，网站收到的也从这里来。
-const progress=(page,id)=>page.evaluate(async id=>{
+// 要整行就连记的时间一起给，看有没有多记一次。
+const progress=(page,id,whole=false)=>page.evaluate(async([id,whole])=>{
   for(const {name} of await indexedDB.databases()){
     if(!name.startsWith('hdy-reading-'))continue;
     const db=await new Promise(done=>{indexedDB.open(name).onsuccess=e=>done(e.target.result);});
     try{const rows=await new Promise(done=>{db.transaction('progress').objectStore('progress').getAll().onsuccess=e=>done(e.target.result);});
-      const row=rows.find(r=>r.saved&&r.id===id);if(row)return {chapter:row.chapter,offset:row.offset,reach:row.reach?.offset};}finally{db.close();}
+      const row=rows.find(r=>r.saved&&r.id===id);if(row)return whole?row:{chapter:row.chapter,offset:row.offset,reach:row.reach?.offset};}finally{db.close();}
   }
-},id);
+},[id,whole]);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),near=(a,b)=>a.line===b.line&&Math.abs(a.word-b.word)<=1;
 async function ask(page){
   // 选屏幕靠下、露得全的一行里的两个字。
@@ -260,6 +261,37 @@ cases.push(
       await page.close();
     }
   },
+  // 开着小书童换字号，关上时滚动数可能刚好没变，也要照新的排法记；连按两下返回、来不及等的也一样。只开关的不多记。
+  ...[[1270,760,false],[390,760,true]].flatMap(([width,height,phone])=>['关上再退','连按返回','翻过再关','只开关'].map(way=>async is=>{
+    const name=`${phone?'手机':'宽网页'} ${width} 换字号${way}`,body=['第一回　潮水','第二回　山门'].map((h,c)=>[h,...Array.from({length:70},(_,i)=>`第${c+1}之${i+1}段，`+'老周把船系在码头边的木桩上，抬头看见云从西山那边压过来，镇上的人都在收晾着的鱼干。'.repeat(1+(i*7+c*3+3)%6))].join('\n')).join('\n')+'\n'+name;
+    const {page}=await begin(name,body,width,height,{phone}),row=()=>progress(page,page.book,true);
+    // 某个字现在离屏幕顶多高。
+    const high=({line,word})=>page.evaluate(([line,word])=>{const r=document.createRange(),node=document.querySelectorAll('#text p')[line].firstChild;r.setStart(node,word);r.setEnd(node,word+1);return Math.round(r.getClientRects()[0].top);},[line,word]);
+    await go(page,await part(page,.4));
+    const before=await row();
+    let spot=await top(page);
+    await page.locator('#reader-tutor').evaluate(b=>b.click());await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(400);
+    if(way!=='只开关'){
+      await page.locator('#tune').evaluate(b=>b.click());await page.locator('#panel .option-row',{hasText:'字号'}).getByRole('button').nth(5).click();
+      await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(1000);
+    }
+    if(way==='翻过再关')await go(page,await at(page)+1500);
+    if(way!=='连按返回'){await shut(page);await page.waitForTimeout(1200);}
+    if(way==='翻过再关')spot=await top(page);
+    if(way==='连按返回')await page.locator('#back').evaluate(b=>b.click());
+    await page.locator('#back').evaluate(b=>b.click());await page.locator('#library:not([hidden])').waitFor();await page.waitForTimeout(500);
+    const after=await row();
+    if(way==='只开关')is(same(before,after),`${name}：进度没有多记一次 ${before.updatedAt} ${after.updatedAt}`);
+    else {
+      // 开着小书童翻的，按那时的宽窄算，跟关上以后的差一点点。
+      const far=after.reach.offset,want=Math.max(before.reach.offset,after.offset);
+      is(way==='翻过再关'?far>=want&&far-want<.01:far===want,`${name}：最远处不往回，也不多跑 ${JSON.stringify([before.reach.offset,after.offset,far])}`);
+    }
+    await page.getByRole('button',{name:/^阅读《/}).first().click();await page.locator('#reader:not([hidden]) #text h1').waitFor();await page.waitForTimeout(800);
+    const now=await high(spot);
+    is(Math.abs(now-spot.at)<40,`${name}：退出再打开，最上面那几个字还在原处 ${spot.at} → ${now}`);
+    await page.close();
+  })),
   async is=>{
     // 前半长段、后半短句，正文宽窄一变比例就差得远。先关再回、先回再关，都是原处。
     const said='老周把船系在码头边的木桩上，抬头看见云从西山那边压过来，镇上的人都在收晾着的鱼干，孩子们光脚跑过石板路。';

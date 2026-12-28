@@ -95,8 +95,8 @@ const walks={
     let d=await open(app);await d.cards(3);assert.ok(await d.has([no,ok,alone]));await d.page.close();
     app.table(true);app.list('新来的');
     d=await open(app,{bad:['weread']});await d.cards(3);
-    await d.page.waitForFunction(title=>window.shown.length&&!window.shown.at(-1).includes(title)&&window.shown.at(-1).length,no,{timeout:8000});
-    assert.deepEqual((await d.now()).toSorted(),[alone,ok].toSorted());
+    // 旧表时那张先摆着，再撤下；另外两本的封面一张一张出来。
+    await d.page.waitForFunction(titles=>JSON.stringify(window.shown.at(-1)?.toSorted())===titles,JSON.stringify([alone,ok].toSorted()),{timeout:8000});
     return app;
   },
   async 两个窗口一个收下新表另一个刷新就用上(){
