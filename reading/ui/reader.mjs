@@ -3,6 +3,9 @@ import {chapterRange,clearRange,excerpt,locateQuote} from './reader-selection.mj
 import {createPickMenu} from './pick-menu.mjs';
 import {erase,paint} from './highlight.mjs';
 import {bare,kindOf} from './notebook.mjs';
+import {contextOf,lastPart,mentions,readSoFar,sentenceEnd} from './known.mjs';
+import {joinSeen,readSeen} from '../merge.mjs';
+import {prompts} from './tutor.mjs';
 const clamp=(n,max=1)=>Math.max(0,Math.min(n,max));
 const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 
@@ -12,7 +15,7 @@ export function canLocate(doc,{chapter,paragraph,offset}){
     (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
 }
 
-export function createReader({ui,sync,settings,leave,back,saveSettings,companion,returnTo,tutor,notebook,bookIds,openNotes}){
+export function createReader({ui,sync,settings,leave,back,saveSettings,companion,returnTo,jumpTo,tutor,notebook,bookIds,openNotes}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const prefs={size:20,zoom:100,theme:'paper',line:1.95,script:'original',...settings};
@@ -26,6 +29,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   }
   const show=value=>prefs.script==='cn'&&converter?converter(value):value;
   let current,rendering,timer,reflow,touch,marks=[];
+  // 每一段的开头、结尾从什么时候起一直在屏幕上。停够这么久才算读过，一晃而过的不算。
+  let watch=0,since=new Map();
+  const dwell=750;
   function theme(){
     app.dataset.theme=prefs.theme;
     text.style.fontSize=prefs.size+'px';
@@ -59,7 +65,52 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const far=old.reach,further=!far||next.chapter>far.chapter||next.chapter===far.chapter&&next.offset>far.offset;
     sync.change(current.book.id,{...next,saved:true,reach:further?{chapter:next.chapter,offset:next.offset}:far});
   }
+  const textual=()=>!current.doc.renderPage&&!current.doc.pictures;
+  // 从屏幕最上面那一段起往下数。段落按顺序排着，对半找，几千段的长章也不费事。
+  function onScreen(){
+    const {top,bottom}=view.getBoundingClientRect(),lines=text.getElementsByTagName('p');
+    let from=0,to=lines.length;
+    while(from<to){const mid=from+to>>1;if(lines[mid].getBoundingClientRect().bottom<=top)from=mid+1;else to=mid;}
+    return {lines,first:from,top,bottom};
+  }
+  function arm(wait=400){if(!watch)watch=setTimeout(look,wait);}
+  // 记下真正读过的段落：开头露出来停过，结尾也露出来停过。小书童只用这些，不按位置去猜。
+  function look(){
+    watch=0;
+    if(!current?.ready||current.review||document.hidden||!textual())return since.clear();
+    if($('panel').open||companion.active){since.clear();return arm(1000);}
+    const {lines,first,top,bottom}=onScreen(),low=Math.min(bottom,tutor.top()),now=performance.now(),showing=new Map(),done=[];
+    for(let i=first;i<lines.length;i++){
+      const at=lines[i].getBoundingClientRect();
+      if(at.top>=low)break;
+      if(at.top>=top-1)showing.set('from'+i,since.get('from'+i)??now);
+      if(at.bottom<=low+1)showing.set('to'+i,since.get('to'+i)??now);
+      if(now-showing.get('from'+i)>=dwell)current.begun.add(i);
+      if(now-showing.get('to'+i)>=dwell&&current.begun.has(i))done.push(i);
+    }
+    since=showing;
+    if([...showing.values()].some(t=>now-t<dwell))arm();
+    const old=sync.read(current.book.id).seen||'',seen=joinSeen(old,done.length?current.index+':'+done.join():'');
+    // 停着看不算动过进度，时间不变，免得只是打开看一眼就盖过另一台。
+    if(seen!==old)sync.keep(current.book.id,{seen});
+  }
+  // 现在停在哪：屏幕上最后一段看得完整的。
+  function stop(){
+    const {lines,first,bottom}=onScreen();
+    let last=first-1;
+    while(last+1<lines.length&&lines[last+1].getBoundingClientRect().bottom<=bottom+1)last++;
+    return {chapter:current.index,paragraph:last};
+  }
+  // 排版宽度变了以后，屏幕最上面那一段还停在原处。
+  function hold(change){
+    const edge=view.getBoundingClientRect().top;
+    const line=current?.ready&&Array.from(text.querySelectorAll('p')).find(p=>p.getBoundingClientRect().bottom>edge+4);
+    const before=line&&line.getBoundingClientRect().top;
+    change();
+    if(line)view.scrollTop+=line.getBoundingClientRect().top-before;
+  }
   function schedule(){
+    $('recall').hidden=true;
     if(current.review)return;
     current.changed=true;
     clearTimeout(timer);
@@ -69,6 +120,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     if(restore)remember();
     clearTimeout(timer);
     clearTimeout(reflow);
+    clearTimeout(watch);
+    watch=0;
+    since.clear();
     sync.reading(null);
     rendering?.abort();
     menu.hide();
@@ -119,6 +173,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     current.index=index;
     current.shortOffset=offset;
     current.ready=false;
+    current.begun=new Set();
+    since.clear();
     touch=null;
     menu.hide();
     marks=[];
@@ -169,6 +225,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     current.top=view.scrollTop;
     void decorate();
     if(explicit)schedule();
+    arm();
     return true;
   }
   function bookmark(){
@@ -191,6 +248,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     current={book,doc,controller,index:0,ready:false,changed:false};
     $('current').textContent=book.title;
     theme();
+    // 隔了两天以上再打开，上面放一行小字。不弹窗，翻一下就收起。
+    $('recall').hidden=!!source||doc.pictures||!(state.updatedAt>0&&Date.now()-state.updatedAt>2*86400000&&(state.chapter>0||state.offset>.1));
     if(source)return locate(source,previous||{bookId:book.id,paragraph:null,
       chapter:clamp(state.chapter,doc.chapters.length-1),offset:state.offset});
     view.focus({preventScroll:true});
@@ -311,12 +370,50 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     return {label:doc.renderPage?'本页概括':'本章概括',
       text:async()=>doc.pageText?doc.pageText(index):doc.chapters[index].paragraphs.join('\n')};
   };
+  // 读过的部分：真正停留过的段落，且不超过 upto。跳过去的不算；没有记录就少带，不去猜。
+  const read=(upto=stop())=>readSoFar(current.doc.chapters,sync.read(current.book.id).seen,upto);
+  function who(pick){
+    if(!textual())return null;
+    const {book,index}=current,paragraph=pick.paragraph??0,line=current.doc.chapters[index].paragraphs[paragraph]||'';
+    return {find:name=>{
+      // 界面可能换成了简体，原文里要按原来的字找。
+      const plain=text.querySelectorAll('p')[paragraph]?.textContent||'',from=Math.max(0,Number.isInteger(pick.start)?pick.start:plain.indexOf(name));
+      const original=line.slice(from,from+name.length);
+      // 选着字的这一段不一定看完了，只取到这句话为止。
+      const upto={chapter:index,paragraph,end:sentenceEnd(line,from+name.length)};
+      const same=original&&show(original)===name?original:name;
+      return mentions(read(upto),same);
+    },jump:spot=>{
+      if(innerWidth<=760)tutor.close();
+      void jumpTo({bookId:book.id,chapter:spot.chapter,paragraph:spot.paragraph,offset:0,quote:spot.quote});
+    }};
+  }
+  // 书里的「小书童」按钮：对着整本已经读过的部分。
+  function openBook(start=''){
+    if(!current?.ready)return;
+    $('recall').hidden=true;
+    const {book,index,doc}=current,here=textual()&&stop();
+    let still;
+    // 面板一打开，露出来的字就少了。没翻动过，仍以打开前停的地方为准。
+    const known=()=>read(current.index===index&&view.scrollTop===still?here:stop());
+    const recap=async()=>{
+      const quote=textual()?lastPart(known()):doc.pageText?await doc.pageText(index):'';
+      if(!quote.trim())throw Object.assign(new Error(textual()?'还没记下你读过哪些地方，往下读几屏再来点':'还没有读过的文字可以说'),{friendly:true,lost:true});
+      return {quote,question:prompts.recap};
+    };
+    hold(()=>tutor.open({kind:'book',source:{...place({quote:''}),paragraph:null,start:null},start,
+      background:async()=>textual()?lastPart(known(),3000):doc.pageText?doc.pageText(index):'',
+      tools:doc.pictures?[]:[{label:'上次读到哪',build:recap}]}));
+    still=view.scrollTop;
+  }
   // 打开侧栏会改变排版宽度。以选中的这句为准，前后停在同一处，手机上露在面板上方。
   function consult(pick,kind){
     if(!current?.ready||signal.aborted)return;
     const range=chapterRange(text)?.cloneRange()||pick.ranges?.[0];
     const before=range?.getBoundingClientRect().top;
-    tutor.open({source:place(pick),kind,sentence:pick.sentence,context:pick.context||'',chapter:chapterText()});
+    const done=readSeen(sync.read(current.book.id).seen).get(current.index)||[],lines=Array.from(text.querySelectorAll('p'),p=>p.textContent);
+    const context=pick.context&&contextOf(lines,pick,i=>done.some(([from,to])=>from<=i&&i<=to),i=>current.begun.has(i));
+    tutor.open({source:place(pick),kind,sentence:pick.sentence,context:context||'',chapter:chapterText(),who:who(pick)});
     clearRange(text);
     if(!range)return;
     paint({pick:pick.ranges||[range]});
@@ -379,8 +476,11 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     meter();
     schedule();
     remember();
+    arm();
   };
   $('back').onclick=back;
+  $('reader-tutor').onclick=()=>{if(!tutor.close())openBook();};
+  $('recall').onclick=()=>openBook('上次读到哪');
   $('reader-notes').onclick=()=>current&&openNotes(current.book);
   $('tune').onclick=configure;
   $('toc').onclick=toc;
@@ -397,6 +497,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     current.top=view.scrollTop;
     meter();
     schedule();
+    arm();
   };
   view.addEventListener('touchstart',e=>{
     touch=e.touches.length===1&&!chapterRange(text)?e.touches[0]:null;
@@ -429,21 +530,16 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       go(current.index+(e.key==='ArrowLeft'?-1:1)*(current.doc.rtl?-1:1));
     }
   },{signal});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();},{signal});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();else arm();},{signal});
   window.addEventListener('pagehide',remember,{signal});
   window.addEventListener('resize',()=>{
     clearTimeout(reflow);
     if(current?.doc.renderPage)reflow=setTimeout(()=>{if(current)go(current.index,position().offset,false);},150);
-    else if(current?.ready)meter();
+    else if(current?.ready){meter();arm();}
   },{signal});
   return {open,exit,prepare,locate,go,active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
     // 小书童关上时排版宽度会变。盯住屏幕最上面那一段，变完停回原处，再去掉临时标出的那句。
     around(change){
-      const edge=view.getBoundingClientRect().top;
-      const line=current?.ready&&Array.from(text.querySelectorAll('p')).find(p=>p.getBoundingClientRect().bottom>edge+4);
-      const before=line&&line.getBoundingClientRect().top;
-      change();
-      erase('pick');
-      if(line)view.scrollTop+=line.getBoundingClientRect().top-before;
+      hold(()=>{change();erase('pick');});
     },destroy:()=>exit(false)};
 }

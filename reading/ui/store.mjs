@@ -55,6 +55,9 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     // 「读到过的最远处」只在本机记，云端回执里没有，换进来时别弄丢。
     const reach=item.reach||items.get(item.id)?.reach;
     if(reach)item={...item,reach};
+    // 读过哪些段落只会越来越多，两台读过的合起来算。
+    const seen=joinSeen(items.get(item.id)?.seen,item.seen);
+    if(seen)item={...item,seen};
     items.set(item.id,item);
     void store.put([['progress',item.id,item]]).catch(()=>notify('设备空间不足，本机进度未保存'));
   }
@@ -122,6 +125,8 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     moved(id);
     return true;
   }
+  // 添一笔读过的段落，不算动过进度，修改时间不变。
+  const keep=(id,values)=>stopped||accept({...read(id),...values});
   function retry(){for(const id of items.keys())if(read(id).pending)void flush(id);}
   function choose(id,local){
     const {recovery,...cloud}=read(id);
@@ -148,5 +153,5 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     accept({...old,...place,saved:true,pending:false});
     return true;
   }
-  return {all:()=>[...items.values()],adopt,active:()=>active,init,change,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
+  return {all:()=>[...items.values()],adopt,active:()=>active,init,change,keep,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
 }
