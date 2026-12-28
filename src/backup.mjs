@@ -652,7 +652,8 @@ export async function backupStream(store,sourceRevision,options,unchanged) {
         controller.error(failure);
       }
     },
-    async cancel() {await body.return();},
+    // 重读时上一轮已经攒的那 24 MB 立刻放掉，不和新一轮同时占着内存。
+    async cancel() {ready.length=0;await body.return();},
   },{highWaterMark:0});
 }
 export function exportBackup(db,options) {
