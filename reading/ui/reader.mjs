@@ -1,10 +1,18 @@
 import {el,button} from './common.mjs';
+import {chapterRange,excerpt} from './reader-selection.mjs';
 const clamp=(n,max=1)=>Math.max(0,Math.min(n,max));
 const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 
-export function createReader({ui,sync,settings,leave,back,saveSettings}){
+export function canLocate(doc,{chapter,paragraph,offset}){
+  const part=Number.isInteger(chapter)&&doc.chapters[chapter];
+  return !!part&&Number.isFinite(offset)&&offset>=0&&offset<=1&&
+    (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
+}
+
+export function createReader({ui,sync,settings,leave,back,saveSettings,companion,returnTo}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
+  const ask=$('reader-companion');
   const prefs={size:20,zoom:100,theme:'paper',line:1.95,script:'original',...settings};
   let converter;
   async function prepare(signal){
@@ -15,7 +23,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings}){
     }
   }
   const show=value=>prefs.script==='cn'&&converter?converter(value):value;
-  let current,rendering,timer,reflow,touch;
+  let current,rendering,timer,reflow,touch,pressed;
   function theme(){
     app.dataset.theme=prefs.theme;
     text.style.fontSize=prefs.size+'px';
@@ -46,13 +54,14 @@ export function createReader({ui,sync,settings,leave,back,saveSettings}){
   }
   function remember(){
     clearTimeout(timer);
-    if(!current?.ready||!current.changed)return;
+    if(!current?.ready||current.review||!current.changed)return;
     current.changed=false;
     const next=position();
     const old=sync.read(current.book.id);
     if(old.chapter!==next.chapter||Math.abs(old.offset-next.offset)>.00001)sync.change(current.book.id,next);
   }
   function schedule(){
+    if(current.review)return;
     current.changed=true;
     clearTimeout(timer);
     timer=setTimeout(remember,850);
@@ -66,6 +75,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings}){
     current?.controller.abort();
     current?.doc.close?.();
     current=null;
+    $('review-location').hidden=true;
+    touch=pressed=null;
+    ask.disabled=true;
     text.replaceChildren();
     $('panel').close();
     $('panel-body').replaceChildren();
@@ -77,11 +89,16 @@ export function createReader({ui,sync,settings,leave,back,saveSettings}){
     view.scrollTop=view.scrollHeight;
     meter();
     schedule();
-    notify('全书读完了');
+    if(!current.review)notify('全书读完了');
   }
   function renderChapter(chapter,index,total){
     const title=el('h1',show(chapter.title));
-    const count=el('small','第 '+(index+1)+' / '+total+' 节','kicker');
+    const hints=prefs.selectionHints||0;
+    const count=el('small','第 '+(index+1)+' / '+total+' 节'+(hints<3?' · 选字后点「小书童」':''),'kicker');
+    if(hints<3){
+      prefs.selectionHints=hints+1;
+      saveSettings({...prefs});
+    }
     const body=document.createDocumentFragment();
     body.append(count,title);
     for(const p of chapter.paragraphs)body.append(el('p',show(p)));
@@ -89,7 +106,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings}){
     body.append(button(last?'读完本书':'下一章　→',()=>last?completion():go(index+1),'line end'));
     text.replaceChildren(body);
   }
-  async function go(index,offset=0,explicit=true){
+  async function go(index,offset=0,explicit=true,paragraph=null){
     if(!current||!Number.isInteger(index)||!current.doc.chapters[index])return;
     if(current.doc.renderPage)remember();
     clearTimeout(timer);
@@ -100,6 +117,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings}){
     current.index=index;
     current.shortOffset=offset;
     current.ready=false;
+    touch=pressed=null;
+    ask.disabled=true;
     const total=doc.chapters.length;
     const unit=doc.renderPage?'页':'章';
     $('prev').disabled=!index;
@@ -113,7 +132,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings}){
       const canvas=el('canvas');
       canvas.setAttribute('role','img');
       canvas.setAttribute('aria-label',doc.chapters[index].title);
-      text.replaceChildren(el('small',(index+1)+' / '+total,'kicker'),canvas);
+      text.replaceChildren(el('small',(index+1)+' / '+total+' · 本页无法选字，可在小书童手动输入','kicker'),canvas);
       try{
         await doc.renderPage(index,canvas,Math.min(1080,view.clientWidth-28)*prefs.zoom/100,signal);
       }catch{
@@ -124,21 +143,46 @@ export function createReader({ui,sync,settings,leave,back,saveSettings}){
       if(index===total-1)text.append(button('读完本书',completion,'line end'));
     }else renderChapter(doc.chapters[index],index,total);
     view.scrollTo(0,offset*Math.max(0,view.scrollHeight-view.clientHeight));
+    if(paragraph!==null){
+      const target=text.getElementsByTagName('p')[paragraph];
+      target.dataset.located='';
+      const delta=target.getBoundingClientRect().top-view.getBoundingClientRect().top;
+      view.scrollTop+=delta-16;
+    }
     meter();
     await frame();
     if(signal.aborted)return;
     current.ready=true;
+    current.top=view.scrollTop;
+    ask.disabled=false;
     if(explicit)schedule();
+    return true;
   }
-  function open(book,doc,controller){
+  function bookmark(){
+    return current.review||{bookId:current.book.id,...position(),paragraph:null};
+  }
+  function locate(source,previous){
+    if(!current||source.bookId!==current.book.id||!canLocate(current.doc,source))return false;
+    // 先保存跳转前的阅读进度。只回看笔记，不把定位产生的滚动记成新进度。
+    remember();
+    current.review=source.returning?null:previous||bookmark();
+    $('review-location').hidden=!current.review;
+    view.focus({preventScroll:true});
+    return go(source.chapter,source.offset,false,source.paragraph);
+  }
+  function open(book,doc,controller,source){
+    const previous=current&&source?bookmark():null;
+    if(current){remember();exit(false);}
     sync.reading(book.id);
     const state=sync.read(book.id);
     current={book,doc,controller,index:0,ready:false,changed:false};
     $('current').textContent=book.title;
     theme();
     mark();
+    if(source)return locate(source,previous||{bookId:book.id,paragraph:null,
+      chapter:clamp(state.chapter,doc.chapters.length-1),offset:state.offset});
     view.focus({preventScroll:true});
-    go(clamp(state.chapter,doc.chapters.length-1),state.offset,false);
+    return go(clamp(state.chapter,doc.chapters.length-1),state.offset,false);
   }
   function toc(){
     const {doc,index}=current;
@@ -220,6 +264,37 @@ export function createReader({ui,sync,settings,leave,back,saveSettings}){
     }
     panel('阅读设置',controls);
   }
+  function selection(){
+    if(current?.ready&&!current.doc.renderPage)return excerpt(text,chapterRange(text));
+  }
+  function consult(pick){
+    pressed=null;
+    if(!current?.ready||signal.aborted)return;
+    if(pick?.tooLong)return notify('选文最多 1000 字，请缩短后再试');
+    const {book,doc,index}=current;
+    companion.open({bookId:book.id,title:book.title,author:book.author||'',chapter:index,
+      chapterTitle:text.querySelector('h1')?.textContent||doc.chapters[index].title,
+      offset:position().offset,paragraph:pick?.paragraph??null,quote:pick?.quote??'',
+      simplified:!!pick&&prefs.script==='cn'&&!!converter},pick?.sentence);
+  }
+  // 手机轻触和桌面按下按钮都可能在 click 前收起选区。只为这次按下暂存选文。
+  ask.onpointerdown=()=>{pressed=selection();};
+  ask.onpointercancel=()=>{pressed=null;};
+  ask.onmousedown=e=>{if(pressed)e.preventDefault();};
+  ask.onclick=e=>consult((e.detail&&pressed)||selection());
+  $('return-position').onclick=()=>{
+    if(current?.review)void returnTo(current.review);
+  };
+  $('continue-here').onclick=()=>{
+    if(!current?.ready||!current.review)return;
+    current.review=null;
+    $('review-location').hidden=true;
+    text.querySelector('[data-located]')?.removeAttribute('data-located');
+    view.focus({preventScroll:true});
+    meter();
+    schedule();
+    remember();
+  };
   $('back').onclick=back;
   $('save').onclick=()=>{
     const id=current.book.id,saved=!sync.read(id).saved;
@@ -237,19 +312,35 @@ export function createReader({ui,sync,settings,leave,back,saveSettings}){
     const index=Math.min(current.doc.chapters.length-1,Math.floor(target));
     go(index,target-index);
   };
-  view.onscroll=()=>{if(current?.ready){meter();schedule();}};
-  view.addEventListener('touchstart',e=>{touch=e.touches.length===1?e.touches[0]:null;},{passive:true});
+  view.onscroll=()=>{
+    if(!current?.ready||current.top===view.scrollTop)return;
+    current.top=view.scrollTop;
+    meter();
+    schedule();
+  };
+  view.addEventListener('touchstart',e=>{
+    touch=e.touches.length===1&&!chapterRange(text)?e.touches[0]:null;
+  },{passive:true});
+  view.addEventListener('touchcancel',()=>{touch=null;},{passive:true});
   view.addEventListener('touchend',e=>{
-    if(!touch||e.touches.length||!current||view.scrollWidth>view.clientWidth||window.getSelection()?.toString())return;
-    const x=e.changedTouches[0].clientX-touch.clientX;
-    const y=e.changedTouches[0].clientY-touch.clientY;
-    if(Math.abs(x)>75&&Math.abs(x)>Math.abs(y)*2)go(current.index-Math.sign(x));
+    const start=touch;
     touch=null;
+    if(!start||e.touches.length||!current||view.scrollWidth>view.clientWidth||chapterRange(text))return;
+    const x=e.changedTouches[0].clientX-start.clientX;
+    const y=e.changedTouches[0].clientY-start.clientY;
+    if(Math.abs(x)>75&&Math.abs(x)>Math.abs(y)*2)go(current.index-Math.sign(x));
   },{passive:true});
   ui.root.addEventListener('keydown',e=>{
-    if(!current||root.hidden||$('panel').open||e.metaKey||e.altKey||e.ctrlKey||e.target===seek)return;
-    if(e.key==='Escape'&&!e.isComposing&&!e.repeat){e.preventDefault();back();}
+    const noFocus=ui.root===document&&e.target===document.body&&!document.querySelector('dialog[open]');
+    if(!current||root.hidden||(!root.contains(e.target)&&!noFocus)||$('panel').open||e.defaultPrevented||
+      e.isComposing||e.metaKey||e.altKey||e.ctrlKey||e.shiftKey||e.target===seek)return;
+    if(e.key==='Escape'&&!e.repeat){e.preventDefault();back();}
+    if(e.key==='Enter'&&e.target===view&&!e.repeat){
+      const pick=selection();
+      if(pick){e.preventDefault();consult(pick);}
+    }
     if(['ArrowLeft','ArrowRight'].includes(e.key)&&view.scrollWidth<=view.clientWidth){
+      if(chapterRange(text))return;
       e.preventDefault();
       go(current.index+(e.key==='ArrowLeft'?-1:1));
     }
@@ -261,5 +352,5 @@ export function createReader({ui,sync,settings,leave,back,saveSettings}){
     if(current?.doc.renderPage)reflow=setTimeout(()=>{if(current)go(current.index,position().offset,false);},150);
     else if(current?.ready)meter();
   },{signal});
-  return {open,exit,prepare,active:()=>current?.book.id,destroy:()=>exit(false)};
+  return {open,exit,prepare,locate,active:()=>current?.book.id,destroy:()=>exit(false)};
 }

@@ -1,5 +1,6 @@
 // 模型直聊不占用两位助手的会话或队列。每轮问题和答案同一行，状态和编号有独立前缀。
 import {chatDevicesAllowed,chatGeneration,chatGrantArgs,chatGrantGuard} from './ayah-devices.mjs';
+import {readingQuestion} from '../reading/question.mjs';
 import {bodyFor,fail} from './security.mjs';
 import {storeFor} from './storage.mjs';
 
@@ -67,10 +68,31 @@ async function page(db,owner,model,url,device,now) {
   return reply({now:iso(now),agents,agentActivity,model,device:'allowed',grant:device.tag,desk:{on:{[model]:ready?'all':'off'}},
     can:{[model]:ready?'':'cli-offline'},chats:{[model]:{epoch,more:rows.results.length>size||epoch>0,messages:history(rows.results)}}});
 }
+// 书房只列可用模型或按本次设备的编号查一条回执，不提供跨设备聊天历史。
+async function readerPage(db,owner,request,device,now){
+  const query=new URL(request.url).searchParams;
+  if(!query.size){
+    const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)).first();
+    return reply({grant:device.tag,models:models.filter(model=>modelReady(desk,model,device,now))});
+  }
+  const id=query.get('id');
+  if(query.size!==1||!uuid.test(id))throw bad();
+  if(request.headers.get('X-Buddy-Grant')!==device.tag)throw gone();
+  const row=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=? AND '+thread+
+    " AND json_extract(meta_json,'$.device')=? AND json_extract(meta_json,'$.grant')=? AND "+chatGrantGuard)
+    .bind('cli:'+id,owner,'reader',device.id,device.grant,...chatGrantArgs(device,owner)).first();
+  if(!row)return reply({id,found:false});
+  const [message,answer]=visible(row,now);
+  return reply({id,found:true,model:message.model,state:message.state,why:message.why,
+    ...(answer?{answer:answer.text,at:answer.at}:{})});
+}
+
 export async function cliChat(db,request,owner,model,action,device,sayInput) {
   const agent=identities.includes(model),prefix=agent?'agent':'cli';
-  if(!agent&&!models.includes(model))throw bad();
+  const reader=model==='reader';
+  if(!agent&&!reader&&!models.includes(model))throw bad();
   const now=Date.now(),at=iso(now),args=[owner,model],grant=chatGrantArgs(device,owner);
+  if(reader&&request.method==='GET')return readerPage(db,owner,request,device,now);
   if(request.method==='GET')return page(db,owner,model,new URL(request.url),device,now);
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','聊天授权已变化');
   const body=await bodyFor(request);
@@ -95,7 +117,11 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
     return reply({started:true});
   }
   const {model:engine,effort,...message}=body;
-  const msg=sayInput(agent?message:body);
+  if(reader){
+    if(Object.keys(body).sort().join()!=='chapterTitle,id,model,question,quote,title'||!models.includes(engine))throw bad();
+    details.engine=engine;
+  }
+  const msg=sayInput(reader?{id:body.id,text:readingQuestion(body)}:agent?message:body);
   if(msg.kind!=='say')throw bad();
   const id=prefix+':'+msg.id;
   const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(agent?agentDeskId(owner):deskId(owner)).first();
@@ -104,7 +130,7 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
     if(!agentCapabilities(desk,device,now)[model]?.[engine]?.includes(effort))
       throw fail(409,'CHAT_OFFLINE','这位助手的模型或强度暂时不可用，草稿已保留。');
     Object.assign(details,{engine,effort,instance:rowMeta(desk).instance});
-  }else if(!modelReady(desk,model,device,now))throw fail(409,'CHAT_OFFLINE','这个模型暂时未连接，草稿已保留。');
+  }else if(!modelReady(desk,reader?engine:model,device,now))throw fail(409,'CHAT_OFFLINE','这个模型暂时未连接，草稿已保留。');
   const [written,found]=await db.batch([
     db.prepare(stampSql+" SELECT ?,?,'-',?,'me',?,?,?,?,? WHERE "+chatGrantGuard+
       ' AND '+epochSql+'=? AND NOT '+openSql+
@@ -113,7 +139,7 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
     db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=? AND '+thread).bind(id,...args)]);
   const row=found.results[0];
   if(!written.meta.changes&&(!row||row.text!==msg.text||row.epoch!==msg.epoch||rowMeta(row).grant!==device.grant||
-    (agent&&(rowMeta(row).engine!==engine||rowMeta(row).effort!==effort))))throw busy();
+    (reader&&rowMeta(row).engine!==engine)||(agent&&(rowMeta(row).engine!==engine||rowMeta(row).effort!==effort))))throw busy();
   return reply({message:visible(row,now)[0]});
 }
 
@@ -126,7 +152,9 @@ async function cliPull(db,owner,input,env,stamp) {
     db.prepare(stampSql+" VALUES(?,?,'-',0,'state','cli-live','',?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json "+
       'WHERE updated_at<excluded.updated_at AND (updated_at<? OR meta_json<>excluded.meta_json)')
       .bind(deskId(owner),owner,info,at,at,iso(stamp-40000)),
-    db.prepare("SELECT id,json_extract(meta_json,'$.model') AS model FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND created_at>? AND state='cli-queued' ORDER BY created_at LIMIT 8")
+    db.prepare(`SELECT id,CASE json_extract(meta_json,'$.model') WHEN 'reader' THEN json_extract(meta_json,'$.engine')
+      ELSE json_extract(meta_json,'$.model') END AS model FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND created_at>?
+      AND state='cli-queued' ORDER BY created_at LIMIT 8`)
       .bind(owner,recent(now))]);
   return reply({items:rows.results.filter(r=>input.models.includes(r.model)).map(r=>({id:r.id.slice(4),model:r.model}))});
 }
@@ -174,9 +202,12 @@ async function cliWork(db,owner,input,env) {
   if(!(agent?identities:models).includes(model)||typeof id!=='string'||!uuid.test(id)||typeof turn!=='string'||!uuid.test(turn))throw bad();
   const keys=Object.keys(ref).sort().join();
   if(op===prefix+'Finish'?!['answer,id,model,op,turn','id,model,op,turn,why'].includes(keys):keys!=='id,model,op,turn')throw bad();
-  const row=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=? AND '+thread+' AND created_at>?').bind(key,owner,model,recent(now)).first();
+  const row=await db.prepare("SELECT * FROM matrix_buddy_chat WHERE id=? AND user_id=? AND who='-' AND created_at>?")
+    .bind(key,owner,recent(now)).first();
   if(!row||row.state!==prefix+(take?'-queued':'-taken'))throw gone();
   const m=rowMeta(row);
+  const reader=!agent&&m.model==='reader';
+  if((reader?m.engine:m.model)!==model)throw gone();
   if((agent&&m.instance!==instance)||(!take&&m.turn!==turn))throw gone();
   const device=(await chatDevicesAllowed(storeFor(db),owner,env)).get(m.device);
   if(!device||device.grant!==m.grant){
@@ -185,9 +216,15 @@ async function cliWork(db,owner,input,env) {
   }
   const guard=chatGrantArgs({...device,id:m.device},owner);
   if(take){
-    const [claim,history]=await db.batch([
+    const claimSql=
       db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.turn',?),updated_at=? WHERE id=? AND state=? AND "+chatGrantGuard)
-        .bind(prefix+'-taken',turn,at,key,prefix+'-queued',...guard),
+        .bind(prefix+'-taken',turn,at,key,prefix+'-queued',...guard);
+    if(reader){
+      const claimed=await claimSql.run();
+      if(!claimed.meta.changes)throw gone();
+      return reply({text:row.text,history:[]});
+    }
+    const [claim,history]=await db.batch([claimSql,
       db.prepare("SELECT text,json_extract(meta_json,'$.answer') AS answer FROM matrix_buddy_chat WHERE changes()=1 AND "+thread+
         " AND state=? AND epoch=? AND created_at<? ORDER BY created_at DESC,rowid DESC LIMIT ?").bind(owner,model,prefix+'-done',row.epoch,row.created_at,agent?48:6)]);
     if(!claim.meta.changes)throw gone();
