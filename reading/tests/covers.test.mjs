@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {strToU8,zipSync} from 'fflate';
 import {epubCover,most} from '../formats/cover.mjs';
 import {looksRight,sizeOf,tooBig} from '../formats/image.mjs';
-import {places,plausible} from '../ui/covers.mjs';
+import {places,plausible,readTable,verdicts} from '../ui/covers.mjs';
 import {comicEpub,picture} from './pictures-fixtures.mjs';
 import {coverBook,photo} from './covers-fixtures.mjs';
 
@@ -109,6 +109,23 @@ test('封面不跟着进度走：核对过的同一版是另外一条，或者�
   assert.deepEqual(places({...book,chosen:undefined},{books:{[id]:{skip:'7',only:'cover'}}}),['']);
   assert.deepEqual(places({...book,read:{id:'CB_7',cover:url(1)}},{books:{[id]:{url:url(2),read:'9'}}}),[url(2),'',url(1)]);
   for(const bad of [{books:[1]},{books:'x'},{books:{[id]:null}},{books:{[id]:'x'}}])assert.deepEqual(places({...book,chosen:undefined},bad),[url(1),''],JSON.stringify(bad));
+});
+test('主人看过图否掉的每一条都不当封面，先后不影响；进度并到哪条不变，别的记录、别的书照旧',()=>{
+  const row=(...no)=>({books:{[id]:{skip:'7',only:'cover',no}}}),linked=(n,at=n)=>({id,format:'epub',chosen:true,read:{id:String(n),cover:url(at)}});
+  for(const no of [['7','8'],['8','7'],[8,7]])for(const n of [7,8])assert.deepEqual(places(linked(n),row(...no)),[''],no+' 并到 '+n);
+  assert.deepEqual(places(linked(8),{...row('7','8'),reads:{8:url(5)}}),[''],'换过的新地址也不用');
+  assert.deepEqual(places(linked(9),row('7','8')),['',url(9)],'没否的那条照旧');
+  assert.deepEqual(places(linked(9,8),row('7','8')),['',url(8)],'只认编号，不牵连同一张图的别的记录');
+  assert.deepEqual(places({...linked(8),id:'local-'+'2'.repeat(64)},row('7','8')),['',url(8)],'别的书照旧');
+  assert.deepEqual(places({id:'weread-8',bodyless:true,read:{id:'8',cover:url(8)}},row('7','8')),[url(8)],'它自己那张卡片照旧');
+  // 换用了另一条，进度还并在否掉的那条上：另一条取不到时，也不拿否掉的垫底。
+  assert.deepEqual(places(linked(8),{books:{[id]:{url:url(9),read:'9',skip:'8',only:'cover',no:['7','8']}}}),[url(9),'']);
+  assert.deepEqual(places(linked(8),{books:{[id]:{url:url(9),read:'9',skip:'7',only:'cover',no:['7','8']}}}),[url(9),'']);
+  // 老表没有 no，照原来的；写坏了当没写。
+  for(const no of [undefined,null,'8',{8:1},[null],[]])assert.deepEqual(places(linked(8),{books:{[id]:{skip:'7',only:'cover',no}}}),['',url(8)],JSON.stringify(no));
+  // 只管封面：合不合、进度归哪条，有没有 no 都一样。
+  const table=no=>readTable({kind:'haoduoyu-reading-covers',version:1,books:{[id]:{skip:'CB_7',...no}},reads:{}});
+  assert.deepEqual(verdicts(table({no:['CB_7','8']})),verdicts(table({})));
 });
 test('没有书名的通用底图、不像地址的都不用',()=>{
   for(const bad of ['https://weread-1.file.myqcloud.com/app/assets/bookcover/book_cover_default_imported_02.png','javascript:1','',null,7,'https://cdn.weread.qq.com/'+'x'.repeat(220)])

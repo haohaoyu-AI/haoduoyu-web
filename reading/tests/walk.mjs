@@ -30,23 +30,22 @@ async function walk(width,height,mobile){
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'横向溢出 '+name);
     await page.screenshot({path:dir+'/'+width+'-'+String(++n).padStart(2,'0')+'-'+name+'.png'});
   };
-  const act=name=>page.locator('.pick-menu:not([hidden]) [data-act='+name+']').click();
+  // 打开小书童之前停在哪。已经开着的，以头一次打开之前的为准。
+  let still;
+  const act=async name=>{
+    if(!await tutorBox.count())still=await page.locator('#viewport').evaluate(v=>v.scrollTop);
+    await page.locator('.pick-menu:not([hidden]) [data-act='+name+']').click();
+  };
   const first=()=>page.locator('.pick-menu:not([hidden]) button').first().innerText();
   const tutorBox=page.locator('.tutor:not([hidden])');
   const read=name=>page.locator('#books').getByRole('button',{name:'阅读《'+name+'》',exact:true}).click();
   const toast=text=>page.locator('#toast').getByText(text).waitFor();
-  // 收起小书童，正文留在原处：屏幕最上面那一段前后差不到一像素。
+  // 没翻动就收起小书童，正文回到打开前的地方。
   const shut=async()=>{
-    const spot=()=>page.evaluate(()=>{
-      const edge=document.querySelector('#viewport').getBoundingClientRect().top,line=[...document.querySelectorAll('#text p')].find(p=>p.getBoundingClientRect().bottom>edge+4);
-      return [line.textContent,line.getBoundingClientRect().top];
-    });
-    const [words,top]=await spot();
     await tutorBox.getByRole('button',{name:'关闭小书童'}).click();
     await page.waitForTimeout(350);
-    const [after,now]=await spot();
-    assert.equal(after,words,'收起后正文换了地方');
-    assert.ok(Math.abs(now-top)<=1,'收起后挪了 '+(now-top));
+    const now=await page.locator('#viewport').evaluate(v=>v.scrollTop);
+    assert.ok(Math.abs(now-still)<=1,'收起后停在 '+now+'，打开前是 '+still);
   };
 
   await page.goto(origin+'/reading/');

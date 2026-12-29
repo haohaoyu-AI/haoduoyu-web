@@ -158,3 +158,18 @@ export function outlinePdf({ pages = 60, outline = [] } = {}) {
   data += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n` + offsets.map(at => String(at).padStart(10, '0') + ' 00000 n \n').join('')
   return strToU8(data + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`)
 }
+// 合成的文字 PDF：一页三十行，看得出第几行。
+export function tallPdf(pages=3,height=594,rows=30){
+  const objects=['','','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],put=text=>objects.push(text),refs=[];
+  for(let n=1;n<=pages;n++){
+    const drawn=Array.from({length:rows},(_,i)=>`BT /F1 12 Tf 32 ${height-40-i*Math.floor((height-80)/rows)} Td (Row ${i+1} on sheet ${n}: boats leave with the tide) Tj ET`).join('\n');
+    const words=put('<< /Length '+drawn.length+' >>\nstream\n'+drawn+'\nendstream');
+    refs.push(put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 ${height}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${words} 0 R >>`));
+  }
+  objects[0]='<< /Type /Catalog /Pages 2 0 R >>';
+  objects[1]=`<< /Type /Pages /Kids [${refs.map(n=>n+' 0 R').join(' ')}] /Count ${pages} >>`;
+  let data='%PDF-1.7\n';
+  const offsets=objects.map((body,i)=>{const at=data.length;data+=i+1+' 0 obj\n'+body+'\nendobj\n';return at;}),start=data.length;
+  data+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`+offsets.map(at=>String(at).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`;
+  return Buffer.from(data,'latin1');
+}

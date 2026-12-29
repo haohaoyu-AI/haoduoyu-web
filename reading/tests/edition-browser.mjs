@@ -19,7 +19,7 @@ async function world({books,reads,rows}){
   const app=await startPreview(),{drive}=app,ids={};
   for(const id of ['long','epub','pdf','scan','mobi','books'])drive.nodes.delete(id);
   for(const [i,[key,[name,title,n=0]]] of Object.entries(books).entries()){
-    const bytes=coverBook({title,author:'小舟',art:photo(n),pages:10,words:name});
+    const bytes=coverBook({title,author:'小舟',...(n===null?{how:'none'}:{art:photo(n)}),pages:10,words:name});
     drive.file('v'+i,name,bytes);
     ids[key]='local-'+sha(Buffer.from(bytes));
   }
@@ -27,7 +27,9 @@ async function world({books,reads,rows}){
   const table=rows=>drive.file('map','covers.json',JSON.stringify({kind:'haoduoyu-reading-covers',version:1,reads:{},books:Object.fromEntries(Object.entries(rows).map(([k,row])=>[ids[k],row]))}),'away',{version:String(Math.random())});
   if(rows)table(rows);
   drive.other=request=>{const n=/fake\/(\d)\.png/.exec(request.url)?.[1];return n===undefined?new Response(null,{status:404}):new Response(photo(Number(n),250,357));};
-  return {...app,ids,table};
+  const asked=[],other=drive.other;
+  drive.other=request=>{asked.push(request.url);return other(request);};
+  return {...app,ids,table,asked};
 }
 async function device(origin,ids,name,width=900){
   const context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage();
@@ -385,8 +387,59 @@ async function jackets(){
   await a.context.close();await b.context.close();close();
   console.log('✓ 封面不跟着进度走：点了是、确认了进度、刷新、换设备都没换成微信读书那张');
 }
+// 主人看过图，把两条都否了，又手动并到其中一条接进度，文件里还没有封面：哪条都不许拿来垫底，存过的、断网、换设备也一样。
+async function denied(){
+  const reads=[read('9101','灯塔集',10,pic(1)),read('9102','灯塔集（插图版）',40,pic(2)),read('9103','灯塔集（典藏版）',70,pic('gone'))];
+  for(const [linked,art,progress] of [['9102',2,40],['9101',1,10]]){
+    const {origin,ids,table,asked,close}=await world({books:{灯塔:['灯塔集 - 小舟.epub','灯塔集',null]},reads,rows:{灯塔:{skip:'9103',only:'cover'}}}),a=await device(origin,ids,'甲');
+    const both={skip:'9101',only:'cover',no:['9101','9102']},hint=new RegExp(progress+'% · 笔记 1');
+    // 主人点过「是」以后本机记着的那一行。
+    const link=d=>d.page.evaluate(async([id,to])=>{
+      const {name}=(await indexedDB.databases()).find(d=>d.name.startsWith('hdy-reading-')),db=await new Promise(done=>{indexedDB.open(name).onsuccess=e=>done(e.target.result);});
+      const tx=db.transaction('prefs','readwrite');tx.objectStore('prefs').put({[id]:to},'links');await new Promise(done=>{tx.oncomplete=done;});db.close();
+    },[ids.灯塔,linked]);
+    const look=async(d,rows,want,why)=>{
+      if(rows)table({灯塔:rows});
+      await d.home();
+      if(want<0)await d.page.waitForTimeout(700);
+      assert.equal(await d.cover('灯塔'),want,why);
+      assert.match((await d.card1('灯塔')).hint,hint,why+'，进度归属没变');
+      assert.equal((await d.db('prefs','links'))[ids.灯塔],linked,why);
+    };
+    await a.home();
+    await link(a);
+    await look(a,null,art,'没否之前拿它垫底，图存在本机');
+    if(linked==='9102')await look(a,{skip:'9101',only:'cover'},art,'老工具写的表没有 no，照老样子');
+    const before=asked.length;
+    await look(a,both,-1,'两条都否了，存过的也不用');
+    await a.page.route('**/api/reading/drive**',route=>route.abort());
+    await look(a,null,-1,'断网再开');
+    await a.page.unroute('**/api/reading/drive**');
+    await look(a,{...both,skip:'9102',no:['9102','9101']},-1,'次序对调');
+    // 换用的那条图取不到，也不退回否掉的；取得到就用它，哪怕和否掉的是同一张图。
+    await look(a,{url:pic('gone'),from:'weread',read:'9103',...both},-1,'合法的那张取不到');
+    assert.equal(asked.slice(before).filter(url=>!/gone/.test(url)).length,0,'没去取否掉的图');
+    await look(a,{url:pic(art),from:'weread',read:'9103',...both},art,'别的记录用同一张图，不受牵连');
+    // 收回，再否。
+    await look(a,{skip:linked==='9102'?'9101':'9102',only:'cover',no:[linked==='9102'?'9101':'9102']},art,'收回以后回来了');
+    await look(a,both,-1,'又否了');
+    const b=await device(origin,ids,'乙',390);
+    // 核对表比书单晚到：书名对得上的那条自动并着，也不先把它的图取来闪一下。
+    const start=asked.length;
+    await b.page.route('**/api/reading/covers',async route=>{await new Promise(done=>setTimeout(done,1500));await route.continue();});
+    await b.home();
+    assert.match((await b.card1('灯塔')).hint,/10%/);
+    assert.equal(await b.cover('灯塔'),-1,'表还没到');
+    assert.equal(await b.cover('weread-9102'),2,'表到了，别的卡片照常');
+    assert.ok(!asked.slice(start).includes(pic(1)),'没去取否掉的图');
+    await link(b);
+    await look(b,null,-1,'另一台头一次打开');
+    await a.context.close();await b.context.close();close();
+  }
+  console.log('✓ 主人否掉的两条都不当封面：并在哪条上、次序、存过的、断网、收回再否、换设备都对，进度归属没变');
+}
 try{
-  const walks={bare,late,proved,suggest,imported,before,jackets};
+  const walks={bare,late,proved,suggest,imported,before,jackets,denied};
   for(const name of process.argv[3]?.split(',')||Object.keys(walks))await walks[name]();
   assert.deepEqual(errors,[]);
 }finally{await browser.close();}
