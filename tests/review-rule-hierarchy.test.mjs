@@ -155,9 +155,16 @@ test('historical snapshot cards use safe Markdown without current override metad
 });
 test('mobile CSS constrains long content, horizontal code and minimum 15px fonts', async () => {
   const css = await readFile(new URL('../public/review.css',import.meta.url),'utf8');
-  assert.match(css,/@media \(max-width:560px\)[\s\S]*review-rule-hierarchy[\s\S]*grid-template-columns:minmax\(0,1fr\)/);
+  // The rule reader and the writer board use the same breakpoint. Check the
+  // declarations for each rule-reader selector, independent of source order.
+  const mobile = [...css.matchAll(/@media\s*\(max-width:\s*560px\)\s*\{([\s\S]*?)\n\}/g)]
+    .flatMap(([,body]) => [...body.matchAll(/([^{}]+)\{([^{}]*)\}/g)])
+    .filter(([,selectors]) => selectors.includes('.review-rule-hierarchy'));
+  assert.ok(mobile.some(([,selectors,props]) => selectors.includes('.review-rule-hierarchy .review-v13-rule-row') &&
+    /grid-template-columns:minmax\(0,1fr\)/.test(props)), 'rules use one column on mobile');
   assert.match(css,/review-rule-hierarchy pre \{ max-width:100%; overflow:auto; white-space:pre; overflow-wrap:normal; word-break:normal;/);
-  const mobile = css.slice(css.lastIndexOf('@media (max-width:560px)'));
-  for (const selector of ['.review-v13-rule-row','.review-v13-rule-id','.review-markdown code','.review-prompt-copy-actions .btn']) assert.ok(mobile.includes(selector));
-  assert.match(mobile,/font-size:15px; line-height:1\.6/);
+  for (const selector of ['.review-v13-rule-row','.review-v13-rule-id','.review-markdown code','.review-prompt-copy-actions .btn']) {
+    assert.ok(mobile.some(([,selectors,props]) => selectors.split(',').some(s => s.trim().endsWith('.review-rule-hierarchy '+selector)) &&
+      /font-size:15px; line-height:1\.6/.test(props)), selector+' must keep the 15px mobile rule');
+  }
 });
