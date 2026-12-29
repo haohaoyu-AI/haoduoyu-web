@@ -30,10 +30,24 @@ async function reportActor(store,request,owner,env,origin,write=false) {
   if(!actor)throw fail(hasAuthorization||hasSession?403:401,hasAuthorization||hasSession?'FORBIDDEN':'UNAUTHORIZED','无权访问此汇报');
   return actor;
 }
+// 日报按写入时间和编号倒序。相同时间的记录按编号接着读，旧客户端仍可传 offset。
+function reportCursor(query,route) {
+  if(!query.has('cursor'))return null;
+  const value=query.get('cursor');
+  if(route==='/ai-reports'&&query.size===1&&/^[A-Za-z0-9_-]{1,256}$/.test(value)) {
+    try {
+      const pair=JSON.parse(Buffer.from(value,'base64url').toString());
+      if(Array.isArray(pair)&&pair.length===2&&pair.every(v=>typeof v==='string')&&
+        /^\d{4}-\d{2}-\d{2}T[0-9:.+Z-]{8,30}$/.test(pair[0])&&uuid.test(pair[1]))return pair;
+    } catch {}
+  }
+  throw fail(400,'VALIDATION_ERROR','查询参数无效');
+}
 export async function handleAiReports(db,request,route,env,origin,initialRevision) {
   const owner=dailyNotesOwner(env),url=new URL(request.url);
   const query=url.searchParams;
-  if([...query.keys()].some(key=>key!=='offset'||query.getAll(key).length!==1)||
+  const cursor=reportCursor(query,route);
+  if([...query.keys()].some(key=>!['offset','cursor'].includes(key)||query.getAll(key).length!==1)||
     query.has('offset')&&!/^(0|[1-9][0-9]{0,8})$/.test(query.get('offset'))||
     request.method!=='GET'&&query.size)throw fail(400,'VALIDATION_ERROR','查询参数无效');
   const offset=Number(query.get('offset')||0);
@@ -41,8 +55,15 @@ export async function handleAiReports(db,request,route,env,origin,initialRevisio
   if(route===onePagePath||route===onePagePath+'/status')throw fail(410,'FEATURE_RETIRED','一页纸已停用');
   if(route==='/ai-reports'&&request.method==='GET') return consistentRead(db,async store=>{
     await reportActor(store,request,owner,env,origin);
-    const items=await store.all('SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND NOT ('+legacyOnePage+') ORDER BY created_at DESC,id DESC LIMIT 101 OFFSET ?',owner,offset);
-    return Response.json({data:{items:items.slice(0,100).map(row=>({...row,content_hash:reportHash(row)})),has_more:items.length>100}});
+    const select='SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND NOT ('+legacyOnePage+')';
+    const order=' ORDER BY created_at DESC,id DESC LIMIT 101';
+    const items=cursor?await store.all(select+' AND (created_at,id)<(?,?)'+order,owner,...cursor):
+      await store.all(select+order+' OFFSET ?',owner,offset);
+    const last=items[99],more=items.length>100;
+    const next=more&&uuid.test(last.id)&&/^\d{4}-\d{2}-\d{2}T[0-9:.+Z-]{8,30}$/.test(last.created_at)?
+      Buffer.from(JSON.stringify([last.created_at,last.id])).toString('base64url'):null;
+    return Response.json({data:{items:items.slice(0,100).map(row=>({...row,content_hash:reportHash(row)})),has_more:more,
+      ...(next?{next_cursor:next}:{})}});
   },initialRevision);
   const history=/^\/ai-reports\/([a-f0-9-]+)\/revisions$/.exec(route);
   if(history&&uuid.test(history[1])&&request.method==='GET')return readRevisions(db,request,owner,env,origin,history[1],initialRevision);

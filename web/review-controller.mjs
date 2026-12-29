@@ -399,6 +399,13 @@ function showReviewPart(lists, current, focus) {
   data = part; reviewParts.add(part); syncViewFromRoute(); paintContentReviewPage();
   if (focus) focusBenchmark(vm.benchmark);
 }
+// 同时取 AI 设置、分类和主资料。只复用本次核实的同账号文章。
+function reviewAiRequest(account, context) {
+  let finishArticles;
+  const page = new Promise(resolve => { finishArticles = resolve; });
+  const readAi = () => void loadReviewAi(account, {force:true, page, ...(context?.controller ? {context} : {})});
+  return {finishArticles, readAi};
+}
 export async function loadContentReview(context) {
   registerEvents();
   const [{apiNetwork},{state,runtime}] = await Promise.all([import('./core/api.mjs'),import('./core/state.mjs')]);
@@ -439,8 +446,7 @@ export async function loadContentReview(context) {
   if (!context?.silent) {
     vm = {...vm,...requested,archiveAllowed:false,loading:!shown && !reviewParts.has(data),error:'',stale:false}; paintContentReviewPage();
   }
-  // AI 结果不靠主资料，紧跟着主资料的第一批请求一起读，不再等主资料读完。
-  const readAi = () => void loadReviewAi(requested.account, {force:true, ...(context?.controller ? {context} : {})});
+  const {finishArticles, readAi} = reviewAiRequest(requested.account,context);
   // 标题分类存在别处、改了不涨修改号，所以每次都读（很小），和 AI 结果一起，不等修改号。
   void loadArticleTags(read, requested.account, current, me, sameLogin);
   // 摆着手机里那份时，核对完之前顶上的同步状态不说「已同步」，自动同步也先不插进来另读一遍。
@@ -454,7 +460,7 @@ export async function loadContentReview(context) {
       readAi();
       const now = await asking;
       if (!current()) return;
-      if (now === data.readRevision) { unconfirmedReviewCopies.delete(data); reviewReadDone(); return; }
+      if (now === data.readRevision) { finishArticles(data); unconfirmedReviewCopies.delete(data); reviewReadDone(); return; }
     }
     const peer = [...accountViews].find(([key,view]) => key.startsWith(session) && view.data.playbooksRead)?.[1].data.playbooksRead;
     const reading = readReviewDataOnce(read,requested.account,current,peer ? {playbooks:peer,revisionNow} : {},
@@ -462,6 +468,7 @@ export async function loadContentReview(context) {
     if (!shown || context?.silent || data.readRevision === undefined) readAi();
     const result = await reading;
     if (!current() || !result) return;
+    finishArticles(result);
     const same = shown && result.readRevision !== undefined && result.readRevision === data.readRevision && !vm.loading && !vm.error && !vm.stale;
     const part = reviewParts.has(data);
     data = result; accountViews.set(identity,{data,tags:vm.tags}); keepReviewCopy(me, requested.account, result, sameLogin); reviewReadDone();
@@ -473,6 +480,7 @@ export async function loadContentReview(context) {
   } catch (error) {
     if (current()) reviewLoadFailed(error, shown, current);
   } finally {
+    finishArticles(null);
     checked?.();
     if (reviewCheck === checking) reviewCheck = null;
   }

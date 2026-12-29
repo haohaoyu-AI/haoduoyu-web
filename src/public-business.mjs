@@ -85,11 +85,11 @@ export async function publicBusinessAccess(db,request,route,env,origin,{desktopT
   if(!await db.prepare('SELECT id FROM matrix_users WHERE id=?').bind(id).first())
     throw fail(503,'CONFIGURATION','公开业务的数据归属尚未确认');
   const actorName='public:'+id;
-  // 本人登录的只读待办接口仅按 user_id 读取，不授予文章账号范围。
+  // 本人登录的身份回显和只读待办接口仅按 user_id 读取，不授予文章账号范围。
   // 账号列表、跨模块请求、助理、匿名请求和所有写入仍须完整核对来源和删除记录。
-  const todoOnly=!write&&!grant&&env.LOGIN_REQUIRED==='1'&&env.verifiedLoginUserId===id&&
-    env.aiLoginSession?.userId===id&&['/todos','/todo-preferences','/todo-templates','/unscheduled-todos'].includes(route);
-  if(todoOnly)scope=[];
+  const ownerRead=!write&&!grant&&env.LOGIN_REQUIRED==='1'&&env.verifiedLoginUserId===id&&
+    env.aiLoginSession?.userId===id&&['/auth/me','/todos','/todo-preferences','/todo-templates','/unscheduled-todos'].includes(route);
+  if(ownerRead)scope=[];
   else {
     // New public-created accounts remain in this explicit public workspace. Existing
     // accounts are never added merely because they happen to be present in the DB.

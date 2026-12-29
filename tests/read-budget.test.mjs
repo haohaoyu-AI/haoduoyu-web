@@ -131,3 +131,58 @@ test('idle version saves the entire focus lookup across 1000 historical rows; lo
   t.mock.timers.tick(6200);assert.deepEqual(await read(),(await ask()).data);assert.equal(queried,0);
   t.mock.timers.tick(86400000);assert.deepEqual(await read(),(await ask()).data);assert.ok(queried>0);
 });
+
+test('本人首页、待办、录音库与后台空轮询的读取预算，保留取单、状态更新和文章账号校验',async t=>{
+  const {queuedLong,QUEUED}=await import('../src/long-transcription.mjs');
+  const {digest}=await import('../src/security.mjs');
+  const app=await fixture(t),session=await app.login(),source=app.db,db=countingDb(source);
+  const owner=(await source.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
+  const env={DB:db,SITE_ORIGIN:app.origin,PUBLIC_BUSINESS_USER_ID:owner,PUBLIC_BUSINESS_MODE:'1',PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',
+    DAILY_NOTES_OWNER_ID:owner,MEMOS_OWNER_ID:owner,LOGIN_REQUIRED:'1',RECORDING_LIBRARY:'1',DIARY_PAGE:'1'};
+  const key=digest('recording-owner:'+owner);
+  async function get(route,headers={}) {
+    db.entries.length=0;
+    const response=await worker.fetch(new Request(app.origin+'/api/v1/'+route,
+      {headers:{Cookie:session.cookie,Origin:app.origin,'X-Public-Business':'1',...headers}}),env);
+    assert.equal(response.status,200,route);
+    return (await response.json()).data;
+  }
+  const reads=()=>db.entries.reduce((n,row)=>n+row.rows_read,0);
+  const date=new Date(Date.now()+28800000).toISOString().slice(0,10);
+  const nums='WITH RECURSIVE nums(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM nums WHERE i<220) ';
+  const id="printf('%08x-0000-4000-8000-%012x',i,i)";
+  await source.prepare(nums+`INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at)
+    SELECT 'sample-'||i,?,'sample','x','{}',? FROM nums`).bind(owner,date).run();
+  await source.prepare(nums+`INSERT INTO matrix_todos(user_id,id,date,text,created_at,updated_at)
+    SELECT ?,${id},'2025-01-01','synthetic',?,? FROM nums`).bind(owner,date,date).run();
+  await source.prepare(nums+`INSERT INTO matrix_recordings(user_id,id,mode,source,status,started_at,business_day,day_basis,version,
+    created_at,updated_at,audio_store,drive_state) SELECT ?,${id},'long','web','done',1,'2025-01-01','recording',1,1,1,'drive','done' FROM nums`).bind(owner).run();
+  for(const path of ['auth/me','todos?date='+date,'todo-preferences','todos/plan']) {
+    await get(path,path==='todos/plan'?{'X-Todo-Owner':key}:{});
+    assert.ok(reads()<80,path+' '+reads());
+    assert.ok(!db.entries.some(row=>row.sql.includes('SELECT action,entity_id FROM matrix_audit')));
+  }
+  await get('accounts');
+  assert.ok(db.entries.some(row=>row.sql.includes('SELECT action,entity_id FROM matrix_audit')));
+  await get('recordings',{'X-Recording-Owner':key});
+  const library=await get('recordings',{'X-Recording-Owner':key});
+  assert.equal(library.failed_count,0);assert.equal(library.more,true);assert.ok(reads()<650,String(reads()));
+  await get('buddy');await get('buddy');
+  assert.ok(!db.entries.some(row=>row.sql.includes('FROM matrix_note_entries')));
+  await source.prepare('UPDATE matrix_control SET revision=revision+1 WHERE id=1').run();
+  await get('buddy');
+  assert.ok(db.entries.some(row=>row.sql.includes('FROM matrix_note_entries')));
+  db.entries.length=0;
+  assert.deepEqual(await queuedLong(db,owner,3),{items:[]});assert.ok(reads()>=220);
+  db.entries.length=0;
+  assert.deepEqual(await queuedLong(db,owner,3),{items:[]});assert.equal(reads(),0);
+  await queuedLong(db,randomUUID(),3);assert.ok(db.entries.length>0);
+  await queuedLong(db,owner,3);
+  const first=(await source.prepare('SELECT id FROM matrix_recordings ORDER BY id LIMIT 1').first()).id;
+  await source.prepare("UPDATE matrix_recordings SET audio_store='buffer',drive_state='pending',status='transcribing',audio_bytes=600,error=? WHERE id=?")
+    .bind(QUEUED,first).run();
+  assert.deepEqual((await queuedLong(db,owner,4)).items,[]); // 候选缺分段时不能记为空队列。
+  await source.prepare("INSERT INTO matrix_recording_segments(recording_id,seq,start_ms,duration_ms,audio_key,bytes,status,error) VALUES (?,1,0,1000,?,600,'done',?)")
+    .bind(first,first+':1:'+'a'.repeat(64),QUEUED).run();
+  for(const version of [4,4,undefined])assert.equal((await queuedLong(db,owner,version)).items[0].id,first);
+});

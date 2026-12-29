@@ -105,7 +105,8 @@ function dcUsage(quota, snapshot, now, pageRows, sample) {
   const rows = dcNumber(snapshot?.rows_read);
   if (rows != null && read) lines.push(`最近这次检查读了 ${dcCount(rows)} 行，约占一天额度的 ${dcShare(rows / read)}`);
   if (dcNumber(pageRows) != null) lines.push(`打开这一页读了 ${dcCount(pageRows)} 行`);
-  const names = {review: "内容复盘", focus: "专注", buddy: "鱼搭子", reading: "书房"};
+  const names = {review: "内容复盘", focus: "专注", buddy: "鱼搭子", reading: "书房",
+    queue: "长录音转写队列", accounts: "账号历史", todos: "待办", reports: "AI 日报", recordings: "录音库", diary: "日记"};
   const parts = Object.entries(names).filter(([key]) => dcNumber(sample?.[key]) > 0)
     .map(([key, name]) => name + " " + dcCount(sample[key]) + " 行");
   if (parts.length) lines.push("本周期部分查询的读取行数（分批记录，未覆盖全部请求）", parts.join("、"));

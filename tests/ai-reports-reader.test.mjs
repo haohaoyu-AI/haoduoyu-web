@@ -86,3 +86,15 @@ test('周报提示只介绍现有流程，无明示署名和状态不猜测，�
   assert.match(html,/原始记录 &lt;script&gt;危险&lt;\/script&gt;/);
   assert.equal(renderWeeklyReview({reports:[]},{account:'V字',writing:true}),'');
 });
+
+test('服务端提供续读标记时沿用同一次排序，不再重复跳过上一页', async () => {
+  const first = Array.from({length:100},(_,i)=>({id:String(i)}));
+  const calls=[];
+  const rows=await readAllAiReports(async path=>{
+    calls.push(path);
+    return calls.length===1?{items:first,has_more:true,next_cursor:'p1'}:{items:[{id:'100'}],has_more:false};
+  });
+  assert.deepEqual(calls,['/ai-reports?offset=0','/ai-reports?cursor=p1']);
+  assert.equal(rows.length,101);
+  await assert.rejects(readAllAiReports(async()=>({items:first,has_more:true,next_cursor:'p1'})),/不完整/);
+});
