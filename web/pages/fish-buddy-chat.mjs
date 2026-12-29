@@ -814,6 +814,7 @@ async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(bud
     if (!current() || seq !== view.seq) return;
     if (target && data?.model !== view.who) throw new Error("没有收到所选模型的对话");
     if (!target && data?.model) throw new Error("没有收到本人对话");
+    view.quietReads = data?.same === true ? (view.quietReads || 0) + 1 : 0;
     if (data?.same === true && data.device === "allowed" && data.grant) {
       if (view.grant && data.grant !== view.grant) { buddyChatClose(); return; }
       if (!buddyChatSame(view, data, seq)) { view.tag = ""; return await buddyChatRead(); }
@@ -1017,7 +1018,7 @@ function buddyChatWatchAccess() {
     if (await check(BUDDY_CHAT_DEVICES, "state")) clearTimeout(fallback);
   }, delay);
 }
-// 有待回消息的第 1 分钟 1.2 秒一次、1–3 分钟 3 秒一次，之后阶梯退避；没事时 20 秒一次；切到后台或离开这一页立刻停。
+// 有待回消息的第 1 分钟 1.2 秒一次、1–3 分钟 3 秒一次，之后阶梯退避；闲时 20 秒，连续三次没变化后 45 秒；切到后台或离开这一页立刻停。
 function buddyChatWatch() {
   clearTimeout(buddyChatTimer); buddyChatTimer = 0;
   if (!buddyChatHere() || document.hidden) return;
@@ -1025,7 +1026,7 @@ function buddyChatWatch() {
   const messages = (buddyDirect(view.who) ? [view.who] : BUDDY_CHAT_WHO).flatMap(who => [...view.chats[who].messages, ...view.outbox[who]]);
   view.tries = view.again ? view.tries + 1 : 0;
   const delay = buddyHomeChange?.submitted ? 2000 :
-    buddyChatPollDelay({device: view.device, code: view.code, again: view.again, tries: view.tries, messages, now});
+    buddyChatPollDelay({device: view.device, code: view.code, again: view.again, tries: view.tries, messages, now, quiet: view.quietReads >= 3});
   if (!delay) return;
   buddyChatTimer = setTimeout(async () => {
     buddyChatTimer = 0;

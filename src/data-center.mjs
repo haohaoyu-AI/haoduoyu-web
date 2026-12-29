@@ -1,3 +1,4 @@
+import {sampleId,sampleView} from './read-meter.mjs';
 // 「数据管理中心」（设置里，和 API 管理并列）：只读地看一眼数据在不在、数据库好不好、备份和同步有没有回执。
 // 规矩：
 //   一、只给浏览器里直接登录着的主人。助理（MCP）、后台钥匙、老凭证都进不来；唯一例外是备份回执那一个接口，只收美国服务器那把钥匙。
@@ -103,15 +104,15 @@ function keyKinds(rows) {
   }
   return kinds;
 }
-/** 打开页面读的：固定三行 + 没撤销的钥匙（十来把）。不数任何业务表。 */
+/** 打开页面读的：固定四行 + 没撤销的钥匙（十来把）。不数任何业务表。 */
 async function overview(db) {
   const now=Date.now();
-  const [snapshot,receipts,signal,keys]=await db.batch([readRow(db,SNAPSHOT),readRow(db,RECEIPTS),readRow(db,SIGNAL),
-    db.prepare('SELECT permissions_json,last_used_at FROM matrix_api_keys WHERE revoked_at IS NULL LIMIT 200')]);
-  const rows=[snapshot,receipts,signal,keys].reduce((sum,result)=>sum+(count(result.meta?.rows_read)??0),0);
+  const [snapshot,receipts,signal,keys,sample]=await db.batch([readRow(db,SNAPSHOT),readRow(db,RECEIPTS),readRow(db,SIGNAL),
+    db.prepare('SELECT permissions_json,last_used_at FROM matrix_api_keys WHERE revoked_at IS NULL LIMIT 200'),readRow(db,sampleId(now))]);
+  const rows=[snapshot,receipts,signal,keys,sample].reduce((sum,result)=>sum+(count(result.meta?.rows_read)??0),0);
   return reply({now:new Date(now).toISOString(),snapshot:savedSnapshot(snapshot.results[0]),backups:savedReceipts(receipts.results[0],now),
     desk:fishSignal(signal.results[0]),keys:keyKinds(keys.results),quota:D1_FREE,schema_expected:DATA_CENTER_SCHEMA,
-    check_gap_seconds:CHECK_GAP_MS/1000,checks_per_day:CHECKS_PER_DAY,page_rows_read:rows});
+    check_gap_seconds:CHECK_GAP_MS/1000,checks_per_day:CHECKS_PER_DAY,page_rows_read:rows,read_sample:sampleView(sample.results[0],now)});
 }
 
 // 每个模块一句只数数的查询：有多少条、最近一次改动（或最新一篇的日期）。不取任何正文列。

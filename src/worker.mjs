@@ -1,3 +1,5 @@
+import {flushReads} from './read-meter.mjs';
+import {pageRevision} from './page-revision.mjs';
 import {readingSite} from '../reading/site.mjs';
 import {recordingWork} from './mcp-recordings.mjs';
 import {recordingCapabilities,recordingPath,recordingTools} from './mcp-recording-tools.mjs';
@@ -522,7 +524,7 @@ async function handle(request,env,trace) {
     }
     if(route==='/sync-marker'&&method==='GET') {
       if(env.PUBLIC_BUSINESS_MODE!=='1') await authenticate(storeFor(db),request);
-      return json({revision:state.revision});
+      return json(await pageRevision(db,request.headers.get('X-Page-Sync'),state.revision));
     }
     // 公开模式关着（2026-12-17 主人止血）：碎碎念（连同老的 daily-notes、标签、按月这些）、备忘录、每日打分、工作提醒的读，
     // 只认主人自己的登录，没登录 401、别的身份 403。公开模式开着时不走这里，和以前一样。
@@ -686,6 +688,7 @@ export default {
       'Content-Security-Policy':response.headers.get('Content-Security-Policy')||"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
       'Permissions-Policy':'camera=(), microphone=(self), geolocation=()',
     })) response.headers.set(key,value);
+    if(response.ok&&trace.defer&&env.DB)flushReads(env.DB,trace.defer);
     if(response.status===500) logServerFailure(trace,caughtError,!didThrow);
     return response;
   },

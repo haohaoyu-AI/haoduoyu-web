@@ -1,0 +1,133 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {database} from '../reading/tests/d1.mjs';
+import {fixture} from './harness.mjs';
+import {countingDb} from './counting-d1.mjs';
+import {commit,storeFor,revision} from '../src/storage.mjs';
+import {notePageChange,pageRevision} from '../src/page-revision.mjs';
+import {createFocusRead} from '../web/core/focus-read.mjs';
+import {flushReads,measure,measureQuery,sampleId,sampleView} from '../src/read-meter.mjs';
+import worker from '../dist/server/index.js';
+
+test('only continuous unrelated commits can be skipped; conflicts, gaps and old clients keep the global fence',async()=>{
+  const db=database(),save=async kind=>{
+    const store=storeFor(db);
+    if(kind)notePageChange(store,kind);
+    await commit(db,await revision(db),store);
+  };
+  async function check(global,workbench,review) {
+    assert.equal(await revision(db),global);
+    for(const [scope,marker] of [['workbench',workbench],['review',review]]) {
+      assert.deepEqual(await pageRevision(db,scope,global),{revision:global,page_revision:marker});
+    }
+    for(const header of [null,'other'])assert.deepEqual(await pageRevision(db,header,global),{revision:global});
+  }
+  await check(1,1,1);
+  await save('reading');await save('delivery-pulse');await check(3,1,1);
+  await save('focus');await save('reading');await check(5,4,1);
+  await save();await check(6,6,6);
+  await save('reading');await save('reading');await check(8,6,6);
+  // A workbench write followed by an unrelated one before the client checks.
+  await save();await save('focus');await check(10,10,9);
+  const losing=storeFor(db);notePageChange(losing,'reading');
+  await assert.rejects(commit(db,8,losing));await check(10,10,9);
+  assert.equal(db.raw.prepare('SELECT count(*) n FROM matrix_audit').get().n,1);
+  db.raw.exec("UPDATE matrix_audit SET detail_json='broken'");
+  await check(10,10,10);await save('reading');await check(11,10,10);
+  assert.deepEqual(await pageRevision(db,'review',12),{revision:12,page_revision:12});
+});
+
+test('toolbar and Windows bridge share an in-flight read but never reuse another owner or unconfirmed results',async()=>{
+  let owner=1,seen=[],pending=[];
+  const read=createFocusRead(marker=>new Promise(resolve=>{seen.push(marker);pending.push(resolve);}),()=>owner);
+  const get=async(data,force=false)=>{const p=read(force);pending.shift()(data);return p;};
+  const empty={marker:'one',session:null,today:{total_seconds:4}};
+  const first=read();assert.equal(first,read());pending.shift()(empty);
+  (await first).today.total_seconds=999;
+  const next=await get({same:true,marker:'one',server_time:'later'});
+  assert.equal(next.today.total_seconds,4);assert.equal(next.server_time,'later');
+  await get({session:{id:1}});await get(empty);await get(empty,true);
+  assert.deepEqual(seen,['check','one','one','check','check']);
+  const old=read();owner=2;
+  const current=read();pending.shift()(empty);pending.shift()(empty);
+  await assert.rejects(old);await current;assert.equal(seen.at(-1),'check');
+  await assert.rejects(get({same:true,marker:'wrong'}));
+});
+
+test('only allowlisted D1 receipt counts in deferred aggregates; no change to sync, no cumulative roll-over or extra reads',async()=>{
+  const db=database(),now=Date.parse('2026-12-01T00:00:00Z'),day=86400000,jobs=[];
+  const defer=p=>jobs.push(p);
+  const counts=at=>sampleView(db.raw.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').get(sampleId(at)),at);
+  const result=rows_read=>({meta:{rows_read},results:[{text:'private-input'}]});
+  measure(db,'other',result(8000),now);measure(db,'review',result(-4),now);
+  measure(db,'reading',result(3),now);flushReads(db,defer,now);
+  assert.equal(jobs.length,0);
+  flushReads(db,defer,now+600000);await Promise.all(jobs);assert.deepEqual(counts(now),{reading:3});
+  for(const key of ['focus','buddy','review']) {
+    measure(db,key,result(4001),now);flushReads(db,defer,now);flushReads(db,defer,now);
+  }
+  await Promise.all(jobs);assert.equal(jobs.length,4);
+  assert.deepEqual(counts(now),{reading:3,focus:4001,buddy:4001,review:4001});
+  assert.equal(counts(now+day),null);assert.equal(counts(now+2*day),null);
+  for(const at of [now+day,now+2*day,now]) {
+    measure(db,'buddy',result(5000),at);flushReads(db,defer,at);await Promise.all(jobs);
+  }
+  assert.equal(counts(now),null);assert.deepEqual(counts(now+2*day),{buddy:5000});
+  const rows=db.raw.prepare('SELECT * FROM matrix_audit').all();
+  assert.equal(rows.length,2);assert.ok(!JSON.stringify(rows).includes('private-input'));
+  assert.equal(await revision(db),1);
+  const bad={prepare(){throw new Error('offline');}};
+  measureQuery(bad,'SELECT id FROM matrix_review_articles',null,result(9000));flushReads(bad,defer);
+  await Promise.all(jobs);
+});
+
+test('idle version saves the entire focus lookup across 1000 historical rows; login, Beijing midnight and new writes invalidate it',async t=>{
+  const app=await fixture(t),owner=(await app.db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
+  const db=countingDb(app.db);
+  const env={DB:db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,PUBLIC_BUSINESS_MODE:'1',PUBLIC_BUSINESS_USER_ID:owner,PUBLIC_BUSINESS_ACCOUNT_IDS:'[]'};
+  const api=(route,init={},extra={})=>worker.fetch(new Request(app.origin+'/api/v1/'+route,init),{...env,...extra});
+  const headers=marker=>marker?{'X-Focus-Check':marker}:{};
+  const ask=async marker=>{
+    db.entries.length=0;
+    const r=await api('focus/current',{headers:headers(marker)});
+    assert.equal(r.status,200);
+    const q=db.entries.filter(e=>e.sql.includes('FROM matrix_focus_sessions'));
+    return {data:(await r.json()).data,n:q.length,rows:q.reduce((n,e)=>n+e.rows_read,0)};
+  };
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-02T15:59:59Z')});
+  await ask();
+  await app.db.prepare(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<1000)
+    INSERT INTO matrix_focus_sessions(user_id,id,status,segments_json,started_at,ended_at,version,created_at,updated_at)
+    SELECT ?,CAST(x AS TEXT),'finished','[]','2026-11-01','2026-11-02',1,'2026-11-01','2026-11-02' FROM n`).bind(owner).run();
+  const cold=await ask('check'),idle=await ask(cold.data.marker);
+  assert.equal(cold.n,1);assert.deepEqual([idle.data.same,idle.n,idle.rows],[true,0,0]);
+  t.diagnostic('1000 historical sessions, first read '+cold.rows+' rows, unchanged idle read '+idle.rows);
+  const legacy=await ask();assert.equal(legacy.data.session,null);assert.equal('marker' in legacy.data,false);
+  assert.deepEqual(legacy.data.today,cold.data.today);
+  assert.equal((await api('focus/current',{headers:headers(cold.data.marker)},{PUBLIC_BUSINESS_MODE:'0'})).status,403);
+  t.mock.timers.tick(2000);
+  const tomorrow=await ask(cold.data.marker);assert.equal(tomorrow.data.today.date,'2026-12-03');
+  assert.notEqual(tomorrow.data.marker,cold.data.marker);
+  const id=randomUUID();
+  const started=await api('focus/sessions',{method:'POST',headers:{Origin:app.origin,'Content-Type':'application/json','X-Public-Business':'1'},
+    body:JSON.stringify({id,device:'synthetic',planned_minutes:5})});
+  assert.equal(started.status,200);
+  let queried;
+  const read=createFocusRead(async marker=>{const r=await ask(marker);queried=r.rows;return r.data;},()=>owner);
+  const active=await read();assert.equal(active.session.id,id);
+  active.session.segments.length=0; // a view must not alter the reusable snapshot
+  for(const step of [875,875,1250,864000]) {
+    t.mock.timers.tick(step);
+    const same=await read();assert.equal(queried,0);assert.deepEqual(same,(await ask()).data);
+  }
+  assert.equal((await api('sync-marker',{headers:{'X-Page-Sync':'review'}},{PUBLIC_BUSINESS_MODE:'0'})).status,401);
+  const mark=(await (await api('sync-marker',{headers:{'X-Page-Sync':'review'}})).json()).data;
+  assert.equal(mark.revision,mark.page_revision+1);
+  const pause=await api('focus/sessions/'+id+'/pause',{method:'POST',headers:{Origin:app.origin,'Content-Type':'application/json','X-Public-Business':'1'},
+    body:JSON.stringify({version:1,device:'desktop'})});
+  assert.equal(pause.status,200);
+  assert.equal((await read()).session.status,'paused');assert.ok(queried>0);
+  t.mock.timers.tick(6200);assert.deepEqual(await read(),(await ask()).data);assert.equal(queried,0);
+  t.mock.timers.tick(86400000);assert.deepEqual(await read(),(await ask()).data);assert.ok(queried>0);
+});

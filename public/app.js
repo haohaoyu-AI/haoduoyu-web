@@ -8160,6 +8160,61 @@ var init_todo_planning = __esm({
   }
 });
 
+// web/core/focus-read.mjs
+function copyFocusSnapshot(current4) {
+  const s = current4.session;
+  const session = s && { ...s, segments: s.segments.map((pair) => [...pair]) };
+  return { session, today: { ...current4.today }, server_time: current4.server_time };
+}
+function confirmedFocusSnapshot(saved, reply) {
+  const current4 = copyFocusSnapshot(saved), s = current4.session;
+  current4.server_time = reply.server_time;
+  if (s?.status !== "running") return current4;
+  const elapsed3 = Date.parse(reply.server_time) - Date.parse(saved.server_time);
+  const room2 = (s.planned_seconds || 86400) * 1e3 - saved.clock.focused_ms;
+  const delta2 = Math.max(0, Math.min(elapsed3, room2));
+  s.focused_seconds = Math.floor((saved.clock.focused_ms + delta2) / 1e3);
+  s.remaining_seconds = s.planned_seconds === null ? null : Math.max(0, s.planned_seconds - s.focused_seconds);
+  current4.today.total_seconds = Math.floor((saved.clock.today_ms + delta2) / 1e3);
+  return current4;
+}
+function createFocusRead(request2, identity6) {
+  let owner3, reading, saved;
+  return function read3(force = false) {
+    const key = identity6();
+    if (force || key !== owner3) {
+      owner3 = key;
+      reading = null;
+      saved = null;
+    }
+    if (reading) return reading;
+    const previous = saved;
+    const job = request2(previous?.marker || "check").then((data2) => {
+      if (identity6() !== key || job !== reading) throw new Error("专注状态已更新，请重新读取");
+      if (data2?.same === true) {
+        if (!previous || previous.marker !== data2.marker) throw new Error("请重新核对专注状态");
+        if (Date.parse(data2.server_time) < Date.parse(previous.server_time)) {
+          saved = null;
+          throw new Error("请重新核对专注时间");
+        }
+        return confirmedFocusSnapshot(previous, data2);
+      }
+      saved = null;
+      if (!data2?.marker || !data2.today || data2.session && !data2.clock) return data2;
+      saved = { ...copyFocusSnapshot(data2), marker: data2.marker, clock: data2.clock && { ...data2.clock } };
+      return copyFocusSnapshot(saved);
+    }).finally(() => {
+      if (reading === job) reading = null;
+    });
+    reading = job;
+    return job;
+  };
+}
+var init_focus_read = __esm({
+  "web/core/focus-read.mjs"() {
+  }
+});
+
 // web/focus-controller.mjs
 function formatDuration(seconds, { short: short3 = false } = {}) {
   const s = Math.max(0, Math.floor(seconds || 0)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
@@ -8241,7 +8296,7 @@ async function refreshFocus(force = false) {
   if (!force && readingFocus) return readingFocus;
   const seq = ++refreshSeq;
   lastFocusRead = Date.now();
-  const job = api("/focus/current").then((current4) => {
+  const job = readFocusCurrent(force).then((current4) => {
     if (owner3 !== focusOwner() || seq !== refreshSeq || focus.session?.local) return;
     const next = current4?.session, prev = focus.session;
     if (prev && next?.id === prev.id && next.version < prev.version) return;
@@ -8612,7 +8667,7 @@ function startFocusClock() {
   ticking = window.setInterval(tick, 1e3);
   const poll = (wake = false) => {
     if (document.visibilityState !== "visible" || !state.me || focus.busy || focus.finishing) return;
-    const gap = wake ? 1e3 : focus.session ? 1e4 : 2e4;
+    const gap = wake ? 1e3 : focus.session ? 1e4 : 45e3;
     if (Date.now() - lastFocusRead >= gap) void refreshFocus();
   };
   polling = window.setInterval(poll, 5e3);
@@ -8727,9 +8782,10 @@ function rememberTodoTag(id2, tag3) {
 function todoTagOf(id2) {
   return focus.todoTags.get(id2) ?? null;
 }
-var focus, DURATIONS, deviceName, clock, capSeconds, refreshSeq, readingFocus, lastFocusRead, focusOwner, draft, WEEK, statsKey, pauseFocus, resumeFocus, finishFocus, ticking, polling, metaTimer, liveTodo;
+var focus, DURATIONS, deviceName, clock, capSeconds, refreshSeq, readingFocus, lastFocusRead, focusOwner, readFocusCurrent, draft, WEEK, statsKey, pauseFocus, resumeFocus, finishFocus, ticking, polling, metaTimer, liveTodo;
 var init_focus_controller = __esm({
   "web/focus-controller.mjs"() {
+    init_focus_read();
     init_api();
     init_dom();
     init_format();
@@ -8769,6 +8825,7 @@ var init_focus_controller = __esm({
     capSeconds = (s) => s?.planned_seconds || 86400;
     refreshSeq = 0, lastFocusRead = 0;
     focusOwner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id, state.me?.recordingScope, canPlan()]);
+    readFocusCurrent = createFocusRead((marker) => api("/focus/current", { headers: { "X-Focus-Check": marker } }), focusOwner);
     draft = { minutes: 25, todo: null };
     WEEK = ["一", "二", "三", "四", "五", "六", "日"];
     statsKey = "";
@@ -29848,7 +29905,7 @@ function dcDatabase(data2, now) {
       dcItem("db-link", "连接", "unknown", "还没检查过", "点「重新检查」看一次"),
       dcItem("db-schema", "表结构版本", "unknown", "未核实"),
       dcItem("db-size", "容量", "unknown", "未核实"),
-      dcUsage(quota, null, now)
+      dcUsage(quota, null, now, data2?.page_rows_read, data2?.read_sample)
     ];
   }
   items.push(dcItem(
@@ -29881,10 +29938,10 @@ function dcDatabase(data2, now) {
       `用了 ${ratio < 1e-3 ? "不到 0.1" : (ratio * 100).toFixed(1)}%（免费版单个数据库上限 ${dcBytes(limit)}）`
     ), meter: Math.min(1, ratio) });
   }
-  items.push(dcUsage(quota, snapshot, now, data2.page_rows_read));
+  items.push(dcUsage(quota, snapshot, now, data2.page_rows_read, data2.read_sample));
   return items;
 }
-function dcUsage(quota, snapshot, now, pageRows) {
+function dcUsage(quota, snapshot, now, pageRows, sample) {
   const read3 = dcNumber(quota.rowsReadPerDay), written = dcNumber(quota.rowsWrittenPerDay), hour = dcNumber(quota.resetUtcHour) ?? 0;
   const next = new Date(now);
   next.setUTCHours(hour, 0, 0, 0);
@@ -29896,6 +29953,9 @@ function dcUsage(quota, snapshot, now, pageRows) {
   const rows2 = dcNumber(snapshot?.rows_read);
   if (rows2 != null && read3) lines.push(`最近这次检查读了 ${dcCount(rows2)} 行，约占一天额度的 ${dcShare(rows2 / read3)}`);
   if (dcNumber(pageRows) != null) lines.push(`打开这一页读了 ${dcCount(pageRows)} 行`);
+  const names = { review: "内容复盘", focus: "专注", buddy: "鱼搭子", reading: "书房" };
+  const parts2 = Object.entries(names).filter(([key]) => dcNumber(sample?.[key]) > 0).map(([key, name]) => name + " " + dcCount(sample[key]) + " 行");
+  if (parts2.length) lines.push("本周期部分查询的读取行数（分批记录，未覆盖全部请求）", parts2.join("、"));
   return { ...dcItem("db-usage", "今天已用的读写量", "unknown", "未核实", "网站里拿不到 Cloudflare 的用量统计，要到 Cloudflare 后台看"), lines };
 }
 function dcBackup(data2, now = Date.now()) {
@@ -31931,11 +31991,11 @@ function buddyChatCanReset(desk, who2, epoch2 = 0) {
   if (!Array.isArray(list2)) return true;
   return list2.some((slot) => Number.isInteger(slot) && slot > epoch2);
 }
-function buddyChatPollDelay({ device, code, again = false, tries = 0, messages = [], now = Date.now() }) {
+function buddyChatPollDelay({ device, code, again = false, tries = 0, messages = [], now = Date.now(), quiet = false }) {
   if (device === "waiting") return code ? 5e3 : 0;
   if (device !== "allowed") return again ? Math.min(2e4, 2500 * 2 ** tries) : 0;
   const open = (Array.isArray(messages) ? messages : []).filter(buddyChatIsOpen);
-  if (!open.length) return 2e4;
+  if (!open.length) return quiet && !again ? 45e3 : 2e4;
   const held2 = (row) => row.state === "taken" && String(row.stage || "").startsWith("hold-");
   const active6 = open.filter((row) => !held2(row));
   const pool = active6.length ? active6 : open;
@@ -32874,6 +32934,7 @@ async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(bud
     if (!current4() || seq !== view5.seq) return;
     if (target && data2?.model !== view5.who) throw new Error("没有收到所选模型的对话");
     if (!target && data2?.model) throw new Error("没有收到本人对话");
+    view5.quietReads = data2?.same === true ? (view5.quietReads || 0) + 1 : 0;
     if (data2?.same === true && data2.device === "allowed" && data2.grant) {
       if (view5.grant && data2.grant !== view5.grant) {
         buddyChatClose();
@@ -33091,7 +33152,7 @@ function buddyChatWatch() {
   const view5 = buddyChatView, now = buddyChatNow();
   const messages = (buddyDirect(view5.who) ? [view5.who] : BUDDY_CHAT_WHO).flatMap((who2) => [...view5.chats[who2].messages, ...view5.outbox[who2]]);
   view5.tries = view5.again ? view5.tries + 1 : 0;
-  const delay2 = buddyHomeChange?.submitted ? 2e3 : buddyChatPollDelay({ device: view5.device, code: view5.code, again: view5.again, tries: view5.tries, messages, now });
+  const delay2 = buddyHomeChange?.submitted ? 2e3 : buddyChatPollDelay({ device: view5.device, code: view5.code, again: view5.again, tries: view5.tries, messages, now, quiet: view5.quietReads >= 3 });
   if (!delay2) return;
   buddyChatTimer = setTimeout(async () => {
     buddyChatTimer = 0;
@@ -44122,7 +44183,7 @@ async function readMarker() {
       credentials: "same-origin",
       cache: "no-store",
       signal: signal2,
-      headers: { Accept: "application/json" }
+      headers: { Accept: "application/json", "X-Page-Sync": state.page === "review" ? "review" : "workbench" }
     }), 3e4);
   } catch {
     throw new Error("offline");
@@ -44133,7 +44194,8 @@ async function readMarker() {
     throw Object.assign(new Error("sync marker " + response.status), { status: response.status, retryAfterMs: wait });
   }
   siteLoginPassed();
-  const revision2 = (await response.json().catch(() => null))?.data?.revision;
+  const data2 = (await response.json().catch(() => null))?.data;
+  const revision2 = data2?.page_revision ?? data2?.revision;
   if (!Number.isSafeInteger(revision2)) throw Object.assign(new Error("sync marker"), { notFromSite: true });
   getOfflineRuntime()?.siteAnswered();
   return revision2;
@@ -50450,7 +50512,7 @@ function bridgeExtras(workspace, updateTodo) {
     },
     focusCurrent() {
       workspace();
-      return api("/focus/current");
+      return readFocusCurrent();
     },
     focusSummary({ period = "day", date: date2, label } = {}) {
       workspace();

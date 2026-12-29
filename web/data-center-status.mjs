@@ -73,7 +73,7 @@ function dcDatabase(data, now) {
   if (!snapshot) {
     return [dcItem("db-link", "连接", "unknown", "还没检查过", "点「重新检查」看一次"),
       dcItem("db-schema", "表结构版本", "unknown", "未核实"), dcItem("db-size", "容量", "unknown", "未核实"),
-      dcUsage(quota, null, now)];
+      dcUsage(quota, null, now, data?.page_rows_read, data?.read_sample)];
   }
   items.push(dcItem("db-link", "连接", db?.connected === true ? "ok" : "unknown", db?.connected === true ? "检查时连得上" : "未核实",
     "检查于 " + dcWhen(snapshot.checked_at, now) + (dcNumber(snapshot.took_ms) != null ? `，用了 ${snapshot.took_ms} 毫秒` : "")));
@@ -90,11 +90,11 @@ function dcDatabase(data, now) {
     items.push({...dcItem("db-size", "容量", state, `${dcBytes(size)} / ${dcBytes(limit)}`,
       `用了 ${ratio < .001 ? "不到 0.1" : (ratio * 100).toFixed(1)}%（免费版单个数据库上限 ${dcBytes(limit)}）`), meter: Math.min(1, ratio)});
   }
-  items.push(dcUsage(quota, snapshot, now, data.page_rows_read));
+  items.push(dcUsage(quota, snapshot, now, data.page_rows_read, data.read_sample));
   return items;
 }
 // 读写用量：网站自己拿不到 Cloudflare 的用量统计，只能如实说未核实，再把额度、统计窗口和这一页自己花了多少摆出来。
-function dcUsage(quota, snapshot, now, pageRows) {
+function dcUsage(quota, snapshot, now, pageRows, sample) {
   const read = dcNumber(quota.rowsReadPerDay), written = dcNumber(quota.rowsWrittenPerDay), hour = dcNumber(quota.resetUtcHour) ?? 0;
   const next = new Date(now); next.setUTCHours(hour, 0, 0, 0);
   if (next.getTime() <= now) next.setUTCDate(next.getUTCDate() + 1);
@@ -105,6 +105,10 @@ function dcUsage(quota, snapshot, now, pageRows) {
   const rows = dcNumber(snapshot?.rows_read);
   if (rows != null && read) lines.push(`最近这次检查读了 ${dcCount(rows)} 行，约占一天额度的 ${dcShare(rows / read)}`);
   if (dcNumber(pageRows) != null) lines.push(`打开这一页读了 ${dcCount(pageRows)} 行`);
+  const names = {review: "内容复盘", focus: "专注", buddy: "鱼搭子", reading: "书房"};
+  const parts = Object.entries(names).filter(([key]) => dcNumber(sample?.[key]) > 0)
+    .map(([key, name]) => name + " " + dcCount(sample[key]) + " 行");
+  if (parts.length) lines.push("本周期部分查询的读取行数（分批记录，未覆盖全部请求）", parts.join("、"));
   return {...dcItem("db-usage", "今天已用的读写量", "unknown", "未核实", "网站里拿不到 Cloudflare 的用量统计，要到 Cloudflare 后台看"), lines};
 }
 const dcShare = ratio => ratio < .0001 ? "不到 0.01%" : (ratio * 100).toFixed(ratio < .01 ? 2 : 1) + "%";

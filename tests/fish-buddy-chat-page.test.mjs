@@ -124,6 +124,9 @@ test('可能已经送达或结果不明时不给重试，停止失败也不说�
 test('网页轮询：待回第 1 分钟 1.2 秒一次，1–3 分钟 3 秒，随后阶梯退避；额度/批准等待温和退避；无待回 20 秒',()=>{
   const delay=(messages,more={})=>buddyChatPollDelay({device:'allowed',messages,now:NOW,...more});
   assert.equal(delay([]),20000);
+  assert.equal(delay([],{quiet:true}),45000);
+  assert.equal(delay([],{quiet:true,again:true}),20000);
+  assert.equal(delay([mine('queued',{at:at(10000)})],{quiet:true}),1200);
   assert.equal(delay([mine('done')]),20000);
   assert.equal(delay([mine('queued',{at:at(10000)})]),1200);
   assert.equal(delay([mine('taken',{stage:'working',at:at(59000)})]),1200);

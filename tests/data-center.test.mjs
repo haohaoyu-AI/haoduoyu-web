@@ -429,3 +429,22 @@ test('页面只读：只连这两个接口；没有执行 SQL、改数据、删�
   assert.match(controller,/return \{appearance, todo, recording, ai, security, about, log\};/);
   assert.match(settings,/if \(tab === "data"\) return dataCenterTab\(context\);/);
 });
+
+test('部分读取行数只展示当前周期的已知模块，保留官方总量未核实，不展示输入和未知字段',async t=>{
+  const s=await site(t),owner=await s.login();
+  const {measure,flushReads}=await import('../src/read-meter.mjs');
+  const wait=[];
+  for(const [group,n] of [['review',8123],['buddy',12],['focus',5],['unknown',80000]]) {
+    measure(s.db,group,{meta:{rows_read:n},results:[{title:'private-content'}]});
+  }
+  flushReads(s.db,p=>wait.push(p));
+  await Promise.all(wait);
+  const page=await owner.web('GET',GET);
+  assert.equal(page.status,200);
+  assert.deepEqual(page.data.read_sample,{review:8123,buddy:12,focus:5});
+  assert.ok(!page.text.includes('private-content'));
+  const usage=find(assess(page.data),'db-usage');
+  assert.equal(usage.state,'unknown');
+  assert.ok(usage.lines.some(line=>/内容复盘 8,123 行、专注 5 行、鱼搭子 12 行/.test(line)));
+  assert.ok(usage.lines.every(line=>!line.includes('书房 0 行')));
+});
