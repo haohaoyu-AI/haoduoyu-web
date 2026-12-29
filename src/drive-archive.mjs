@@ -425,8 +425,7 @@ async function list(store,kind,params,visible,players,access,owner) {
     const source=field=>field==='body'?`(CASE WHEN substr(body,1,3)='---' AND instr(substr(body,4),char(10)||'---')>0
       THEN substr(body,instr(substr(body,4),char(10)||'---')+7) ELSE body END)`:field;
     const pos=field=>'instr(lower('+source(field)+'),search.term)';
-    // 日记含本机副本的 UNION。允许规划器先算一次常量，避免每篇再遍历搜索词。
-    search=(kind==='diary'?' JOIN':' CROSS JOIN')+' (SELECT lower(?) AS term) AS search';
+    search=' CROSS JOIN (SELECT lower(?) AS term) AS search';
     args.unshift(q);
     filters.push('('+fields.map(field=>pos(field)+'>0').join(' OR ')+')');
     const cases=select=>'CASE '+fields.map(field=>'WHEN '+pos(field)+'>0 THEN '+select(field)).join(' ')+' END';

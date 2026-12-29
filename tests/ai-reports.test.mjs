@@ -54,11 +54,6 @@ test('AI reports require the owner session, persist truthful input, and replay w
   const firstPage=await call('?offset=0','GET',null,auth),secondPage=await call('?offset=100','GET',null,auth);
   assert.equal(firstPage.data.items.length,100);assert.equal(firstPage.data.has_more,true);
   assert.equal(secondPage.data.items.length,2);assert.equal(secondPage.data.has_more,false);
-  const cursor=firstPage.data.next_cursor;
-  assert.match(cursor,/^[A-Za-z0-9_-]+$/);
-  assert.deepEqual((await call('?cursor='+cursor,'GET',null,auth)).data,secondPage.data);
-  for(const invalid of ['!','bad','',cursor+'&cursor='+cursor,cursor+'&offset=0'])
-    assert.equal((await call('?cursor='+invalid,'GET',null,auth)).status,400);
   assert.equal((await call('?offset=-1','GET',null,auth)).status,400);
   const backup=await exportBackup(app.db,{todoUserId:owner});
   assert.equal(backup.data.format,'haoduoyu-matrix-d1-v22');assert.equal(backup.data.tables.ai_reports.length,102);

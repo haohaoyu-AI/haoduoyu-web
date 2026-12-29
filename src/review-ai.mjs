@@ -413,23 +413,21 @@ const benchmarksSystem=`你拆解头条对标账号的爆文标题，帮主理�
 对每个标题给出：pattern（标题套路名，不超过 6 个字）、hook（标题里吸引点击的钩子，不超过 30 个字）、topic（题材，不超过 10 个字）、template（可以直接套用的标题模板，用…代替可替换部分，不超过 40 个字）。
 只输出 JSON：{"items":[{"i":序号,"pattern":"","hook":"","topic":"","template":""}]}，不要解释。`;
 
-async function state(db,owner,env,account,accountData,withPage) {
+async function state(db,owner,env,account,accountData) {
   const settings=await reviewAiSettings(db,owner),server=openaiReviewSettings(env),store=storeFor(db);
   const today=beijingDay(Date.now()),recent=[today,shift(today,-1),shift(today,-2)];
   const runs=mergeRuns((await Promise.all(recent.map(date=>events(db,owner,entity.runs(date),120)))).flat()).slice(0,20);
   const weeklyRows=await events(db,owner,entity.weekly(account),40),seen=new Set(),weekly=[];
   for(const row of weeklyRows){if(seen.has(row.period_start))continue;seen.add(row.period_start);weekly.push(row);}
   const labels=await titleLabels(db,owner,account),notes=await benchmarkNotes(db,owner,account);
-  // 仅新复盘页已在同次加载中取得完整文章时，交给页面使用同一套统计函数。
-  const data=withPage?null:await accountData(store,owner,account),period=weeklyPeriod(today);
-  const unlabelled=data?data.articles.filter(row=>!row.title_pattern&&!labels[row.id]).length:null;
+  const data=await accountData(store,owner,account),period=weeklyPeriod(today);
+  const unlabelled=data.articles.filter(row=>!row.title_pattern&&!labels[row.id]).length;
   const library=await benchmarkArticles(db,owner,account);
-  const published=data?enrichArticles(data,{account}).filter(row=>reviewPublishState(row)==='published'):null;
+  const published=enrichArticles(data,{account}).filter(row=>reviewPublishState(row)==='published');
   const keys=await availableKeys(db,env);
   return {account,configured:await anyKeys(db,env),gemini_configured:keys.some(k=>k.type==='gemini'),default_model:server.model,settings,
     usage:await usage(db,owner,settings),transcription:await transcribedMinutes(db),runs,
-    weekly:weekly.slice(0,8),titles:labels,patterns:published?patternStats(published,labels):null,benchmarks:notes,
-    ...(withPage?{article_stats:'page'}:{}),
+    weekly:weekly.slice(0,8),titles:labels,patterns:patternStats(published,labels),benchmarks:notes,
     candidates:await proposedRules(db,owner,await currentBooks(db,owner)),
     pending:{titles:unlabelled,benchmarks:library.filter(row=>!notes[row.id]).length,weekly:seen.has(period.start)?null:period}};
 }
@@ -561,8 +559,7 @@ export async function handleReviewAi({db,request,route,env,origin,owner,actorFor
   if(route===base&&method==='GET') {
     if([...url.searchParams.keys()].some(key=>key!=='account'))invalid('查询参数无效');
     await actorFor(store,request,owner,env,origin);
-    return json(await state(db,owner,env,accountOf(url.searchParams.get('account')||'V字'),accountData,
-      request.headers.get('X-Review-Articles')==='page'));
+    return json(await state(db,owner,env,accountOf(url.searchParams.get('account')||'V字'),accountData));
   }
   if(route===base+'/models'&&method==='GET'&&!url.search){await actorFor(store,request,owner,env,origin);return json(await models(db,env));}
   const action=/^\/review\/ai\/(settings|weekly|titles|benchmarks)$/.exec(route)?.[1];

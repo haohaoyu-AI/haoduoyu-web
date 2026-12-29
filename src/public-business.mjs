@@ -1,7 +1,6 @@
 import {museGrant} from './muse.mjs';
 import {authenticate,fail,requireOrigin} from './security.mjs';
 import {registerPublicBusiness} from './business-access.mjs';
-import {measure} from './read-meter.mjs';
 import {storeFor} from './storage.mjs';
 import {deletedAccountIds,publicAccountHistory} from './public-audit-scope.mjs';
 
@@ -85,23 +84,16 @@ export async function publicBusinessAccess(db,request,route,env,origin,{desktopT
   if(!await db.prepare('SELECT id FROM matrix_users WHERE id=?').bind(id).first())
     throw fail(503,'CONFIGURATION','公开业务的数据归属尚未确认');
   const actorName='public:'+id;
-  // 本人登录的身份回显和只读待办接口仅按 user_id 读取，不授予文章账号范围。
-  // 账号列表、跨模块请求、助理、匿名请求和所有写入仍须完整核对来源和删除记录。
-  const ownerRead=!write&&!grant&&env.LOGIN_REQUIRED==='1'&&env.verifiedLoginUserId===id&&
-    env.aiLoginSession?.userId===id&&['/auth/me','/todos','/todo-preferences','/todo-templates','/unscheduled-todos'].includes(route);
-  if(ownerRead)scope=[];
-  else {
-    // New public-created accounts remain in this explicit public workspace. Existing
-    // accounts are never added merely because they happen to be present in the DB.
-    const history=await publicAccountHistory(async (sql,...values)=>measure(db,'accounts',await db.prepare(sql).bind(...values).all()).results,
-      actorName,{cacheKey:db});
-    const deleted=deletedAccountIds(history);
-    scope=[...new Set([...scope,...history.filter(row=>row.action==='POST /accounts').map(row=>row.entity_id)])].filter(id=>!deleted.has(id));
-    if(scope.length>50) throw fail(503,'CONFIGURATION','公开业务账号数量需要重新确认');
-    if(scope.length) {
-      const found=(await db.prepare('SELECT id FROM matrix_accounts WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(scope)).all()).results;
-      if(found.length!==scope.length) throw fail(503,'CONFIGURATION','公开业务账号范围尚未确认');
-    }
+  // New public-created accounts remain in this explicit public workspace. Existing
+  // accounts are never added merely because they happen to be present in the DB.
+  const history=await publicAccountHistory(async (sql,...values)=>(await db.prepare(sql).bind(...values).all()).results,
+    actorName,{cacheKey:db});
+  const deleted=deletedAccountIds(history);
+  scope=[...new Set([...scope,...history.filter(row=>row.action==='POST /accounts').map(row=>row.entity_id)])].filter(id=>!deleted.has(id));
+  if(scope.length>50) throw fail(503,'CONFIGURATION','公开业务账号数量需要重新确认');
+  if(scope.length) {
+    const found=(await db.prepare('SELECT id FROM matrix_accounts WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(scope)).all()).results;
+    if(found.length!==scope.length) throw fail(503,'CONFIGURATION','公开业务账号范围尚未确认');
   }
   const actor=Object.freeze({id,grant,actor:actorName,kind:'public',scope:Object.freeze(scope),permissions:Object.freeze(['read','write'])});
   registerPublicBusiness(request,actor);

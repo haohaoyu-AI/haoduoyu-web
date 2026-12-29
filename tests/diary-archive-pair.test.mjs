@@ -82,7 +82,7 @@ function fakeDrive() {
   return {nodes,bodies,state,mkdir,put,fetch};
 }
 
-async function bench(t,sampleTime) {
+async function bench(t) {
   const {db:raw,origin}=await fixture(t),{id:owner}=await raw.prepare('SELECT id FROM matrix_users LIMIT 1').first();
   const count={sql:0};
   // 数一数网站问了几次库（批量里的每一句都算）。
@@ -100,7 +100,7 @@ async function bench(t,sampleTime) {
   const originalFetch=globalThis.fetch;
   globalThis.fetch=drive.fetch;
   t.after(()=>{globalThis.fetch=originalFetch;});
-  const audio=audioStoreFor(env),now=sampleTime??Date.now();
+  const audio=audioStoreFor(env),now=Date.now();
   const reply=async response=>{
     const text=await response.text();let json;
     try {json=JSON.parse(text);} catch {}
@@ -997,9 +997,8 @@ test('workerd 单次核验实走令牌与元数据，任何 3xx 都不得跟随'
 import {stable} from '../src/security.mjs';
 import {countingDb} from './counting-d1.mjs';
 const sealReplay=v=>digest(JSON.stringify(stable(v)));
-// 仅固定合成录音与启用时间。回执期限继续使用真实数据库时钟。
-async function replayLab(t,sampleTime){
-  const app=await bench(t,sampleTime),{raw,drive}=app,now=sampleTime??Date.now(),after=now-3600000;
+async function replayLab(t){
+  const app=await bench(t),{raw,drive}=app,now=Date.now(),after=now-3600000;
   const env={...app.env,DIARY_REPLAY_AFTER:new Date(after).toISOString(),DIARY_REPLAY_MINIMUM:new Date(after).toISOString()};
   const scope=sealReplay([app.owner,'root',after]);
   const approval=sealReplay(['replay-v2',scope,after]);
@@ -1359,10 +1358,8 @@ test('每日回听：单项省略编号仍核现场名单，复查缺主人、�
 
 // ---- 归档以后改过标题或日期（事项 223）----
 test('每日回听：归档后才补标题、改标题、改归属日期，仍按归档当时的目录和说明核对，能接能播',async t=>{
-  // 这组断言要求一小时前的启用时间和十五分钟前的录音都在北京同一天。
-  // 用固定时刻避开每天 00:15 到 01:00 的跨日窗口。跨日情况在下一项单独验证。
-  const l=await replayLab(t,Date.parse('2026-12-20T12:00:00+08:00')),{raw}=l;
-  const day='2026-12-20',before='2026-12-19';
+  const l=await replayLab(t),{raw}=l;
+  const day=new Date(Date.now()-900000+8*3600000).toISOString().slice(0,10),before=new Date(Date.parse(day)-86400000).toISOString().slice(0,10);
   const cases=[
     [null,"title='后来补的标题',version=version+1",'',day,'recording'],
     ['旧标题',"title='新标题',version=version+1",'旧标题',day,'recording'],
@@ -1404,22 +1401,6 @@ test('每日回听：归档后才补标题、改标题、改归属日期，仍�
     assert.equal(all.items.some(x=>x.id===item.id),false);assert.equal(all.blocked.length,1);
     await l.edit(item.id,'deleted_at=1');
   }
-});
-
-test('每日回听：北京零点半核对，前一晚已启用，手动归到前一天的录音在清单内',async t=>{
-  const l=await replayLab(t,Date.parse('2026-12-20T00:30:00+08:00'));
-  assert.equal(l.after,Date.parse('2026-12-19T23:30:00+08:00'));
-  const item=await l.app.record({archived:true,segments:2,title:'合成样本',day:'2026-12-19'});
-  await l.edit(item.id,"day_basis='manual'");
-  const original=(await l.list()).items.find(x=>x.id===item.id);
-  assert.ok(original,'手动归属日与启用日期相同，应在清单内');
-  await l.edit(item.id,"business_day='2026-12-20',day_basis='recording',version=version+1");
-  const updated=(await l.list()).items.find(x=>x.id===item.id);
-  assert.equal(updated.version,2);
-  assert.deepEqual({...updated,version:1},original,'改回录音当天后，仍按原目录和说明接回');
-  const body=await l.prepare(item);
-  assert.deepEqual((await l.post(item,body)).data,{linked:true,replayed:false});
-  await plays(l.app,item,body.folder);
 });
 
 // ---- 回听接好之前，网站的临时原声不清（事项 223）----

@@ -31,9 +31,9 @@ export const READER_LIVE=Object.freeze({
   warm:65000,  // 标记多久没续就算离开了。页面每 30 秒续一次，漏一次不算
   desk:20,     // 东京一次最多能要几秒
   // 免费额度里每次请求只有 10 毫秒计算时间，看一次库连同醒来约花 0.7 毫秒，所以一次请求等着的时候最多看六次，等满了由对方接着来。
-  // look 是隔多久看一次，hold 是一次最多等多久。没人在书房时长请求每 2.4 秒查看一次。五秒短请求仍等两轮，进入书房及时唤醒。
+  // look 是隔多久看一次，hold 是一次最多等多久。没人在书房时最多看六次，间隔 2.2 秒。五秒短请求仍等两轮，进入书房及时唤醒。
   look:450,hold:3000,page:2700,
-  shelf:{look:1000,hold:6000},idle:{look:2400,hold:14000},
+  shelf:{look:1000,hold:6000},idle:{look:2200,hold:14000},
 });
 const sleep=ms=>new Promise(done=>setTimeout(done,ms));
 // 写到一半的字只在回答途中留着，结束、停下、撤权时一起去掉。
@@ -239,7 +239,7 @@ async function cliPull(db,owner,input,env,stamp) {
   let found=sort(first);
   if(!waits)return reply({items:found.items});
   const state=()=>found.warm?found.warm.model||'shelf':'',now=state(),known=know??now;
-  const pace=!now?(input.wait<=5?{look:2200,hold:5000}:READER_LIVE.idle):now==='shelf'?READER_LIVE.shelf:READER_LIVE,end=from+Math.min(input.wait*1000,pace.hold);
+  const pace=!now?READER_LIVE.idle:now==='shelf'?READER_LIVE.shelf:READER_LIVE,end=from+Math.min(input.wait*1000,pace.hold);
   if(know===undefined&&!found.warm?.model)return reply(found);
   // 主人进了书房、打开了书、换了模型，都早点回，好让东京跟着换。
   while(!found.items.length&&state()===known&&Date.now()+pace.look<end){
