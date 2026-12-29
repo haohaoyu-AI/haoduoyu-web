@@ -31,9 +31,9 @@ export const READER_LIVE=Object.freeze({
   warm:65000,  // 标记多久没续就算离开了。页面每 30 秒续一次，漏一次不算
   desk:20,     // 东京一次最多能要几秒
   // 免费额度里每次请求只有 10 毫秒计算时间，看一次库连同醒来约花 0.7 毫秒，所以一次请求等着的时候最多看六次，等满了由对方接着来。
-  // look 是隔多久看一次，hold 是一次最多等多久。没人在书房时一次等约十二秒，刚打开书房三秒内也能知道。
+  // look 是隔多久看一次，hold 是一次最多等多久。没人在书房时最多看六次，间隔 2.2 秒。五秒短请求仍等两轮，进入书房及时唤醒。
   look:450,hold:3000,page:2700,
-  shelf:{look:1000,hold:6000},idle:{look:3000,hold:15000},
+  shelf:{look:1000,hold:6000},idle:{look:2200,hold:14000},
 });
 const sleep=ms=>new Promise(done=>setTimeout(done,ms));
 // 写到一半的字只在回答途中留着，结束、停下、撤权时一起去掉。
