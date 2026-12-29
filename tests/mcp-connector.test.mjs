@@ -83,7 +83,7 @@ test('Muse may connect through its one exact callback; anything merely close to 
   for(const uri of ['https://claude.ai/api/mcp/auth_callback/','https://claude.ai/api/mcp/auth_callback?x=1','https://claude.ai.evil.test/api/mcp/auth_callback',
     'https://evil.test/callback','https://chatgpt.com.evil.test/connector','http://localhost.evil.test/cb'])assert.equal((await register([uri])).status,400,uri);
   // 被拒时的说明里带上 Muse。
-  assert.match((await (await register(['https://evil.test/cb'])).json()).error_description,/Claude、ChatGPT、Muse 或本机 Codex/);
+  assert.match((await (await register(['https://evil.test/cb'])).json()).error_description,/Claude、ChatGPT、Muse、Grok Bot 或本机助理/);
 });
 
 test('an owner MCP token cannot dispatch archive calls but can still dispatch legacy review', async () => {
@@ -206,5 +206,33 @@ test('temporary registration feedback identifies the first rejected callback wit
   assert.match(await rejected(['https://agent.example.org/'+ 'api/'.repeat(9)+'PRIVATE']),/已截断/);
   assert.match(await rejected(['https://agent.example.org/callback?token=PRIVATE',local,'https://PRIVATE.example.org']),/第 1 项.*共 3 项/);
   t.mock.timers.setTime(Date.parse('2027-01-05T08:00:00Z'));
-  assert.equal(await rejected(mixed),'只接受 Claude、ChatGPT、Muse 或本机 Codex 的回调地址');
+  assert.equal(await rejected(mixed),'只接受 Claude、ChatGPT、Muse、Grok Bot 或本机助理 的回调地址');
+});
+
+test('Grok Bot can register its two fixed callbacks and must still present the consent form',async()=>{
+  const web='https://www.cursor.com/agents/mcp/oauth/callback',local='http://localhost:8787/callback';
+  const register=redirect_uris=>call('/oauth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({redirect_uris})});
+  const consent=(uri,method='S256')=>handleMcp(new Request(origin+'/oauth/authorize?'+new URLSearchParams({
+    response_type:'code',client_id:'synthetic',redirect_uri:uri,code_challenge:'a'.repeat(43),code_challenge_method:method,state:'test'
+  })),{LOGIN_REQUIRED:'1'},{origin,db:null,dispatch:null});
+  for(const uris of [[web,local],[local,web],[web],[local]]){
+    const response=await register(uris);
+    assert.equal(response.status,201);
+    assert.deepEqual((await response.json()).redirect_uris,uris);
+  }
+  const page=await consent(web),html=await page.text();
+  assert.equal(page.status,200);
+  assert.equal(page.headers.has('location'),false);
+  assert.match(html,/让 Grok Bot（Cursor） 连接好多鱼工作台/);
+  assert.match(html,/同意并连接/);
+  assert.match(page.headers.get('content-security-policy'),/form-action 'self'[^;]* https:\/\/www\.cursor\.com[ ;]/);
+  const device=await consent(local);
+  assert.match(await device.text(),/让 本机助理 连接好多鱼工作台/);
+  assert.ok(!device.headers.get('content-security-policy').includes('www.cursor.com'));
+  await assert.rejects(consent(web,'plain'),error=>error.status===400);
+  for(const uri of [web+'/',web+'?test=1',web+'#part',web.replace('/agents/','/bot/'),web.replace('www.',''),
+    web.replace('https:','http:'),web.replace('cursor.com','cursor.com.example.org')]){
+    assert.equal((await register([local,uri])).status,400);
+    await assert.rejects(consent(uri),error=>error.status===400);
+  }
 });
