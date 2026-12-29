@@ -1,5 +1,9 @@
 name: Foundation CI
 on:
+  # 02:17 Asia/Shanghai. Schedule and manual runs never trigger deployment.
+  schedule:
+    - cron: '17 18 * * *'
+  workflow_dispatch:
   push:
     branches: [main, 'opt/**', 'cursor/**']
   pull_request:
@@ -7,12 +11,39 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: foundation-${{ github.workflow }}-${{ github.ref }}
+  group: foundation-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build-test:
+  scope:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 8
+    outputs:
+      plan: ${{ steps.scope.outputs.plan }}
+      parts: ${{ steps.scope.outputs.parts }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/ci-scope.mjs plan
+
+  build-test:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.scope.outputs.parts) }}
+    env:
+      CI_PLAN: ${{ needs.scope.outputs.plan }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -25,12 +56,25 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run check:web
+        if: matrix.part == 1
       - run: node scripts/frontend-build.mjs --check
+        if: matrix.part == 1
       - run: npm run build
-      # Per-test timeout prevents one pending VM promise from burning the whole job.
-      - run: node scripts/build.mjs && node --test --test-concurrency=1 --test-timeout=600000 tests/*.test.mjs
+      - run: npm test
+        if: fromJSON(needs.scope.outputs.plan).tier == 'serial'
+      - run: node scripts/ci-scope.mjs run ${{ matrix.part }}
+        if: fromJSON(needs.scope.outputs.plan).tier != 'serial'
       - run: npm run check:artifacts
+        if: matrix.part == 1
       - run: npm run check:previews
+        if: matrix.part == 1
+      - name: Verify reading bundle and run reader tests
+        if: matrix.part == 1 && fromJSON(needs.scope.outputs.plan).reader
+        working-directory: reading
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node site-pack.mjs --check
+          npm test
   secret-scan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
