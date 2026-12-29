@@ -49,11 +49,44 @@ export async function handleMcp(request,env,{origin,db,dispatch}) {
   throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
 }
 
-// Dynamic client registration: any client may register, but only Claude's own callback addresses are accepted.
+// Temporary client-facing feedback only. Never log the registration or echo raw input.
+// Parsing is for display only; the original string still has to pass allowed().
+function callbackHint(value) {
+  if(typeof value!=='string')return '地址必须是字符串';
+  if(value.length>2048)return '地址过长，已隐藏';
+  if(/[\u0000-\u001f\u007f\\]/.test(value))return '含控制字符或反斜杠，已隐藏';
+  const raw=value.trim();
+  if(!raw)return '空地址';
+  if(!/^[a-z][a-z0-9+.-]*:\/\/[^/?#]/i.test(raw))return '地址格式异常，已隐藏';
+  let url;
+  try {url=new URL(raw);} catch {return '地址格式异常，已隐藏';}
+  if(!/^(https?|grok|grok-bot|xai):$/.test(url.protocol))return '其他协议，地址已隐藏';
+  if(!url.host||url.host.length>96||!/^[a-z0-9.:[\]-]+$/i.test(url.host))return '主机格式异常，已隐藏';
+  const segments=url.pathname.split('/');
+  const path=segments.slice(0,9).map(part=>
+    /^(?:api|auth|oauth2?|mcp|hatch|connector|connectors|v[0-9]|callback|redirect|oauth_callback|auth_callback|oauth-redirect|oauth-callback|callback\.html)?$/i.test(part)?part:'…'
+  ).join('/');
+  const flags=[];
+  if(segments.length>9)flags.push('长路径已截断');
+  if(raw!==value)flags.push('首尾空白');
+  if(url.username||url.password)flags.push('用户信息已隐藏');
+  if(raw.split('#',1)[0].includes('?'))flags.push('查询参数已隐藏');
+  if(raw.includes('#'))flags.push('片段已隐藏');
+  return [url.protocol+'//'+url.host+path,...flags].join('，');
+}
+function registrationError(uris,index) {
+  const policy='只接受 Claude、ChatGPT、Muse 或本机 Codex 的回调地址';
+  if(Date.now()>=Date.parse('2027-01-05T08:00:00Z'))return oauthError('invalid_redirect_uri',policy);
+  const reason=uris===undefined?'缺少 redirect_uris':!Array.isArray(uris)?'redirect_uris 必须是数组':
+    !uris.length?'redirect_uris 是空数组':'首个拒绝的回调为第 '+(index+1)+' 项（共 '+uris.length+' 项，脱敏） '+callbackHint(uris[index]);
+  return oauthError('invalid_redirect_uri',reason+'。'+policy);
+}
 async function register(request) {
   let input;try {input=await request.json();} catch {return oauthError('invalid_client_metadata','JSON 格式无效');}
-  const uris=Array.isArray(input?.redirect_uris)?input.redirect_uris:[];
-  if(!uris.length||uris.some(uri=>!allowed(uri)))return oauthError('invalid_redirect_uri','只接受 Claude、ChatGPT、Muse 或本机 Codex 的回调地址');
+  const uris=input?.redirect_uris;
+  if(!Array.isArray(uris)||!uris.length)return registrationError(uris);
+  const rejected=uris.findIndex(uri=>!allowed(uri));
+  if(rejected!==-1)return registrationError(uris,rejected);
   return Response.json({client_id:'claude-'+hex(8),client_id_issued_at:Math.floor(Date.now()/1000),client_name:String(input.client_name||'Claude').slice(0,80),
     redirect_uris:uris,grant_types:['authorization_code'],response_types:['code'],token_endpoint_auth_method:'none'},{status:201});
 }
