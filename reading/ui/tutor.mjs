@@ -67,9 +67,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
    * held 是以前答过的，直接放出来，不提问。near 是紧跟在哪张卡后面。
    */
   function card(spec,{held,near,into=list,show=false}={}){
-    const {signal}=session,here=now,{id,kind,label,title='',mine='',shape='core',pace='quick',below,keep:instead,after}=spec;
-    // 再打开时有的已经没法重新备料（别处划过的那条），就照当时发出去的原样。
-    const build=spec.build||(held?.sending&&(()=>held.sending));
+    const {signal}=session,here=now,{id,kind,label,title='',mine='',shape='core',pace='quick',build,below,keep:instead,after}=spec;
     const thread=spec.loose?'':here.thread;
     const item={id,kind,of:spec.of,label,title,mine,shape,born:id==='first'?0:Date.now(),text:'',...held,old:!!held};
     here.items.push(item);
@@ -175,7 +173,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         // 接着取时照当时发出去的原样去认，中间多问过几句也对得上。
         fields=back&&item.sending||{title:here.source.title.slice(0,300),chapterTitle:here.source.chapterTitle.slice(0,300),...made};
         extra=finer||'';
-        if(!item.text&&!back)store.keep(thread,Object.assign(item,{sending:fields}));
+        if(mine&&!item.text&&!back)store.keep(thread,Object.assign(item,{sending:fields}));
         stopped.throwIfAborted();
         let answer=fresh?null:await store.recall(was?[fields,{...fields,question:was}]:[fields]);
         stopped.throwIfAborted();
@@ -190,7 +188,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
           live.dataset.on='';
           say('正在想…');
           once();
-          answer=await chat.ask(fields,{stop:stopped,fresh,pace,only:back,
+          answer=await chat.ask(fields,{stop:stopped,fresh,pace,
             tell:message=>{
               if(stopped.aborted)return;
               sent||=!message.startsWith('排队');
@@ -216,7 +214,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         if(stopped.aborted||error?.why==='stopped')return rest(shown?'停在这里，没有写完':'已停下',button('重来',()=>void run(fresh)),shown);
         // 过了四分钟还查不到，由本人决定要不要重新问，页面自己不重发。
         rest((error?.friendly?error.message:'网络不稳，没有取到回答，请再试一次')+part,
-          !error?.lost?button('再试一次',()=>void run(fresh,back&&!error?.again)):error.forget?button('重新问一次',()=>{error.forget();void run(fresh);}):null,shown);
+          !error?.lost?button('再试一次',()=>void run(fresh)):error.forget?button('重新问一次',()=>{error.forget();void run(fresh);}):null,shown);
       }finally{
         busy=false;
         signal.removeEventListener('abort',quit);
@@ -426,15 +424,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
 
     // 以前在这一处问过的先放回来，不再花额度；没有才讲这一句。
     async function begin(){
-      const held=[];
-      // 不是本人打字问的，写到一半关掉的，还取得回来才摆出来接着取。带的上文后来会变长，重新问就成了另一问。
-      const all=(now.thread?await store.talk(now.thread):[]).toSorted((a,b)=>a.born-b.born);
-      const live=new Set();
-      for(const item of all){
-        const alive=!item.text&&!!item.sending&&await store.pending(item.sending);
-        if(alive)live.add(item);
-        if(item.text||item.mine||alive)held.push(item);
-      }
+      const held=(now.thread?await store.talk(now.thread):[]).toSorted((a,b)=>a.born-b.born);
       if(signal.aborted)return;
       const back=(item,into)=>{
         const base=item.of&&now.cards.get(item.of),name=item.id==='first'?'first':item.kind;
@@ -443,21 +433,19 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         card({...spec,id:item.id,kind:item.kind,of:item.of,label:item.label,title:item.title,mine:item.mine,shape:item.shape},{held:item,near:base?.node,into});
       };
       if(!whole){
-        const first=all.find(i=>i.id==='first');
-        // 别的还在写，就先不问没答成的第一句：一问会把正在写的停掉。
-        if(!held.some(i=>i.id==='first')){if(!live.size)card(make.first());else if(first)held.unshift(first);}
+        if(!held.some(i=>i.id==='first'&&i.text))card(make.first());
         for(const item of held)back(item);
         return;
       }
-      // 刚问出去就关掉的、还在写的，直接摆出来接着取，其余收在下面。
-      const out=held.filter(i=>!i.text&&(live.has(i)||i===held.at(-1)&&Date.now()-i.born<600000)),done=held.filter(i=>!out.includes(i));
+      // 刚问出去就关掉的那句直接摆出来接着取，其余收在下面。
+      const last=held.at(-1),waiting=last&&!last.text&&Date.now()-last.born<600000,done=waiting?held.slice(0,-1):held;
       if(done.length){
         const old=el('details',null,'tutor-past'),asked=done.filter(i=>i.mine).length;
         old.append(el('summary','以前问过的 '+asked+' 条'));
         old.addEventListener('toggle',()=>{for(const item of done)back(item,old);reveal(old);},{once:true});
         body.append(old);
       }
-      for(const item of out)back(item);
+      if(waiting)back(last);
     }
   }
   // 有的手机键盘是盖在页面上的，不会让页面变矮。把面板垫高到键盘上方。

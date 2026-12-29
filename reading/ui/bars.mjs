@@ -24,8 +24,6 @@ export function createBars({$,root,view,signal,changed}){
     if(!near&&rest>0)timer=setTimeout(tick,rest+10);
   }
   function linger(ms){until=Math.max(until,performance.now()+ms);tick();}
-  // 按钮在不在右边那一列，正文的宽窄跟着差一点。
-  const rail=()=>root.toggleAttribute('data-rail',root.clientWidth>=sided&&flat);
   // 右边放得下就竖着放一列，放不下收进顶栏。最窄时顶栏也放不下「目录」，它留在底栏。
   function fit(zoomed=!flat){
     flat=!zoomed;
@@ -38,7 +36,7 @@ export function createBars({$,root,view,signal,changed}){
       if(focused)toc.focus({preventScroll:true});
     }
     for(const item of tools.children)item.title||=item.getAttribute('aria-label')||item.textContent.trim();
-    rail();
+    root.toggleAttribute('data-rail',width>=sided&&flat);
     root.toggleAttribute('data-wide',!flat);
     safe=parseFloat(getComputedStyle(head).paddingTop)||0;
     if(was===small())return;
@@ -92,7 +90,7 @@ export function createBars({$,root,view,signal,changed}){
   root.addEventListener('pointerleave',event=>{if(near&&event.pointerType==='mouse'&&!event.buttons){near=false;if(!small())linger(500);}},options);
   for(const type of ['focusin','focusout'])root.addEventListener(type,()=>changed(),options);
   new ResizeObserver(()=>{if(!signal.aborted)fit();}).observe(root);
-  return {fit,rail,pane,small,
+  return {fit,pane,small,
     // 两条栏都在时，正文上下各要让出多少。图片书按这个定大小，收起时图不跟着变。
     room:()=>({top:head.offsetHeight,bottom:small()?foot.offsetHeight:0}),
     // 刚打开、回到章首时露出来。

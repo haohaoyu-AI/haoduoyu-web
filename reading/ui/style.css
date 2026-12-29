@@ -302,9 +302,8 @@ dialog input{width:100%;border-radius:8px;padding:11px 13px;background:var(--fil
 .copy-area{position:fixed;left:-999px;top:0}
 .text-button{color:var(--green);text-decoration:underline;text-underline-offset:3px;margin-left:12px;min-height:32px;font-size:13px}
 
-/* 阅读小窗由 Windows 端决定两条栏什么时候露面：它说露就整条露出来，没说就一直看不见，往上滑也不闪。 */
-html[data-reading-tools] #reader#reader[data-bars]>.reader-bar{opacity:1;clip-path:none;transform:none;transition-delay:0s;pointer-events:auto}
-html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.reader-bar:not(:has(:focus-visible)){opacity:0}
+/* 阅读小窗由 Windows 端决定两条栏什么时候露面，它说露就露。 */
+html[data-reading-tools] #reader#reader[data-bars]>.reader-bar{opacity:1;transform:none;pointer-events:auto}
 /* 手机全屏时，顶栏收起后正文不钻到状态栏底下。 */
 #reader::before{content:"";grid-area:1/1;z-index:1;align-self:start;height:env(safe-area-inset-top);background:var(--bg)}
 
@@ -471,7 +470,6 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
 .found .found-done{color:var(--green);font-weight:600}
 .found .found-bad{color:var(--red)}
 #find-more{display:block;margin:30px auto 0;max-width:100%;overflow-wrap:anywhere}
-.find-state:not(:empty){margin-top:12px}
 
 /* 真封面的比例和书皮差得多时，书皮跟着封面变，底边仍和旁边的对齐；图不拉伸，也不裁掉边上的书名。 */
 .jacket.shaped{aspect-ratio:var(--shape);background:var(--paper)}

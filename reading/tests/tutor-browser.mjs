@@ -39,7 +39,7 @@ const script=(await build({stdin:{resolveDir:fileURLToPath(base),contents:`
     root.querySelectorAll('.tutor').forEach(n=>n.remove());
     const ui=createUI(root,life.signal),notebook=window.book=createNotebook({scope,signal:life.signal});
     const chat=live?pretend():createChat({scope,signal:life.signal,check:async()=>window.allowed});
-    window.tutor=createTutor({ui,chat,notebook,scope,jump(){},...(window.lines?{library:async()=>window.lines}:{})});
+    window.tutor=createTutor({ui,chat,notebook,scope});
   };
   window.allowed=true;mount();
 `},bundle:true,write:false,target:'chrome113'})).outputFiles[0].text;
@@ -314,20 +314,20 @@ test('停下：写出来的留着、注明没写完，不能存也不进缓存�
   assert.equal((await asked())[1].state,'open','只停这一句');
   assert.deepEqual(await page.evaluate(()=>halted),[0]);
   assert.equal(await button('存笔记').count()+await button('复制').count(),0);
-  assert.ok((await saved()).every(r=>r.items.every(i=>!i.text&&!i.part)),'缓存里没有半截的');
+  assert.deepEqual(await saved(),[],'缓存里没有半截的');
   // 停在半截时接着问，带上已经看到的那截，写明没有写完；存下来的只有问句。
   await box.getByLabel('接着问').fill('开阔在哪？');
   await box.getByLabel('接着问').press('Enter');
   await nth(2);
   assert.match((await asked())[2].quote,/答（没有写完）：潮水涨满，两岸$/);
-  assert.deepEqual((await saved()).flatMap(r=>r.items.filter(i=>i.mine).map(i=>[i.label,i.text,i.part])),[['开阔在哪？','',undefined]]);
+  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>[i.label,i.text,i.part])),[['开阔在哪？','',undefined]]);
   await page.evaluate(()=>{asked[2].done('在水面。');});
   await box.getByText('在水面。').waitFor();
   await button('重来').click();
   await grow('这回',3);
   await done(model,3);
   await button('存笔记').nth(1).waitFor();
-  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)).filter(Boolean),[model,'在水面。']);
+  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)),[model,'在水面。']);
   // 重新回答时停下，原来那份还能看回来，也没有被盖掉。
   await button('更多').first().click();
   await button('重新回答').click();
@@ -343,7 +343,7 @@ test('停下：写出来的留着、注明没写完，不能存也不进缓存�
   await box.getByText('已停下').waitFor();
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();
   assert.ok(await button('存笔记').first().isVisible(),'一个字没写就停下，直接回到原来的');
-  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)).filter(Boolean),[model,'在水面。']);
+  assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)),[model,'在水面。']);
 });
 test('写到一半断了，写出来的留着，说明没写完，能再试',async t=>{
   const {box,open,button,grow,fail,done}=await writing(t);
@@ -357,201 +357,6 @@ test('写到一半断了，写出来的留着，说明没写完，能再试',asy
   await done(model,1);
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();
   assert.equal(await box.locator('.answer-wait').isVisible(),false);
-});
-test('刚翻到就问，写到一半关掉；再打开时上文变长了，也接着取同一问',async t=>{
-  const results=[{state:'taken'},{state:'taken'}],s=service(results),{page,box,load}=await setup(t,s);
-  const shut=()=>box.getByRole('button',{name:'关闭小书童'}).click();
-  const open=(context,quote=source.quote)=>page.evaluate(([source,context])=>tutor.open({source,context}),[{...source,quote},context]);
-  const sent=async n=>{for(let i=0;s.sent.length<n&&i<200;i++)await page.waitForTimeout(30);assert.equal(s.sent.length,n);};
-  const story=box.getByRole('button',{name:'人物典故'}),forget=()=>page.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('hdy-reading-ask-'))localStorage.removeItem(k);});
-  await open('潮平两岸阔，风正一帆悬。');
-  await sent(1);await page.waitForTimeout(200);
-  await shut();
-  await open('客路青山外，行舟绿水前。潮平两岸阔，风正一帆悬。');
-  await box.getByText('正在想…').waitFor();
-  results[0]=done('船走得很稳');
-  await box.getByText('船走得很稳').waitFor();
-  assert.equal(s.sent.length,1);
-  // 点出来的那几样也一样，刷新以后也认得。
-  await story.click();
-  await sent(2);await page.waitForTimeout(200);
-  await shut();await load();
-  await open('海日生残夜，江春入旧年。客路青山外，行舟绿水前。潮平两岸阔，风正一帆悬。');
-  await box.getByText('正在想…').waitFor();
-  results[1]=done('写的是北固山');
-  await box.getByText('写的是北固山').waitFor();
-  await box.getByText('船走得很稳').waitFor();
-  assert.equal(s.sent.length,2);
-  await shut();
-  // 回执没有了：一打开就讲的那句照常再问，点出来的不自己重问，按钮还能点。
-  results.push({state:'taken'},{state:'taken'},{state:'taken'});
-  await open('海日生残夜，江春入旧年。','海日生残夜');
-  await sent(3);await page.waitForTimeout(200);
-  await shut();await forget();
-  await open('海日生残夜，江春入旧年。','海日生残夜');
-  await sent(4);
-  results[3]=done('天亮了');
-  await box.getByText('天亮了').waitFor();
-  await story.click();
-  await sent(5);await page.waitForTimeout(200);
-  await shut();await forget();
-  await open('海日生残夜，江春入旧年。','海日生残夜');
-  await box.getByText('天亮了').waitFor();
-  await page.waitForTimeout(400);
-  assert.equal(s.sent.length,5);
-  assert.ok(await story.isEnabled());
-});
-test('书童说说有什么关系：写到一半关掉再开，照样接着取；接着讲深一点也一样',async t=>{
-  const results=[done('船走得很稳'),{state:'taken'},{state:'taken'}],s=service(results),{page,box,open,load,button}=await setup(t,s);
-  const shut=()=>box.getByRole('button',{name:'关闭小书童'}).click();
-  const lines=()=>page.evaluate(source=>{window.lines=[{title:'江行小记',text:'两岸潮平，风正帆悬，船像停在镜子里。',date:'',source}];mount();},source);
-  const sent=async n=>{for(let i=0;s.sent.length<n&&i<200;i++)await page.waitForTimeout(30);assert.equal(s.sent.length,n);};
-  await lines();await open();
-  await box.getByText('船走得很稳').waitFor();
-  await button('更多话题').click();
-  await button('别处划过的').click();
-  await button('书童说说有什么关系').click();
-  await sent(2);await page.waitForTimeout(200);
-  await shut();await load();await lines();await open();
-  await box.getByText('正在想…').waitFor();
-  results[1]=done('都写水面开阔');
-  await box.getByText('都写水面开阔').waitFor();
-  assert.equal(await box.getByText('网络不稳').count(),0);
-  assert.equal(s.sent.length,2);
-  await shut();
-  // 另一处同样的字：答好了接着讲深一点，也是写到一半关掉。
-  const other={source:{...source,paragraph:9}},card=box.locator('.answer',{hasText:'都写水面开阔'});
-  await open(other);
-  await button('更多话题').click();
-  await button('别处划过的').click();
-  await button('书童说说有什么关系').click();
-  await card.waitFor();
-  await card.getByRole('button',{name:'更多',exact:true}).click();
-  await card.getByRole('button',{name:'讲深一点'}).click();
-  await sent(3);await page.waitForTimeout(200);
-  await shut();await open(other);
-  results[2]=done('一个写行船，一个写停船');
-  await box.getByText('一个写行船，一个写停船').waitFor();
-  assert.equal(s.sent.length,3);
-  assert.equal(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('hdy-reading-ask-')).length),0,'取回来以后回执就清掉');
-});
-test('第一句停下以后点了别的，写到一半关掉再开：正在写的不停掉，也不自己重问第一句',async t=>{
-  const results=[{state:'taken'},{state:'taken'}],s=service(results),{page,box,open,button}=await setup(t,s);
-  const sent=async n=>{for(let i=0;s.sent.length<n&&i<200;i++)await page.waitForTimeout(30);assert.equal(s.sent.length,n);};
-  await open();await sent(1);await page.waitForTimeout(200);
-  await box.locator('.answer').first().getByRole('button',{name:'停下'}).click();
-  await box.getByText('已停下').waitFor();
-  // 网站答应停下以后，这一句的回执就没有了。
-  await page.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('hdy-reading-ask-'))localStorage.removeItem(k);});
-  await button('人物典故').click();
-  await sent(2);await page.waitForTimeout(200);
-  await box.getByRole('button',{name:'关闭小书童'}).click();
-  await open();
-  await box.getByText('上次没有等到回答').waitFor();
-  results[1]=done('写的是北固山');
-  await box.getByText('写的是北固山').waitFor();
-  assert.equal(s.sent.length,2,'没有多问');
-  assert.equal(await box.locator('.answer').first().getByRole('button',{name:'再试一次'}).count(),1,'第一句由本人决定');
-});
-test('对着整本书连着问两句再关掉：正在写的那句接着取，后一句点再试也不停掉它、不多问',async t=>{
-  const results=[{state:'taken'}],s=service(results),{page,box}=await setup(t,s);
-  const sent=async n=>{for(let i=0;s.sent.length<n&&i<200;i++)await page.waitForTimeout(30);assert.equal(s.sent.length,n);};
-  const whole=()=>page.evaluate(source=>tutor.open({kind:'book',source:{...source,quote:'',paragraph:null},tools:[],background:async()=>'读过的部分'}),source);
-  const ask=async text=>{await box.getByLabel('接着问').fill(text);await box.getByLabel('接着问').press('Enter');await page.waitForTimeout(250);};
-  await whole();
-  await ask('讲什么？');await sent(1);await ask('谁写的？');await sent(1);
-  await box.getByRole('button',{name:'关闭小书童'}).click();await page.waitForTimeout(200);await whole();
-  await box.getByText('正在想…').waitFor();
-  assert.equal(await box.getByText(/^以前问过的/).count(),0,'两句都直接摆出来');
-  await box.locator('.answer',{hasText:'谁写的？'}).getByRole('button',{name:'再试一次'}).click();await page.waitForTimeout(300);
-  await sent(1);
-  results.push({state:'taken'});results[0]=done('讲潮水');
-  await box.getByText('讲潮水').waitFor();
-  await sent(2);results[1]=done('甲写的');
-  await box.getByText('甲写的').waitFor();
-  assert.deepEqual([s.sent.length,s.sent.filter(q=>q.question.startsWith('讲什么')).length],[2,1],'第一句只问过一次');
-});
-test('同样的话打过两遍、第一遍没答成：再打开接着取，两张都写上，一次不多问；隔久了重试的也直接摆出来',async t=>{
-  const quota={state:'failed',why:'cli-quota'},results=[quota,{state:'taken'}],s=service(results),{page,box,later,button}=await setup(t,s);
-  const sent=async n=>{for(let i=0;s.sent.length<n&&i<200;i++)await page.waitForTimeout(30);assert.equal(s.sent.length,n);};
-  const whole=()=>page.evaluate(source=>tutor.open({kind:'book',source:{...source,quote:'',paragraph:null},tools:[],background:async()=>'读过的部分'}),source);
-  const ask=async text=>{await box.getByLabel('接着问').fill(text);await box.getByLabel('接着问').press('Enter');};
-  const shut=()=>box.getByRole('button',{name:'关闭小书童'}).click();
-  await whole();
-  await ask('讲什么？');await sent(1);await button('再试一次').waitFor();
-  await ask('讲什么？');await sent(2);await page.waitForTimeout(200);
-  await shut();await whole();
-  await box.getByText('正在想…').first().waitFor();
-  results[1]=done('讲潮水');
-  await box.getByText('讲潮水').nth(1).waitFor();
-  await page.waitForTimeout(500);
-  assert.equal(s.sent.length,2,'什么都没点，不多问');
-  await shut();
-  // 没答成，隔了十几分钟才重试，写到一半关掉：还是直接摆出来，再问别的排在后面。
-  results.push(quota,{state:'taken'});
-  await whole();
-  await ask('谁写的？');await sent(3);await button('再试一次').waitFor();
-  await later(660000);
-  await button('再试一次').click();await sent(4);await page.waitForTimeout(200);
-  await shut();await whole();
-  await box.getByText('正在想…').waitFor();
-  assert.ok(await box.locator('.answer',{hasText:'谁写的？'}).isVisible());
-  results[3]=done('甲写的');
-  await box.getByText('甲写的').waitFor();
-  assert.equal(s.sent.length,4);
-});
-test('接着取的时候设备授权刚好变了：再试一次还是取原来那句，不换成新的一问',async t=>{
-  const results=[{state:'taken'}],s=service(results),{page,box,button}=await setup(t,s);
-  const open=context=>page.evaluate(([source,context])=>tutor.open({source,context}),[source,context]);
-  await open('潮平两岸阔，风正一帆悬。');
-  for(let i=0;!s.sent.length&&i<200;i++)await page.waitForTimeout(30);
-  await page.waitForTimeout(200);
-  await box.getByRole('button',{name:'关闭小书童'}).click();
-  let once=true;
-  await page.route('https://reader.test/api/v1/buddy/chat/reader?id=*',route=>once?(once=false,route.fulfill({status:409,json:{error:{code:'CHAT_GRANT'}}})):route.fallback());
-  await open('客路青山外，行舟绿水前。潮平两岸阔，风正一帆悬。');
-  await box.getByText('设备授权有变化，请再点一次').waitFor();
-  results[0]=done('船走得很稳');
-  await button('再试一次').click();
-  await box.getByText('船走得很稳').waitFor();
-  assert.equal(s.sent.length,1);
-});
-test('348 留下的记录：第一句停下过、打字问的正在写，换成新版再打开，不重问也不停掉',async t=>{
-  const results=[{state:'taken'},{state:'taken'}],s=service(results),{page,box,open}=await setup(t,s);
-  const sent=async n=>{for(let i=0;s.sent.length<n&&i<200;i++)await page.waitForTimeout(30);assert.equal(s.sent.length,n);};
-  await open();await sent(1);await page.waitForTimeout(200);
-  await box.locator('.answer').first().getByRole('button',{name:'停下'}).click();
-  await box.getByText('已停下').waitFor();
-  await page.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('hdy-reading-ask-'))localStorage.removeItem(k);});
-  await box.getByLabel('接着问').fill('谁写的？');await box.getByLabel('接着问').press('Enter');
-  await sent(2);await page.waitForTimeout(200);
-  await box.getByRole('button',{name:'关闭小书童'}).click();
-  // 348 不记没答成的第一句。
-  assert.equal(await page.evaluate(async()=>{
-    const db=await new Promise(done=>{indexedDB.open('hdy-answers-test',1).onsuccess=e=>done(e.target.result);});
-    const store=db.transaction('answers','readwrite').objectStore('answers'),rows=await new Promise(done=>{store.getAll().onsuccess=e=>done(e.target.result);});
-    const row=rows.find(r=>r.waiting?.some(i=>i.id==='first'));delete row.waiting;
-    await new Promise(done=>{store.put(row).onsuccess=done;});db.close();return row.items.length;
-  }),1);
-  await open();
-  await box.getByText('正在想…').waitFor();await page.waitForTimeout(500);
-  results[1]=done('王湾写的');
-  await box.getByText('王湾写的').waitFor();
-  assert.equal(s.sent.length,2,'没有多问');
-});
-test('没答成的不占问过的位置，旧版网页也看不见',async t=>{
-  const {page,box,open,button,nth,done,saved}=await writing(t);
-  await open();await done(model);await button('存笔记').first().waitFor();
-  await button('人物典故').click();await nth(1);
-  await box.locator('.answer').nth(1).getByRole('button',{name:'停下'}).click();
-  await box.getByText('已停下').waitFor();
-  let row;for(let i=0;!row?.waiting?.length&&i<60;i++){[row]=await saved();await page.waitForTimeout(30);}
-  assert.deepEqual(row.items.map(i=>i.id),['first']);
-  assert.deepEqual(row.waiting.map(i=>i.kind),['story']);
-  await box.locator('.answer').nth(1).getByRole('button',{name:'重来'}).click();
-  await nth(2);await done('写的是北固山',2);
-  for(let i=0;row.waiting.length&&i<60;i++){[row]=await saved();await page.waitForTimeout(30);}
-  assert.deepEqual([row.items.map(i=>i.kind),row.waiting],[['ask','story'],[]],'答好了就搬过来');
 });
 test('追问写到一半关掉、刷新，再打开自己接着取，不多问；取不到了才由本人决定',async t=>{
   const results=[done('第一句的意思'),{state:'taken'}],s=service(results),{page,box,open,load,button}=await setup(t,s);
