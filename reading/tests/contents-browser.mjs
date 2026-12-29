@@ -272,7 +272,7 @@ async function walk(width,height,mobile){
   await row('第 5 话').click();
   await at(21);
   await mark.click();
-  await page.waitForFunction(()=>document.querySelector('#mark-spot').getAttribute('aria-pressed')==='true');
+  assert.equal(await lit(),'true');
   await page.locator('#toast').getByText('已加书签').waitFor();
   await page.click('#next');await at(22);
   await page.waitForFunction(()=>document.querySelector('#mark-spot').getAttribute('aria-pressed')==='false');

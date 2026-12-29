@@ -94,14 +94,6 @@ try{
     await p.getByRole('button',{name:'200%'}).click();
     await p.click('#close');
     await p.waitForFunction(()=>document.querySelector('#text canvas').clientWidth>innerWidth*.9);
-    if(mobile){
-      // 放大后只比屏幕高一点点，往下挪到头，图的下沿也不能还压在底栏后面。
-      await p.click('#tune');await p.getByRole('button',{name:'125%'}).click();await p.click('#close');
-      await p.waitForFunction(()=>Math.abs(document.querySelector('#text canvas').clientWidth-innerWidth*1.25)<2);
-      const [low,foot]=await p.evaluate(()=>{const view=document.querySelector('#viewport');view.scrollTop=view.scrollHeight;
-        return ['#text canvas','.pager'].map(s=>document.querySelector(s).getBoundingClientRect()).map((r,i)=>Math.round(i?r.top:r.bottom));});
-      assert.ok(low<=foot,'放大后图的下沿被底栏盖住 '+low+' '+foot);
-    }
     await p.click('#tune');await p.getByRole('button',{name:'100%'}).click();await p.click('#close');
     await p.click('#back');
     // 从右往左翻的书，点左边是下一页，方向键也跟着反过来。

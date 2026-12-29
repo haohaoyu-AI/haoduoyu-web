@@ -235,7 +235,7 @@ function askSame(book){
     ...book.maybe.slice(0,4).flatMap(read=>{
       const note=askNote(book,read,checked);
       // 两条同名的，按钮上再写各读到多少，才分得清点哪个。
-      const twin=book.maybe.filter(one=>one.title===read.title).length>1?' · 读到 '+Math.round(progressOf({read}).progress)+'%':'';
+      const twin=book.maybe.filter(one=>one.title===read.title).length>1?' · 读到 '+(read.progress||0)+'%':'';
       return [button('是《'+read.title+'》'+(read.author?' · '+read.author:'')+twin,()=>save(String(read.id)),'primary'),...(note?[el('p',note,'muted same-note')]:[])];
     }),
     button('不是同一本',()=>save(''),'line'));
@@ -728,22 +728,20 @@ async function bootstrap(){
   },{signal:ui.signal});
   let asked=0;
   // 云盘清单两分钟内不重复问。取不到时沿用上次看到的书架，不把书变没。
-  async function loadDrive(ticket,force=false,told=false){
-    if(!session.drive)return covers.settle();
-    if(!force&&Date.now()-asked<120000)return;
+  const loadDrive=(...args)=>readDrive(...args).finally(()=>covers.settle());
+  async function readDrive(ticket,force=false,told=false){
+    if(!session.drive||!force&&Date.now()-asked<120000)return;
     asked=Date.now();
-    let table;
     try{
       const result=await remote('drive',{slow:true});
-      // 中途切走又回来的也照收：换了人登录，网站不会给，这里也已经锁上。
-      if(locked)return;
+      if(locked||ticket!==generation)return;
       drive=result.books||[];
       problems=result.problems||[];
       $('source-status').textContent=result.enabled?'':'还没连上云盘的「好多鱼书房」文件夹。';
       void store.put([['prefs','cloud',{books:drive,problems}]]).catch(()=>{});
       draw();
       if(told)notify('书架已刷新，云盘里有 '+drive.length+' 本能读');
-      table=readCovers(result.covers).then(fresh=>{if(fresh&&!locked)draw();}).catch(()=>{});
+      const addresses=readCovers(result.covers);
       if(result.weread){
         const old=await store.get('prefs','weread').catch(()=>null);
         if(old?.version!==result.weread.version){
@@ -754,23 +752,21 @@ async function bootstrap(){
         }else weread=old.books;
         draw();
       }
+      if(await addresses&&!locked)draw();
     }catch{
       asked=0;
       if(!locked)$('source-status').textContent='云盘暂时连不上，先显示上次的书架。';
-    }finally{await table;covers.settle();}
+    }
   }
   // 东京核对好的封面地址，版本没变就用本机存着的。取不到不碍事，封面还有别处可找。返回有没有换。
   async function readCovers(file){
     try{
       const old=await store.get('prefs','covers');
       // 早先存下、还没核过格式的，重取一次。
-      if((old?.version||'')===(file?.version||'')&&(!file||'sure' in old)){
-        if(old)learnCovers(old);                       // 可能是另一个窗口收下的
-        return false;
-      }
+      if((old?.version||'')===(file?.version||'')&&(!file||'sure' in old))return false;
       const table=readTable(file&&await request('covers',{slow:true},response=>{if(!response.ok)throw new Error();return response.json();}));
       learnCovers(table);
-      await store.put([['prefs','covers',{...table,version:file?.version||''}]]).catch(()=>{});   // 本机存不下也照新的画
+      await store.put([['prefs','covers',{...table,version:file?.version||''}]]);
       return true;
     }catch{return false;}                              // 下次再取
   }

@@ -21,7 +21,7 @@ export function createAnswerStore(scope){
   const soon=work=>Promise.race([work.catch(()=>null),new Promise(done=>setTimeout(done,1500,null))]);
   const name=async place=>'talk:'+await hash(place);
   // 同一个地方的问答。place 是「哪本书、哪一章、哪一句」，见 tutor.mjs。
-  const talk=place=>scope?soon(name(place).then(key=>use(key))).then(row=>[...row?.items||[],...row?.waiting||[]]):Promise.resolve([]);
+  const talk=place=>scope?soon(name(place).then(key=>use(key))).then(row=>row?.items||[]):Promise.resolve([]);
   // 写到一半的 part 不存。
   function keep(place,{old:_,part:_part,...item}){
     if(!scope||!place)return;
@@ -29,11 +29,9 @@ export function createAnswerStore(scope){
       const key=await name(place);
       await use(key,old=>{
         // 按问的先后排。第一条是一打开就讲的那句，一直留着；太多时去掉后面最早的。
-        const rest=list=>(list||[]).filter(i=>i.id!==item.id),aside=!item.text&&!item.mine;
-        // 点出来还没答成的另放一处：不占位置，退回旧版时旧版也看不见。
-        const items=[...rest(old?.items),...(aside?[]:[item])].sort((a,b)=>a.born-b.born),waiting=[...rest(old?.waiting),...(aside?[item]:[])].slice(-most);
+        const items=[...(old?.items||[]).filter(i=>i.id!==item.id),item].sort((a,b)=>a.born-b.born);
         if(items.length>most)items.splice(1,items.length-most);
-        return {key,items,waiting,updated:Date.now()};
+        return {key,items,updated:Date.now()};
       });
     }).catch(()=>{/* 存不下就只在眼前看，不影响回答 */});
   }

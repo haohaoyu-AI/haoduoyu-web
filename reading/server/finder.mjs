@@ -20,10 +20,8 @@ const validBook = book => only(book, ['ref', 'title', 'author', 'language', 'for
   formats.includes(book.format) && sources.includes(book.source) && Number.isSafeInteger(book.size) && book.size >= 0 && typeof book.have === 'boolean';
 const validFound = reply => only(reply, ['books', 'down']) && Array.isArray(reply.books) && reply.books.length <= 20 && reply.books.every(validBook) &&
   new Set(reply.books.map(book => book.ref)).size === reply.books.length && Array.isArray(reply.down) && reply.down.length <= 3 && reply.down.every(name => sources.includes(name));
-// missing 是这本缺几篇，存好或已经有的才会带；篇名写在书的最后一页，不送到网站。
-const validSaved = reply => only(reply, ['done', 'reason', 'missing']) && (['saved', 'have'].includes(reply.done) && reply.reason === undefined &&
-  (reply.missing === undefined || Number.isSafeInteger(reply.missing) && reply.missing > 0 && reply.missing < 10000) ||
-  reply.done === 'failed' && reply.missing === undefined && reasons.includes(reply.reason));
+const validSaved = reply => only(reply, ['done', 'reason']) && (['saved', 'have'].includes(reply.done) && reply.reason === undefined ||
+  reply.done === 'failed' && reasons.includes(reply.reason));
 
 const rowsOf = (store, actor) => store.all('SELECT key,response_json,status,created_at FROM idempotency WHERE actor=? ORDER BY created_at,key', actor);
 const put = (store, actor, key, value) => store.queue('INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,202,?)',
@@ -33,8 +31,8 @@ const put = (store, actor, key, value) => store.queue('INSERT INTO idempotency(a
 function shown(rows) {
   const saves = new Map(rows.filter(row => row.key.startsWith('s:')).map(row => [row.key, row]));
   return rows.filter(row => row.key.startsWith('f:')).map(row => {
-    const id = row.key.slice(2), {text, got, books = [], down = []} = JSON.parse(row.response_json);
-    return {id, text, at: row.created_at, got, waiting: row.status === 202, down, books: books.map(book => {
+    const id = row.key.slice(2), {text, books = [], down = []} = JSON.parse(row.response_json);
+    return {id, text, at: row.created_at, waiting: row.status === 202, down, books: books.map(book => {
       const save = saves.get('s:' + id + ':' + book.ref);
       return {...book, save: save ? save.status === 202 ? {waiting: true, at: save.created_at} : JSON.parse(save.response_json).reply : null};
     })};
@@ -51,22 +49,9 @@ async function change(request, env, owner) {
     await mutate(env.DB, async store => {
       const rows = await rowsOf(store, actor), finds = rows.filter(row => row.key.startsWith('f:'));
       if (finds.some(row => row.key === 'f:' + find.id)) return {};                 // 重送的同一次
-      const limit = new Date(Date.now() - days * 86400000).toISOString(), old = new Set();
-      const saving = id => rows.some(row => row.status === 202 && row.key.startsWith('s:' + id + ':'));
-      let waiting = 0;
-      // 找到以后过了三天的清掉，里面还有等着存的先留着。同名还在等的就是同一次：多半是回信断了又点，不多排一条。
-      for (const row of finds) {
-        const was = JSON.parse(row.response_json), id = row.key.slice(2);
-        if (row.status === 202) {
-          if (was.text === text) return {};
-          if (row.created_at >= limit) waiting++;                                  // 排了三天还没人接的不占名额，也不删
-        } else if (saving(id)) continue;
-        else if ((was.got || row.created_at) < limit) old.add(id);
-        else if (was.text === text && !was.books?.length) old.add(id);              // 上次一本也没找到，这次的换掉它
-      }
-      if (waiting >= 3) throw fail(429, 'FINDER_BUSY', '前面几本还没找完');
-      // 最多留十二次，从最早的清起；里面还有等着存的一样先留着。
-      for (const row of finds.filter(row => !saving(row.key.slice(2))).slice(0, Math.max(0, finds.length - keep + 1))) old.add(row.key.slice(2));
+      if (finds.filter(row => row.status === 202).length >= 3) throw fail(429, 'FINDER_BUSY', '前面几本还没找完');
+      const limit = new Date(Date.now() - days * 86400000).toISOString();
+      const old = finds.filter((row, i) => row.created_at < limit || i < finds.length - keep + 1).map(row => row.key.slice(2));
       for (const id of old) forget(store, actor, id);
       put(store, actor, 'f:' + find.id, {text});
       return {};
@@ -123,7 +108,7 @@ export async function handleFinderDesk(request, env) {
       const row = await store.get('SELECT response_json FROM idempotency WHERE actor=? AND key=? AND status=202 AND created_at=?', actor, key, at);
       done = Boolean(row);
       if (row) store.queue('UPDATE idempotency SET response_json=?,status=200 WHERE actor=? AND key=?',
-        JSON.stringify(finding ? {text: JSON.parse(row.response_json).text, ...reply, got: now()} : {reply}), actor, key);
+        JSON.stringify(finding ? {text: JSON.parse(row.response_json).text, ...reply} : {reply}), actor, key);
       return {};
     });
     return json({done});

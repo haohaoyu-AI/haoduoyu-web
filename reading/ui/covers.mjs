@@ -32,8 +32,8 @@ export function verdicts(table){
 /** 这本书依次去哪几处找。空串代表书里自带的那张。known 是 covers.json 的内容。 */
 export function places(book,known={}){
   const read=book.read,id=String(read?.id||''),own=plainObject(known.books?.[book.id]),proved=String(own.read||''),out=[];
-  // 名字对得上、版本其实不同的，东京看图核对过，会写明别用哪一条的封面。no 是主人看过图否掉的，可能不止一条。
-  const denied=[own.skip,...Array.isArray(own.no)?own.no:[]].map(String),away=read&&!denied.includes(id)?usable(known.reads?.[id])||usable(read.cover):'';
+  // 名字对得上、版本其实不同的，东京看图核对过，会写明别用哪一条的封面。
+  const away=read&&String(own.skip||'')!==id?usable(known.reads?.[id])||usable(read.cover):'';
   // 这几种先看手头这一份，免得配错版本：自己传进微信读书的书（CB_ 开头，书名常漏写「完全版」）；
   // 核对过的同一版是另外一条；没核对过、由本人点的合并。
   const late=!book.bodyless&&(/^CB_/.test(id)||proved&&proved!==id||book.chosen&&proved!==id);
@@ -92,7 +92,7 @@ async function keepIfGood(canvas,sure,original){
 export function createCovers({store,request,range,signal}){
   const found=new Map();            // 找过的结果，空串是这几处都没有
   const jobs=new Map(),spots=new WeakMap(),seen=new Set(),tired=new Set();
-  let known={},busy=0,open,told=false;       // told：有核对表了，或者问过、知道没有
+  let known={},busy=0,open;
   const queue=[];
   const settled=new Promise(resolve=>{open=resolve;});       // 云盘清单看过一遍，才去书里翻封面
   const encode=url=>btoa(url).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
@@ -194,8 +194,6 @@ export function createCovers({store,request,range,signal}){
   function want(jacket){
     const book=spots.get(jacket),key=book&&keyOf(book);
     if(!book||signal.aborted||tired.has(key))return;
-    // 这台还没拿到过核对表，先等一等，免得闪出一张说好不用的。表到了、没取到、没有表，都会再来一次。
-    if(!told&&key.includes('\nhttp'))return;
     if(found.has(key))return done(jacket,found.get(key));
     const old=jobs.get(key);
     if(old){old.jackets.add(jacket);return;}
@@ -226,12 +224,11 @@ export function createCovers({store,request,range,signal}){
     if(data)return paint(jacket,data);
     if(data===undefined&&!signal.aborted){spots.set(jacket,book);watcher.observe(jacket);}
   }
-  function ready(){if(!told){told=true;for(const jacket of seen)want(jacket);}}
   return Object.assign(cover,{
     /** 收下 covers.json 的内容。读不懂的当作没有。 */
-    learn(value){known={books:plainObject(value?.books),reads:plainObject(value?.reads)};if(value?.sure===true)ready();},
+    learn(value){known={books:plainObject(value?.books),reads:plainObject(value?.reads)};},
     /** 云盘清单看过了（没连上也算），可以去书里翻封面了。 */
-    settle(){open();ready();},
+    settle(){open();},
     /** 又连上网了，刚才没取到的再试一次。 */
     retry(){tired.clear();for(const jacket of seen)want(jacket);},
     /** PDF 打开过一次后，第一页像封面就留下来当封面。 */

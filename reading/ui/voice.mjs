@@ -28,11 +28,8 @@ export function speakButton({signal,csrf,check,onText}){
   status.setAttribute('role','status');
   box.append(hold,status);
   // now：正按着的这一次。latest：最近按的一次，只有它能改提示。kept：录好了还没写成字的，按先后排着。
-  // next：前一段还在转的时候又说完的，等那段转完接着转。
   let now=null,latest=null,busy=false;
-  const kept=[],next=[],hint='按住不放，说完再松开';
-  // 正在转就先不让再说。已经按住说着的不动它，免得把正说的这一段打断。
-  const lock=()=>{hold.disabled=busy&&!now;};
+  const kept=[],hint='按住不放，说完再松开';
   // 还有没转成的话时，不管提示什么，后面都留着「再试一次」。
   const tell=(text='')=>{
     if(signal.aborted)return;
@@ -42,12 +39,8 @@ export function speakButton({signal,csrf,check,onText}){
   };
   // 刚说的这段先转；以前没转成的留着，点「再试一次」才一起重来，不挡后面的话。
   async function send(list=[...kept]){
-    if(signal.aborted)return;
-    if(busy)next.push(...list);
-    const waiting=busy;
-    busy=true;lock();
-    if(!now)tell('正在转成文字…');
-    if(waiting)return;
+    if(busy||signal.aborted)return;
+    busy=true;hold.disabled=true;tell('正在转成文字…');
     let last='';
     try{
       for(const part of list){
@@ -64,9 +57,8 @@ export function speakButton({signal,csrf,check,onText}){
         else last||='没有听到说话，再说一次';
       }
     }catch(error){last=error.message;}
-    finally{busy=false;lock();}
-    if(next.length&&!signal.aborted)return send(next.splice(0));
-    if(!now)tell(last||(kept.length?'前面有一段还没转成文字':''));
+    finally{busy=false;hold.disabled=false;}
+    tell(last||(kept.length?'前面有一段还没转成文字':''));
   }
   function rest(){hold.removeAttribute('data-on');hold.textContent='按住说话';}
   // 每次按下各管各的麦克风。松手、取消、切走、关掉、到时间都走 end：先停录，再马上关麦。
@@ -76,7 +68,7 @@ export function speakButton({signal,csrf,check,onText}){
     const turn=now=latest={over:false,end(){
       if(turn.over)return;
       turn.over=true;
-      if(now===turn){now=null;lock();}
+      if(now===turn)now=null;
       turn.finish?.();
     }};
     tell();

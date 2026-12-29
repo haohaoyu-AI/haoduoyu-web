@@ -194,10 +194,7 @@ async function voice(browser,width,height,mobile){
   // 开麦慢 0.4 秒；每一路都记下来，好数还有几路开着。55 秒的上限缩短了测。
   await page.addInitScript(()=>{
     const real=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices),timer=window.setTimeout;
-    window.mic={wait:400,deny:false,limit:55000,tracks:[],asked:0,late:0};
-    // 手机上停录到交出原声常要一两百毫秒，late 用来放慢这一步。
-    const stop=Object.getOwnPropertyDescriptor(MediaRecorder.prototype,'onstop');
-    Object.defineProperty(MediaRecorder.prototype,'onstop',{configurable:true,get:stop.get,set(run){stop.set.call(this,event=>window.mic.late?timer(()=>run(event),window.mic.late):run(event));}});
+    window.mic={wait:400,deny:false,limit:55000,tracks:[],asked:0};
     navigator.mediaDevices.getUserMedia=async want=>{
       window.mic.asked++;
       await new Promise(done=>timer(done,window.mic.wait));
@@ -283,38 +280,6 @@ async function voice(browser,width,height,mobile){
   await said(1);
   speech.wait=0;
   assert.equal(await thought.inputValue(),'打的字。\n这是嘴上说的一句。');
-  // 松手后马上又按住说：前一段还在转，第二段照样听完，转完接着转，不用点。每段只发一次。
-  await thought.fill('');
-  await set({wait:0,late:250});
-  for(const slow of [2600,900]){                                                    // 前一段先后转完：松手以后，还按着的时候
-    const before=speech.heard.length;
-    speech.wait=slow;
-    await press(900);
-    await page.waitForTimeout(40);
-    await down();await listening();await page.waitForTimeout(700);
-    assert.equal(await page.locator('.speak-state').innerText(),'正在听…','按着说的时候一直写着正在听');
-    await page.waitForTimeout(900);
-    assert.equal(await page.locator('.speak-hold[data-on]').count(),1,'没有被提前打断');
-    await page.mouse.up();
-    await said(slow===2600?2:4);
-    assert.equal(speech.heard.length,before+2);
-    assert.ok(speech.heard.at(-1).length>1500,'第二段是完整的：'+speech.heard.at(-1).length);
-    await page.waitForFunction(()=>!document.querySelector('.speak-hold').disabled&&!document.querySelector('.speak-state').textContent);
-    assert.equal(await again.count(),0);
-  }
-  // 前一段没转成，也不耽误第二段；留下的那段再点一次就好。
-  speech.wait=1200;speech.fail=1;
-  await press(900);
-  await page.waitForTimeout(40);
-  await press(900);
-  await said(5);
-  await page.locator('.speak').getByText('前面有一段还没转成文字').waitFor();
-  speech.wait=0;
-  await again.click();
-  await said(6);
-  assert.equal(await again.count(),0);
-  await set({wait:400,late:0});
-  await thought.fill('打的字。\n这是嘴上说的一句。');
   // 没转成：误碰一下、麦克风被拒，都还能再试；再试只转原来那段。
   speech.fail=1;
   await press(900);

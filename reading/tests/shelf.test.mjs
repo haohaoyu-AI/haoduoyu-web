@@ -217,31 +217,6 @@ test('微信读书里两条同名，只核对过其中一条：核对过的并�
   assert.equal(go({[idOf.单01]:{skip:'CB_p01'}})[0].startsWith('问'),true);
   assert.deepEqual(go({[idOf.单01]:{read:'CB_p01'}},{links:{[idOf.单01]:'CB_p01b'}})[0],'并 p01b');
 });
-test('正式出版的书，核对的是甲、名字却更像乙：不并给乙，只问',()=>{
-  const id='local-'+'c'.repeat(64),book={id,name:'山海集（插图版） - 小舟.epub',format:'epub',size:9},reads=[read('11','山海集（插图版）','小舟'),read('12','山海集（注释版）','小舟')];
-  const go=(proved,links={})=>{
-    const one=buildShelf({drive:[book],weread:reads,meta:{[id]:{title:'山海集（注释版）',author:'小舟'}},checked:proved?verdicts(table({[id]:{read:proved}})):new Map(),links}).find(b=>b.id===id);
-    return one.read?'并 '+one.read.id:'问 '+one.maybe.map(r=>r.id).sort().join();
-  };
-  assert.equal(go(''),'问 11,12');
-  for(const proved of ['11','12'])assert.equal(go(proved),'问 '+proved);
-  assert.equal(go('11',{[id]:'12'}),'并 12');
-  // 核对的那条书名对不上这个文件，另一条却完全对得上。
-  const other=[read('21','远山集','小舟'),read('22','山海集','小舟')],plainBook={...book,name:'山海集 - 小舟.epub'};
-  const [first]=buildShelf({drive:[plainBook],weread:other,meta:{[id]:{title:'山海集',author:'小舟'}},checked:verdicts(table({[id]:{read:'21'}}))});
-  assert.equal(first.read,undefined);
-  assert.ok(first.maybe.some(r=>r.id==='22'));
-  // 自己传过一份（书名就是文件名，没有作者），又读过正式出版的：核对的是自己传的那份，两条都给挑。
-  const own=[read('CB_1','山海集 - 小舟.epub',''),read('22','山海集','小舟')],pick=links=>buildShelf({drive:[plainBook],weread:own,meta:{},checked:verdicts(table({[id]:{read:'CB_1'}})),links}).find(b=>b.id===id);
-  assert.deepEqual(pick({}).maybe.map(r=>r.id).sort(),['22','CB_1']);
-  for(const id2 of ['22','CB_1'])assert.equal(pick({[id]:id2}).read.id,id2);
-  assert.deepEqual(pick({[id]:''}).maybe,[]);
-  // 同一本还放了一份 PDF：像 22 的不止一份，也不悄悄并给 PDF，两份都问。
-  const pdf='local-'+'f'.repeat(64),pair=(links={},rows={[id]:{read:'CB_1'}})=>Object.fromEntries(buildShelf({drive:[plainBook,{...plainBook,id:pdf,name:'山海集 - 小舟.pdf',format:'pdf'}],weread:own,meta:{},checked:verdicts(table(rows)),links}).filter(b=>!b.bodyless).map(b=>[b.id===id?'epub':'pdf',b.read?'并 '+b.read.id:'问 '+b.maybe.map(r=>r.id).sort()]));
-  assert.deepEqual(pair(),{epub:'问 22,CB_1',pdf:'问 22,CB_1'});
-  assert.deepEqual(pair({[pdf]:'22'}),{epub:'问 CB_1',pdf:'并 22'},'主人选过的照旧');
-  assert.deepEqual(pair({},{[id]:{read:'CB_1'},[pdf]:{read:'22'}}),{epub:'问 CB_1',pdf:'并 22'},'看图核对过的照旧');
-});
 test('核对过是同一版的，一边漏写了版次也合；书名、作者、卷号有一样对不上就不合',()=>{
   const go=(name,inner,title,{author='小舟',by='小舟',read:proved='CB_1'}={})=>{
     const f=file('a',name+'.epub'),checked=verdicts(table({[f.id]:{read:proved}}));

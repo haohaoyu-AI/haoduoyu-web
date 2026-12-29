@@ -61,7 +61,7 @@ npm test                 # 规则和格式。装了仓库根目录依赖时，�
 npm run test:browser     # 需要 Chromium：版式和两条栏的收放、笔记面板、小书童收发规则、三种宽度全程走查、封面、一百多兆的合成漫画、多层目录和书签、一百来本书的书架从头到尾用一遍
 ```
 
-目录在 `formats/toc.mjs` 里排层级，只看章节标题和书自带的目录，不改章节怎么切、段落怎么编号，旧进度和旧笔记照样对得上。书签存成一条带 `spot` 的空划线，退回旧版时它就是一条普通划线。`tests/marks-browser.mjs` 走两台设备同时加减书签；前面加 `OLD=旧版打包目录`，还会用旧页面打开同一批数据。`tests/owner-browser.mjs` 用的是 `tests/big-shelf.mjs` 那架书，站内弹层（`tests/workbench-page.mjs` 装上真的 `web/reading-room.mjs`）和独立页都走。`tests/table-browser.mjs` 走封面核对表、书单、云盘清单谁慢、谁断、中途切走的几种先后：否掉的封面一次不露，该有的不会一直空着。
+目录在 `formats/toc.mjs` 里排层级，只看章节标题和书自带的目录，不改章节怎么切、段落怎么编号，旧进度和旧笔记照样对得上。书签存成一条带 `spot` 的空划线，退回旧版时它就是一条普通划线。`tests/marks-browser.mjs` 走两台设备同时加减书签；前面加 `OLD=旧版打包目录`，还会用旧页面打开同一批数据。`tests/owner-browser.mjs` 用的是 `tests/big-shelf.mjs` 那架书，站内弹层（`tests/workbench-page.mjs` 装上真的 `web/reading-room.mjs`）和独立页都走。
 
 ## 网站构建
 

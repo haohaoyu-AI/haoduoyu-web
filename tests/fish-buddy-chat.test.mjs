@@ -5,7 +5,6 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import worker from '../dist/server/index.js';
 import {digest} from '../src/security.mjs';
-import {READER_LIVE} from '../src/buddy-cli.mjs';
 import {BUDDY_CHAT_DDL,CHAT_LIMITS} from '../src/fish-buddy-chat.mjs';
 import {fixture,PASSWORD,USERNAME} from './harness.mjs';
 
@@ -1395,14 +1394,8 @@ test('书房边写边出：开着书才长等待，半截按序号交、只给�
   assert.doesNotMatch((await row(second.id)).meta_json,/partial/);
   const third=await start();
   await age(third.id);
-  // 写到一半网站退回过老版：老版收尾时不认得半截，留在了已经写完、停下的行里。
-  for(const [ref,seq] of [[{id},7],[first,8]])await s.app.db.prepare("UPDATE matrix_buddy_chat SET meta_json=json_set(meta_json,'$.partial','老版没清掉的','$.seq',?) WHERE id=?").bind(seq,'cli:'+ref.id).run();
-  assert.equal((await read(id)).data.partial,undefined,'留着也看不到');
   const fourth=await start();
   assert.doesNotMatch((await row(third.id)).meta_json,/partial/,'没再看过的，下一次提问时清掉');
-  for(const ref of [{id},first])assert.doesNotMatch((await row(ref.id)).meta_json,/partial|"seq"/,'老版留下的也清掉');
-  assert.deepEqual([(await read(id)).data.answer,(await read(first.id)).data.why],['最后的回答','stopped']);
-  assert.match((await row(fourth.id)).meta_json,/partial/,'正在写的不动');
   // 标记过期就不再等。
   await s.app.db.prepare("UPDATE matrix_buddy_chat SET updated_at=? WHERE state='cli-warm'").bind(new Date(Date.now()-66000).toISOString()).run();
   assert.equal((await poll(1)).data.warm,null);
@@ -1460,20 +1453,12 @@ test('书房叫醒东京：没人时等得久、看得慢，进书房、打开�
   assert.equal(await s.app.db.prepare("SELECT id FROM matrix_buddy_chat WHERE state='cli-warm'").first(),null);
 });
 
-test('一次请求里最多看六次库：免费额度每次只有 10 毫秒，等得再久也不多看',()=>{
-  const looks=({look,hold})=>{let n=0;for(let at=0;at+look<hold;at+=look+20)n++;return n;};
-  for(const pace of [READER_LIVE,READER_LIVE.shelf,READER_LIVE.idle,{look:READER_LIVE.look,hold:READER_LIVE.page}])assert.ok(looks(pace)>=4&&looks(pace)<=6,JSON.stringify([pace.look,pace.hold,looks(pace)]));
-  // 等够一秒半，东京和页面才会马上接着来，不歇。没人时一整天的请求不比原来九秒一次多。
-  for(const pace of [READER_LIVE,READER_LIVE.shelf,READER_LIVE.idle])assert.ok(pace.look*looks(pace)>1700);
-  assert.ok(READER_LIVE.idle.look*looks(READER_LIVE.idle)>=9000);
-});
-
-test('等着取话的也不会被当成不在线：中间漏一次，页面仍看得到模型',async t=>{
+test('等二十秒一次也不会被当成不在线：中间漏一次，页面仍看得到模型',async t=>{
   const s=await chatSite(t),me=await s.device({chat:true}),model='cli-sonnet',row=()=>s.app.db.prepare("SELECT updated_at FROM matrix_buddy_chat WHERE state='cli-live'").first();
   const age=ms=>s.app.db.prepare("UPDATE matrix_buddy_chat SET updated_at=? WHERE state='cli-live'").bind(new Date(Date.now()-ms).toISOString()).run();
   const pull=more=>s.desk({op:'cliPull',models:[model],...more});
   await pull();
-  // 三十秒以上就续，最久隔四十来秒，再断一次也没到九十五秒。
+  // 三十秒以上就续，最久一次是二十秒加二十秒，再断一次也没到九十五秒。
   await age(31000);let was=(await row()).updated_at;
   await pull();assert.equal((await row()).updated_at,was,'老格式照旧四十秒续一次');
   await pull({wait:1,know:''});assert.ok((await row()).updated_at>was);
