@@ -1,5 +1,4 @@
 import {safeReviewUrl, renderReviewMarkdown} from '../core/review-markdown.mjs';
-import {noteScope} from '../note-workspace-api.mjs';
 import {currentPlaybooks, applicableScopes, scopeOf, currentPrompts, scopeLabel, ruleCountLabel} from '../core/review-rule-scopes.mjs';
 import {renderTrafficCard} from './review-traffic-card.mjs';
 import {renderCockpitTrends} from './review-trends.mjs';
@@ -115,14 +114,11 @@ function v13Accounts(data) {
     const ownerId = accountBySampleId.get(String(article.reference_article_id));
     if (ownerId) imitatedByAccount.set(ownerId, (imitatedByAccount.get(ownerId) || 0) + 1);
   }
-  const totalImitations = [...imitatedByAccount.values()].reduce((sum, count) => sum + count, 0);
   const topAccount = accounts.map(account => ({name: account.name || '未命名账号', count: imitatedByAccount.get(String(account.id)) || 0}))
     .filter(item => item.count > 0).sort((a, b) => b.count - a.count)[0] || null;
   const kpis = [
     `<article class="review-sub-kpi"><span>对标账号</span><strong>${e(reviewNumber(accounts.length))} 个</strong>` +
       `<small>当前账号参考库</small></article>`,
-    `<article class="review-sub-kpi"><span>已仿写篇数</span><strong>${e(reviewNumber(totalImitations))} 篇</strong>` +
-      `<small>已关联样本引用</small></article>`,
     topAccount ? `<article class="review-sub-kpi"><span>主力对标</span><strong>${e(topAccount.name)}</strong>` +
       `<small>仿写 ${e(reviewNumber(topAccount.count))} 篇</small></article>` : '',
     benchmarkArticles.length ? `<article class="review-sub-kpi"><span>已建档样本</span>` +
@@ -176,7 +172,7 @@ function sectionBody(selected,data,vm,rows) {
   if (selected === 'library') return renderBenchmarkLibrary(data,vm.account);
   return overview(data,vm);
 }
-// 最近更新: each tab's newest change (北京时间), and the newest of all of them in one line above the tabs.
+// 只写当前页的更新时间，别的页有新内容不会把这里的时间改掉。
 const SECTION_ROWS = {cockpit: d => d.articles, articles: d => d.articles, benchmarks: d => d.benchmarkAccounts,
   library: d => d.benchmarkArticles, rules: d => d.playbooks, prompts: promptPageUpdateRows};
 export function lastUpdated(rows = []) {
@@ -189,13 +185,9 @@ export function lastUpdated(rows = []) {
 }
 export function sectionUpdated(data,id) { return lastUpdated(SECTION_ROWS[id]?.(data) || []); }
 function updatedLine(data,selected) {
-  const times = REVIEW_SECTIONS.map(([id,label]) => [label,sectionUpdated(data,id)]).filter(([,time]) => time);
-  if (!times.length) return '';
-  const [label,time] = times.reduce((a,b) => Date.parse(b[1]) > Date.parse(a[1]) ? b : a);
   const own = sectionUpdated(data,selected);
-  return `<p class="review-updated-line"><span>内容复盘最近更新 <time datetime="${e(time)}">${e(reviewDateTime(time))}</time>` +
-    `<span class="review-note">（${e(label)}）</span></span>` +
-    (own ? `<span class="review-section-updated">本页最近更新 <time datetime="${e(own)}">${e(reviewDateTime(own))}</time></span>` : '') +
+  if (!own) return '';
+  return `<p class="review-updated-line"><span class="review-section-updated">本页最近更新 <time datetime="${e(own)}">${e(reviewDateTime(own))}</time></span>` +
     `<span class="review-note">北京时间</span></p>`;
 }
 function archives(data,vm,rows,override,archive = '',lead = '') {
@@ -232,7 +224,6 @@ function overview(data,vm) {
   const change = (left,right,prefix = '') => current.comparisonLabel ? metricChange(current.comparisonLabel,left,right,prefix) : '';
   const publishSummary = `<div class="review-publish-summary" role="status" aria-label="发布状态">
     <span class="review-publish review-publish-pending">待发布 <strong>${e(current.pendingCount ?? 0)}</strong></span>
-    <span class="review-publish review-publish-published">已发布 <strong>${e(current.count)}</strong></span>
     ${(current.unmatchedCount || 0) ? `<span class="review-publish review-publish-unmatched">未能对上 <strong>${e(current.unmatchedCount)}</strong></span>` : ''}
     <span class="review-note">阅读、点击率、爆 / 中 / 扑只统计已发布。待发布在草稿箱里，不进入这些数字。</span></div>`;
   const cards = [
@@ -436,8 +427,7 @@ export function renderContentReviewContent(data,vm) {
   data = scopedReviewData(data,vm.account);
   const archive = '';
   // 写手排行榜和别的栏一样带着账号条：选哪个号就只看哪个号（以前这一栏单独把账号条藏了，两个号合在一张榜上）。
-  const tabs = reviewAccountTabs(vm.account)+(noteScope()?
-    '<button type="button" class="nw-writing btn small text" data-nw-shelf="writing">写作素材</button>':'');
+  const tabs = reviewAccountTabs(vm.account);
   if (vm.loading) return tabs + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取完整数据…</p>';
   if (vm.error) return tabs + `<div class="review-empty" role="alert"><strong>内容复盘读取失败</strong><p>${e(vm.error)}</p><button class="btn" type="button" ` +
     `data-review-action="refresh">重新读取</button></div>`;

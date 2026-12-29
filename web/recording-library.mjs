@@ -22,7 +22,8 @@ import { autoOrganize, forgetOrganizing, organizeRecording, organizeRunning, org
 import { importBusy, importRecordings, importedBefore, organizeImported } from './recording-import.mjs';
 import { LABEL_MAX, LABELS_PER_RECORDING, changeLabels, forgetLabels, importedRecording, labelChoices, labelsFailed, labelsOf, labelsReady,
   loadLabels, noteImportedRecording } from './recording-labels.mjs';
-import { installTransfers, transferAction, transferAsk, transferBegin, transferBrief, transferButtonHtml, transferClose, transferDuplicates,
+import { installTransfers, transferAction, transferAsk, transferBegin, transferBrief, transferButtonHtml,
+  transferClose, transferDuplicates, transferPaintButton, transferWatch,
   transferFailedFile, transferForget, transferIsOpen, transferMissed, transferOpen, transferOutbox, transferPart, transferRound, transferSegment,
   transferSegmentDone, transferSite, transferStoredFile } from './recording-transfers.mjs';
 import { paintNavigation, sidebarNavigation } from './ui/workbench.mjs';
@@ -494,7 +495,7 @@ const KIND_TABS = [['all','全部'],['long','长录音'],['diary','日记']];
 const libraryTabs = () => state.historyRecordings ? [...KIND_TABS, ['history','历史录音']] : KIND_TABS;
 const kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${libraryTabs().map(([mode,label]) =>
   `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join('')}</div>`;
-// 从这台设备选录音文件。登录的主人才有：转写、整理都算在主人名下。旁边的「导入进度」一直在，收起的进度窗口从这里再打开。
+// 从这台设备选录音文件。仅登录的主人可导入，空闲时隐藏进度。
 const importButton = () => state.me?.login ? `<div class="rl-import-bar">${transferButtonHtml()}
   <button type="button" class="btn primary rl-new" data-rl-action="import">${icon('plus', 16)}导入录音</button>
   <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : '';
@@ -516,8 +517,10 @@ function paintShell(section) {
     <p class="rl-foot"></p>
     <p class="rl-quiet"></p>
   </div>`;
+  transferWatch();
   section.querySelector('select')?.addEventListener('change',event => {
     ui.source = event.target.value;
+    transferPaintButton();
     event.target.classList.toggle('is-on',ui.source !== 'all');
     ui.label = ''; ui.labelEdit = '';
     clearSelection();
@@ -3961,6 +3964,7 @@ export function install() {
   if (installed || typeof document === 'undefined') return;
   installed = true;
   installTransfers({
+    importSource: () => ui.source === 'import',
     owner: () => state.me?.login ? voiceOwner() : '', verified: owner => owner === voiceOwner() && voiceCanSend(owner),
     organizing: id => Boolean(organizeRunning(id)), metrics: applyRecordingMetrics,
     read: id => apiNetwork('/recordings/' + encodeURIComponent(id), { headers: authHeaders(), silent: true }),
@@ -4068,7 +4072,7 @@ export async function recordingLabels({id, add = '', remove = ''} = {}) {
 /** Windows 原生录音库顶栏上的进度：正在传几个、百分之几、几个要处理。只读，不碰上传。 */
 export function recordingTransfers() {
   catalogScope();
-  return state.me?.login ? transferBrief() : null;
+  return state.me?.login ? transferBrief(true) : null;
 }
 /** 打开网页录音库。transfers：顺手打开导入进度窗口；pick：再打开选文件的窗口（要宿主带着「本人点的」这层许可来叫才开得了，
  *  开不了也没关系，进度窗口里的「导入录音」就在眼前）。旧客户端不带这两样，照旧只打开录音库。 */

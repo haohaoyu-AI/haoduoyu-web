@@ -68,6 +68,7 @@ export function transferPercent(row) {
   const done = row.bytes - Math.min(row.bytes, live.left) + Math.min(live.staged || 0, live.size || 0) / 2;
   return Math.max(0, Math.min(99, Math.floor(100 * done / row.bytes)));
 }
+const transferPending = row => row.state === 'sent' && !['done', 'failed'].includes(row.site?.status);
 export function transferSummary() {
   const rows = transferRows(), by = { sending: [], sent: [], attention: [] };
   for (const row of rows) by[transferTabOf(row)].push(row);
@@ -75,7 +76,7 @@ export function transferSummary() {
   const total = sized.reduce((sum, row) => sum + row.bytes, 0);
   const done = sized.reduce((sum, row) => sum + row.bytes * transferPercent(row) / 100, 0);
   return { rows, by, total, done, percent: total ? Math.floor(100 * done / total) : 0,
-    reading: by.sending.filter(row => row.state === 'reading').length };
+    reading: by.sending.filter(row => row.state === 'reading').length, processing: by.sent.filter(transferPending).length };
 }
 
 // ---- 录音库那边报来的 ----
@@ -333,34 +334,48 @@ function transferPaintSoon() {
   if (transferView.painting) return;
   try { transferView.painting = setTimeout(transferPaint, 120); } catch { transferView.painting = 0; }
 }
-/** 录音库工具栏上一直在的那个入口：正在传几个；有要处理的标红。 */
+/** 空闲时不留进度按钮。只在筛选「导入」时给已经完成的文件留一个入口。 */
 export function transferButtonHtml() {
-  const { by, percent, total } = transferSummary();
+  const { by, percent, total, processing } = transferSummary();
   const badge = by.attention.length ? `<i class="rl-tf-badge bad">${by.attention.length}</i>`
-    : by.sending.length ? `<i class="rl-tf-badge">${total ? percent + '%' : by.sending.length}</i>` : '';
-  const label = by.attention.length ? `导入进度，${by.attention.length} 个需要处理` : by.sending.length ? `导入进度，正在上传 ${by.sending.length} 个` : '导入进度';
-  return `<button type="button" class="btn text rl-tf-open" data-rl-action="transfer-open" aria-label="${label}">${
-    transferIcon('up', 16)}导入进度${badge}</button>`;
+    : by.sending.length ? `<i class="rl-tf-badge">${total ? percent + '%' : by.sending.length}</i>`
+    : processing ? '<i class="rl-tf-badge">处理中</i>' : '';
+  const history = !badge && by.sent.length && transferView.hooks?.importSource?.();
+  const label = by.attention.length ? `导入进度，${by.attention.length} 个需要处理` : by.sending.length ? `导入进度，正在上传 ${by.sending.length} 个`
+    : processing ? `导入进度，正在处理 ${processing} 个` : '导入记录';
+  return `<button type="button" class="btn text rl-tf-open" data-rl-action="transfer-open"${badge || history ? '' : ' hidden'} aria-label="${label}">${
+    transferIcon('up', 16)}${badge ? '导入进度' : '导入记录'}${badge}</button>`;
 }
-function transferPaintButton() {
+export function transferPaintButton() {
   const button = document.querySelector?.('#notes-recordings .rl-tf-open');
   if (!button) return;
+  transferWatch();
   const next = transferButtonHtml();
   if (button.dataset.html === next) return;
   button.outerHTML = next;
   const fresh = document.querySelector('#notes-recordings .rl-tf-open');
   if (fresh) fresh.dataset.html = next;
 }
-/** 窗口开着、页面看得见时，隔半分钟问一声那几条传完的转好没有（一次最多 3 条）。转好了、失败了、传完太久的就不再问。 */
-async function transferPoll() {
+/** 窗口收起后，只在录音库可见、还有文件正在处理时，沿用窗口的刷新频率。 */
+export function transferWatch() {
+  if (transferView.open || transferView.watch || !transferView.hooks?.shown() || !transferRows().some(transferRecent)) return;
+  transferView.watch = setTimeout(async () => {
+    try { if (!transferView.open && transferView.hooks?.shown()) await transferPoll(true); }
+    finally { transferView.watch = 0; transferPaintSoon(); }
+  }, TRANSFER_POLL_MS);
+}
+const transferRecent = row => transferPending(row) && Date.now() - (row.sentAt || row.at) < TRANSFER_ASK_MS;
+/** 一次最多 3 条。转好了、失败了、传完太久的就不再问。 */
+async function transferPoll(background = false) {
   const hooks = transferView.hooks;
   if (transferView.open && hooks && !hooks.shown()) transferClose();
-  if (!transferView.open || !hooks || document.hidden || navigator.onLine === false) return;
-  const waiting = transferRows().filter(row => row.state === 'sent' && !['done', 'failed'].includes(row.site?.status)
-    && Date.now() - (row.sentAt || row.at) < TRANSFER_ASK_MS).slice(0, 3);
+  if ((!transferView.open && !background) || !hooks || document.hidden || navigator.onLine === false) return;
+  const waiting = transferRows().filter(transferRecent).slice(0, 3);
   for (const row of waiting) {
+    if (transferOwner() !== row.owner) return;
     try {
       const item = await hooks.read(row.id);
+      if (transferOwner() !== row.owner) return;
       if (item?.deleted_at) transferForget(row.id); else transferSite(row.id, item);
     } catch (error) { if (error?.status === 404) transferForget(row.id); /* 没问到：下次再问 */ }
   }
@@ -390,14 +405,19 @@ export function transferClose() {
   transferView.open = false;
   clearInterval(transferView.timer);
   transferLayer()?.remove();
-  try { document.querySelector('#notes-recordings .rl-tf-open')?.focus?.(); } catch { /* 入口不在就算了 */ }
+  transferWatch();
+  try { document.querySelector('#notes-recordings .rl-tf-open:not([hidden]), #notes-recordings .rl-tf-open[hidden] + .rl-new')?.focus?.(); }
+  catch { /* 入口不在就算了 */ }
 }
 export const transferIsOpen = () => transferView.open;
 /** 进度窗口和入口上的几样。认得的返回真。 */
 export function transferAction(action, target) {
   const hooks = transferView.hooks, id = target?.dataset?.id || '';
   if (!hooks || !action?.startsWith('transfer-')) return false;
-  if (action === 'transfer-open') transferOpen();
+  if (action === 'transfer-open') {
+    const { by } = transferSummary();
+    transferOpen(by.attention.length ? 'attention' : by.sending.length ? 'sending' : 'sent');
+  }
   else if (action === 'transfer-close') transferClose();
   else if (action === 'transfer-tab') {
     transferView.tab = TRANSFER_TABS.some(([tab]) => tab === target.dataset.tab) ? target.dataset.tab : 'sending';
@@ -425,7 +445,13 @@ export function installTransfers(hooks) {
   document.addEventListener?.('visibilitychange', () => { if (!document.hidden && transferRows().some(row => row.state === 'sending')) hooks.resume(); });
 }
 /** 给 Windows 客户端的原生录音库看的一小份：正在传几个、百分之几、几个要处理。 */
-export function transferBrief() {
-  const { by, percent, total } = transferSummary();
-  return { sending: by.sending.length, sent: by.sent.length, attention: by.attention.length, percent: total ? percent : 0 };
+export function transferBrief(refresh = false) {
+  const { by, percent, total, processing } = transferSummary();
+  // Windows 录音页有独立的五秒查询。网站窗口没开时也能更新已转好的状态。
+  if (refresh && processing && !transferView.open && Date.now() - (transferView.lastBrief || 0) >= TRANSFER_POLL_MS) {
+    transferView.lastBrief = Date.now();
+    void transferPoll(true);
+  }
+  return { sending: by.sending.length, sent: by.sent.length, attention: by.attention.length, percent: total ? percent : 0,
+    ...(processing ? { processing } : {}) };
 }

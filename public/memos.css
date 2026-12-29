@@ -161,7 +161,6 @@
 #main #daily-notes #notes-history .notes-month-field:focus-within { outline:2px solid var(--site-accent); }
 #main #daily-notes #notes-history .notes-label-field { flex:1; min-width:0; max-width:240px; }
 #main #daily-notes #notes-history #notes-history-label { width:100%; max-width:100%; text-overflow:ellipsis; }
-#main #daily-notes #notes-history .notes-mode-switch { margin-left:auto; }
 #main #daily-notes #notes-history .notes-calendar-layout { gap:8px; margin-top:10px; }
 #main #daily-notes #notes-history .notes-calendar-summary { font-size:13px; font-weight:500; overflow-wrap:anywhere; color:var(--ink-2); }
 #main #daily-notes #notes-history-list { margin-top:8px; max-width:none; }
@@ -182,12 +181,10 @@
 @media (max-width:767px) {
   #main #daily-notes #notes-history .notes-calendar-filters { gap:1px; padding:0 3px; }
   #main #daily-notes #notes-history .notes-month-row .notes-month-step,
-  #main #daily-notes #notes-history .notes-calendar-filters .icon-btn,
-  #main #daily-notes #notes-history .notes-mode-switch button {
+  #main #daily-notes #notes-history .notes-calendar-filters .icon-btn {
     box-sizing:border-box; width:34px; min-width:34px; height:42px; min-height:42px; border:0; padding:0;
   }
   #main #daily-notes #notes-history .notes-calendar-filters .icon-btn::before { inset:0; }
-  #main #daily-notes #notes-history .notes-mode-switch { gap:0; padding:0; min-height:0; }
   #main #daily-notes #notes-history .notes-month-field { height:42px; font-size:13px; }
   #main #daily-notes #notes-history .notes-label-field { position:relative; padding-right:12px; }
   #main #daily-notes #notes-history .notes-label-field::before {
@@ -207,9 +204,10 @@
 }
 @media (max-width:359px) {
   #main #daily-notes #notes-history .notes-month-row .notes-month-step { width:24px; min-width:24px; }
-  #main #daily-notes #notes-history .notes-calendar-filters .icon-btn,
-  #main #daily-notes #notes-history .notes-mode-switch button { width:30px; min-width:30px; }
+  #main #daily-notes #notes-history .notes-calendar-filters .icon-btn { width:30px; min-width:30px; }
 }
 #gs-results .gs-note-filters { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; font-size:13px; color:var(--ink-2); }
-#gs-results .gs-note-filters span { flex:1 1 160px; overflow-wrap:anywhere; }
-#gs-results .gs-note-filters .btn { padding-inline:2px; color:var(--site-accent-deep,var(--accent)); font-size:13px; }
+#gs-results .gs-note-filters .btn { min-width:0; max-width:100%; min-height:36px; padding:4px 10px; gap:6px; white-space:normal;
+  overflow-wrap:anywhere; border:1px solid var(--line); border-radius:18px; color:var(--site-accent-deep,var(--accent)); font-size:13px; }
+#gs-results .gs-note-filters .btn span { flex:none; font-size:17px; }
+@media (pointer:coarse) { #gs-results .gs-note-filters .btn { min-height:44px; } }

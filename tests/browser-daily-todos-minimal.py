@@ -313,7 +313,7 @@ with sync_playwright() as playwright:
     ready(page)
     open_templates(page)
     expect(template_row(page, template['id'])).to_have_count(1)
-    expect(template_row(page, template['id']).locator('[data-template-status]')).to_have_text('待办')
+    expect(template_row(page, template['id']).locator('[data-template-status]')).to_have_count(0)
     expect(template_row(page, template['id']).locator('[data-template-count]')).to_have_text(re.compile(r'近30天已完成\s*0\s*天'))
     open_templates(desktop)
     expect(template_row(desktop, template['id'])).to_have_count(1)
@@ -345,7 +345,7 @@ with sync_playwright() as playwright:
     progress = next(item for item in template_progress.value.json()['data']['items'] if item['id'] == template['id'])
     assert progress['completed_days'] == 1 and progress['habit_status'] == 'todo'
     expect(template_row(page, template['id']).locator('[data-template-count]')).to_have_text(re.compile(r'近30天已完成\s*1\s*天'))
-    expect(template_row(page, template['id']).locator('[data-template-status]')).to_have_text('待办')
+    expect(template_row(page, template['id']).locator('[data-template-status]')).to_have_count(0)
     page.evaluate('window.scrollTo(0,0)')
     capture(page, '375-common-templates')
     mark('template_use_is_linked_and_deduplicated_and_open_completion_count_updates_zero_to_one')

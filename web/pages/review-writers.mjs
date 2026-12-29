@@ -1,7 +1,7 @@
 import {e} from '../core/dom.mjs';
 import {safeReviewUrl} from '../core/review-markdown.mjs';
 import {shiftDay} from '../core/review-data.mjs';
-import {accountRows,articleFigure,axes,beijing,compareWriters,dimensions,dimensionValues,inNumerator,metricNotes,metrics,riskTypes,selectRows,unknown,
+import {accountRows,articleFigure,axes,beijing,compareWriters,inNumerator,metricNotes,metrics,riskTypes,selectRows,unknown,
   writerEligible,writerAccounts} from '../../shared/writer-performance.mjs';
 
 // 写手排行榜跟着「内容复盘」顶上的账号走：选 V字 就只看 V字 的稿件，选 Z极客 就只看 Z极客，不合榜。
@@ -12,10 +12,8 @@ const writerLink = (value,text) => {
   const url=safeReviewUrl(value);
   return url?`<a href="${e(url)}" target="_blank" rel="noopener noreferrer">${text} ↗</a>`:'';
 };
-// 主榜用三列比较，交叉比较保留原来的七列。
+// 榜单只展示阅读中位数和爆、扑两项比例，计算口径沿用写手统计模块。
 export const writerLead = ['阅读中位数','爆文率%','扑文率%'];
-const writerCross = ['阅读中位数','有效','缺样本','爆文率%','扑文率%','估算阅读率%','总展现'];
-const writerHeat = ['阅读中位数','爆文率%','扑文率%','总展现','估算阅读率%','千读赞','千读评','采样中位小时'];
 const writerSampleKeys = new Set(['有效','平均阅读','阅读中位数','最高阅读','万读','十万读','总展现','采样中位小时','估算阅读率%','千读赞','千读评','爆','中','扑','爆文率%','扑文率%']);
 
 export function writerDefaults(now = new Date()) {
@@ -86,96 +84,15 @@ function writerSelect(key,label,pairs,f) {
   return `<label>${e(label)}<select class="input" name="${e(key)}">${options}</select></label>`;
 }
 
-function writerControls(model,view,tools='') {
-  const f=model.filters,labels=k=>[...new Set(model.rows.flatMap(r=>dimensionValues(r,k)))].sort();
-  const filter=k=>writerSelect(k,dimensions[k],[['','全部'],...labels(k).map(v=>[v,v])],f);
-  const more=Object.keys(dimensions),chosen=more.filter(k=>f[k]).length;
-  const dates=['start','end'].map(k=>`<label>${k==='start'?'从':'到'}<input class="input" name="${k}" type="date" value="${e(f[k])}"></label>`);
-  return `<div class="writer-filters">${writerSelect('range','时间范围',[['7','近7天'],['30','近30天'],['90','近90天'],['custom','自定义']],f)}
-    ${f.range==='custom'?dates.join(''):''}
-    <button class="btn" type="button" data-writer-more aria-expanded="${view.more?'true':'false'}">筛选与排序${chosen?' · 已选 '+chosen+' 项':''}</button>
-    ${chosen?'<button class="btn text" type="button" data-writer-clear>清空筛选</button>':''}</div>
-    ${view.more?`<div class="writer-filters writer-filters-more">${tools}${more.map(filter).join('')}</div>`:''}`;
-}
-function writerSummary(model,view,tools) {
+function writerSummary(model) {
   const f=model.filters;
+  const dates=['start','end'].map(k=>`<label>${k==='start'?'从':'到'}<input class="input" name="${k}" type="date" value="${e(f[k])}"></label>`);
   return `<div class="writer-head"><div><h2>写手排行榜 · ${e(model.account)}</h2>
     <p class="review-note">${e(f.start)} 至 ${e(f.end)} · 北京时间</p></div>
-    ${writerControls(model,view,tools)}</div>`;
-}
-function writerTotals(t,cell) {
-  const figure=(k,label=k)=>`<span class="writer-total">${e(label)} ${cell({scope:'all',key:k},t[k],'<b>'+writerFmt(t[k].value)+'</b>')}</span>`;
-  return `<p class="writer-totals">${figure('全部稿件','共')}${figure('实发')}${figure('有效')}${figure('缺样本')}</p>`;
-}
-function writerHighlight(groups,f) {
-  const first=groups.filter(g=>g.rank===1);
-  let title,note='以下稿件仍可查看，暂不排名。';
-  if(!groups.length)title='当前没有符合排名条件的写手';
-  else if(!first.length){
-    title=`按${e(f.sort)}${f.direction===1?'从低到高':'从高到低'}查看`;
-    note='只在阅读中位数从高到低时排名。';
-  }else{
-    const leader=first[0],median=writerFmt(leader.m.阅读中位数.value);
-    const names=first.map(g=>e(g.writer)).join('、');
-    const label=groups.length===1?'仅此一位达标':first.length>1?'并列第一':'第一';
-    title=`${names} · ${label}　阅读中位数 ${median}`;
-    const basis=first.length===1?`${leader.m.有效.value} 篇有效稿，`:'';
-    note=`${basis}${groups.length} 位写手参评。按阅读中位数排名，单篇爆文对它的影响较小。`;
-  }
-  return `<div class="writer-highlight"><strong>${title}</strong><p class="review-note">${note}</p></div>`;
+    <div class="writer-filters">${writerSelect('range','时间范围',[['7','近7天'],['30','近30天'],['90','近90天'],['custom','自定义']],f)}
+      ${f.range==='custom'?dates.join(''):''}</div></div>`;
 }
 const writerMetric = (key,c) => writerFmt(c.value)+(key.endsWith('%')&&c.value!=null?'%':'');
-/** 一位写手一行：电脑上排成表，手机上每行是一张卡片，数字旁边带着名字，不用横着拖。 */
-function writerRows(groups,cols,cell,{scope,head=false,f,open,extra}) {
-  const sortable=k=>`<button type="button" data-sort="${e(k)}" aria-label="按${e(k)}排序">${e(k.replace(/%$/,''))}` +
-    `${f.sort===k?(f.direction===1?' ↑':' ↓'):''}</button>`;
-  const body=groups.map(g=>{
-    const id={scope,writer:g.writer,category:g.category},key=JSON.stringify([scope,g.writer,g.category]),shown=open?.has(key);
-    const name=cell({...id,key:'全部稿件'},g.m.全部稿件,e(g.writer)+(scope==='part'?' <span class="writer-part">'+e(g.category)+'</span>':''));
-    const figures='<div class="writer-figs">'+cols.map(k=>
-      `<div class="writer-fig"><small>${e(k.replace(/%$/,''))}</small>${cell({...id,key:k},g.m[k],writerMetric(k,g.m[k]))}</div>`).join('')+'</div>';
-    const toggle=extra?`<button class="btn text writer-toggle" type="button" data-writer-toggle="${e(key)}" aria-expanded="${
-      shown?'true':'false'}">${shown?'收起':'全部指标'}</button>`:'';
-    const all=extra&&shown?`<div class="writer-all">${extra.map(([title,keys])=>`<section><h4>${e(title)}</h4><div class="writer-grid">${
-      keys.map(k=>`<div class="writer-fig"><small>${e(k)}</small>${cell({...id,key:k},g.m[k])}</div>`).join('')}</div></section>`).join('')}</div>`:'';
-    const rank=head&&g.rank?`<span class="writer-place">第 ${g.rank} 名</span>`:'';
-    const n=g.m.有效.value,reason=g.writer===unknown?'主笔待核实 · ':n<10?'样本少 · ':'';
-    let sample='有效 '+n+' 篇';
-    if(head)sample=cols.includes('有效')?reason.replace(/ · $/,''):cell({...id,key:'有效'},g.m.有效,reason+sample);
-    return `<article class="writer-row${head&&g.rank===1?' is-first':''}"><div class="writer-who">${rank}${name}<small>${sample}</small></div>
-      ${figures}${toggle}${all}</article>`;
-  });
-  const top=head?`<div class="writer-row writer-row-head" aria-hidden="false"><span>实际主笔</span>${
-    cols.map(k=>`<span>${sortable(k)}</span>`).join('')}${extra?'<span></span>':''}</div>`:'';
-  return `<div class="writer-table${head?' has-head':''}" data-writer-cols="${cols.length}">${top}${body.join('')}</div>`;
-}
-function writerHeatmap(model,cell) {
-  const {groups,parts,filters:{axis,heat}}=model;
-  const cols=[...new Set(parts.map(g=>g.category))].sort();
-  const matrix=new Map(groups.map(g=>[g.writer,new Map()]));
-  let max=1;
-  for(const g of parts){matrix.get(g.writer)?.set(g.category,g);max=Math.max(max,g.m[heat].value||0);}
-  const color=g=>{
-    if(!g)return '<td>—</td>';
-    const m=g.m,c=m[heat],n=m.有效.value,id={scope:'part',writer:g.writer,category:g.category};
-    const info=`<small>有效 ${n} 篇${n&&n<10?' · 少':''}</small>`;
-    const missing=m.缺样本.value?cell({...id,key:'缺样本'},m.缺样本,'缺 '+m.缺样本.value+' 篇'):'';
-    return `<td data-shade="${Math.ceil((c.value||0)/max*6)}">${cell({...id,key:heat},c)}${info}${missing}</td>`;
-  };
-  const body=groups.filter(g=>matrix.get(g.writer).size).map(g=>`<tr><th>${e(g.writer)}</th>${cols.map(v=>color(matrix.get(g.writer).get(v))).join('')}</tr>`);
-  return `<div class="writer-scroll"><table><thead><tr><th>主笔 × ${e(axes[axis])}</th>${cols.map(k=>`<th>${e(k)}</th>`).join('')}</tr></thead>
-    <tbody>${body.join('')}</tbody></table></div>`;
-}
-const writerSection = (id,title,body,view,note='') => `<details class="writer-section" data-writer-section="${id}"${view.sections.has(id)?' open':''}>
-  <summary><span>${e(title)}</span>${note?`<small>${e(note)}</small>`:''}</summary>${view.sections.has(id)?body:''}</details>`;
-const writerNotes = `<p class="writer-notes">交稿按交稿日（缺时用存稿日），已发、待发追踪该批至今。采用率为已发 ÷ 交稿。
-  实发、改题和阅读按实发日（北京时间）。只取满 24 小时后首次有阅读的那次记录；缺样本含尚未满期。采样中位小时按实际记录，原判时长可能不同。
-  逐篇合并后计算，爆扑率只含本号已判稿。估算阅读率只用展现大于零的稿件，以总阅读除以对应总展现。千读互动只用阅读大于零且对应互动有记录的稿件。
-  原题与备选同文优先算原题，缺原题也可认出备选。比较时只忽略内部前缀、四种角度标签和首尾空白。
-  万读含十万读。正文按去标题、样本、备选、套路、图片和排版后的连续三字片段重复计数交集 ÷ 初稿片段，90% 起轻改，60% 起中改。
-  审稿按交稿、正文按实发看覆盖，疑点和错误率分母为已审稿。风险按选中交稿或实发并集，一稿每类一次。— 表示待补或分母为零。
-  有效不足 10 篇、主笔待核实的不排名次；阅读是 0 也算有效，不当成缺。</p>`;
-// 保存回执与读取状态分别记录。即使下次 GET 失败，也不能再让用户确认同一笔补充。
 function writerReceipt(account,view) {
   if(!view.saved)return '';
   const saved=account+' 的补充已保存。';
@@ -198,44 +115,28 @@ function writerSupplement(account,view) {
     <button class="btn" type="submit" ${view.submitting?'disabled':''}>${view.proof?.ready?'确认补充':'先核对'}</button>
     <output aria-live="polite">${e(view.proof?.status||writerReceipt(account,view))}</output></form>`;
 }
-function writerBoard(model,view,links) {
-  const f=model.filters;
-  const cell=(id,c,content=writerFmt(c.value))=>{
-    const n=links.push(id)-1;
-    return `<button type="button" data-cell="${n}" title="${e(metricNotes[id.key]||'')}" ${c.list.length?'':'disabled'}>${content}</button>`;
-  };
-  const sortable=model.groups[0]?Object.keys(model.groups[0].m).slice(1):[];
-  const tools=sortable.length?`${writerSelect('sort','排序',sortable.map(k=>[k,k]),f)}
-    <button class="btn" type="button" data-writer-direction aria-label="排序方向">${f.direction===1?'从低到高 ↑':'从高到低 ↓'}</button>`:'';
-  const head=writerSummary(model,view,tools);
-  if(model.invalid)return head+'<p class="review-empty">请检查日期：开始不能晚于结束。</p>';
-  if(!model.rows.length)return head+`<p class="review-empty">${e(model.account)} 还没有写手数据。这里不会拿另一个号的数来凑。</p>`;
-  if(!model.matched.length)return head+`<p class="review-empty">${e(model.account)} 这段时间没有匹配的稿件。换个时间范围或清空筛选再看。</p>`;
-  const keys=Object.keys(model.groups[0].m),edit=keys.indexOf('明确弃稿'),risk=keys.indexOf('核查覆盖%');
-  const eligible=model.groups.filter(writerEligible),others=model.groups.filter(g=>!writerEligible(g));
-  const cols=[f.sort,...writerLead.filter(k=>k!==f.sort)].slice(0,3);
-  const rest=keys.slice(1,edit).filter(k=>!cols.includes(k)&&k!=='有效');
-  const reading=rest.filter(k=>writerSampleKeys.has(k)),delivery=rest.filter(k=>!writerSampleKeys.has(k));
-  const extra=[['阅读与互动',reading],['交稿与采用',delivery],['改稿与审稿',keys.slice(edit,risk)],['平台风险',keys.slice(risk)]];
-  const table=groups=>writerRows(groups,cols,cell,{scope:'main',head:true,f,open:view.open,extra});
-  const unranked=others.length&&eligible.length?writerSection('unranked','未参评 · '+others.length+' 组',
-    view.sections.has('unranked')?table(others):'',view,'有效不足 10 篇或主笔待核实'):'';
-  const cross=()=>`<div class="writer-filters">${writerSelect('axis','写手 ×',Object.entries(axes),f)}${
-    writerSelect('heat','热力图看',writerHeat.map(k=>[k,k]),f)}</div>
-    ${model.parts.length?
-      writerHeatmap(model,cell)+'<h3>分组明细</h3>'+writerRows(model.parts,writerCross,cell,{scope:'part',f}):'<p class="review-empty">没有匹配的实发稿件</p>'}`;
+function writerBoard(model,links) {
+  const head=writerSummary(model);
+  if(model.invalid)return head+'<p class="review-empty">请检查起止日期。</p>';
+  if(!model.rows.length)return head+`<p class="review-empty">${e(model.account)} 还没有写手数据。</p>`;
+  if(!model.matched.length)return head+`<p class="review-empty">${e(model.account)} 这段时间没有匹配的稿件。</p>`;
+  const labels=['名次','写手','有效篇数',...writerLead.map(k=>k.replace(/%$/,''))];
+  const header=labels.map((name,i)=>`<th scope="col"${i===3?' aria-sort="descending"':''}>${name}</th>`).join('');
+  const rows=model.groups.map(g=>{
+    const rank=writerEligible(g)&&g.rank||null;
+    const id=links.push({scope:'main',writer:g.writer,category:g.category,key:'全部稿件'})-1;
+    const metrics=writerLead.map((key,i)=>`<td data-title="${labels[i+3]}">${writerMetric(key,g.m[key])}</td>`).join('');
+    return `<tr${rank===1?' class="is-first"':rank?'':' class="is-unranked"'}>
+      <td>${rank||'<span aria-label="未参评">—</span>'}</td>
+      <th scope="row"><button type="button" data-cell="${id}" aria-haspopup="dialog" title="查看稿件">${e(g.writer)}</button></th>
+      <td data-title="有效">${writerFmt(g.m.有效.value)}</td>${metrics}</tr>`;
+  }).join('');
   return head+`<section class="writer-rank" aria-label="${e(model.account)} 写手排行">
-    ${writerHighlight(eligible,f)}
-    ${table(eligible.length?eligible:others)}
-    <p class="review-note writer-rank-note">主笔已核实、有效稿满 10 篇才参评。取发布满 24 小时后的首次阅读记录，爆文率和扑文率只算已判稿。点名字或数字看稿件。</p></section>`+
-    unranked+writerTotals(model.total,cell)+
-    writerSection('cross','交叉比较',view.sections.has('cross')?cross():'',view,model.live.length+' 篇实发，按分组看谁在哪类稿上更好')+
-    writerSection('edit','改稿与审稿',view.sections.has('edit')?writerRows(model.groups,keys.slice(edit,risk),cell,{scope:'main',f}):'',view,'几位写手并排看')+
-    writerSection('risk','平台风险记录',view.sections.has('risk')?writerRows(model.groups,keys.slice(risk),cell,{scope:'main',f}):'',view,'图片提示不归责主笔')+
-    writerSection('notes','统计口径与缺失说明',writerNotes,view);
+    <table class="writer-standings" aria-label="写手表现"><thead><tr>${header}</tr></thead><tbody>${rows}</tbody></table>
+    <p class="review-note writer-rank-note">按阅读中位数从高到低排名。主笔已核实、有效稿满 10 篇才参评。取发布满 24 小时后的首次阅读记录，爆文率和扑文率只算已判稿。</p>
+    </section>`;
 }
 
-// ---------- 明细 ----------
 function writerFullRecord(r) {
   const s=r.sample;
   const risk=r.risks?.map(i=>`<p>${e(i.type)} ·「${e(i.quote)}」 ${e(i.source)} · ${beijing(i.at)}</p>`).join('');
@@ -308,6 +209,11 @@ export function writerDetailHtml(model,detail,now=Date.now(),notice='') {
       writerText(r.final||r.original)}</strong>${mark} ${writerLink(r.url,'原文')}</p>
       <p class="writer-detail-line">${line}</p><details><summary>这篇的全部资料</summary>${writerFullRecord(r)}</details></li>`;
   };
+  if(key==='全部稿件'&&detail.scope==='main')return `<div class="writer-detail-body">
+    <div class="writer-detail-head"><button class="btn" type="button" data-writer-close>← 返回榜单</button>
+    <span class="review-note">${e(model.account)} · ${e(f.start)} 至 ${e(f.end)}</span>${notice}</div>
+    <h2 id="writer-detail-title">${e(who)} · ${list.length} 篇稿件</h2>
+    <ol class="writer-detail-list">${list.map(item).join('')}</ol></div>`;
   const fact=(k,v)=>`<div><dt>${e(k)}</dt><dd>${v}</dd></div>`;
   return `<div class="writer-detail-body"><div class="writer-detail-head"><button class="btn" type="button" data-writer-close>← 返回榜单</button>
     <span class="review-note">${e(model.account)} · 写手排行榜</span>
@@ -329,12 +235,14 @@ export function writerRefresh(state,account=state?.account) {
 /** 整块的字符串：榜单 + 明细用的空对话框。links 里按顺序记着每个能点的数字指的是哪一格。 */
 export function writerBoardHtml(model,view,links=[]) {
   const receipt=writerReceipt(model.account,view);
-  const notice=writerAlert(model.account,view)||(receipt&&!view.sections.has('proof')?`<p role="status">${e(receipt)}</p>`:'');
-  return notice+writerBoard(model,view,links)+
-    writerSection('proof','补充主笔、换号关联或风险证据',writerSupplement(model.account,view),view)+
-    '<dialog class="writer-detail" aria-labelledby="writer-detail-title"></dialog>';
+  const notice=writerAlert(model.account,view)||(receipt?`<p role="status">${e(receipt)}</p>`:'');
+  // 榜单只有写手名字可点。确需更正归属时，从该写手稿件列表末尾展开，保留原有核对与确认。
+  const proof=view.sections.has('proof');
+  return notice+writerBoard(model,links)+
+    `<dialog class="writer-detail" aria-labelledby="writer-detail-title"><div data-writer-articles></div>
+      <details class="writer-section" data-writer-section="proof"${proof?' open':''}><summary>更正稿件资料</summary>
+        ${proof?writerSupplement(model.account,view):''}</details></dialog>`;
 }
-
 function writerDialog(model,view,detail) {
   return writerDetailHtml(model,detail,Date.now(),writerAlert(model.account,view));
 }
@@ -343,16 +251,16 @@ function writerBind(node,request,state,account,view,model,links,paint) {
   const show=detail=>{
     const html=writerDialog(model,view,detail);
     if(!html){view.detail=null;if(dialog.open)dialog.close();return;}
-    view.detail=detail;dialog.innerHTML=html;
+    view.detail=detail;node.querySelector('[data-writer-articles]').innerHTML=html;
     if(!dialog.open)dialog.showModal();
     dialog.scrollTop=0;
   };
   node.onchange=({target:t})=>{
     if(!t.name)return;
     if(t.closest('[data-writer-form]')){view.form=Object.fromEntries(new FormData(t.form));view.proof=null;return;}
-    f[t.name]=t.name==='direction'?Number(t.value):t.value;
+    if(!['range','start','end'].includes(t.name))return;
+    f[t.name]=t.value;
     if(t.name==='range'&&t.value!=='custom'){f.end=beijing(new Date().toISOString()).slice(0,10);f.start=shiftDay(f.end,1-Number(t.value));}
-    if(t.name==='sort')f.direction=-1;
     paint();
   };
   node.oninput=({target:t})=>{
@@ -377,13 +285,8 @@ function writerBind(node,request,state,account,view,model,links,paint) {
     if(b.dataset.writerClose!==undefined){dialog.close();return;}
     if(b.dataset.writerJump){show({...view.detail,key:b.dataset.writerJump});return;}
     if(b.dataset.cell!=null){view.from=links[b.dataset.cell];show(links[b.dataset.cell]);return;}
-    if(b.dataset.sort){f.direction=f.sort===b.dataset.sort?-f.direction:-1;f.sort=b.dataset.sort;paint();return;}
-    if(b.dataset.writerDirection!==undefined){f.direction=-f.direction;paint();return;}
-    if(b.dataset.writerMore!==undefined){view.more=!view.more;paint();return;}
-    if(b.dataset.writerClear!==undefined){for(const k of Object.keys(dimensions))delete f[k];paint();return;}
-    if(b.dataset.writerToggle){view.open.has(b.dataset.writerToggle)?view.open.delete(b.dataset.writerToggle):view.open.add(b.dataset.writerToggle);paint();}
   };
-  // 关掉明细：账号、筛选、排序、页面位置都没动过；焦点回到刚才点的那个数字上。
+  // 关掉明细后回到刚才点的写手名字。
   dialog.onclose=()=>{
     const from=view.from;view.detail=null;view.from=null;
     const at=links.findIndex(id=>writerSameCell(id,from));
@@ -469,17 +372,16 @@ export async function mountWriters(node,request,state={},account=state.account) 
   const current=()=>state.mount===mount&&state.node===node&&state.account===account;
   function paint() {
     if(!current())return;
-    const keep=[...node.querySelectorAll('.writer-scroll')].map(el=>el.scrollLeft),inside=node.querySelector('dialog.writer-detail')?.scrollTop||0;
+    const inside=node.querySelector('dialog.writer-detail')?.scrollTop||0;
     const focused=node.ownerDocument?.activeElement;
     const editing=focused?.closest?.('[data-writer-form]')&&focused.name;
     const model=writerBoardModel(view.rows,account,view.filters),links=[];
     node.dataset.writerAccount=account;
     node.innerHTML=writerBoardHtml(model,view,links);
-    node.querySelectorAll('.writer-scroll').forEach((el,i)=>{el.scrollLeft=keep[i]||0;});
     writerBind(node,request,state,account,view,model,links,paint);
     if(view.detail) {
       const dialog=node.querySelector('dialog.writer-detail'),html=writerDialog(model,view,view.detail);
-      if(html){dialog.innerHTML=html;dialog.showModal();dialog.scrollTop=inside;}
+      if(html){node.querySelector('[data-writer-articles]').innerHTML=html;dialog.showModal();dialog.scrollTop=inside;}
       else view.detail=null;
     } else if(editing) {
       const field=node.querySelector('[data-writer-form]')?.elements.namedItem(editing);

@@ -20,10 +20,8 @@ const metricColumns = [
   ['fan_reads','粉丝阅读',false],
   ['fan_impressions','粉丝展现',false],
 ];
-export const DENSITIES = ['compact','full'];
-const columnsFor = density => [['published','文章',true], ['funnel','卡在哪',false], ...metricColumns.filter(([, ,core]) => density === 'full' || core)
+const columns = [['published','文章',true], ['funnel','卡在哪',false], ...metricColumns.filter(([, ,core]) => core)
   .map(([key,label]) => [key,label,true])];
-const columns = columnsFor('full');
 export const TABLE_VIEW = '@table';
 export const reviewSortKeys = columns.filter(([, ,sortable]) => sortable).map(([key]) => key);
 
@@ -220,16 +218,12 @@ export function sortReviewArticles(rows,observations,sort) {
 const choose = (choices,value) => choices.map(([id,label]) =>
   `<option value="${e(id)}"${id === value ? ' selected' : ''}>${e(label)}</option>`).join('');
 
-function viewControls(dimensions,group,count,density) {
+function viewControls(dimensions,group) {
   const views = [[TABLE_VIEW,'全部文章'],[dimensions[0],'标题套路'],[dimensions[1],'文章套路']];
-  const densityButton = (value,label) => `<button type="button" class="btn" data-review-density="${value}" ` +
-    `aria-pressed="${density === value}">${label}</button>`;
   return `<div class="segmented review-view-switch" role="group" aria-label="文章列表显示方式">` +
     views.map(([value,label]) => `<button type="button" class="btn" data-review-view="${e(value || '')}" ` +
       `aria-pressed="${Boolean(value) && group === value}"${value ? '' : ' disabled title="还没有套路标签"'}>${label}</button>`).join('') +
-    `</div><div class="review-view-actions"><span class="review-view-count"><b>${count}</b> 篇</span>` +
-    `<div class="segmented review-density-switch" role="group" aria-label="显示多少指标">${densityButton('compact','精简')}` +
-    `${densityButton('full','完整')}</div>` +
+    `</div><div class="review-view-actions">` +
     `<button class="btn text" type="button" data-review-action="toggle-fullscreen" aria-pressed="false">全屏展示</button></div>`;
 }
 
@@ -250,15 +244,13 @@ const countsHtml = counts => verdicts.map((label,i) =>
   `<span class="review-count-pill ${verdictClass[label]}">${label} <b>${counts[i]}</b></span>`).join('');
 
 // One line instead of four cards: the same medians, readable at a glance.
-function summaryStrip(stats,total,density) {
+function summaryStrip(stats,total) {
   const rate = stats.hitRate === null ? '—' : `${stats.hitRate.toFixed(1)}%`;
   const item = (label,value) => `<span class="review-summary-item">${label} <b>${e(value)}</b></span>`;
-  const extra = density === 'full' ? item('展现中位',medianText(stats.impressions,'impressions')) +
-    item('粉丝阅读中位',medianText(stats.fan_reads,'fan_reads')) + item('粉丝展现中位',medianText(stats.fan_impressions,'fan_impressions')) : '';
   return `<div class="review-article-summary" aria-label="当前筛选汇总"><span class="review-summary-total">${total} 篇</span>` +
     `${countsHtml(stats.counts)}${item('爆率',rate)}${item('阅读中位',medianText(stats.reads,'reads'))}` +
     `${item('点击中位',medianText(stats.ctr,'ctr'))}${item('完读中位',medianText(stats.completion_rate,'completion_rate'))}` +
-    `${item('时长中位',medianText(stats.avg_read_seconds,'avg_read_seconds'))}${extra}</div>`;
+    `${item('时长中位',medianText(stats.avg_read_seconds,'avg_read_seconds'))}</div>`;
 }
 
 function titleButton(row) {
@@ -369,8 +361,8 @@ function rowHtml(row,observation,tags,dimensions,maxLog,cols,stats) {
     `<td data-label="${label}" class="review-cell-${key}">${cell(key)}</td>`).join('')}</tr>`;
 }
 
-function table(headers,bodies,density) {
-  return `<div class="review-table-wrap"><table class="review-table review-articles-table is-${density}"><caption class="review-sr-only">文章表现</caption>` +
+function table(headers,bodies) {
+  return `<div class="review-table-wrap"><table class="review-table review-articles-table is-compact"><caption class="review-sr-only">文章表现</caption>` +
     `<thead><tr>${headers}</tr></thead>${bodies}</table></div>`;
 }
 
@@ -395,7 +387,7 @@ function weekBody(week,lines,cols) {
     `</div></th></tr>${lines(week.rows)}</tbody>`;
 }
 
-function patternGroup(group,dimension,headers,lines,density) {
+function patternGroup(group,dimension,headers,lines) {
   const few = group.rows.length > 0 && group.rows.length < 5 ? '<span class="review-sample-badge" title="少于 5 篇，结论先别当真">样本少</span>' : '';
   const rate = group.hitRate === null ? '—' : `${group.hitRate.toFixed(1)}%`;
   const annotations = [
@@ -403,15 +395,13 @@ function patternGroup(group,dimension,headers,lines,density) {
     group.note,
   ].filter(Boolean).map(note => `<span class="review-group-count">${e(note)}</span>`).join('');
   const figure = (label,value,css = '') => `<div${css ? ` class="${css}"` : ''}><dt>${label}</dt><dd>${e(value)}</dd></div>`;
-  const full = density === 'full' ? figure('展现中位',medianText(group.impressions,'impressions')) +
-    figure('粉丝阅读中位',medianText(group.fan_reads,'fan_reads')) + figure('粉丝展现中位',medianText(group.fan_impressions,'fan_impressions')) : '';
   return `<details class="review-article-group" data-review-keep-open="${e(JSON.stringify([dimension,group.name]))}"><summary>` +
     `<span class="review-article-group-name">${e(group.name)}</span>${annotations}<span class="review-group-count">${group.rows.length} 篇</span>${few}` +
     `<span class="review-group-mix">${verdictMixBar(group.counts)}${countsHtml(group.counts)}</span>` +
     `<dl class="review-article-group-figures">${figure('爆率',rate,group.hitRate > 0 ? 'is-hitrate is-positive' : 'is-hitrate')}` +
     `${figure('阅读中位',medianText(group.reads,'reads'))}${figure('点击中位',medianText(group.ctr,'ctr'))}` +
     `${figure('完读中位',medianText(group.completion_rate,'completion_rate'))}${figure('时长中位',medianText(group.avg_read_seconds,'avg_read_seconds'))}` +
-    `${full}</dl></summary>${group.rows.length ? table(headers,`<tbody>${lines(group.rows)}</tbody>`,density) : ''}</details>`;
+    `</dl></summary>${group.rows.length ? table(headers,`<tbody>${lines(group.rows)}</tbody>`) : ''}</details>`;
 }
 
 // The latest snapshot of an article that has a given metric (完读率 and 阅读时长 arrive only after about 30 hours).
@@ -427,7 +417,6 @@ function latestObservation(snapshots) {
   return best ? {snapshot:best.snapshot,hours:best.hours} : null;
 }
 
-export function articleDensity(value) { return DENSITIES.includes(value) ? value : 'compact'; }
 
 export function renderArticleList(rows,vm,snapshots,flagged,tag) {
   const now = vm.now || new Date().toISOString(), filters = {...vm.filters};
@@ -435,12 +424,12 @@ export function renderArticleList(rows,vm,snapshots,flagged,tag) {
     const {dimension,name} = filters.pattern;
     filters.pattern = {dimension,name:displayPattern(patternKind(vm.tags,dimension),name)};
   }
-  const density = articleDensity(filters.density), cols = columnsFor(density);
+  const cols = columns;
   const dimensions = availableDimensions(vm.tags,rows.filter(row => reviewPublishState(row) === 'published'));
   const group = filters.group && dimensions.includes(filters.group) ? filters.group : TABLE_VIEW;
   const {published,drafts,range} = filterArticles(rows,filters,vm.tags,now);
   const status = draftBox(drafts) + flagged;
-  const top = `<div class="review-view-row">${viewControls(dimensions,group,published.length,density)}</div>` +
+  const top = `<div class="review-view-row">${viewControls(dimensions,group)}</div>` +
     articleFilters(filters,range) + (status ? `<div class="review-article-status">${status}</div>` : '');
   if (!published.length) return top + '<div class="review-empty"><strong>当前筛选下没有文章</strong></div>';
   const byArticle = groupBy(snapshots || [],snapshot => String(snapshot.article_id));
@@ -457,14 +446,14 @@ export function renderArticleList(rows,vm,snapshots,flagged,tag) {
   const note = '<p class="review-latest-note">「卡在哪」和当前筛选里所有文章的中位数比：点击率不到七成标「点击低」（看标题封面），' +
     '完读率不到八成标「完读低」（看正文），展现量不到一半标「展现少」（平台没怎么推）。鼠标停在标签上看原因。</p>' +
     '<p class="review-latest-note">* 头条 24 小时数据常常还没有完读率和阅读时长，缺的时候取最近一次采集（鼠标停在数字上看是发布后几小时）；其余指标都是发布后 24 小时。</p>';
-  const head = summaryStrip(stats,ordered.length,density);
+  const head = summaryStrip(stats,ordered.length);
   if (group !== TABLE_VIEW) {
     const groups = articlePatternGroups(ordered,vm.tags,group,observations);
     // A pattern filter already removed the other articles. Don't paint those groups as 0.
     const shown = filters.pattern ? groups.filter(entry => entry.rows.length) : groups;
-    return top + head + `<div class="review-article-groups">${shown.map(entry => patternGroup(entry,group,headers,lines,density)).join('')}</div>` + note;
+    return top + head + `<div class="review-article-groups">${shown.map(entry => patternGroup(entry,group,headers,lines)).join('')}</div>` + note;
   }
   const bodies = filters.sort ? `<tbody>${lines(ordered)}</tbody>` :
     articleWeekGroups(ordered,observations).map(week => weekBody(week,lines,cols)).join('');
-  return top + head + table(headers,bodies,density) + note;
+  return top + head + table(headers,bodies) + note;
 }

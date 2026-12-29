@@ -134,21 +134,28 @@ function featureSwitch(feature,ui) {
     '打开后按 API 价扣钱：一小时的课请求 AI 1 到 3 次，也算进每天次数。先确认每月送的额度能用在 API 上。'}</p>`;
 }
 function featureRow(feature,ui) {
-  const draft=ui.drafts[feature.id];
+  const draft=ui.drafts[feature.id],open=draft||ui.folds?.[feature.id];
+  const service=feature.choices.find(item=>item.provider===feature.now?.provider)?.name;
+  const summary=feature.off?'已关闭':feature.automatic?.enabled&&!feature.now?'自动选用已暂停':
+    service||(!ui.keyed?'未配置':'暂不可用');
+  const fallback=service&&!feature.automatic?.enabled&&feature.now.provider!==feature.providers[0]?.provider;
   return `<li class="ai-feature" data-ai-feature-row="${feature.id}">
-    <header><h3>${e(feature.name)}</h3>${feature.fixed||draft||!ui.keyed&&!feature.automatic?'':
+    <details data-ai-feature-fold="${feature.id}"${open?' open':''}><summary class="ai-settings-line">
+      <strong>${e(feature.name)}</strong><span class="ai-service-cost${!service&&!feature.off&&ui.keyed||fallback?' is-warn':''}">
+      ${e(summary)}${fallback?' · 备用':feature.automatic?.enabled&&service?' · 自动':''}</span>
+      <span class="ai-settings-edit">${feature.fixed&&!feature.cloud_captions?'查看':'修改'}</span></summary>
+    <header>${feature.fixed||draft||!ui.keyed&&!feature.automatic?'':
     aiButton(feature.automatic?'模式和模型':feature.effort_supported?'选模型和强度':'选模型','edit-feature',
       {id:feature.id,more:` aria-label="${e(feature.name)}：选服务、模型和使用方式"`})}
     ${ABOUT[feature.id]?`<p class="ai-tip">${ABOUT[feature.id]}</p>`:''}</header>
     ${draft?featureEditor(feature,draft,ui):`${currentMode(feature,ui)}${featureSwitch(feature,ui)}${
-      ui.messages[feature.id]?aiMessage(ui.messages[feature.id]):''}`}</li>`;
+      ui.messages[feature.id]?aiMessage(ui.messages[feature.id]):''}`}</details></li>`;
 }
 export function renderFeatureRows(box,ui) {
   const top='<h2>每个功能用哪家</h2>',{view}=box;
   if(!view)return top+(box.error?'<p class="muted">上面读到钥匙以后才能选。</p>':'<p class="hdy-wait" role="status">正在读取…</p>');
   const shown={...ui,cards:view.providers,models:box.models,busy:box.busy,keyed:view.providers.some(card=>card.keys.length)};
-  return `${top}<p class="ai-tip">${shown.keyed?'按原顺序会在钥匙用不了时换下一家，可能扣费。':'还没有钥匙，使用 API 前请先添加。'}
-    在「模式和模型」里可改为自动选用，只用已核实不会额外扣款的来源。语音和录音整理仍按原设置。</p>
+  return `${top}${shown.keyed?'':'<p class="ai-tip">还没有钥匙，使用 API 前请先添加。</p>'}
     <ul class="ai-features">${view.features.filter(item=>item.live).map(item=>featureRow(item,shown)).join('')}
     ${view.info.map(item=>`<li class="ai-feature is-info">
       <header><h3>${e(item.name)}</h3></header><p class="ai-tip">${e(item.text)}。</p></li>`).join('')}</ul>`;

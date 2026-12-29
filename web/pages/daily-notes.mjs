@@ -63,9 +63,7 @@ export function renderDailyNotes() {
     `<button type="button" class="icon-btn notes-manage-labels" data-notes-action="manage-labels" ${tipAttrs('管理标签')}>${icon('tag', 20)}</button>` +
     '<label hidden>日期 <select id="notes-history-date" class="input"></select></label>' +
     sortButton('desc', 'data-history-order="desc"').replace('sort-btn', 'sort-btn notes-timeline-order') +
-    '<div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden>' +
-    `<button type="button" data-history-mode="timeline" aria-pressed="true" ${tipAttrs('时间轴')}>${icon('list', 20)}</button>` +
-    `<button type="button" data-history-mode="cards" aria-pressed="false" ${tipAttrs('卡片')}>${icon('grid', 20)}</button></div></aside>` +
+    '</aside>' +
     '<div class="notes-calendar-main">' +
     '<section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" ' +
           'class="notes-calendar-summary"></p>' +

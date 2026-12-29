@@ -113,9 +113,12 @@ async function readNote(item, key, body, tries) {
     if(reading.owner!==workflow?.scope()){readings.delete(item.id);repaint();return;}
     reading.next=data.next;
     reading.uses=Array.isArray(data.uses)?data.uses:[];
-    if (!data.needs_model || !todos.length && !data.labels?.length && !idea && !reading.uses.length) { readings.delete(item.id); repaint(); return; }
+    // 只允许给已有标签提供快捷操作，新标签仍由本人手动创建。
+    const known = new Set(body.labels || []);
+    const suggested = (Array.isArray(data.labels) ? data.labels : []).filter(label => known.has(label));
+    if (!data.needs_model || !todos.length && !suggested.length && !idea) { readings.delete(item.id); repaint(); return; }
     Object.assign(reading, { status: "ready", todo: todos.length === 1 ? todos[0] : null, todos: todos.length > 1 ? todos : [],
-      picked: todos.map(() => true), labels: data.labels || [], idea });
+      picked: todos.map(() => true), labels: suggested, idea });
   } catch (error) {
     if (readings.get(item.id) !== reading) return;
     const kind = failureKind(error);
@@ -252,7 +255,6 @@ export function paintNoteSuggestion(node, item) {
     }
     if (reading.labels.length) row("标签", reading.labels.join("、"), "", "labels", "贴上", reading.done.labels ? "✓ 已贴上" : "");
     if (reading.idea) parts.push(ideaRow(reading, item, inPool));
-    if(reading.uses?.length&&reading.owner)row("素材","按原话挑选片段","","organize","查看建议");
     if (reading.error) parts.push(make("p", "note-suggest-error", reading.error));
   }
   box.replaceChildren(...parts);
@@ -287,8 +289,8 @@ export async function actOnNoteSuggestion(target, { relabel, current }) {
   const id = target.dataset.noteSuggestId, reading = readings.get(id), action = target.dataset.noteSuggest;
   if (!reading || reading.busy) return;
   if(reading.key&&reading.owner!==workflow?.scope())return;
-  if(['organize','idea'].includes(action)&&reading.owner){
-    workflow.open(id,action==='idea'?{mode:'idea'}:{});return;
+  if(action==='idea'&&reading.owner){
+    workflow.open(id,{mode:'idea'});return;
   }
   if (action === "retry") { if (reading.status === "failed") void reading.retry?.(); return; }
   if (action === "dismiss") { readings.delete(id); repaint(); return; }

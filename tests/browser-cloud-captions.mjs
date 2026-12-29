@@ -69,7 +69,7 @@ const page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageer
 const asked=[];page.on('request',request=>{if(/speech/.test(request.url()))asked.push(request.method()+' '+new URL(request.url()).pathname);});
 const shot=name=>shots?page.screenshot({path:`${shots}/${name}.png`}):null;
 const until=(check,timeout=15000)=>page.waitForFunction(check,null,{timeout});
-const settings=async()=>{await page.goto(origin+'/?page=settings&tab=ai');await page.waitForSelector('[data-ai-switch="cloud_captions"]');};
+const settings=async()=>{await page.goto(origin+'/?page=settings&tab=ai');await page.click('[data-ai-feature-fold="realtime"] > summary');await page.waitForSelector('[data-ai-switch="cloud_captions"]');};
 try {
   await page.goto(origin+'/?page=todos');
   await page.fill('#username','synthetic-admin');await page.fill('#password','Integration-only-password-2026!');

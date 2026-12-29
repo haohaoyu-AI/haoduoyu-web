@@ -12,9 +12,10 @@ const data = () => normalizeReviewData({
 });
 const view = secondary => renderContentReviewContent(data(),{account:'V字',secondary,now:'2026-11-22T06:00:00Z'});
 
-test('the line above the tabs names the newest change across tabs, in 北京时间', () => {
+test('只报当前页的更新时间，其他页不影响它', () => {
   const html = view('cockpit');
-  assert.match(html,/内容复盘最近更新 <time datetime="2026-11-22T05:05:00Z">2026-11-22 13:05<\/time><span class="review-note">（规则）/);
+  assert.doesNotMatch(html,/内容复盘最近更新/);
+  assert.equal((html.match(/最近更新/g)||[]).length,1);
   assert.match(html,/本页最近更新 <time datetime="2026-11-21T02:00:00Z">2026-11-21 10:00<\/time>/);
 });
 test('rules show 生效 from the new version and 最后更新 from edits in place; prompts likewise', () => {

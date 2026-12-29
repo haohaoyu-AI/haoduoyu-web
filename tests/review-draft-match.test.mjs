@@ -131,6 +131,7 @@ test('爆文库 shows when the sample was published and when the imitation was s
   const page = renderContentReviewContent(normalizeReviewData({articles:[{id:'box',account:'V字',title:'草稿',publish_status:'pending',draft_saved_at:'2026-11-02T01:00:00Z'}]}),
     {account:'V字',view:'overview',secondary:'cockpit',now:'2026-11-02T04:00:00Z',filters:{metricsRange:'this'},article:'',loading:false,error:''});
   assert.match(page,/review-publish-pending">待发布/);
-  assert.match(page,/review-publish-published">已发布/);
+  assert.doesNotMatch(page,/review-publish-published/);
+  assert.match(page,/发文数/);
   assert.match(page,/不进入这些数字/);
 });

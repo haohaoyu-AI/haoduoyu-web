@@ -10,7 +10,8 @@ let registered = false, runsOpen = false;
 const visible = () => state.page === 'settings' && state.settingsTab === 'ai';
 const usageHtml = () => {
   const view = reviewAiView();
-  return renderAiSettings(view.status === 'idle' ? {status:'loading'} : view, {notices:providerBox().view?.notices, runsOpen});
+  return renderAiSettings(view.status === 'idle' ? {status:'loading'} : view, {
+    notices:providerBox().view?.notices, runsOpen, usageOpen:Boolean(document.querySelector('#ai-usage-edit')?.open)});
 };
 function paint() {
   const node = document.querySelector('#ai-settings');

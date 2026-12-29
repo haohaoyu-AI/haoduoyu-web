@@ -99,7 +99,6 @@ function futurePanel(item,v,off) {
   return `<div class="todo-future-panel" id="todo-future-panel-${id}">` +
     `<div class="todo-future-panel-row"><span class="todo-future-panel-label">内容</span><div class="todo-future-chips">` +
     `<button class="btn small" type="button" data-action="todo-edit-text" data-id="${id}" data-future="1" ${off}>修改文字</button>` +
-    `<button class="btn small" type="button" data-action="todo-focus-start" data-id="${id}" data-text="${e(item.text)}" ${off}>开始专注</button>` +
     `<button class="btn small" type="button" data-action="todo-tag" data-id="${id}" data-text="${e(item.text)}" ${off}>设置标签</button></div></div>` +
     `<div class="todo-future-panel-row"><span class="todo-future-panel-label">定具体日子</span><div class="todo-future-chips">${days}</div></div>` +
     (v.picking[item.id]?dateField(item,v,off):'') +

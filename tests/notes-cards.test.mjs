@@ -1,18 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const saved = new Map();
-globalThis.localStorage = {getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, String(value))};
-const {cardLabels, historyModeFor, noteCardKind, rememberHistoryMode, weekStart, weeklyTally} = await import('../web/notes-cards.mjs');
+import {cardLabels,noteCardKind,weekStart,weeklyTally} from '../web/notes-cards.mjs';
+import {readFileSync} from 'node:fs';
 
-test('timeline is default and a single device preference survives reopening', async () => {
-  saved.set('haoduoyu.notes.historyView', 'invalid');
-  assert.equal(historyModeFor(), 'timeline');
-  rememberHistoryMode('cards');
-  const reopened = await import('../web/notes-cards.mjs?reopen');
-  assert.equal(reopened.historyModeFor(), 'cards');
-  rememberHistoryMode('timeline');
-  assert.equal(saved.get('haoduoyu.notes.historyView'), 'timeline');
+test('时间轴不再读取旧卡片偏好，保留月份、标签、排序和原文入口', () => {
+  const source = file => readFileSync(new URL('../web/'+file,import.meta.url),'utf8');
+  const code=source('pages/daily-notes.mjs')+source('daily-notes-controller.mjs')+source('notes-cards.mjs');
+  assert.doesNotMatch(code,/data-history-mode|notes-mode-switch|paintNoteCards|haoduoyu.notes.historyView/);
+  for (const name of ['notes-history-month','notes-history-label','data-history-order','paintTimeline','paintBodySummary'])assert.ok(code.includes(name));
 });
 
 test('only explicit labels count, including legacy labeled entries', () => {
