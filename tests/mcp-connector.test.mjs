@@ -220,15 +220,24 @@ test('Grok Bot can register its two fixed callbacks and must still present the c
     assert.equal(response.status,201);
     assert.deepEqual((await response.json()).redirect_uris,uris);
   }
+  const formSources=response=>{
+    const csp=response.headers.get('content-security-policy');
+    return csp.split(';').map(part=>part.trim()).find(part=>part.startsWith('form-action ')).split(/\s+/).slice(1);
+  };
   const page=await consent(web),html=await page.text();
   assert.equal(page.status,200);
   assert.equal(page.headers.has('location'),false);
   assert.match(html,/让 Grok Bot（Cursor） 连接好多鱼工作台/);
   assert.match(html,/同意并连接/);
-  assert.match(page.headers.get('content-security-policy'),/form-action 'self'[^;]* https:\/\/www\.cursor\.com[ ;]/);
+  const previous=["'self'",'https://claude.ai','https://claude.com','https://agent.meta.ai'];
+  assert.deepEqual(formSources(page),[...previous,'https://www.cursor.com','https://cursor.com']);
   const device=await consent(local);
   assert.match(await device.text(),/让 本机助理 连接好多鱼工作台/);
-  assert.ok(!device.headers.get('content-security-policy').includes('www.cursor.com'));
+  assert.deepEqual(formSources(device),[...previous,'http://localhost:8787']);
+  for(const uri of ['https://claude.ai/api/mcp/auth_callback','https://agent.meta.ai/api/hatch/oauth/callback',
+    'https://chatgpt.com/connector/oauth']){
+    assert.deepEqual(formSources(await consent(uri)),[...new Set([...previous,new URL(uri).origin])]);
+  }
   await assert.rejects(consent(web,'plain'),error=>error.status===400);
   for(const uri of [web+'/',web+'?test=1',web+'#part',web.replace('/agents/','/bot/'),web.replace('www.',''),
     web.replace('https:','http:'),web.replace('cursor.com','cursor.com.example.org')]){
