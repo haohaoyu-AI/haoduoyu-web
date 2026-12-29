@@ -103,8 +103,10 @@ async function look(browser,width,height,mobile){
   const all=await tools();
   assert.ok(all.every(t=>t.on&&t.name&&t.w>=38&&t.h>=42),JSON.stringify(all));
   if(wide){
-    assert.ok(all.every(t=>t.x===all[0].x&&t.x>=look.middle+500&&t.w===t.h&&t.x+t.w<=width),JSON.stringify(all));
-    assert.deepEqual(all.map(t=>t.y),all.map(t=>t.y).sort((a,b)=>a-b));
+    const rail=all.filter(t=>t.id!=='reader-tutor'),cat=all.find(t=>t.id==='reader-tutor');
+    assert.ok(rail.every(t=>t.x===rail[0].x&&t.x>=look.middle+500&&t.w===t.h&&t.x+t.w<=width),JSON.stringify(all));
+    assert.deepEqual(rail.map(t=>t.y),rail.map(t=>t.y).sort((a,b)=>a-b));
+    assert.ok(cat.x>=look.middle+500&&cat.x+cat.w<=width&&rail.every(t=>t.y>=cat.y+cat.h||t.y+t.h<=cat.y),JSON.stringify(all));
   }else assert.equal(await page.locator('#toc').evaluate(n=>!!n.closest('.pager')),narrow);
 
   // 键盘走得到每个按钮，走到时看得见。
@@ -246,7 +248,7 @@ async function look(browser,width,height,mobile){
     const bar=document.querySelector('.pick-menu'),b=bar.getBoundingClientRect(),r=getSelection().getRangeAt(0).getBoundingClientRect(),arrow=getComputedStyle(bar,'::after');
     return {tail:bar.dataset.tail,gap:r.top-b.bottom,below:b.top-r.bottom,off:Math.abs(b.left+parseFloat(arrow.left)-(r.left+r.width/2)),inside:b.left>=0&&b.right<=innerWidth,names:[...bar.children].map(n=>n.textContent),drawn:arrow.content!=='none'};
   });
-  assert.deepEqual([...tip.names].sort(),['查词','问书童','复制','划线','写想法','摘抄'].sort());
+  assert.deepEqual([...tip.names].sort(),['查词','问书童','复制','划线','写想法','摘抄','读到这里'].sort());
   assert.ok(tip.inside);
   assert.equal(await page.evaluate(()=>{
     const toast=document.querySelector('#toast'),was=toast.hidden;
@@ -278,7 +280,8 @@ async function look(browser,width,height,mobile){
     assert.ok(beside.right>=0&&Math.abs(beside.left-beside.right)<=10,'让位后仍居中 '+JSON.stringify(beside));
     const now=await word(page,eye);
     assert.ok(Math.abs(now-eye.y)<=1.5||part===1,'打开小书童，眼前这个字不跳 '+JSON.stringify({width,part,eye,now}));
-    assert.ok((await tools()).every(t=>t.on),'按钮收进顶栏，都还点得到');
+    assert.ok((await tools()).every(t=>t.id==='reader-tutor'?!t.on:t.on),'书童移入回答栏，其余按钮仍可用');
+    await page.locator('.tutor .awake-cat').waitFor();
     await shot('小书童');
     await page.locator('.tutor').getByRole('button',{name:'关闭小书童'}).click();
     await page.waitForTimeout(300);

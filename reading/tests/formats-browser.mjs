@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { basename } from 'node:path'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { sampleEpub, samplePdf } from './formats-fixtures.mjs'
@@ -15,7 +16,7 @@ const result = await build({
   bundle: true, format: 'esm', target: 'es2022', splitting: true,
   minify: true, outdir: '/reading', write: false,
 })
-const scripts = new Map(result.outputFiles.map(file => [file.path, file.contents]))
+const scripts = new Map(result.outputFiles.map(file => ['/reading/' + basename(file.path), file.contents]))
 const bad = []
 const requests = []
 const browser = await chromium.launch()

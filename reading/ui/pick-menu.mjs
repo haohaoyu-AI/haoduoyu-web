@@ -3,6 +3,7 @@ import {el,button} from './common.mjs';
 import {chapterRange,clearRange,isWord} from './reader-selection.mjs';
 
 const glyph={
+  pin:'M6 3h12v18l-6-4.6L6 21z',
   copy:'M7.5 8.6a1.6 1.6 0 0 1 1.6-1.6h9.3A1.6 1.6 0 0 1 20 8.6v10.8a1.6 1.6 0 0 1-1.6 1.6H9.1a1.6 1.6 0 0 1-1.6-1.6zM4 17V5a2 2 0 0 1 2-2h11M11 12h5.5M11 16h4',
   mark:'M6.5 16.5 12 3.5l5.5 13M8.4 12h7.2M4 21h16',
   think:'M12 3.5c4.7 0 8 3.2 8 7.4 0 4.3-3.3 7.5-8 7.5-.9 0-1.7-.1-2.5-.3L5.7 20.5l.5-4.2C4.8 14.9 4 13 4 10.9c0-4.2 3.3-7.4 8-7.4zM8.7 11h.01M12 11h.01M15.3 11h.01',
@@ -10,7 +11,7 @@ const glyph={
   word:'M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0M15.2 15.2 20.5 20.5',
   ask:'M7 10.2V8.5a5 5 0 0 1 10 0v1.7M10.3 8.7v.6M13.7 8.7v.6M3 11.8c3.5 0 6.3.7 9 2.2 2.7-1.5 5.5-2.2 9-2.2V19c-3.5 0-6.3.7-9 2.2-2.7-1.5-5.5-2.2-9-2.2zM12 14v7'
 };
-const labels={copy:'复制',mark:'划线',unmark:'删划线',think:'写想法',keep:'摘抄',word:'查词',ask:'问书童'};
+const labels={pin:'读到这里',copy:'复制',mark:'划线',unmark:'删划线',think:'写想法',keep:'摘抄',word:'查词',ask:'问书童'};
 export function order(quote){
   return isWord(quote)?['word','ask','copy','mark','think','keep']:['ask','copy','mark','think','keep','word'];
 }
@@ -84,7 +85,9 @@ export function createPickMenu({ui,text,scroller,pick,act,enabled=()=>true,pane=
     }
     // 拖动手柄时选区节点一直在变，用克隆定位，手松开后再重算。
     const fixed=range.cloneRange();
-    show(value,()=>fixed.getClientRects());
+    const names=order(value.quote);
+    if(text.id==='text'&&Number.isInteger(value.paragraph))names.splice(3,0,'pin');
+    show(value,()=>fixed.getClientRects(),names);
   }
   const later=ms=>{clearTimeout(timer);timer=setTimeout(check,ms);};
   // 点浮条时不能让浏览器先收起选区。

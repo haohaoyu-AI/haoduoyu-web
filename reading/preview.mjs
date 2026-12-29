@@ -11,7 +11,7 @@ import {digest} from '../src/security.mjs';
 import {secret,simulatedDrive} from './tests/server-drive-fixture.mjs';
 import {fillShelf,simulatedTutor} from './tests/sample-shelf.mjs';
 
-const types = {html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',svg:'image/svg+xml',
+const types = {webp:'image/webp',jpg:'image/jpeg',png:'image/png',html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',svg:'image/svg+xml',
   css:'text/css',wasm:'application/wasm',txt:'text/plain',ttf:'font/ttf'};
 const policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; worker-src 'self'; "+
   "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";

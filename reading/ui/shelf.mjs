@@ -371,3 +371,58 @@ export function progressOf(book,state){
   return {...now,at:Math.max(here.at,away.at)};
 }
 export const notesOf=book=>(book.read?.marks?.length||0)+(book.read?.thoughts?.length||0);
+
+// 这里只计算陈列顺序，绝不合并文件、笔记或进度。没有确切卷号，宁可让读者自己分组。
+export function seriesOf(book){
+  const variants=[book.title,...(book.titles||[]),book.file].filter(Boolean);
+  const variant=variants.map(look).find(v=>v.name&&v.volume&&!v.lead&&v.volume!=='0');
+  if(!variant)return null;
+  const {volume,group,kinds,notes}=variant;
+  let name=group?variant.text.replace(/^\s*\[[^\]]+\]\s*/u,''):variant.text;
+  for(const regex of volumes)if(regex.test(name)){name=name.replace(regex,' ');break;}
+  for(const [,pattern] of (kinds.length?seriesKinds:[]))name=name.replace(pattern,'');
+  name=name.replace(single,'').replace(/[\[\]【】]/gu,'').replace(/\(\s*\)/gu,'').replace(/^[\s.·_-]+|[\s.·_-]+$/gu,'').trim();
+  const label=name+(kinds.length?'（'+kinds.join('·')+'）':'');
+  if(!name||/^\d+$/.test(name))return null;
+  const rank=Number(volume)||({上:1,中:2,下:3}[volume])||999;
+  return {name:label,volume,rank,key:JSON.stringify([variant.name,[...kinds].sort(),[...notes].sort(),group])};
+}
+const seriesKinds=kinds;
+export function category(book){
+  return book.manual||(book.now.progress===100?'读完':book.now.progress>0?'在读':'未读');
+}
+export function shelfRows(books,read){
+  const auto=new Map(),buckets=new Map(),info=new Map();
+  for(const book of books){
+    const data=seriesOf(book),choice=read(book);
+    info.set(book,{data,choice});
+    if(data&&!choice){
+      const group=auto.get(data.key)||[];
+      group.push(book);
+      auto.set(data.key,group);
+    }
+  }
+  const safe=new Set();
+  for(const [key,group] of auto){
+    const authors=new Set(group.map(b=>plain(b.author)).filter(Boolean));
+    if(authors.size<=1&&new Set(group.map(b=>info.get(b).data.volume)).size===group.length)safe.add(key);
+  }
+  const rows=[];
+  for(const book of books){
+    const {data,choice}=info.get(book);
+    const key=choice?(choice==='-'?'':'manual:'+choice):data&&safe.has(data.key)?'auto:'+data.key:'';
+    if(!key){rows.push({book});continue;}
+    if(!buckets.has(key)){
+      const row={name:choice||data.name,books:[]};
+      buckets.set(key,row);
+      rows.push(row);
+    }
+    buckets.get(key).books.push(book);
+  }
+  return rows.map(row=>{
+    if(row.book)return row;
+    if(row.books.length===1)return {book:row.books[0]};
+    row.books.sort((a,b)=>(info.get(a).data?.rank??Infinity)-(info.get(b).data?.rank??Infinity)||a.title.localeCompare(b.title,'zh',{numeric:true}));
+    return row;
+  });
+}

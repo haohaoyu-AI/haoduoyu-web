@@ -46,6 +46,8 @@ async function device(origin,ids,name,width=900){
     async home(){
       await page.goto('about:blank');
       await page.goto(origin+'/reading/');
+      // 搜索结果展开每一卷，逐卷检查封面、笔记归属和是否关联错版本。
+      if(ids.完01)await page.locator('#query:enabled').fill('海岛');
       await page.waitForFunction(n=>document.querySelectorAll('.book').length>=n,Object.keys(ids).length);
       await page.waitForTimeout(500);
     },
@@ -140,7 +142,7 @@ async function bare(){
     assert.equal(await a.open(key,key==='单03'?2:0),false,key+' 没确认过就不问要不要跳');
     const now=await a.card1(key);
     assert.equal(now.ask,key!=='完04',key);
-    assert.match(now.hint,key==='单03'?/^20%$/:/^EPUB$/,key+' 不带微信读书那边的进度和划线');
+    assert.match(now.hint,key==='单03'?/^20%$/:/^$/,key+' 不带微信读书那边的进度和划线');
   }
   assert.deepEqual([await a.place('单03'),await a.place('完01')],[20,0]);
   for(const id of ['CB_p01','CB_f01','CB_q03','CB_f09'])await own(a,id);
@@ -188,7 +190,7 @@ async function late(){
     window.told=[];
     new MutationObserver(()=>{
       const now=Object.fromEntries([...document.querySelectorAll('.book')].map(b=>[b.querySelector('.open').dataset.book,b.querySelector('.hint').textContent.includes('笔记')]));
-      if(Object.keys(now).length)window.told.push(now);
+      if(Object.keys(now).length&&document.querySelector('#query')?.value==='海岛')window.told.push(now);
     }).observe(document,{subtree:true,childList:true});
   });
   await b.home();
@@ -205,6 +207,7 @@ async function late(){
   assert.deepEqual([...new Set(of('完01'))],[false,true],'先分开，到了才并，不来回闪');
   // 第二次打开，核对结果本机就有，一上来就是并好的。
   await b.page.reload();
+  await b.page.locator('#query:enabled').fill('海岛');
   await b.page.locator('.book').first().waitFor();
   assert.match((await b.card1('完01')).hint,/60%/);
   await b.context.close();w.close();
@@ -283,7 +286,7 @@ async function imported(){
     ids[key]='local-'+sha(buffer);
     const apart=async when=>{
       const now=await a.card1(key);
-      assert.deepEqual([now.title,now.hint,now.ask],[title+'（完全版）','EPUB',key==='导入03'],when+' 不带微信读书那边的进度和划线');
+      assert.deepEqual([now.title,now.hint,now.ask],[title+'（完全版）','',key==='导入03'],when+' 不带微信读书那边的进度和划线');
       assert.match(await a.card('weread-'+other).locator('.hint').textContent(),/%/,when+' 那条自己还在');
       assert.deepEqual(await a.kept(key),{here:null,cloud:null},when+' 没有存下别人的进度');
     };

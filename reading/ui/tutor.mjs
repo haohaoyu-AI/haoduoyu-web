@@ -4,6 +4,9 @@
 import {el,button,closeIcon} from './common.mjs';
 import {createAnswerStore} from './answer-store.mjs';
 import {createView,halfway,tidy} from './answer-view.mjs';
+import {pointTo} from './point-to.mjs';
+import {illustrated,pictureHint,drawCards,spoken} from './illustrations.mjs';
+import {cat} from './cat.mjs';
 import {nearby} from './known.mjs';
 import {deep,earlier,prompts} from './prompts.mjs';
 
@@ -22,7 +25,7 @@ function fold(box,nodes,most,label){
   rest.append(el('summary',label(nodes.length-most)),...nodes.slice(most));
   box.append(rest);
 }
-export function createTutor({ui,chat,notebook,library,jump,scope='',around=change=>change()}){
+export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=change=>change()}){
   const store=createAnswerStore(scope),coarse=matchMedia('(pointer:coarse)');
   const box=el('aside',null,'tutor');
   box.setAttribute('role','dialog');
@@ -53,7 +56,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
   // 接着问时带上前面最近两次问答。以前打开时概括过整章的那条不带，对着整本书时只带这次问的。前一句还没写完就接着问的，带上已经看到的那截。
   const past=id=>{
     const at=now.items.findIndex(i=>i.id===id);
-    return now.items.slice(0,at<0?undefined:at).filter(i=>(i.text||i.part)&&!(i.old&&(now.whole||i.kind==='chapter'))).slice(-2)
+    return now.items.slice(0,at<0?undefined:at).filter(i=>!i.personal&&(i.text||i.part)&&!(i.old&&(now.whole||i.kind==='chapter'))).slice(-2)
       .map(i=>'问：'+i.label+'\n答'+(i.text?'：'+i.text.slice(0,1200):'（没有写完）：'+i.part.slice(0,1200))).join('\n');
   };
   // 刚点出来的那张卡露全。只在本人点了以后动一次，写字的过程中不滚。
@@ -71,7 +74,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
     // 再打开时有的已经没法重新备料（别处划过的那条），就照当时发出去的原样。
     const build=spec.build||(held?.sending&&(()=>held.sending));
     const thread=spec.loose?'':here.thread;
-    const item={id,kind,of:spec.of,label,title,mine,shape,born:id==='first'?0:Date.now(),text:'',...held,old:!!held};
+    const item={id,kind,of:spec.of,about:spec.about,label,title,mine,shape,born:id==='first'?0:Date.now(),text:'',...held,old:!!held};
     here.items.push(item);
     const node=el('section',null,'answer'),view=createView(shape,{open:!!spec.of});
     const live=el('div',null,'answer-live'),state=el('p','','answer-wait'),tools=el('div',null,'answer-tools');
@@ -101,16 +104,19 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
       last=answer;
       deeper=null;
       live.hidden=true;
-      view.paint(answer.text);
+      const content=illustrated(answer.text);
+      node.querySelector('.book-diagram')?.remove();
+      view.paint(content.text);
+      if(content.rows.length)view.node.after(drawCards(content.rows,ui));
       Object.assign(item,answer);
       delete item.sending;
       delete item.part;
-      if(save){item.old=false;store.keep(thread,item);}
+      if(save){item.old=false;if(!item.personal)store.keep(thread,item);}
       const wrote=chat.name(answer.model)+' · '+stamp(answer.at);
       let keep=button('存笔记',async()=>{
         keep.disabled=true;
         try{
-          await notebook.save({source:here.source,thought:'',kind:'excerpt',question:label,ai:wrote+'\n'+answer.text});
+          await notebook.save({source:item.about||here.source,thought:'',kind:'excerpt',question:label,ai:wrote+'\n'+content.plain});
           keep.textContent='已存，标明是 AI 写的';
         }catch(error){keep.disabled=false;ui.notify(error.message);}
       });
@@ -132,7 +138,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
       more.hidden=true;
       open.setAttribute('aria-expanded','false');
       if(build)more.append(button('重新回答',()=>void run(true)));
-      if(build&&!spec.of&&pace!=='deep'&&(extra||!fields&&deep[kind]))more.append(deeper=button('讲深一点',()=>{
+      if(build&&!item.personal&&!spec.of&&pace!=='deep'&&(extra||!fields&&deep[kind]))more.append(deeper=button('讲深一点',()=>{
         deeper.disabled=true;
         open.click();
         card(deepOf(spec,fields&&{...fields,question:extra}),{near:node,show:true});
@@ -143,7 +149,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         more.append(sent);
       }
       more.append(el('small',chat.name(answer.model)+' · '+brief(answer.at)+' · 走订阅额度'));
-      tools.replaceChildren(button('复制',()=>ui.copy(answer.text)),keep,open,more);
+      tools.replaceChildren(button('复制',()=>ui.copy(content.plain)),...(here.shelf?[]:[keep]),open,more);
       if(instead||after)tools.prepend(keep);
       calm();
     }
@@ -174,10 +180,17 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         const {was,deep:finer,...made}=await build();
         // 接着取时照当时发出去的原样去认，中间多问过几句也对得上。
         fields=back&&item.sending||{title:here.source.title.slice(0,300),chapterTitle:here.source.chapterTitle.slice(0,300),...made};
+        if(!back&&!spec.of){
+          const hint=pictureHint(kind,label);
+          if(hint&&fields.question.length+hint.length<=1000)fields={...fields,question:fields.question+hint};
+        }
+        const contextual=!back&&!spec.of&&mind?.enrich(fields,item.about||here.source,kind,label);
+        if(contextual)fields=contextual.fields;
+        item.personal=!!contextual?.personal;
         extra=finer||'';
-        if(!item.text&&!back)store.keep(thread,Object.assign(item,{sending:fields}));
+        if(!item.personal&&!item.text&&!back)store.keep(thread,Object.assign(item,{sending:fields}));
         stopped.throwIfAborted();
-        let answer=fresh?null:await store.recall(was?[fields,{...fields,question:was}]:[fields]);
+        let answer=fresh||item.personal?null:await store.recall(was?[fields,{...fields,question:was}]:[fields]);
         stopped.throwIfAborted();
         if(!answer&&back&&!await store.pending(fields))return rest('上次没有等到回答',button('再试一次',()=>void run()));
         stopped.throwIfAborted();
@@ -190,14 +203,15 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
           live.dataset.on='';
           say('正在想…');
           once();
-          answer=await chat.ask(fields,{stop:stopped,fresh,pace,only:back,
+          answer=await chat.ask(fields,{stop:stopped,fresh,pace,only:back,privateAnswer:item.personal,
+            consent:item.personal?contextual.consent:null,
             tell:message=>{
               if(stopped.aborted)return;
               sent||=!message.startsWith('排队');
               say(routine.test(message)?writing():message);
             },
             grow:text=>{
-              const next=halfway(text);
+              const next=halfway(spoken(text));
               if(stopped.aborted||!next||shown.startsWith(next))return;
               sent=true;
               delete view.node.dataset.stale;
@@ -208,7 +222,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
         if(signal.aborted)return;
         const {quote,question}=fields;
         finish({text:tidy(answer.text),model:answer.model,at:answer.at,
-          sent:{quote:quote.length>600?quote.slice(0,600)+'……（共 '+quote.length+' 字）':quote,question}});
+          sent:{quote:item.personal?'含个人记忆，原文片段不保存在本机对话记录中。':quote.length>600?quote.slice(0,600)+'……（共 '+quote.length+' 字）':quote,question}});
         once();
       }catch(error){
         if(signal.aborted)return;
@@ -228,7 +242,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
     else if(held)void run(false,true);
     else{
       // 本人写的问题先记下，答到一半关掉，再打开还在。
-      if(mine)store.keep(thread,item);
+      if(mine&&!mind)store.keep(thread,item);
       void run();
     }
     return node;
@@ -293,14 +307,14 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
       {id:'first',kind:'words',label:'这段里的字词',shape:'list',build:()=>({quote:word,...wording('words')})};
   }
   // kind 为 book 时不对着某一句，是对着整本书已经读过的部分：tools 是能点的几样，start 是一打开就做的那样。
-  function open({source,kind='ask',sentence='',context='',chapter,marks,bodyless=false,who,tools=[],start='',background}){
+  function open({source,kind='ask',sentence='',context='',chapter,marks,bodyless=false,who,tools=[],start='',background,location,find}){
     close();
     session=new AbortController();
-    const {signal}=session,whole=kind==='book',word=source.quote.trim();
+    const {signal}=session,shelf=kind==='shelf',whole=kind==='book'||shelf,word=source.quote.trim();
     // 同一本书、同一处选的字，记在一起。整理读后感那一次只对着一条笔记，不记。
     const spot=whole?[source.bookId,'book']:[source.bookId,source.chapter,source.paragraph??null,source.start??null,source.quote],once=tools.some(t=>t.after);
-    now={whole,source,quote:source.quote,context,items:[],cards:new Map(),thread:once?'':JSON.stringify([...spot,kind])};
-    const place=once?'':JSON.stringify(spot);
+    now={whole,shelf,source,quote:source.quote,context,items:[],cards:new Map(),thread:once||shelf?'':JSON.stringify([...spot,kind])};
+    const place=once||shelf?'':JSON.stringify(spot);
     const head=el('header');
     const grip=button('',()=>{
       const tall=box.toggleAttribute('data-tall');
@@ -310,11 +324,14 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
     const shut=button('',()=>close(),'control');
     shut.setAttribute('aria-label','关闭小书童');
     shut.innerHTML=closeIcon;
-    head.append(el('h2','小书童'),shut);
+    const avatar=el('span',null,'awake-cat');
+    avatar.innerHTML=cat(true);
+    head.append(avatar,el('h2','小书童'),shut);
     body=el('div',null,'tutor-body');
     list=el('div',null,'answers');
     list.setAttribute('aria-live','polite');
 
+    const target=whole&&pointTo({body,source,location,signal});
     const make={
       first:()=>firstOf(kind,word,sentence,context),
       part:context&&!bodyless&&(()=>({label:'段落大意',build:()=>({quote:context,...wording('part')})})),
@@ -327,9 +344,13 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
       story:()=>({label:'人物典故',shape:'list',build:()=>({quote:passage(),...wording('story')})}),
       more:()=>({label:'引申',pace:'deep',build:()=>({quote:passage(),question:prompts.more,was:earlier.more})}),
       who:kind==='word'&&who&&(()=>whoCard(word,who)),
-      follow:(question,id=crypto.randomUUID())=>({id,kind:'follow',label:question,mine:question,build:async()=>{
-        const before=past(id),about=whole?await background?.()||'（还没有读过的正文）':passage();
-        return {quote:about+(before?'\n前面的问答（回答由 AI 生成）：\n'+before:''),...wording('follow',question)};
+      follow:(question,id=crypto.randomUUID(),point)=>({id,kind:'follow',label:question,mine:question,
+        about:point&&{...source,chapter:point.chapter,chapterTitle:point.chapterTitle,paragraph:point.paragraph,start:point.start,quote:point.quote},
+        build:async()=>{
+        const before=past(id);
+        const about=shelf?'还在书架上，没有打开书。请根据读者的问题讨论阅读或推荐读物，不猜测读者的藏书和阅读进度。':
+          point?'读者当前指的这一段（仅限可见原文）：\n'+point.quote:whole?await background?.()||'（还没有读过的正文）':passage();
+        return {...(point?{chapterTitle:point.chapterTitle.slice(0,300)}:{}),quote:about+(before?'\n前面的问答（回答由 AI 生成）：\n'+before:''),...wording('follow',question)};
       }})
     };
     const chips=el('div',null,'tutor-chips'),offered=new Map();
@@ -374,7 +395,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
     const input=el('textarea');
     input.rows=1;
     input.maxLength=500;
-    input.placeholder='接着问…';
+    input.placeholder=whole?'问问小书童…':'接着问…';
     input.setAttribute('aria-label','接着问');
     const send=el('button','问','primary');
     send.type='submit';
@@ -383,12 +404,29 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
     const submit=()=>{
       const question=input.value.trim();
       if(!question)return;
-      input.value='';
-      input.style.height='';
-      if(place)store.draft.write(place,'');
-      // 手机上收起键盘，让出地方看回答。
-      if(coarse.matches)input.blur();
-      card(make.follow(question),{show:true});
+      if(shelf&&find){
+        const hit=/^(?:帮我)?(找书|搜新书|在书架(?:里|上)?找)[\s，:：]*[《]?([^》]{1,80})[》]?$/u.exec(question);
+        if(hit&&hit[2].trim())return find(hit[2].trim(),hit[1]==='搜新书');
+      }
+      const learned=mind?.command(question,source.bookId);
+      if(learned){
+        send.disabled=true;
+        void learned.then(()=>{
+          if(input.value.trim()===question){input.value='';fit();if(place)store.draft.write(place,'');}
+        },error=>ui.notify(error.message)).finally(()=>{send.disabled=false;});
+        return;
+      }
+      const sendQuestion=point=>{
+        if(signal.aborted||question!==input.value.trim())return;
+        input.value='';
+        input.style.height='';
+        if(place)store.draft.write(place,'');
+        // 手机上收起键盘，让出地方看回答。
+        if(coarse.matches)input.blur();
+        card(make.follow(question,undefined,point),{show:true});
+        mind?.learn(question);
+      };
+      if(target)target(question,sendQuestion);else sendQuestion();
     };
     form.onsubmit=event=>{event.preventDefault();submit();};
     // 没发出去的话每打一个字就存在本机，关掉再打开还在。
@@ -399,7 +437,15 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
     picker.setAttribute('aria-label','用哪个模型回答');
     picker.hidden=true;
     picker.onchange=()=>chat.choose(picker.value);
-    foot.append(picker);
+    const config=el('details',null,'tutor-settings');
+    const summary=el('summary','•••');
+    summary.setAttribute('aria-label','小书童设置');
+    summary.title='小书童设置';
+    foot.append(el('span','回答模型'),picker);
+    if(mind)foot.append(button('性格与记忆',()=>{config.open=false;mind.manage(source);},'mind-button'));
+    config.append(summary,foot);
+    shut.before(config);
+    body.addEventListener('pointerdown',()=>{config.open=false;});
     // 选中的原文只占一行，点一下看全。
     if(!whole){
       const line=el('span',source.quote),quote=button('',()=>{
@@ -410,13 +456,15 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
       quote.setAttribute('aria-expanded','false');
       body.append(quote);
       cut=()=>{if(!quote.hasAttribute('data-open'))quote.disabled=line.scrollWidth<=line.clientWidth+1&&!source.quote.includes('\n');};
-    }else if(!start&&!bodyless)body.append(el('p','只用你读过的部分回答，后面的不说。','muted'));
+    }else if(shelf){
+      body.append(el('p','今天想读点什么？','shelf-greeting'),el('p','可以问我，也可以说「找书 西游记」或「搜新书 西游记」。','muted'));
+    }else if(!start&&!bodyless&&!location)body.append(el('p','只用你读过的部分回答，后面的不说。','muted'));
     if(bodyless)body.append(el('p','这本书在微信读书里，这里没有正文，只根据你的划线回答。','muted'));
     body.append(list,chips);
-    box.replaceChildren(grip,head,body,form,foot);
+    box.replaceChildren(grip,head,body,form);
     box.removeAttribute('data-tall');
     box.hidden=false;
-    ui.app.dataset.tutor='open';
+    ui.app.dataset.tutor=shelf?'shelf':'open';
     lift();
     if(place&&(input.value=store.draft.read(place)))fit();
     void begin();
@@ -438,7 +486,7 @@ export function createTutor({ui,chat,notebook,library,jump,scope='',around=chang
       if(signal.aborted)return;
       const back=(item,into)=>{
         const base=item.of&&now.cards.get(item.of),name=item.id==='first'?'first':item.kind;
-        const spec=item.of?base?.spec.build&&deepOf(base.spec):name==='follow'?make.follow(item.label,item.id):(make[name]||(()=>null))();
+        const spec=item.of?base?.spec.build&&deepOf(base.spec):name==='follow'?make.follow(item.label,item.id,item.about):(make[name]||(()=>null))();
         offered.get(name)?.toggleAttribute('disabled',true);
         card({...spec,id:item.id,kind:item.kind,of:item.of,label:item.label,title:item.title,mine:item.mine,shape:item.shape},{held:item,near:base?.node,into});
       };

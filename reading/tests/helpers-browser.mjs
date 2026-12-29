@@ -35,7 +35,12 @@ async function walk(width,height,mobile){
   await memory.locator('q').waitFor();
   const seen=new Set([await memory.locator('q').innerText()]);
   await shot('旧划线');
-  for(let i=0;i<4;i++){await memory.getByRole('button',{name:'换一条'}).click();seen.add(await memory.locator('q').innerText());}
+  const another=async()=>{
+    const previous=await memory.locator('q').innerText();
+    await memory.getByRole('button',{name:'换一条'}).click();
+    await page.waitForFunction(text=>document.querySelector('#memory q')?.innerText!==text,previous);
+  };
+  for(let i=0;i<4;i++){await another();seen.add(await memory.locator('q').innerText());}
   assert.equal(seen.size,5,'五条划线都轮到');
   const kept=await memory.locator('q').innerText();
   await page.reload();
@@ -48,7 +53,7 @@ async function walk(width,height,mobile){
   assert.ok(!await memory.isVisible());
   await page.locator('#memory-on').click();
   await memory.locator('q').waitFor();
-  for(let i=0;i<5&&!/慢一点/.test(await memory.locator('q').innerText());i++)await memory.getByRole('button',{name:'换一条'}).click();
+  for(let i=0;i<5&&!/慢一点/.test(await memory.locator('q').innerText());i++)await another();
   await memory.locator('.memory-line').click();
   await page.locator('[data-located]').getByText(/慢一点，海不会跑/).waitFor();
   assert.equal(tutor.asked.length,0,'到这里没有问过 AI');
@@ -96,7 +101,7 @@ async function walk(width,height,mobile){
   assert.ok(recap.quote.length<=6200&&recap.quote.length>200);
   assert.doesNotMatch(recap.quote,/第四章|第五章/);
   await shot('上次读到哪');
-  await page.click('#reader-tutor');
+  await box.getByRole('button',{name:'关闭小书童'}).click();
   await box.waitFor({state:'hidden'});
 
   // 按住说话：松开才转，原话接在已写的后面；没转成能再试，不用重说。

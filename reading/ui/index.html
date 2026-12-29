@@ -17,8 +17,9 @@
       <div class="brand"><a href="/" id="return-home" aria-label="返回工作台"><i data-icon="back"></i><b>工作台</b></a><span>书房</span></div>
       <form role="search" id="search">
         <i data-icon="search"></i>
-        <input autocomplete="off" aria-label="在书架里找书" placeholder="找书名或作者" id="query" type="search" maxlength="120" disabled>
+        <input autocomplete="off" aria-label="在书架里找书" placeholder="在书架找书名或作者" id="query" type="search" maxlength="120" disabled>
       </form>
+      <button id="discover" class="line" aria-haspopup="dialog" disabled>搜新书</button>
       <button id="import" class="line" aria-label="添加书籍" disabled><i data-icon="add"></i><span>加书</span></button>
       <input type="file" accept=".epub,.txt,.pdf" id="file" hidden>
     </div></header>
@@ -28,8 +29,13 @@
       <div class="rail">
         <h2 id="heading">书架</h2>
         <div id="filters" aria-label="筛选"></div>
-        <button id="shelf-companion" class="control companion-link" aria-haspopup="dialog" disabled><i data-icon="note"></i>全部笔记</button>
+        <div class="shelf-actions">
+          <button id="shelf-cat" class="control" aria-label="小书童" title="问小书童" disabled></button>
+          <button id="organize" class="control" aria-label="整理书架" aria-pressed="false" disabled>整理</button>
+          <button id="shelf-companion" class="control companion-link" aria-haspopup="dialog" disabled><i data-icon="note"></i>全部笔记</button>
+        </div>
       </div>
+      <div id="organize-bar" hidden></div>
       <div id="source-status" role="status"></div>
       <p id="note" role="status">正在打开书房…</p>
       <div class="grid" id="books"></div>
@@ -42,6 +48,7 @@
     <header class="reader-bar">
       <button id="record-back" class="control" aria-label="返回书房" title="返回书房"><i data-icon="back"></i></button>
       <div id="record-title"></div>
+      <button class="to-desk control" aria-label="切换到工作台">工作台</button>
       <div class="controls"><button id="record-tutor" class="control" aria-label="小书童"><i data-icon="tutor"></i></button></div>
     </header>
     <div id="record-view" tabindex="0"></div>
@@ -50,6 +57,7 @@
     <header class="reader-bar">
       <button id="back" class="control" aria-label="返回书房" title="返回书房"><i data-icon="back"></i></button>
       <div id="current"></div>
+      <button class="to-desk control" aria-label="切换到工作台">工作台</button>
       <div class="controls">
         <button id="mark-spot" class="control" aria-label="书签" aria-pressed="false"><i data-icon="mark"></i></button>
         <button id="reader-notes" class="control" aria-haspopup="dialog" aria-label="这本书的笔记"><i data-icon="note"></i></button>

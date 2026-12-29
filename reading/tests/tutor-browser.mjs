@@ -75,6 +75,7 @@ async function setup(t,{respond},width=360,height=740){
   await page.route('**/*',route=>{
     const url=route.request().url();
     if(url==='https://reader.test/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width"><body></body>'});
+    if(url==='https://reader.test/reading/schoolcat.webp')return route.fulfill({contentType:'image/webp',path:fileURLToPath(new URL('schoolcat.webp',base))});
     if(url.startsWith('https://reader.test/api/v1/buddy/chat/reader'))return respond(route);
     errors.push(url);return route.abort();
   });
@@ -173,6 +174,7 @@ test('失败原因说人话：额度用完可换模型再问；没送到的半�
   const {box,open,button}=await setup(t,s);
   await open();
   await box.getByText(/额度用完了/).waitFor();
+  await box.getByLabel('小书童设置').click();
   await box.getByLabel('用哪个模型回答').selectOption('cli-sol');
   await button('再试一次').click();
   await box.getByText('换了模型').waitFor();
@@ -598,10 +600,13 @@ test('追问写到一半关掉、刷新，再打开自己接着取，不多问�
   assert.equal(s.sent.length,5);
   assert.ok(await button('再试一次').isVisible());
 });
-test('重点写完、收着的那部分还在写时说一声；选模型那一行一打开就在，不会再跳一下',async t=>{
+test('重点写完、收着的那部分还在写时说一声；选择模型收在设置里，不占回答区域',async t=>{
   const {page,box,open,grow,done}=await writing(t);
   await open();
+  assert.ok(await box.getByLabel('用哪个模型回答').isHidden());
+  await box.getByLabel('小书童设置').click();
   assert.ok(await box.getByLabel('用哪个模型回答').isVisible());
+  await box.getByLabel('小书童设置').click();
   await grow('潮水涨满，两岸更开阔。\n· 「潮平」是水面和岸齐平');
   await box.getByText('正在写…').waitFor();
   await grow(model.slice(0,-3));

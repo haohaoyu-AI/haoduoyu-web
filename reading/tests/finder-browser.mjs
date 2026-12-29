@@ -31,7 +31,7 @@ async function walk(width,height,mobile){
   const jobs=async()=>(await desk({action:'take'})).jobs,answer=(job,reply)=>desk({action:'answer',key:job.key,at:job.at,reply});
   // 页面隔几秒才看一次，这里关掉再打开，等于马上看。
   const box=page.locator('#panel'),again=async()=>{await box.getByRole('button',{name:'关闭',exact:true}).click();await open();};
-  const open=async()=>{await page.click('#import');await box.getByRole('button',{name:'让小书童去找'}).click();await box.getByLabel('要找的书').waitFor();};
+  const open=async()=>{await page.click('#discover');await box.getByLabel('搜新书的书名或作者').fill('');await box.getByRole('button',{name:'查看找书请求'}).click();await box.getByLabel('要找的书').waitFor();};
   const book=title=>box.locator('.found',{hasText:'《'+title+'》'});
 
   await page.goto(origin+'/reading/');
@@ -45,7 +45,7 @@ async function walk(width,height,mobile){
   assert.equal(sent.length,0,'只是在书架里搜，不会去外面找');
 
   // 点了才找。同一本不重复找。
-  await page.click('#find-more');
+  await page.click('#find-more');await box.getByRole('button',{name:'交给小书童排队查找'}).click();
   await box.getByText(/^正在找/).waitFor();
   assert.deepEqual(sent.map(s=>s.find?.text),['夜航船']);
   await shot('正在找');
@@ -143,7 +143,7 @@ async function rough(width,height,mobile){
     env.DB.raw.prepare("UPDATE matrix_idempotency SET created_at=?,response_json=CASE WHEN json_extract(response_json,'$.got') IS NULL THEN response_json ELSE json_set(response_json,'$.got',?) END WHERE actor LIKE 'reading-find:%'").run(at,at);};
   const wipe=()=>env.DB.raw.exec("DELETE FROM matrix_idempotency WHERE actor LIKE 'reading-find:%'");
   const open=async()=>{if(await box.evaluate(d=>d.open))await box.getByRole('button',{name:'关闭',exact:true}).click();
-    await page.click('#import');await box.getByRole('button',{name:'让小书童去找'}).click();await input.waitFor();await page.waitForTimeout(300);};
+    await page.click('#discover');await box.getByLabel('搜新书的书名或作者').fill('');await box.getByRole('button',{name:'查看找书请求'}).click();await input.waitFor();await page.waitForTimeout(300);};
   const go=async text=>{await input.fill(text);await box.getByRole('button',{name:'去找'}).click();};
   const group=text=>box.locator('.answer').filter({has:page.getByRole('heading',{name:text,exact:true})}),row=title=>box.locator('.found',{hasText:'《'+title+'》'});
   const shot=async name=>{assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'横向溢出 '+name);await page.screenshot({path:dir+'/'+width+'-坏网-'+name+'.png'});};
@@ -306,7 +306,7 @@ async function rough(width,height,mobile){
     age(.01);
     await box.getByRole('button',{name:'关闭',exact:true}).click();
     await page.fill('#query','夜航船');
-    await page.click('#find-more');
+    await page.click('#find-more');await box.getByRole('button',{name:'交给小书童排队查找'}).click();
     await state.getByText('这本找过了，就在下面。').waitFor();
     assert.deepEqual([await group('夜航船').count(),(await jobs()).length],[1,0]);
     await go('夜航船');

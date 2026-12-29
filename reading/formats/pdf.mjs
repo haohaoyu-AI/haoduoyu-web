@@ -161,7 +161,9 @@ export async function openPdf(bytes, fallback, signal) {
     if (!document.numPages || document.numPages > 20000) throw new RangeError('PDF 页数需在 1 到 20000 之间。')
     const metadata = await document.getMetadata().catch(() => null)
     signal?.throwIfAborted()
-    const title = titleText(metadata?.info?.Title) || fallback
+    // 浏览器从空白页打印 PDF 时会把占位地址当成书名。保留用户给文件起的名字。
+    const supplied = titleText(metadata?.info?.Title)
+    const title = !supplied || /^about:blank(?:[#?].*)?$/i.test(supplied) ? fallback : supplied
     const author = titleText(metadata?.info?.Author)
     const chapters = Array.from({ length: document.numPages }, (_, index) => ({
       title: '第 ' + (index + 1) + ' 页', paragraphs: [],

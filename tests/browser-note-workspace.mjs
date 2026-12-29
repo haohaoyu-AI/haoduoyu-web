@@ -241,15 +241,13 @@ async function run({origin,today},width,height,skin){
     assert.equal(await page.locator('.nw-writing').count(),0);
     await go('notes');
     await el('button[data-action=open-reading]:visible').click();
-    await page.getByRole('button',{name:'读书心得',exact:true}).click();
-    await el('.nw-book-sheet .nw-list button').click();
-    await el('.nw-book-sheet mark').waitFor();
-    assert.equal(await el('.nw-book-sheet mark').textContent(),book);
-    await shot('book-excerpt');
-    await page.evaluate(()=>window.__haoduoyuBack());
-    await el('.nw-book-sheet .nw-list button').waitFor();
-    await el('.nw-return').click();
-    await el('dialog.nw-book-sheet').waitFor({state:'hidden'});
+    await el('#return-home').waitFor();
+    assert.equal(await page.getByRole('button',{name:'读书心得',exact:true}).count(),0);
+    // 上文已验证原来的读书摘录仍能从素材页查到。切换工作台后保留书房，主动返回再释放。
+    await el('#return-home').click();
+    await el('dialog.reading-room:not([open])').waitFor({state:'attached'});
+    await el('button[data-action=open-reading]:visible').click();
+    await el('#return-home').waitFor();
     await page.evaluate(()=>window.__haoduoyuBack());
     await el('dialog.reading-room').waitFor({state:'detached'});
     // Two identical titles on consecutive days and a repeating item must
