@@ -1,3 +1,4 @@
+import {notePageChange} from './page-revision.mjs';
 import {bodyFor,digest,equalSecret,fail,now} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
 import {diaryActor} from './muse.mjs';
@@ -105,6 +106,7 @@ export async function dispatchDiary(db,request,env,ownerFor) {
       if(!replayed) {
         store.queue('DELETE FROM idempotency WHERE actor=? AND key=?',actor,live);
         insert(store,actor,live,'',{});
+        notePageChange(store,'delivery-pulse');
       }
       if(!row)return {replayed,data:null};
       const body=JSON.parse(row.response_json),content=render(body);

@@ -1,3 +1,4 @@
+import {notePageChange} from '../../src/page-revision.mjs';
 // 进度、划线和笔记的中转站。正本在云盘「好多鱼书房/阅读记录」，网站没有写云盘的权限：
 // 浏览器把改动放进来，东京的收件程序取走、合并、写进云盘，核对写好了再来销账。没销账的一直留着。
 // 不加表：用现有的回执表，一条改动一行。这里只核对样子，不合并，也不把内容写进日志。
@@ -41,6 +42,7 @@ async function add(request, env, owner) {
   // 进度改得勤，接着改的就不用再留前一版。笔记一版都不提前清，等收件程序合并完再销。
   const passed = body.events.filter(event => !isNote(event.id)).flatMap(event => event.past.map(stamp => 'e:' + event.id + ':' + stamp));
   await mutate(env.DB, async store => {
+    notePageChange(store,'reading');
     const {rows: count, bytes} = await store.get(`SELECT count(*) AS rows,coalesce(sum(octet_length(response_json)),0) AS bytes
       FROM idempotency WHERE actor=? AND ${range}`, actor);
     if (count + rows.length > most.rows || bytes > most.bytes) throw fail(507, 'SYNC_FULL', '云盘还没取走之前的改动，先存在本机');
@@ -89,6 +91,7 @@ export async function handleDesk(request, env) {
     if (action !== 'ack' || !Array.isArray(keys) || !keys.length || keys.length > 1000 ||
       !keys.every(key => typeof key === 'string' && /^e:[\w:-]{10,200}$/.test(key))) return json({error: 'INVALID_REQUEST'}, 400);
     await mutate(env.DB, async store => {
+      notePageChange(store,'reading');
       store.queue('DELETE FROM idempotency WHERE actor=? AND key IN (SELECT value FROM json_each(?))', actorOf(owner), JSON.stringify(keys));
       return {};
     });

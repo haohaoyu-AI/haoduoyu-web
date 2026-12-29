@@ -1,3 +1,4 @@
+import {measureQuery} from './read-meter.mjs';
 import { randomUUID } from 'node:crypto';
 import { fail } from '../shared/auth.mjs';
 
@@ -14,9 +15,10 @@ export function storeFor(db) {
   const pending=[];
   return {
     get:(sql,...args)=>statement(db,sql,...args).first(),
-    all:async(sql,...args)=>(await statement(db,sql,...args).all()).results,
+    all:async(sql,...args)=>measureQuery(db,sql,args[0],await statement(db,sql,...args).all()).results,
     // 几条只读查询合成一次往返，按顺序各回各的行。
-    batch:async list=>(await db.batch(list.map(([sql,...args])=>statement(db,sql,...args)))).map(result=>result.results),
+    batch:async list=>(await db.batch(list.map(([sql,...args])=>statement(db,sql,...args)))).map((result,i)=>
+      measureQuery(db,list[i][0],list[i][1],result).results),
     queue:(sql,...args)=>{pending.push(statement(db,sql,...args));},
     expectChange:()=>pending.push(db.prepare('UPDATE matrix_control SET revision_guard=changes() WHERE id=1')),
     audit:(actor,action,id=null,detail={})=>pending.push(statement(db,
