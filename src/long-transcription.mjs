@@ -31,12 +31,13 @@ function describe(row,segments) {
   return {id:row.id,version:row.version,audio_type:row.audio_type,segments:files};
 }
 // 入队、重试和还原都在同一事务推进全站修改号。只记真正空的查询，
-// 不保存任务、原声或分段结果。每次请求仍独立验签、核对归属；冷启动或五分钟后重查。
+// 不保存任务、原声或分段结果。每次请求仍独立验签、核对归属；每五分钟来一次，最多复用两轮。
+// 换实例、修改号变化或满十五分钟时重新查询。
 const emptyQueues=new WeakMap();
 export async function queuedLong(db,owner,revision) {
   const now=Date.now(),last=emptyQueues.get(db);
   const known=Number.isSafeInteger(revision)&&revision>=0;
-  if(known&&last?.owner===owner&&last.revision===revision&&now>=last.at&&now-last.at<300000)return {items:[]};
+  if(known&&last?.owner===owner&&last.revision===revision&&now>=last.at&&now-last.at<15*60*1000)return {items:[]};
   const {results}=measure(db,'queue',await db.prepare(metadata+" AND r.status='transcribing' AND r.error=? ORDER BY r.updated_at,r.id LIMIT 8").bind(owner,QUEUED).all());
   if(!results.length) {
     if(known)emptyQueues.set(db,{owner,revision,at:now});

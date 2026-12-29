@@ -186,3 +186,17 @@ test('本人首页、待办、录音库与后台空轮询的读取预算，保�
     .bind(first,first+':1:'+'a'.repeat(64),QUEUED).run();
   for(const version of [4,4,undefined])assert.equal((await queuedLong(db,owner,version)).items[0].id,first);
 });
+
+test('每五分钟查一次长录音，空队列跨两轮可复用，满十五分钟、时钟回退和修改号变化都重查',async t=>{
+  const {queuedLong}=await import('../src/long-transcription.mjs');
+  let now=2000000000,scans=0;
+  t.mock.method(Date,'now',()=>now);
+  const db={prepare(){return this;},bind(){return this;},async all(){scans++;return {results:[]};}};
+  const probe=async(minutes,n,revision=1)=>{
+    now=2000000000+minutes*60000;
+    assert.deepEqual(await queuedLong(db,'test-owner',revision),{items:[]});
+    assert.equal(scans,n);
+  };
+  await probe(0,1);await probe(5,1);await probe(10,1);await probe(15,2);
+  await probe(14,3);await probe(15,4,2);await probe(16,5,null);
+});
