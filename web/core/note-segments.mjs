@@ -182,3 +182,34 @@ export function nextIdeaAction(part,advice,tasks=[]) {
   list.push('写下「'+subject+'」最想解决的问题','为「'+subject+'」找一个参考例子');
   return {text:list.find(text=>!used.has(text))||'回顾「'+subject+'」已做的事，选出下一步',ai:false,inferred:false};
 }
+
+const norm=text=>String(text||'').normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' ');
+// 只预填一件待办。优先使用点过的原句，保留它在原文中的位置，改写待办标题不会改原话。
+export function taskDraft(data,options,point,advice,today){
+  const {note,tasks}=data;
+  const hit=point&&!point.changed&&Number.isSafeInteger(point.start)&&Number.isSafeInteger(point.end)&&
+    notePart(note.text,point.start,point.end,note.date,'todo');
+  const parts=sketchPlan(note,advice,today);
+  const available=parts.filter(p=>p.kind==='todo'&&!tasks.some(t=>{
+    if(t.changed)return false;
+    if(Number.isSafeInteger(t.start)&&Number.isSafeInteger(t.end))return t.start===p.start&&t.end===p.end;
+    return norm(p.text)===norm(t.text)&&(p.date||null)===(t.date||null);
+  }));
+  // 同一条既有见闻又有安排时，先取要做的事。同类待办仍按原句顺序。
+  const recollection=p=>!p.ai&&!intent.test(p.quote)&&!(p.date>note.date)&&
+    /(?:了|过了|来过|完毕|结束)[。！？；，、,.!?;]*$/u.test(p.quote);
+  const first=available.find(p=>!recollection(p))||available[0];
+  const full=notePart(note.text,0,note.text.length,note.date,'todo');
+  const match=hit||first||parts.find(p=>p.kind==='idea')||(parts.length===1?parts[0]:full);
+  if(!match)throw Error('这条记录没有文字。');
+  const suggest=options.mode==='next'||(hit&&!first);
+  if(suggest)return {...match,...nextIdeaAction(match,advice,tasks),date:null};
+  const pending=match.period||match.recurrence||match.due_date||match.ai&&!match.date;
+  return {...match,date:pending?null:match.date&&match.date>=today?match.date:today};
+}
+// 改写标题时保留原来的出处。只有明确改成另一句原话才重新定位。
+export function taskAnchor(note,part,title,point){
+  if(point||norm(title)===norm(part.text))return part;
+  const same=splitNote(note.text,note.date).filter(p=>norm(p.text)===norm(title)||norm(p.quote)===norm(title));
+  return same.length===1?same[0]:part;
+}

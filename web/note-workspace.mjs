@@ -13,16 +13,13 @@ import {draftBuddyExcerpt} from './pages/fish-buddy-chat.mjs';
 import {BUDDY_CHAT_TEXT_MAX} from './fish-buddy-chat.mjs';
 import {noteRecordingCopies} from './recording-copy.mjs';
 import {installNoteOpener,noteScope,organizeSource,workspaceCall,validNoteId} from './note-workspace-api.mjs';
-import {advisedTask,splitNote,notePart,sketchPlan,selectedWords,nextIdeaAction} from './core/note-segments.mjs';
+import {advisedTask,splitNote,notePart,selectedWords,taskDraft,taskAnchor} from './core/note-segments.mjs';
 import {quoteWithMark,workspaceHtml,ideaOptions,shelfRows,shelfFrame} from './note-workspace-view.mjs';
 import {invalidate,observeNotes,mountTasks,toggleTask,expandTasks} from './note-workspace-index.mjs';
 
 const alertOf=(err,fallback='暂时无法读取，请重试。')=>err?.name==='AbortError'?'':err?.message||fallback;
 const ctxLive=m=>m.root.isConnected&&m.scope===noteScope()&&m.serial===runtime.modalRequestVersion;
 const by=(parent,sel)=>parent.querySelector(sel);
-const norm=text=>String(text||'').normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' ');
-const matchesTask=(p,t)=>!t.changed&&norm(p.text)===norm(t.text)&&(p.date||null)===(t.date||null)&&
-  (t.start===undefined||p.start===t.start&&p.end===t.end);
 const titles={todo:'转成待办',next:'添加下一步',idea:'放进想法池',excerpt:'摘录原话',tasks:'关联待办',refs:'原文与引用'};
 const selectionMsg='原文刚有变化，请重新打开再选。';
 
@@ -58,22 +55,6 @@ function signal(m,text){
   target.textContent=text;
   if(text)target.scrollIntoView({block:'nearest'});
 }
-// 只预填一件待办。优先使用点过的原句，保留它在原文中的位置，改写待办标题不会改原话。
-export function taskDraft(data,options,point,advice,today){
-  const {note,tasks}=data;
-  const hit=point&&!point.changed&&Number.isSafeInteger(point.start)&&Number.isSafeInteger(point.end)&&
-    notePart(note.text,point.start,point.end,note.date,'todo');
-  const parts=sketchPlan(note,advice,today);
-  const first=parts.find(p=>p.kind==='todo'&&!tasks.some(t=>matchesTask(p,t)||
-    !t.changed&&t.start===p.start&&t.end===p.end));
-  const full=notePart(note.text,0,note.text.length,note.date,'todo');
-  const match=hit||first||parts.find(p=>p.kind==='idea')||(parts.length===1?parts[0]:full);
-  if(!match)throw Error('这条记录没有文字。');
-  const suggest=options.mode==='next'||(hit&&!first);
-  if(suggest)return {...match,...nextIdeaAction(match,advice,tasks),date:null};
-  const pending=match.period||match.recurrence||match.due_date||match.ai&&!match.date;
-  return {...match,date:pending?null:match.date&&match.date>=today?match.date:today};
-}
 function modelFor(data,options,session){
   const {note,references,tasks}=data,{mode}=options;
   if(options.original!==undefined&&options.original!==note.text)throw Error(selectionMsg);
@@ -99,11 +80,7 @@ function formChoice(m){
   if(m.part){
     const text=by(m.root,'[data-nw-text]').value.trim();
     if(!text)throw Error('请补上待办内容。');
-    // 改写标题时保留原来的出处。只有明确改成另一句原话才重新定位。
-    const {note}=m.data;
-    const other=!m.point&&norm(text)!==norm(m.part.text)&&
-      splitNote(note.text,note.date).filter(p=>norm(p.text)===norm(text)||norm(p.quote)===norm(text));
-    const {start,end}=other?.length===1?other[0]:m.part;
+    const {start,end}=taskAnchor(m.data.note,m.part,text,m.point);
     return {kind:'todo',text,date:by(m.root,'[data-nw-day]').value||null,start,end,period:null,recurrence:null,due_date:null};
   }
   const {start,end}=chosenExcerpt(m),kind=by(m.root,'[data-nw-kind]').value,target=by(m.root,'[data-nw-target]').value;

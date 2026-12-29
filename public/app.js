@@ -49332,6 +49332,31 @@ function nextIdeaAction(part, advice, tasks = []) {
   list2.push("写下「" + subject + "」最想解决的问题", "为「" + subject + "」找一个参考例子");
   return { text: list2.find((text) => !used.has(text)) || "回顾「" + subject + "」已做的事，选出下一步", ai: false, inferred: false };
 }
+var norm = (text) => String(text || "").normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " ");
+function taskDraft(data2, options3, point, advice, today2) {
+  const { note, tasks } = data2;
+  const hit2 = point && !point.changed && Number.isSafeInteger(point.start) && Number.isSafeInteger(point.end) && notePart(note.text, point.start, point.end, note.date, "todo");
+  const parts2 = sketchPlan(note, advice, today2);
+  const available = parts2.filter((p) => p.kind === "todo" && !tasks.some((t) => {
+    if (t.changed) return false;
+    if (Number.isSafeInteger(t.start) && Number.isSafeInteger(t.end)) return t.start === p.start && t.end === p.end;
+    return norm(p.text) === norm(t.text) && (p.date || null) === (t.date || null);
+  }));
+  const recollection = (p) => !p.ai && !intent.test(p.quote) && !(p.date > note.date) && /(?:了|过了|来过|完毕|结束)[。！？；，、,.!?;]*$/u.test(p.quote);
+  const first = available.find((p) => !recollection(p)) || available[0];
+  const full = notePart(note.text, 0, note.text.length, note.date, "todo");
+  const match = hit2 || first || parts2.find((p) => p.kind === "idea") || (parts2.length === 1 ? parts2[0] : full);
+  if (!match) throw Error("这条记录没有文字。");
+  const suggest = options3.mode === "next" || hit2 && !first;
+  if (suggest) return { ...match, ...nextIdeaAction(match, advice, tasks), date: null };
+  const pending = match.period || match.recurrence || match.due_date || match.ai && !match.date;
+  return { ...match, date: pending ? null : match.date && match.date >= today2 ? match.date : today2 };
+}
+function taskAnchor(note, part, title, point) {
+  if (point || norm(title) === norm(part.text)) return part;
+  const same3 = splitNote(note.text, note.date).filter((p) => norm(p.text) === norm(title) || norm(p.quote) === norm(title));
+  return same3.length === 1 ? same3[0] : part;
+}
 
 // web/note-workspace-index.mjs
 init_state();
@@ -49615,8 +49640,6 @@ init_note_workspace_view();
 var alertOf = (err, fallback = "暂时无法读取，请重试。") => err?.name === "AbortError" ? "" : err?.message || fallback;
 var ctxLive = (m) => m.root.isConnected && m.scope === noteScope() && m.serial === runtime.modalRequestVersion;
 var by2 = (parent, sel) => parent.querySelector(sel);
-var norm = (text) => String(text || "").normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " ");
-var matchesTask = (p, t) => !t.changed && norm(p.text) === norm(t.text) && (p.date || null) === (t.date || null) && (t.start === void 0 || p.start === t.start && p.end === t.end);
 var titles = { todo: "转成待办", next: "添加下一步", idea: "放进想法池", excerpt: "摘录原话", tasks: "关联待办", refs: "原文与引用" };
 var selectionMsg = "原文刚有变化，请重新打开再选。";
 async function afterLink(id2, result, session, identity6) {
@@ -49652,19 +49675,6 @@ function signal(m, text) {
   target.textContent = text;
   if (text) target.scrollIntoView({ block: "nearest" });
 }
-function taskDraft(data2, options3, point, advice, today2) {
-  const { note, tasks } = data2;
-  const hit2 = point && !point.changed && Number.isSafeInteger(point.start) && Number.isSafeInteger(point.end) && notePart(note.text, point.start, point.end, note.date, "todo");
-  const parts2 = sketchPlan(note, advice, today2);
-  const first = parts2.find((p) => p.kind === "todo" && !tasks.some((t) => matchesTask(p, t) || !t.changed && t.start === p.start && t.end === p.end));
-  const full = notePart(note.text, 0, note.text.length, note.date, "todo");
-  const match = hit2 || first || parts2.find((p) => p.kind === "idea") || (parts2.length === 1 ? parts2[0] : full);
-  if (!match) throw Error("这条记录没有文字。");
-  const suggest = options3.mode === "next" || hit2 && !first;
-  if (suggest) return { ...match, ...nextIdeaAction(match, advice, tasks), date: null };
-  const pending = match.period || match.recurrence || match.due_date || match.ai && !match.date;
-  return { ...match, date: pending ? null : match.date && match.date >= today2 ? match.date : today2 };
-}
 function modelFor(data2, options3, session) {
   const { note, references, tasks } = data2, { mode } = options3;
   if (options3.original !== void 0 && options3.original !== note.text) throw Error(selectionMsg);
@@ -49692,9 +49702,7 @@ function formChoice(m) {
   if (m.part) {
     const text = by2(m.root, "[data-nw-text]").value.trim();
     if (!text) throw Error("请补上待办内容。");
-    const { note } = m.data;
-    const other = !m.point && norm(text) !== norm(m.part.text) && splitNote(note.text, note.date).filter((p) => norm(p.text) === norm(text) || norm(p.quote) === norm(text));
-    const { start: start2, end: end2 } = other?.length === 1 ? other[0] : m.part;
+    const { start: start2, end: end2 } = taskAnchor(m.data.note, m.part, text, m.point);
     return { kind: "todo", text, date: by2(m.root, "[data-nw-day]").value || null, start: start2, end: end2, period: null, recurrence: null, due_date: null };
   }
   const { start, end } = chosenExcerpt(m), kind = by2(m.root, "[data-nw-kind]").value, target = by2(m.root, "[data-nw-target]").value;

@@ -1613,6 +1613,17 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .writer-head { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:var(--space-8) var(--space-16); }
 .content-review .writer-head h2 { margin:0; }
 .writer-head > .writer-filters { min-width:0; }
+.writer-head > .writer-filters:has(input[type=date]) {
+  display:grid; grid-template-columns:minmax(132px,146px) repeat(2,minmax(146px,166px));
+}
+@media (max-width:560px) {
+  .writer-head > .writer-filters:has(input[type=date]) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .writer-head > .writer-filters label:first-child { grid-column:1/-1; }
+  .writer-head > .writer-filters label { min-width:0; }
+}
+@media (max-width:364px) {
+  .writer-head > .writer-filters:has(input[type=date]) { grid-template-columns:minmax(0,1fr); }
+}
 .content-review .writer-head .review-note { margin:var(--space-4) 0 0; }
 .writer-filters { display:flex; flex-wrap:wrap; align-items:flex-end; gap:var(--space-8) var(--space-12); }
 .writer-filters label { display:grid; gap:var(--space-4); flex:0 1 176px; min-width:132px; color:var(--color-text-secondary); font-size:12px; }
