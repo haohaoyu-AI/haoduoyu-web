@@ -4,7 +4,6 @@
 //   一、把最近喊过名字的碎碎念原样读出来（只给登录着的主人），由页面按回执认出办到哪了；
 //   二、存一份后台的「在不在忙」信号。信号只有几个固定的词，没有正文、标题、编号，带别的一律不收。
 // 信号多久没来、来的是什么，都原样交给页面；页面不猜、不补。不加表，占审计表固定的一行。
-import {buddyBatch} from './read-meter.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {chatEnabled,chatRoute,handleBuddyChat} from './fish-buddy-chat.mjs';
 import {beijingDay} from './lib/time.mjs';
@@ -40,19 +39,12 @@ function savedSignal(row,now) {
 }
 const readSignal=db=>db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(ROW);
 
-// 信号单独变化，不复用。只缓存没有候选交办的事实，不缓存文字。
-const emptyCalls=new WeakMap();
-async function overview(db,owner,env,revision) {
+async function overview(db,owner,env) {
   const now=Date.now(),since=beijingDay(now-(DAYS-1)*DAY);
   // 走碎碎念按天的索引，只看最近两周里开头两个字是称呼的。
-  const last=emptyCalls.get(db);
-  const known=Number.isSafeInteger(revision)&&revision>=0;
-  const skip=known&&last?.owner===owner&&last.revision===revision&&last.since===since&&now>=last.at&&now-last.at<60000;
-  const [signal,notes={results:[]}]=await buddyBatch(db,skip?[readSignal(db)]:[readSignal(db),db.prepare(`SELECT id,category,date,text,version,created_at,updated_at FROM matrix_note_entries
+  const [signal,notes]=await db.batch([readSignal(db),db.prepare(`SELECT id,category,date,text,version,created_at,updated_at FROM matrix_note_entries
     WHERE user_id=? AND category IN ('life','work') AND date>=? AND deleted_at IS NULL AND substr(ltrim(text),1,2) IN ('阿雅','二哈')
     ORDER BY created_at DESC,id LIMIT 200`).bind(owner,since)]);
-  if(!skip&&known&&!notes.results.length)emptyCalls.set(db,{owner,revision,since,at:now});
-  else if(!skip)emptyCalls.delete(db);
   const tasks=[];
   for(const row of notes.results) {
     const who=buddyCalled(row.text);
@@ -86,7 +78,7 @@ export async function handleBuddy(db,request,route,env,origin,admitted) {
   if(new URL(request.url).search)throw fail(400,'VALIDATION_ERROR','不支持的参数');
   if(route===BASE) {
     if(request.method!=='GET')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
-    return overview(db,session.userId,env,admitted.state.revision);
+    return overview(db,session.userId,env);
   }
   if(request.method!=='PUT')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
   return report(db,request,origin);

@@ -83,10 +83,8 @@ async function plan(store,user,today,query) {
     LEFT JOIN matrix_todo_template_links l ON t.user_id=l.user_id AND t.id=l.todo_id
     WHERE t.user_id=? AND t.date>=? AND t.deleted_at IS NULL AND (t.date=? OR t.completed=0)
     ORDER BY t.date,t.created_at,t.rowid`,user,today,today);
-  // 从未安排的小集合出发，逐个用联合主键找退回记录，避免为每天的计划遍历全部历史。
-  const returned=await store.all(`SELECT t.id,t.date FROM matrix_unscheduled_todos u CROSS JOIN matrix_todos t
-    WHERE u.user_id=? AND u.deleted_at IS NULL AND t.user_id=u.user_id AND t.id=u.id AND t.deleted_at IS NOT NULL
-    ORDER BY t.date,t.created_at,t.rowid`,user);
+  const returned=await store.all(`SELECT t.id,t.date FROM matrix_todos t JOIN matrix_unscheduled_todos u ON u.user_id=t.user_id AND u.id=t.id
+    WHERE u.user_id=? AND u.deleted_at IS NULL AND t.deleted_at IS NOT NULL`,user);
   const origins=[...(await todoOrigins(store,user,returned)).values()].map(({id,root_id,original_date})=>({id,root_id,original_date}));
   return {today,items:await datedDetails(store,user,upcoming),origins,
     stars:await stars(store,user,today),habits:await habitSnapshot(store,user,shift(today,-36),today)};

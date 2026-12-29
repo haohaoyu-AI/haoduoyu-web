@@ -89,17 +89,14 @@ export function reportsForDailyDate(items, date) {
 // before filtering. This keeps all entries for a day, including later submissions.
 export async function readAllAiReports(read, current = () => true) {
   const items = [], seen = new Set();
-  let cursor;
   for (let offset = 0; ; offset += 100) {
-    const data = await read(cursor ? '/ai-reports?cursor=' + encodeURIComponent(cursor) : '/ai-reports?offset=' + offset);
+    const data = await read('/ai-reports?offset=' + offset);
     if (!current()) return null;
     if (!Array.isArray(data?.items) || typeof data.has_more !== 'boolean' ||
         data.items.length > 100 || data.has_more && data.items.length !== 100)
       throw new Error('汇报读取不完整，请稍后重试。');
     for (const row of data.items) if (!seen.has(row.id)) { seen.add(row.id); items.push(row); }
     if (!data.has_more) return items;
-    if (cursor && cursor === data.next_cursor) throw new Error('汇报读取不完整，请稍后重试。');
-    cursor = data.next_cursor;
   }
 }
 

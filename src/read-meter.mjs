@@ -2,7 +2,7 @@
 // or request IDs are retained. Evicted isolates can lose unflushed samples.
 // A fixed aggregate per UTC day slot, combined by SQLite across concurrent writers.
 const buckets=new WeakMap();
-const groups=['review','focus','buddy','reading','queue','accounts','todos','reports','recordings','diary'];
+const groups=['review','focus','buddy','reading'];
 export const sampleId=now=>'data-center:reads:'+Math.floor(now/86400000)%2;
 const day=now=>new Date(now).toISOString().slice(0,10);
 export function sampleView(row,now) {
@@ -26,9 +26,6 @@ export function measure(db,group,result,now=Date.now()) {
 }
 export function measureQuery(db,sql,actor,result) {
   const group=sql.includes('matrix_review_')?'review':sql.includes('matrix_focus_sessions')?'focus':
-    sql.includes('matrix_ai_reports')?'reports':
-    sql.includes('matrix_todos')||sql.includes('matrix_unscheduled_todos')||sql.includes('matrix_todo_')?'todos':
-    sql.includes('FROM diary_rows')?'diary':
     sql.includes('idempotency')&&typeof actor==='string'&&actor.startsWith('reading-')?'reading':null;
   return group?measure(db,group,result):result;
 }

@@ -1,6 +1,5 @@
 // 只有现有归档服务能签名取件和交回文字。队列复用录音收尾状态，不触碰日记或碎碎念。
 import {fail} from './security.mjs';
-import {measure} from './read-meter.mjs';
 import {mutate} from './storage.mjs';
 import {FREE_WAIT,lectureColumns,lectureJoin} from './native-lecture.mjs';
 import {NO_SPEECH} from '../shared/recording-level.mjs';
@@ -30,21 +29,10 @@ function describe(row,segments) {
   if(bytes!==row.audio_bytes)return null;
   return {id:row.id,version:row.version,audio_type:row.audio_type,segments:files};
 }
-// 入队、重试和还原都在同一事务推进全站修改号。只记真正空的查询，
-// 不保存任务、原声或分段结果。每次请求仍独立验签、核对归属；冷启动或五分钟后重查。
-const emptyQueues=new WeakMap();
-export async function queuedLong(db,owner,revision) {
-  const now=Date.now(),last=emptyQueues.get(db);
-  const known=Number.isSafeInteger(revision)&&revision>=0;
-  if(known&&last?.owner===owner&&last.revision===revision&&now>=last.at&&now-last.at<300000)return {items:[]};
-  const {results}=measure(db,'queue',await db.prepare(metadata+" AND r.status='transcribing' AND r.error=? ORDER BY r.updated_at,r.id LIMIT 8").bind(owner,QUEUED).all());
-  if(!results.length) {
-    if(known)emptyQueues.set(db,{owner,revision,at:now});
-    return {items:[]};
-  }
-  emptyQueues.delete(db);
+export async function queuedLong(db,owner) {
+  const {results}=await db.prepare(metadata+" AND r.status='transcribing' AND r.error=? ORDER BY r.updated_at,r.id LIMIT 8").bind(owner,QUEUED).all();
+  if(!results.length)return {items:[]};
   const groups=await db.batch(results.map(row=>db.prepare(parts).bind(row.id)));
-  for(const group of groups)measure(db,'queue',group);
   return {items:results.map((row,i)=>describe(row,groups[i].results)).filter(Boolean)};
 }
 

@@ -29380,15 +29380,7 @@ function resetReviewAi() {
   aiReadContext = null;
   aiByAccount.clear();
 }
-function withReviewArticles(summary3, page, account2) {
-  if (summary3?.account !== account2 || !Array.isArray(page?.articles) || !Number.isSafeInteger(page.readRevision)) return null;
-  if (!page.articles.every((row) => row.account === account2 && "reads_24h" in row && "verdict" in row)) return null;
-  const { article_stats, ...data2 } = summary3;
-  const titles2 = page.articles.filter((row) => !row.title_pattern && !data2.titles[row.id]).length;
-  const published = page.articles.filter((row) => reviewPublishState(row) === "published").sort(recentArticles);
-  return { ...data2, patterns: patternStats(published, data2.titles), pending: { ...data2.pending, titles: titles2 } };
-}
-async function loadReviewAi(nextAccount = "V字", { force = false, silent = false, context, page } = {}) {
+async function loadReviewAi(nextAccount = "V字", { force = false, silent = false, context } = {}) {
   reviewAiView();
   const mine2 = ai.data?.account === nextAccount;
   const inFlight = ai.status === "loading" && !aiReadContext?.controller?.signal.aborted;
@@ -29404,13 +29396,7 @@ async function loadReviewAi(nextAccount = "V字", { force = false, silent = fals
   if (!quiet) ai = { ...ai, status: "loading" };
   if (!quiet || !mine2) emit();
   try {
-    const path3 = "/review/ai?account=" + encodeURIComponent(nextAccount), options3 = context ? { context } : {};
-    let data2 = await request(path3, page ? { ...options3, headers: { "X-Review-Articles": "page" } } : options3);
-    if (page && data2?.article_stats === "page") {
-      const rows2 = await page;
-      if (current4 !== ticket2 || !aiLogin()) return;
-      data2 = withReviewArticles(data2, rows2, nextAccount) || await request(path3, options3);
-    }
+    const data2 = await request("/review/ai?account=" + encodeURIComponent(nextAccount), context ? { context } : {});
     if (current4 !== ticket2 || !aiLogin()) return;
     aiReadDone = true;
     if (data2?.account) aiByAccount.set(data2.account, data2);
@@ -29556,9 +29542,6 @@ async function saveReviewAiSettings() {
 var aiLogin, ai, account, ticket2, aiReadDone, aiReadContext, aiByAccount, listeners2, emit, request, say, done2;
 var init_review_ai_controller = __esm({
   "web/review-ai-controller.mjs"() {
-    init_review_analytics();
-    init_review_publish_state();
-    init_review_experiments();
     init_state();
     init_api();
     aiLogin = captureLogin();
@@ -29970,18 +29953,7 @@ function dcUsage(quota, snapshot, now, pageRows, sample) {
   const rows2 = dcNumber(snapshot?.rows_read);
   if (rows2 != null && read3) lines.push(`最近这次检查读了 ${dcCount(rows2)} 行，约占一天额度的 ${dcShare(rows2 / read3)}`);
   if (dcNumber(pageRows) != null) lines.push(`打开这一页读了 ${dcCount(pageRows)} 行`);
-  const names = {
-    review: "内容复盘",
-    focus: "专注",
-    buddy: "鱼搭子",
-    reading: "书房",
-    queue: "长录音转写队列",
-    accounts: "账号历史",
-    todos: "待办",
-    reports: "AI 日报",
-    recordings: "录音库",
-    diary: "日记"
-  };
+  const names = { review: "内容复盘", focus: "专注", buddy: "鱼搭子", reading: "书房" };
   const parts2 = Object.entries(names).filter(([key]) => dcNumber(sample?.[key]) > 0).map(([key, name]) => name + " " + dcCount(sample[key]) + " 行");
   if (parts2.length) lines.push("本周期部分查询的读取行数（分批记录，未覆盖全部请求）", parts2.join("、"));
   return { ...dcItem("db-usage", "今天已用的读写量", "unknown", "未核实", "网站里拿不到 Cloudflare 的用量统计，要到 Cloudflare 后台看"), lines };
@@ -31428,9 +31400,8 @@ function reportsForDailyDate(items, date2) {
 }
 async function readAllAiReports(read3, current4 = () => true) {
   const items = [], seen = /* @__PURE__ */ new Set();
-  let cursor;
   for (let offset = 0; ; offset += 100) {
-    const data2 = await read3(cursor ? "/ai-reports?cursor=" + encodeURIComponent(cursor) : "/ai-reports?offset=" + offset);
+    const data2 = await read3("/ai-reports?offset=" + offset);
     if (!current4()) return null;
     if (!Array.isArray(data2?.items) || typeof data2.has_more !== "boolean" || data2.items.length > 100 || data2.has_more && data2.items.length !== 100)
       throw new Error("汇报读取不完整，请稍后重试。");
@@ -31439,8 +31410,6 @@ async function readAllAiReports(read3, current4 = () => true) {
       items.push(row);
     }
     if (!data2.has_more) return items;
-    if (cursor && cursor === data2.next_cursor) throw new Error("汇报读取不完整，请稍后重试。");
-    cursor = data2.next_cursor;
   }
 }
 function newReader(root2) {
@@ -37750,14 +37719,6 @@ function showReviewPart(lists, current4, focus2) {
   paintContentReviewPage();
   if (focus2) focusBenchmark(vm.benchmark);
 }
-function reviewAiRequest(account2, context) {
-  let finishArticles;
-  const page = new Promise((resolve) => {
-    finishArticles = resolve;
-  });
-  const readAi = () => void loadReviewAi(account2, { force: true, page, ...context?.controller ? { context } : {} });
-  return { finishArticles, readAi };
-}
 async function loadContentReview(context) {
   registerEvents();
   const [{ apiNetwork: apiNetwork2 }, { state: state2, runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
@@ -37799,7 +37760,7 @@ async function loadContentReview(context) {
     vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown2 && !reviewParts.has(data), error: "", stale: false };
     paintContentReviewPage();
   }
-  const { finishArticles, readAi } = reviewAiRequest(requested.account, context);
+  const readAi = () => void loadReviewAi(requested.account, { force: true, ...context?.controller ? { context } : {} });
   void loadArticleTags(read3, requested.account, current4, me2, sameLogin);
   let checked3, checking2;
   if (unconfirmedReviewCopies.has(data)) {
@@ -37814,7 +37775,6 @@ async function loadContentReview(context) {
       const now = await asking3;
       if (!current4()) return;
       if (now === data.readRevision) {
-        finishArticles(data);
         unconfirmedReviewCopies.delete(data);
         reviewReadDone();
         return;
@@ -37831,7 +37791,6 @@ async function loadContentReview(context) {
     if (!shown2 || context?.silent || data.readRevision === void 0) readAi();
     const result = await reading;
     if (!current4() || !result) return;
-    finishArticles(result);
     const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data.readRevision && !vm.loading && !vm.error && !vm.stale;
     const part = reviewParts.has(data);
     data = result;
@@ -37846,7 +37805,6 @@ async function loadContentReview(context) {
   } catch (error2) {
     if (current4()) reviewLoadFailed(error2, shown2, current4);
   } finally {
-    finishArticles(null);
     checked3?.();
     if (reviewCheck === checking2) reviewCheck = null;
   }
