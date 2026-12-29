@@ -178,7 +178,7 @@ export function createChat({scope,check,signal}){
   });
   // 只查原回执，查到明确结果为止。网站认得边写边出时由它等着，有新字马上回，这里接着再问。
   // 老网站前四分钟两秒半一次，之后放慢到半分钟一次。
-  async function follow(entry,key,tell,stop,grow){
+  async function follow(entry,key,tell,stop,grow,privateAnswer=false){
     let pause=2500,text='',said='',state='',shaky=false;
     const say=message=>{if(message!==said)tell(said=message);};
     for(;;){
@@ -213,7 +213,7 @@ export function createChat({scope,check,signal}){
           try{receipt.write(key,entry);}catch{/* 仍按原编号查 */}
           if(result.state==='done'&&result.answer){
             const answer={key,text:result.answer,model:result.model,at:result.at||new Date().toISOString()};
-            await answers(scope,{put:answer}).catch(()=>{});
+            if(!privateAnswer)await answers(scope,{put:answer}).catch(()=>{});
             receipt.drop(key);
             return answer;
           }
@@ -234,7 +234,7 @@ export function createChat({scope,check,signal}){
       if(age>=245000)pause=Math.min(pause*2,30000);
     }
   }
-  async function send(fields,text,key,{tell,stop,grow,pace,only}){
+  async function send(fields,text,key,{tell,stop,grow,pace,only,privateAnswer,consent}){
     let entry=receipt.read(key);
     // 只是接着取的，轮到时回执已经没有了，就由本人决定，不替他再问。
     if(!entry&&only){
@@ -252,10 +252,11 @@ export function createChat({scope,check,signal}){
         tell('正在连接…');
         // 刚核对过模型和授权就不再问一遍，发送时网站还会再核。登录每次都查。没人看的旧问题同时停掉。
         const recent=grant&&models.length&&Date.now()-loaded<60000;
-        const [allowed]=await Promise.all([check(stop),recent?null:load(),clear()]);
+        const [allowed]=await Promise.all([check(stop,consent?.versions),recent?null:load(),clear()]);
         const engine=model();
         if(!engine)throw fault('模型直连都不在线，稍后再问',{again:true});
         if(!allowed||stop.aborted)throw fault(navigator.onLine===false?'没有连上网，这次没有发送':'暂时无法确认登录，这次没有发送',{again:true});
+        if(allowed==='changed'||consent&&!consent.valid())throw fault('记忆已更新，这次没有发送。请再问一次。',{again:true});
         entry={id:crypto.randomUUID(),model:engine,start:Date.now(),grant};
         try{receipt.write(key,entry);}catch{throw fault('本机存储不可用，没有发送');}
         watch();
@@ -276,7 +277,7 @@ export function createChat({scope,check,signal}){
           tell('结果还不确定，正在核对，不会重发…');
         }
       }else{watch();tell('正在取回刚才的回答…');}
-      return await follow(entry,key,tell,stop,grow);
+      return await follow(entry,key,tell,stop,grow,privateAnswer);
     }finally{
       // 看着看着关掉的留在这里，再问别的时停掉；其余的都有了结果。
       if(entry&&!stop.aborted)running.delete(entry.id);
@@ -284,17 +285,17 @@ export function createChat({scope,check,signal}){
   }
   // fields：书名、章节、摘录、问题。再问同一句时优先用答过的；fresh 只在本人点「重新回答」时用。
   // grow(目前全文)：还没写完时反复调用。pace：quick 短问快答，deep 想深一点。
-  async function ask(raw,{stop=signal,tell=()=>{},fresh=false,grow=()=>{},pace='quick',only=false}={}){
+  async function ask(raw,{stop=signal,tell=()=>{},fresh=false,grow=()=>{},pace='quick',only=false,privateAnswer=false,consent=null}={}){
     const fields=Object.fromEntries(Object.entries(raw).map(([name,value])=>[name,plain(value)]));
     const text=readingQuestion(fields);
     if(!text)throw fault('这段太长了，少选一点再问');
     const key=await hash(text);
-    if(!fresh){
+    if(!fresh&&!privateAnswer){
       const old=await answers(scope,{key}).catch(()=>null);
       if(old)return {...old,cached:true};
     }
     // 服务端同一时间只接一句，本页先排好队。取消这一句不影响后面的。
-    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,only,pace:pace==='deep'?'deep':'quick'});});
+    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,only,privateAnswer,consent,pace:pace==='deep'?'deep':'quick'});});
     if(!receipt.read(key))tell('排队中…');
     else{
       const leave=()=>wanted.delete(key);

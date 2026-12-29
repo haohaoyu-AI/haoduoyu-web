@@ -3,7 +3,7 @@ import {Buffer} from 'node:buffer';
 import packed from './site-assets.json' with {type:'json'};
 import {handleReadingAPI} from './gateway.mjs';
 
-const types={js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',
+const types={webp:'image/webp',jpg:'image/jpeg',png:'image/png',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',
   css:'text/css; charset=utf-8',svg:'image/svg+xml',html:'text/html; charset=utf-8',
   ttf:'font/ttf',pfb:'application/octet-stream',bcmap:'application/octet-stream',icc:'application/octet-stream'};
 const unavailable=status=>new Response(null,{status,headers:{'Cache-Control':'no-store'}});
@@ -49,7 +49,7 @@ export async function readingSite(request,env,path){
   };
   if(ext!=='html'&&request.headers.get('If-None-Match')===headers.ETag)return new Response(null,{headers,status:304});
   if(request.method==='HEAD')return new Response(null,{headers});
-  const body=local?(/\.(?:bcmap|ttf|pfb|icc)$/i.test(name)?Buffer.from(source,'base64'):source)
+  const body=local?(/\.(?:bcmap|ttf|pfb|icc|jpg|png|webp)$/i.test(name)?Buffer.from(source,'base64'):source)
     :await extraBytes(name,request.signal);
   return body?new Response(body,{headers}):unavailable(503);
 }

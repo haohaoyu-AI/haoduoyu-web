@@ -18446,10 +18446,10 @@ function ensureTab(root2) {
 function paintConfirmHint(root2 = document.querySelector("#daily-notes")) {
   if (!root2 || ui.deleted || !ui.loaded) return;
   const waiting3 = state.recordingLibrary ? ui.days.flatMap((day11) => day11.items || []).filter((item) => !item.deleted_at) : [];
-  const count3 = waiting3.filter((item) => item.confirmation === "save-note").length, parked = waiting3.filter((item) => item.pendingKind).length;
+  const count3 = waiting3.filter((item) => item.confirmation === "save-note").length, parked2 = waiting3.filter((item) => item.pendingKind).length;
   let hint2 = root2.querySelector(".rl-confirm-hint");
   const anchor2 = root2.querySelector("#notes-today .notes-daycard") || root2.querySelector(".notes-daycard");
-  if (!(count3 + parked) || !anchor2) {
+  if (!(count3 + parked2) || !anchor2) {
     hint2?.remove();
     return;
   }
@@ -18460,7 +18460,7 @@ function paintConfirmHint(root2 = document.querySelector("#daily-notes")) {
     hint2.dataset.rlAction = "confirm-hint";
   }
   if (anchor2.nextElementSibling !== hint2) anchor2.after(hint2);
-  const text = [count3 ? `有 ${count3} 条录音等你确认` : "", parked ? `${count3 ? "" : "有 "}${parked} 条录音待归类` : ""].filter(Boolean).join("，");
+  const text = [count3 ? `有 ${count3} 条录音等你确认` : "", parked2 ? `${count3 ? "" : "有 "}${parked2} 条录音待归类` : ""].filter(Boolean).join("，");
   if (hint2.textContent !== text) hint2.textContent = text;
 }
 function lectureEntry() {
@@ -19785,9 +19785,9 @@ async function parkChoice(c) {
   if (!await unmarkChoice(c) || choice !== c) return;
   choice = null;
   document.getElementById("rl-sheet-layer")?.remove();
-  const parked = await setStage(c.id, "hold", c).then(() => true, () => false);
+  const parked2 = await setStage(c.id, "hold", c).then(() => true, () => false);
   releaseChoice(c);
-  toast2(parked ? PARKED : "未能确认归类状态，原声仍在，请到录音库核对。", !parked);
+  toast2(parked2 ? PARKED : "未能确认归类状态，原声仍在，请到录音库核对。", !parked2);
   void refresh(false);
 }
 async function classifyPending(id2, mode) {
@@ -21659,7 +21659,7 @@ async function localCards() {
     }
     const sending = liveTakes.has(row.recordingId) || uploadProgress.has(row.recordingId);
     const unsafe = row.pick && row[legacyQueue] && (!row[legacyGuard] || row.pick === "incomplete");
-    const parked = Boolean(row.pick) && !unsafe && !sending && choice?.id !== row.recordingId && !settling2.has(row.recordingId);
+    const parked2 = Boolean(row.pick) && !unsafe && !sending && choice?.id !== row.recordingId && !settling2.has(row.recordingId);
     const waitText = row.textOnly && !row.noteId;
     byId.set(row.recordingId, {
       [legacyQueue]: row[legacyQueue],
@@ -21671,8 +21671,8 @@ async function localCards() {
       duration_ms: row.durationMs || 0,
       business_day: row.businessDay || dailyNotesToday(),
       status: sending || row.pick ? "transcribing" : "failed",
-      status_label: row.pick === "incomplete" ? "旧录音分段不完整，原声已保留，未归类" : unsafe ? "旧录音未能确认隔离，请关闭旧版、腾出空间后重试" : parked ? "待归类 · 原声在这台设备上" : row.pick ? "录好了，正在选种类" : sending ? progressLabel(row.recordingId) || "正在上传" : row.snapshot ? "只有中断前的部分原声，可点重试转文字" : heldRows.has(row.id) && row.textOnly ? "原声未完整存入本机，请腾出空间后重试" : row.refused ? "网站没收：" + (row.refused.message || "原因不明") + "。原声在这台设备上，可点重试" : row.waiting ? row.textOnly ? "文字存好就清掉这段临时原声" : "等碎碎念存好再归档" : waitText ? row.noSpeech ? "没听清，原声暂存在这台设备上" : "还没转成文字，原声暂存在这台设备上，可点重试" : "还没传上去",
-      ...parked ? { pendingKind: true } : {},
+      status_label: row.pick === "incomplete" ? "旧录音分段不完整，原声已保留，未归类" : unsafe ? "旧录音未能确认隔离，请关闭旧版、腾出空间后重试" : parked2 ? "待归类 · 原声在这台设备上" : row.pick ? "录好了，正在选种类" : sending ? progressLabel(row.recordingId) || "正在上传" : row.snapshot ? "只有中断前的部分原声，可点重试转文字" : heldRows.has(row.id) && row.textOnly ? "原声未完整存入本机，请腾出空间后重试" : row.refused ? "网站没收：" + (row.refused.message || "原因不明") + "。原声在这台设备上，可点重试" : row.waiting ? row.textOnly ? "文字存好就清掉这段临时原声" : "等碎碎念存好再归档" : waitText ? row.noSpeech ? "没听清，原声暂存在这台设备上" : "还没转成文字，原声暂存在这台设备上，可点重试" : "还没传上去",
+      ...parked2 ? { pendingKind: true } : {},
       ...row.imported ? { imported: true } : {},
       preview: row.text || "",
       audio_store: "none",
@@ -31491,121 +31491,11 @@ var init_ai_reports_controller = __esm({
   }
 });
 
-// web/note-book.mjs
-function mountBookExcerpts(dialog, root2, signal2) {
-  const location2 = root2.getElementById("resume"), scope3 = noteScope();
-  if (!location2 || !scope3) return;
-  const launch = document.createElement("button");
-  launch.type = "button";
-  launch.className = "line";
-  launch.textContent = "读书心得";
-  launch.setAttribute("aria-haspopup", "dialog");
-  location2.after(launch);
-  const panel2 = document.createElement("dialog");
-  panel2.className = "nw-book-sheet nw-sheet";
-  panel2.setAttribute("aria-label", "读书心得");
-  dialog.prepend(panel2);
-  let generation2 = 0, reading = false, detail = 0;
-  const active6 = (t) => t === generation2 && panel2.open && !signal2.aborted && scope3 === noteScope() && panel2.isConnected;
-  const find = (q) => panel2.querySelector(q);
-  function close() {
-    generation2++;
-    reading = false;
-    panel2.close();
-    panel2.replaceChildren();
-    launch.focus({ preventScroll: true });
-  }
-  function back() {
-    if (!panel2.open) return false;
-    if (reading) {
-      reading = false;
-      detail++;
-      find(".nw-content").hidden = false;
-      find(".nw-detail").replaceChildren();
-      find(".nw-return").textContent = "回书房";
-      find(".nw-list button")?.focus({ preventScroll: true });
-    } else close();
-    return true;
-  }
-  async function shelf2() {
-    const seq = ++generation2;
-    reading = false;
-    panel2.innerHTML = `<div class="nw-line"><h2>读书心得</h2><button class="btn nw-return" type="button">回书房</button></div>
-      <section class="nw-content"><p class="nw-hint">来自碎碎念，点开查看原句。</p>
-        <div class="nw-shelf"><div class="nw-list"></div></div><p class="nw-state" role="status">正在读取…</p>
-        <button class="btn nw-next" type="button" hidden>查看更多</button></section><section class="nw-detail"></section>`;
-    find(".nw-return").onclick = back;
-    panel2.showModal();
-    const list2 = find(".nw-list"), notice2 = find(".nw-state"), more2 = find(".nw-next");
-    let before = null;
-    const read3 = async () => {
-      more2.disabled = true;
-      try {
-        const result = await workspaceCall({ shelf: "book", ...before ? { before } : {} }, null, { scope: scope3 });
-        if (!active6(seq)) return;
-        list2.insertAdjacentHTML("beforeend", shelfRows(result.items));
-        notice2.textContent = list2.childElementCount ? "" : "在碎碎念点「整理」，选择「读书心得」保存后就能在这里看到原话。";
-        before = result.next;
-        more2.hidden = !before;
-      } catch (error2) {
-        if (active6(seq)) {
-          notice2.textContent = "暂时没有读到，请重试。";
-          more2.hidden = false;
-          more2.textContent = "重试";
-        }
-      } finally {
-        more2.disabled = false;
-      }
-    };
-    more2.onclick = read3;
-    list2.onclick = async (event) => {
-      const button3 = event.target.closest("button[data-nw-source]");
-      if (!button3 || !active6(seq) || reading || more2.disabled) return;
-      const target = find(".nw-detail");
-      reading = true;
-      const step = ++detail;
-      find(".nw-content").hidden = true;
-      find(".nw-return").textContent = "返回心得";
-      target.textContent = "正在打开原文…";
-      try {
-        const { note, references } = await workspaceCall({ note: button3.dataset.nwSource }, null, { scope: scope3 });
-        if (!active6(seq) || !reading || step !== detail) return;
-        const part = references.find((r) => r.id === button3.dataset.nwPoint);
-        target.innerHTML = `<p>${part && !part.changed ? "碎碎念原文" : "原文有改动，请核对"}</p>
-          <div class="nw-original" tabindex="0">${quoteWithMark(note, part)}</div>`;
-        find(".nw-original").focus({ preventScroll: true });
-        find("mark")?.scrollIntoView({ block: "center" });
-      } catch (error2) {
-        if (active6(seq) && reading && detail === step) target.textContent = "没有读到这条碎碎念，请返回后重试。";
-      }
-    };
-    await read3();
-  }
-  panel2.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    back();
-  });
-  signal2.addEventListener("abort", () => {
-    generation2++;
-    panel2.remove();
-  }, { once: true });
-  launch.onclick = () => {
-    if (scope3 === noteScope() && !panel2.open) void shelf2();
-  };
-  return { back };
-}
-var init_note_book = __esm({
-  "web/note-book.mjs"() {
-    init_note_workspace_api();
-    init_note_workspace_view();
-  }
-});
-
 // web/reading-room.mjs
 function readingEntry() {
   if (state.me?.login !== true) return "";
-  return `<button type="button" class="reading-entry" data-action="open-reading" aria-haspopup="dialog" aria-label="书房">
+  const title = canOpenTab() ? "书房 · 按住 Ctrl 或 ⌘ 点击可在浏览器新标签页打开" : "书房";
+  return `<button type="button" class="reading-entry" data-action="open-reading" aria-haspopup="dialog" aria-label="书房" title="${title}">
     <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
     <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>书房</span></button>`;
 }
@@ -31654,8 +31544,7 @@ async function loadRoom(current4) {
     ]);
     if (room !== current4) return;
     root2.append(app);
-    current4.view = module.mountReading(root2, readingBack);
-    current4.excerpts = mountBookExcerpts(dialog, root2, controller.signal);
+    current4.view = module.mountReading(root2, readingBack, switchToDesk);
     status.parentElement.hidden = true;
     root2.getElementById("return-home").focus({ preventScroll: true });
   } catch {
@@ -31674,20 +31563,49 @@ async function loadRoom(current4) {
     clearTimeout(timer);
   }
 }
-function openReading() {
+function switchToDesk() {
+  if (!room || room.closing) return;
+  const current4 = room;
+  current4.focus = current4.dialog.querySelector(".reading-host")?.shadowRoot?.activeElement;
+  current4.view?.pause();
+  current4.dialog.close();
+  parked = current4;
+  room = null;
+  if (history.state?.readingRoom) {
+    leavingToDesk = true;
+    history.back();
+  }
+  Array.from(document.querySelectorAll(".reading-entry")).find((el3) => el3.getClientRects().length)?.focus({ preventScroll: true });
+}
+function openReading(input = {}) {
   if (room || state.me?.login !== true) return;
+  const event = input.event || input;
+  if ((event.ctrlKey || event.metaKey) && canOpenTab()) {
+    window.open("/reading/", "_blank", "noopener");
+    return;
+  }
+  if (parked) {
+    room = parked;
+    parked = null;
+    if (!history.state?.readingRoom) pushRoom();
+    room.dialog.showModal();
+    room.view.resume();
+    if (room.focus?.isConnected) room.focus.focus({ preventScroll: true });
+    room.focus = null;
+    return;
+  }
   const dialog = document.createElement("dialog");
   dialog.className = "reading-room";
   dialog.setAttribute("aria-label", "书房");
   dialog.innerHTML = '<div class="reading-wait"><p role="status"></p><button class="btn" type="button">返回工作台</button></div>';
   dialog.querySelector("button").onclick = readingBack;
-  dialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
+  dialog.addEventListener("cancel", (event2) => {
+    event2.preventDefault();
     readingBack();
   });
-  dialog.addEventListener("keydown", (event) => {
-    if (event.key === "BrowserBack" || event.altKey && event.key === "ArrowLeft") return;
-    event.stopPropagation();
+  dialog.addEventListener("keydown", (event2) => {
+    if (event2.key === "BrowserBack" || event2.altKey && event2.key === "ArrowLeft") return;
+    event2.stopPropagation();
   });
   document.body.append(dialog);
   dialog.showModal();
@@ -31699,9 +31617,10 @@ function pushRoom() {
   history.pushState({ ...history.state, readingRoom: true }, "");
 }
 function dismissReading() {
-  if (!room) return;
-  const { dialog, load: load2, view: view5 } = room;
-  room = null;
+  if (!room && !parked) return;
+  const { dialog, load: load2, view: view5 } = room || parked;
+  room = parked = null;
+  leavingToDesk = false;
   load2.abort();
   view5?.destroy();
   dialog.close();
@@ -31709,7 +31628,6 @@ function dismissReading() {
 }
 function readingBack() {
   if (!room) return false;
-  if (room.excerpts?.back()) return true;
   if (!room.closing && !room.view?.back()) {
     if (history.state?.readingRoom) {
       room.closing = true;
@@ -31719,20 +31637,25 @@ function readingBack() {
   return true;
 }
 function readingPopstate() {
+  if (leavingToDesk) {
+    leavingToDesk = false;
+    if (room && !history.state?.readingRoom) pushRoom();
+    return true;
+  }
   if (!room) {
     if (!history.state?.readingRoom) return false;
     openReading();
-  } else if (!room.closing && (room.excerpts?.back() || room.view?.back())) pushRoom();
+  } else if (!room.closing && room.view?.back()) pushRoom();
   else dismissReading();
   return true;
 }
-var room, moduleAttempt, readingOpen;
+var room, parked, leavingToDesk, moduleAttempt, readingOpen, canOpenTab;
 var init_reading_room = __esm({
   "web/reading-room.mjs"() {
     init_state();
-    init_note_book();
-    room = null, moduleAttempt = 0;
+    room = null, parked = null, leavingToDesk = false, moduleAttempt = 0;
     readingOpen = () => Boolean(room);
+    canOpenTab = () => typeof window !== "undefined" && !window.chrome?.webview && !window.HaoduoyuApp && !window.HaoduoyuNative && !window.Android;
   }
 });
 

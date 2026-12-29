@@ -3,7 +3,7 @@
 import {readdir,readFile,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {join} from 'node:path';
+import {basename,join} from 'node:path';
 import {build} from 'esbuild';
 
 const root=fileURLToPath(new URL('./',import.meta.url));
@@ -19,14 +19,14 @@ function add(path,bytes){
     extra[path]=[bytes.length,hash];
     return;
   }
-  files[path]=[bytes.toString(binary.test(path)?'base64':'utf8'),hash];
+  files[path]=[bytes.toString(binary.test(path)||/\.(?:jpg|png|webp)$/.test(path)?'base64':'utf8'),hash];
 }
 const bundle=await build({
   absWorkingDir:root,entryPoints:['ui/app.mjs'],format:'esm',target:'es2022',bundle:true,outdir:'dist/reading',
   splitting:true,charset:'utf8',minify:true,legalComments:'eof',chunkNames:'[name]-[hash]',write:false
 });
-for(const output of bundle.outputFiles)add(output.path.split('/').pop(),Buffer.from(output.contents));
-for(const file of ['index.html','fish.svg','style.css'])add(file,await readFile(join(root,'ui',file)));
+for(const output of bundle.outputFiles)add(basename(output.path),Buffer.from(output.contents));
+for(const file of ['index.html','fish.svg','style.css','su-shi.jpg','wang-anshi.jpg','shenzong.png','schoolcat.webp'])add(file,await readFile(join(root,'ui',file)));
 add('pdfjs/pdf.worker.min.mjs',Buffer.concat([await readFile(join(root,'formats/old-browser.mjs')),
   await readFile(join(pdfDir,'legacy/build/pdf.worker.min.mjs'))]));
 add('pdfjs/LICENSE',await readFile(join(pdfDir,'LICENSE')));

@@ -1,12 +1,14 @@
 import {state} from "./core/state.mjs";
-import {mountBookExcerpts} from "./note-book.mjs";
 
 // Windows 3.11.10 不允许子框架导航。保留整个工作台和录音，只在点开时载入书房。
-let room = null, moduleAttempt = 0;
+let room = null, parked = null, leavingToDesk = false, moduleAttempt = 0;
 export const readingOpen = () => Boolean(room);
+const canOpenTab = () => typeof window !== "undefined" && !window.chrome?.webview &&
+  !window.HaoduoyuApp && !window.HaoduoyuNative && !window.Android;
 export function readingEntry() {
   if (state.me?.login !== true) return "";
-  return `<button type="button" class="reading-entry" data-action="open-reading" aria-haspopup="dialog" aria-label="书房">
+  const title = canOpenTab() ? "书房 · 按住 Ctrl 或 ⌘ 点击可在浏览器新标签页打开" : "书房";
+  return `<button type="button" class="reading-entry" data-action="open-reading" aria-haspopup="dialog" aria-label="书房" title="${title}">
     <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
     <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>书房</span></button>`;
 }
@@ -53,8 +55,7 @@ async function loadRoom(current) {
     ]);
     if (room !== current) return;
     root.append(app);
-    current.view = module.mountReading(root, readingBack);
-    current.excerpts = mountBookExcerpts(dialog,root,controller.signal);
+    current.view = module.mountReading(root, readingBack, switchToDesk);
     status.parentElement.hidden = true;
     root.getElementById("return-home").focus({preventScroll:true});
   } catch {
@@ -69,8 +70,38 @@ async function loadRoom(current) {
   } finally { clearTimeout(timer); }
 }
 
-export function openReading() {
+// 工作台和书房各保留一页。在 WebView 里也不依赖弹出窗口或子框架。
+function switchToDesk() {
+  if (!room || room.closing) return;
+  const current = room;
+  current.focus = current.dialog.querySelector(".reading-host")?.shadowRoot?.activeElement;
+  current.view?.pause();
+  current.dialog.close();
+  parked = current;
+  room = null;
+  if (history.state?.readingRoom) {
+    leavingToDesk = true;
+    history.back();
+  }
+  Array.from(document.querySelectorAll(".reading-entry")).find(el => el.getClientRects().length)?.focus({preventScroll:true});
+}
+export function openReading(input = {}) {
   if (room || state.me?.login !== true) return;
+  const event = input.event || input;
+  if ((event.ctrlKey || event.metaKey) && canOpenTab()) {
+    window.open("/reading/", "_blank", "noopener");
+    return;
+  }
+  if (parked) {
+    room = parked;
+    parked = null;
+    if (!history.state?.readingRoom) pushRoom();
+    room.dialog.showModal();
+    room.view.resume();
+    if (room.focus?.isConnected) room.focus.focus({preventScroll:true});
+    room.focus = null;
+    return;
+  }
   const dialog = document.createElement("dialog");
   dialog.className = "reading-room";
   dialog.setAttribute("aria-label", "书房");
@@ -92,9 +123,10 @@ function pushRoom() {
   history.pushState({...history.state, readingRoom:true}, "");
 }
 export function dismissReading() {
-  if (!room) return;
-  const {dialog, load, view} = room;
-  room = null;
+  if (!room && !parked) return;
+  const {dialog, load, view} = room || parked;
+  room = parked = null;
+  leavingToDesk = false;
   load.abort();
   view?.destroy();
   dialog.close();
@@ -103,7 +135,6 @@ export function dismissReading() {
 // 只借一条同地址历史。浏览器、安卓返回键和 Windows 侧键都按面板 → 阅读 → 书房 → 原页返回。
 export function readingBack() {
   if (!room) return false;
-  if (room.excerpts?.back()) return true;
   if (!room.closing && !room.view?.back()) {
     if (history.state?.readingRoom) {
       room.closing = true;
@@ -113,10 +144,16 @@ export function readingBack() {
   return true;
 }
 export function readingPopstate() {
+  if (leavingToDesk) {
+    // 只结清书房借的一步，不让工作台重新渲染、丢失输入或滚动位置。
+    leavingToDesk = false;
+    if (room && !history.state?.readingRoom) pushRoom();
+    return true;
+  }
   if (!room) {
     if (!history.state?.readingRoom) return false;
     openReading();
-  } else if (!room.closing && (room.excerpts?.back()||room.view?.back())) pushRoom();
+  } else if (!room.closing && room.view?.back()) pushRoom();
   else dismissReading();
   return true;
 }

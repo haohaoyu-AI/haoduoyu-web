@@ -2,6 +2,7 @@
 import {admit,loginRequired} from '../src/site-login.mjs';
 import {csrfFor,digest,equalSecret,originFor,requireOrigin} from '../src/security.mjs';
 import {handleReading} from './server/index.mjs';
+import {memoryCurrent} from './server/preferences.mjs';
 import {driveReady} from './server/drive.mjs';
 import {deskPath,handleDesk,syncReady} from './server/sync.mjs';
 import {finderPath,handleFinderDesk} from './server/finder.mjs';
@@ -25,7 +26,9 @@ async function route(request,env) {
   const token = /(?:^|;\s*)matrix_session=([a-f0-9]{64})(?:;|$)/.exec(request.headers.get('cookie')||'')?.[1];
   if (!token || !equalSecret(session.hash,digest(token))) return problem(401);
   if (path === 'session' && request.method === 'GET') {
-    return Response.json({scope, csrf:csrfFor(token),sync:!!env.READING_DB,drive:driveReady(env),records:syncReady(env,ownerId)}, {headers: cookie ? {'Set-Cookie':cookie} : {}});
+    const refs=request.headers.get('x-reading-memory');
+    const consent=refs===null?{}:{memoryCurrent:equalSecret(request.headers.get('x-reading-owner'),scope)&&await memoryCurrent(env,ownerId,refs)};
+    return Response.json({scope,...consent, csrf:csrfFor(token),sync:!!env.READING_DB,drive:driveReady(env),records:syncReady(env,ownerId)}, {headers: cookie ? {'Set-Cookie':cookie} : {}});
   }
   if (!equalSecret(request.headers.get('x-reading-owner'),scope)) return problem(403);
   if (request.method !== 'GET') {

@@ -1,12 +1,17 @@
 import {createSync,fileID,openStore} from './store.mjs';
 import {button,el,createUI} from './common.mjs';
 import {icon,jacket} from './art.mjs';
-import {askNote,buildShelf,notesOf,progressOf} from './shelf.mjs';
+import {cat} from './cat.mjs';
+import {createMind} from './mind.mjs';
+import {studyPreferences} from './preferences.mjs';
+import {createOrganizer} from './arrange.mjs';
+import {askNote,buildShelf,notesOf,progressOf,category,seriesOf} from './shelf.mjs';
 import {createCovers,readTable,verdicts} from './covers.mjs';
 import {createChat} from './chat.mjs';
 import {createCompanion} from './companion.mjs';
 import {createNotebook,kindOf} from './notebook.mjs';
 import {createCloud} from './cloud.mjs';
+import {discover} from './catalog.mjs';
 import {createFinder} from './finder.mjs';
 import {isNote} from '../merge.mjs';
 import {createPickMenu} from './pick-menu.mjs';
@@ -17,22 +22,35 @@ import {findInBook} from './reader-selection.mjs';
 import {chaptersOf,recordList,recordPage} from './record.mjs';
 import {canLocate,createReader} from './reader.mjs';
 
-export function mountReading(root,onBack){
+export function mountReading(root,onBack,onDesk){
 const lifetime=new AbortController();
 const ui=createUI(root,lifetime.signal);
 const {$,app,panel,notify}=ui;
 const scroll=onBack?app:window;
 const home=()=>onBack?onBack():location.assign('/');
-if(onBack)$('return-home').onclick=e=>{e.preventDefault();onBack();};
+const desk=onDesk||onBack||(()=>window.open('/','_blank','noopener'));
+if(onBack)$('return-home').onclick=e=>{e.preventDefault();desk();};
+for(const button of root.querySelectorAll('.to-desk'))button.onclick=desk;
 for(const mark of root.querySelectorAll('[data-icon]'))mark.innerHTML=icon(mark.dataset.icon);
 const query=$('query');
 const page=$('library');
+// Windows 独立阅读小窗会先按书名寻找单卷。它找完才收起套书，以免续读时跳到另一本。
+const widget=!onBack&&typeof window.chrome?.webview?.postMessage==='function';
+if(widget){
+  const settle=new MutationObserver(()=>{
+    if(!document.documentElement.hasAttribute('data-reading-settled'))return;
+    settle.disconnect();
+    draw();
+  });
+  settle.observe(document.documentElement,{attributes:true,attributeFilter:['data-reading-settled']});
+  ui.signal.addEventListener('abort',()=>settle.disconnect(),{once:true});
+}
 const record=$('record'), recordView=$('record-view');
-let session, store, sync, reader, companion, tutor, chat, notebook, covers, cloud, finder, recordMenu, opening, locked=false, settling=false;
+let organizer,preferences,mind,session, store, sync, reader, companion, tutor, chat, notebook, covers, cloud, finder, recordMenu, opening, locked=false, settling=false;
 // 在书房里就向网站报到。登录、开通和多久说一次，都由下面 bootstrap 里那一段和 chat.warm 管。
 let report=()=>{};
 let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, checked=new Map(), shelf=[], reading=null, own=new Map(), ownNotes=[], memory={};
-let lastFocus, oldScroll=0;
+let lastFocus, oldScroll=0, paused=false, wake=()=>{};
 // 从 Obsidian 的摘抄点「回到原文」进来的。
 const wanted=!onBack&&/^#note=([\w-]{8,80})$/.exec(location.hash)?.[1];
 let arriving=!!wanted;
@@ -81,7 +99,7 @@ async function request(path,options={},consume){
       source.addEventListener('abort',cancel,{once:true});
     }
     const response=await fetch('/api/reading/'+path,{...options,signal:controller.signal,credentials:'same-origin',cache:'no-store',
-      headers:{...(session?{'X-Reading-Owner':session.scope}:{}),...(options.range?{Range:options.range}:{}),...(path==='sync'?{'X-Reading-Sync':'2'}:{}),
+      headers:{...(session?{'X-Reading-Owner':session.scope}:{}),...(options.memory?{'X-Reading-Memory':JSON.stringify(options.memory)}:{}),...(options.range?{Range:options.range}:{}),...(path==='sync'?{'X-Reading-Sync':'2'}:{}),
         ...(options.body?{'Content-Type':'application/json','X-CSRF-Token':session.csrf}:{})}});
     if(response.status===401||response.status===403||(path==='session'&&response.status===404)){
       if(!locked)lock();
@@ -120,13 +138,14 @@ function learnCovers(table){
   covers.learn(table);
   checked=verdicts(table);
 }
+const choice=(book,key)=>preferences.get(key+':'+book.id)??(book.read?preferences.get(key+':weread-'+book.read.id):null);
 function arrange(){
-  shelf=buildShelf({local,drive,weread,meta,links,checked}).map(book=>({...book,now:state(book)}))
+  shelf=buildShelf({local,drive,weread,meta,links,checked}).map(book=>({...book,manual:choice(book,'state'),now:state(book)}))
     .sort((a,b)=>b.now.at-a.now.at||a.title.localeCompare(b.title,'zh'));
 }
 const count=book=>notesOf(book)+bookIds(book).reduce((n,id)=>n+(own.get(id)||0),0);
 const filters={
-  '全部':()=>true,'在读':b=>b.now.progress>0&&b.now.progress<100,'读完':b=>b.now.progress===100,
+  '全部':()=>true,'在读':b=>category(b)==='在读','读完':b=>category(b)==='读完','未读':b=>category(b)==='未读',
   '有笔记':b=>count(b)>0,'能直接读':b=>!b.bodyless
 };
 function collect(){
@@ -136,8 +155,8 @@ function collect(){
 function displayPercent(progress){return progress===100?100:Math.min(99.9,Math.max(.1,Math.round(progress*10)/10));}
 function showResume(){
   const box=$('resume');
-  const recent=shelf.find(b=>b.now.progress>0&&b.now.progress<100&&b.now.at);
-  box.hidden=!recent||!!query.value||filter!=='全部';
+  const recent=shelf.find(b=>category(b)==='在读'&&b.now.progress>0&&b.now.progress<100&&b.now.at);
+  box.hidden=organizer.active()||!recent||!!query.value||filter!=='全部';
   box.replaceChildren();
   if(box.hidden)return;
   const link=button('',()=>choose(recent),'resume');
@@ -186,13 +205,16 @@ function review(note){
       await notebook.save({...latest,ai});
     })]});
 }
-function keepMemory(next){
-  memory=next;
-  showMemory();
-  void store.put([['prefs','memory',next]]).catch(()=>notify('没有记住这个设置'));
+async function keepMemory(next){
+  try{
+    for(const btn of $('memory').querySelectorAll('button'))btn.disabled=true;
+    await store.put([['prefs','memory',next]]);
+    memory=next;
+  }catch{notify('没有记住这个设置');}
+  finally{if(!locked)showMemory();}
 }
 function showMemory(){
-  const box=$('memory'),day=today(Date.now()),quiet=!!query.value||filter!=='全部';
+  const box=$('memory'),day=today(Date.now()),quiet=organizer.active()||!!query.value||filter!=='全部';
   const lines=quiet?[]:oldLines(),skip=memory.day===day?memory.skip||0:0,line=memory.off?null:pickOld(lines,day,skip);
   $('memory-on').hidden=!memory.off||!lines.length;
   box.hidden=!line;
@@ -214,11 +236,14 @@ function card(book){
   covers(book,art);
   open.append(art,el('strong',book.short),el('span',book.author||'作者不详','author'));
   const {progress}=book.now;
-  const hint=[progress===100?'读完':progress>0?displayPercent(progress)+'%':'',marks?'笔记 '+marks:''].filter(Boolean).join(' · ');
-  open.append(el('small',hint||(book.bodyless?'':book.format.toUpperCase()),'hint'));
+  const status=category(book),percent=progress>0&&progress<100?displayPercent(progress)+'%':'';
+  const hint=[status==='读完'?(filter==='读完'?'':'读完'):status==='在读'?percent||'在读':book.manual||'',marks?'笔记 '+marks:''].filter(Boolean).join(' · ');
+  open.append(el('small',hint||'','hint'));
   open.setAttribute('aria-label',(book.bodyless?'看《':'阅读《')+book.title+'》'+(book.bodyless?'的划线':''));
   // 书架上只显示短书名，鼠标停一下能看到完整的。
-  if(book.short!==book.title)open.title=book.title;
+  const volume=seriesOf(book);
+  if(volume&&query.value.trim())art.after(el('span','卷'+volume.volume.padStart(2,'0'),'volume-id'));
+  open.title=book.title;
   node.append(open);
   if(book.maybe?.length)node.append(button('和微信读书里的是同一本？',()=>askSame(book),'same'));
   return node;
@@ -241,7 +266,7 @@ function askSame(book){
     button('不是同一本',()=>save(''),'line'));
 }
 function draw(){
-  if(locked||!sync||page.hidden)return;
+  if(locked||!sync||!organizer||page.hidden)return;
   // 整个书架会重画。键盘正停在哪本书、哪个按钮上，画完还停在那里。
   const held=root.activeElement,area=held&&['resume','memory','filters','books'].map($).find(box=>box.contains(held));
   const nth=area&&Array.from(area.querySelectorAll('button')).indexOf(held),kept=held?.dataset?.book;
@@ -262,9 +287,11 @@ function draw(){
   $('note').hidden=!!result.length;
   if(!result.length)$('note').replaceChildren(...(shelf.length?[el('strong',q?'书架里没有这本':'这里暂时没有书'),button('看全部',()=>{filter='全部';query.value='';draw();},'line')]:
     [el('strong','把想读的书放进来'),el('span','把 EPUB、TXT 或文字版 PDF 放进云盘「好多鱼书房」文件夹，这里会自动出现。')]));
-  $('books').replaceChildren(...result.map(card));
-  $('find-more').hidden=!finder||!q;
-  $('find-more').textContent='让小书童去找《'+q.slice(0,30)+'》';
+  const looking=widget&&!document.documentElement.hasAttribute('data-reading-settled');
+  $('shelf-cat').hidden=organizer.active();
+  $('books').replaceChildren(...organizer.cards(result,!!q||looking));
+  $('find-more').hidden=!q||result.length>0||organizer.active();
+  $('find-more').textContent='搜新书《'+q.slice(0,30)+'》';
   const list=$('problems');
   list.hidden=!problems.length||!!q||filter!=='全部';
   list.replaceChildren(...(list.hidden?[]:[el('h3','云盘里还有 '+problems.length+' 个文件打不开'),
@@ -541,7 +568,12 @@ async function open(book,file,source){
       sync.change(book.id,{chapter:place.chapter,offset:place.offset,progress:place.progress,other:null});
     }
     if(doc.scanned&&!doc.pictures&&!await acceptScan(book,signal)){doc.close?.();return false;}
-    const first=!sync.read(book.id).updatedAt&&!source;
+    const last=sync.read(book.id);
+    const exact=!source&&!doc.renderPage&&!pending.other&&!pending.recovery&&
+      (await notebook.of([book.id]).catch(()=>[])).filter(n=>n.precise&&kindOf(n)==='bookmark'&&n.updated>=last.updatedAt)
+        .sort((a,b)=>b.updated-a.updated)[0];
+    signal.throwIfAborted();
+    const first=!last.updatedAt&&!source&&!exact;
     page.hidden=record.hidden=true;
     recordView.replaceChildren();
     $('reader').hidden=false;
@@ -552,7 +584,7 @@ async function open(book,file,source){
     }
     // 原件交给阅读器后，返回键应退出阅读，不能再由加载框中止 PDF。
     finishOpening();
-    const ready=reader.open(book,doc,controller,source);
+    const ready=reader.open(book,doc,controller,source,exact?.source);
     if(source){
       const found=await ready;
       if(!found)notify('暂时无法显示这条笔记的原文');
@@ -619,29 +651,38 @@ async function bootstrap(){
   if(locked)return;
   store=await openStore(session.scope);
   if(locked)return store.close();
+  preferences=studyPreferences({store,remote,notify,signal:ui.signal,changed:()=>{if(organizer)draw();if(mind&&!paused&&!document.hidden)void mind.refresh();}});
+  await preferences.init();
   const settings=await store.get('prefs','reader');
   if(locked)return;
   sync=createSync({store,remote,notify,redraw:draw,cloud:session.sync!==false,moved:()=>cloud?.soon(document.hidden?0:90000)});
   let generation=0;
   ui.readingCsrf=()=>locked||document.hidden||app.dataset.checking?null:session.csrf;
-  async function check(signal){
-    if(locked||document.hidden||app.dataset.checking)return false;
+  async function check(signal,memory){
+    if(locked||paused||document.hidden||app.dataset.checking)return false;
     const ticket=generation;
     try{
-      const current=await remote('session',{signal});
+      const current=await remote('session',{signal,memory});
       if(locked||signal?.aborted)return false;
       if(current.scope!==session.scope){lock();return false;}
-      if(ticket!==generation||document.hidden)return false;
+      if(ticket!==generation||paused||document.hidden)return false;
       session=current;
+      if(memory&&!current.memoryCurrent){
+        mind.reset();
+        void preferences.refresh();
+        return 'changed';
+      }
       return true;
     }catch{return false;}
   }
   notebook=createNotebook({scope:session.scope,signal:ui.signal});
   notebook.watch(()=>{void countOwn().then(draw);if(!settling)cloud?.soon();});
+  mind=createMind({ui,preferences,remote,store});
   chat=createChat({scope:session.scope,check,signal:ui.signal});
-  tutor=createTutor({ui,chat,notebook,scope:session.scope,library:elsewhere,jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
+  tutor=createTutor({ui,chat,mind,notebook,scope:session.scope,library:elsewhere,jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
   companion=createCompanion({ui,review,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});
   covers=createCovers({store,request,range:partsOf,signal:ui.signal});
+  organizer=createOrganizer({ui,preferences,draw,all:()=>shelf,render:card,choose,cover:covers,read:choice});
   reader=createReader({ui,sync,settings,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),gathered,leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
   // 划线页里也能自己选几个字，用的是同一条菜单。
@@ -659,7 +700,7 @@ async function bootstrap(){
   // 看得见、十分钟内动过才报到。看书架时东京只是醒着等，书开着、正在打开或从链接直接去一本书，就先把选中的模型备好。
   let touched=Date.now();
   report=()=>{
-    if(!locked&&!app.dataset.checking&&Date.now()-touched<600000)void chat.warm({shelf:!reader.active()&&!opening&&!arriving});
+    if(!paused&&!locked&&!app.dataset.checking&&Date.now()-touched<600000)void chat.warm({shelf:!reader.active()&&!opening&&!arriving});
   };
   for(const name of ['pointerdown','keydown','wheel','touchmove'])window.addEventListener(name,()=>{
     const rested=Date.now()-touched>=600000;
@@ -667,10 +708,14 @@ async function bootstrap(){
     if(rested)report();
   },{signal:ui.signal,passive:true,capture:true});
   const near=setInterval(report,3000);
+  // 只在书房前台按需更新。停用时不会请求近况，关页后没有常驻任务。
+  const tick=setInterval(()=>{if(!paused&&!document.hidden&&!locked)void mind.refresh();},300000);
+  ui.signal.addEventListener('abort',()=>clearInterval(tick),{once:true});
   ui.signal.addEventListener('abort',()=>clearInterval(near),{once:true});
   report();
   const back=onBack||(()=>history.back());
   $('record-back').onclick=back;
+  $('record-tutor').innerHTML=cat();
   $('record-tutor').onclick=askRecord;
   record.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||event.defaultPrevented||event.repeat)return;
@@ -693,8 +738,25 @@ async function bootstrap(){
     // 别的设备的改动写回来了：重画书架和正文里的线，不再触发一次上传。
     changed:()=>{settling=true;try{notebook.changed();}finally{settling=false;}void countOwn().then(draw);}});
   const synced=cloud?.run();
+  void preferences.refresh();
   if(locked)return;
-  for(const node of [query,$('shelf-companion'),$('import')])node.disabled=false;
+  for(const node of [query,$('shelf-cat'),$('shelf-companion'),$('organize'),$('import'),$('discover')])node.disabled=false;
+  const kitten=$('shelf-cat');
+  kitten.innerHTML=cat();
+  kitten.onclick=()=>{
+    if(tutor.close())return;
+    tutor.open({kind:'shelf',source:{bookId:'',title:'书房',chapterTitle:'书架',quote:''},
+      find:(name,online)=>{
+        tutor.close();
+        if(online)return discover({ui,remote,query:name,finder});
+        query.value=name;
+        filter='全部';draw();query.focus();
+      }});
+  };
+  // 从书架打开的对话，点书或开始整理就收起。读书时的对话不受影响。
+  page.addEventListener('click',e=>{
+    if(app.dataset.tutor==='shelf'&&!kitten.contains(e.target))tutor.close();
+  },{capture:true,signal:ui.signal});
   $('shelf-companion').onclick=()=>companion.open();
   query.oninput=()=>{filter='全部';draw();};
   $('search').onsubmit=event=>{event.preventDefault();query.blur();draw();};
@@ -702,13 +764,13 @@ async function bootstrap(){
     if(!response.ok)throw Object.assign(new Error(),{many:response.status===429});
     return response.json();
   })});
-  $('find-more').onclick=()=>finder?.open(query.value);
+  $('find-more').onclick=()=>discover({ui,remote,query:query.value,finder});
+  $('discover').onclick=()=>discover({ui,remote,query:query.value,finder});
   $('import').onclick=()=>{
     panel('加书',el('p','推荐：把 EPUB、TXT 或文字版 PDF 放进云盘根目录的「好多鱼书房」文件夹。手机和电脑都会自动出现，点开就能读。'),
       session.drive?button('我放好了，刷新书架',()=>{$('panel').close();void loadDrive(generation,true,true);},'primary'):'',
       el('p','也可以只在这台设备上读一个文件，不上传。清理网页数据会移除它。','muted'),
-      button('选本机文件',()=>{$('panel').close();$('file').click();},'line'),
-      finder?el('p','想看的书手头没有？','muted'):'',finder?button('让小书童去找',()=>{$('panel').close();finder.open();},'line'):'');
+      button('选本机文件',()=>{$('panel').close();$('file').click();},'line'));
   };
   $('file').onchange=event=>{
     const file=event.target.files[0];
@@ -775,7 +837,7 @@ async function bootstrap(){
     }catch{return false;}                              // 下次再取
   }
   async function recheck(){
-    if(document.hidden||locked)return;
+    if(document.hidden||paused||locked)return;
     const ticket=++generation;
     try{
       const current=await remote('session');
@@ -785,6 +847,7 @@ async function bootstrap(){
       delete app.dataset.checking;
       report();
       void cloud?.look();
+      void preferences.refresh();
       covers.retry();
       await Promise.all([loadDrive(ticket),sync.refresh().catch(()=>notify('暂时无法更新进度'))]);
     }catch{
@@ -794,7 +857,8 @@ async function bootstrap(){
       notify('网络不通，先看本机已有的内容');
     }
   }
-  function cover(){cloud?.flush();generation++;app.dataset.checking='true';}
+  wake=recheck;
+  function cover(){mind?.reset();cloud?.flush();generation++;app.dataset.checking='true';}
   const options={signal:ui.signal};
   document.addEventListener('visibilitychange',()=>document.hidden?cover():recheck(),options);
   window.addEventListener('pagehide',cover,options);
@@ -830,10 +894,27 @@ function back(){
   else if(opening)opening.abort();
   else if(reader?.active())reader.exit();
   else if(!record.hidden)leaveRecord();
+  else if(organizer?.active())organizer.reset();
   else return false;
   return true;
 }
-return {back,destroy};
+return {back,destroy,
+  pause(){
+    if(locked)return;
+    paused=true;
+    mind?.reset();
+    reader?.pause();
+    ui.app.dataset.paused='true';
+    cloud?.flush();
+  },
+  resume(){
+    if(locked)return;
+    paused=false;
+    delete ui.app.dataset.paused;
+    reader?.resume();
+    void wake();
+  }
+};
 }
 
 if(document.getElementById('reading-app'))mountReading(document);

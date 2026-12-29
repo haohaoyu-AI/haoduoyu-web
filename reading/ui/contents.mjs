@@ -359,6 +359,7 @@ export function createContents({ui,notebook,bookIds,openNotes,jump,show,simplify
   function spotRow(v,item){
     const found=item.chapter!==null,to=found?button('',()=>void jump({...item,spot:true}),'contents-go'):el('div',null,'contents-go'),box=line(to,0);
     to.append(el('b',found?heading(v,item.chapter):'手头这一版里没有对上原文的'));
+    if(item.note.precise)to.append(el('small','读到这里','pin-label'));
     if(item.quote)to.append(el('span',item.quote+(/[。！？!?…”」』]$/u.test(item.quote)?'':'…'),'contents-quote'));
     const off=button('',async()=>{
       off.disabled=true;
