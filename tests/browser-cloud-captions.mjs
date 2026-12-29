@@ -2,10 +2,11 @@
 // 不连外网、不用真钥匙。先 node scripts/build.mjs，再 node tests/browser-cloud-captions.mjs；截图放在 SHOTS 指的目录。
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {fakeCaptionApp,talking} from './helpers/fake-caption-app.mjs';
 const require=createRequire(import.meta.url),{chromium}=require(process.env.PLAYWRIGHT||'playwright');
-const root=new URL('../',import.meta.url).pathname,shots=process.env.SHOTS||'';
+const root=fileURLToPath(new URL('../',import.meta.url)),shots=process.env.SHOTS||'';
 const server=spawn(process.env.NODE24||process.execPath,['tests/heart-dialogue-browser-server.mjs','--captions'],{cwd:root,stdio:['ignore','pipe','inherit']});
 const {origin}=await new Promise(resolve=>{let text='';server.stdout.on('data',data=>{text+=data;if(text.includes('\n'))resolve(JSON.parse(text.split('\n')[0]));});});
 
@@ -69,13 +70,14 @@ const page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageer
 const asked=[];page.on('request',request=>{if(/speech/.test(request.url()))asked.push(request.method()+' '+new URL(request.url()).pathname);});
 const shot=name=>shots?page.screenshot({path:`${shots}/${name}.png`}):null;
 const until=(check,timeout=15000)=>page.waitForFunction(check,null,{timeout});
-const settings=async()=>{await page.goto(origin+'/?page=settings&tab=ai');await page.waitForSelector('[data-ai-switch="cloud_captions"]');};
+const settings=async()=>{await page.goto(origin+'/?page=settings&tab=ai');await page.click('[data-ai-feature-fold="realtime"] > summary');await page.waitForSelector('[data-ai-switch="cloud_captions"]');};
 try {
   await page.goto(origin+'/?page=todos');
   await page.fill('#username','synthetic-admin');await page.fill('#password','Integration-only-password-2026!');
   await page.click('#login-form button[type=submit]');await page.waitForSelector('.shell[data-user]');
   // 没开：只问一次，什么都不连。
-  await page.waitForTimeout(800);await page.evaluate(()=>phone.record('off-take'));await page.waitForTimeout(2500);
+  await until(()=>Boolean(window.__recordingOwner()));
+  await page.evaluate(()=>phone.record('off-take'));await page.waitForTimeout(2500);
   assert.deepEqual(asked,['GET /api/v1/speech/captions']);assert.equal(await page.evaluate(()=>openai.rtc),0);
   await page.evaluate(()=>phone.finish());
   await settings();await page.locator('[data-ai-switch="cloud_captions"]').scrollIntoViewIfNeeded();await shot('captions-off');

@@ -45,7 +45,7 @@ export function weeklyRecord(report) {
 function writingLabel(report) {
   const {author,status} = weeklyRecord(report);
   return `<span class="ai-weekly-sign">${e(author || '未署名')}</span>` +
-    `<span class="ai-weekly-state" data-active="${status === '已生效'}">${status || '状态未注明'}</span>`;
+    (status === '等主人确认' ? '<span class="ai-weekly-state">等主人确认</span>' : '');
 }
 
 const body = report => `<div class="review-markdown review-weekly-body">${renderReviewMarkdown(report.summary_md || '')}</div>`;

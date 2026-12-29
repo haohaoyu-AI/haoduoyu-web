@@ -139,13 +139,24 @@ function accountForms(card,draft,ui) {
 function providerCard(card,ui) {
   const adding=ui.form?.kind==='add'&&ui.form.provider===card.id,off=card.builtin?.configured&&!card.builtin.active,own=card.keys.some(key=>!key.builtin);
   const add=adding||card.provider==='compatible'?'':aiButton(own?'再加一把':'添加钥匙','add',{provider:card.id,kind:own?'btn small':'btn primary'});
-  return `<article class="ai-provider" data-ai-provider="${e(card.id)}"><header><h3>${e(card.name)}</h3>${stateChip(card.state,card.exhausted)}
-    ${add}<small>${USES[card.provider]}</small></header><div class="ai-provider-body"><div class="ai-keys">
+  const {account,id}=card,fold='provider:'+id;
+  const open=ui.folds[fold]||ui.form?.provider===id||ui.accounts[id];
+  const shared=account.id&&account.id!==id;
+  const cost=shared?'费用计入 '+(KEY_PAGES[account.id]?.[0]||account.id):costText(account.usage);
+  const keyProblems=card.keys.filter(key=>key.state!=='ok').length;
+  const warning=account.over_cap&&card.state!=='cap'?'已到费用上限':account.low&&!card.exhausted?'估算余额偏低':
+    keyProblems&&card.state==='ok'?keyProblems+' 把钥匙异常':'';
+  return `<details class="ai-provider" data-ai-provider="${e(id)}" data-ai-fold="${e(fold)}"${flagAttr('open',open)}>
+    <summary class="ai-settings-line"><strong>${e(card.name)}</strong>${stateChip(card.state,card.exhausted)}
+      <span class="ai-service-cost">${e(cost)}${warning?` <b class="is-warn">${e(warning)}</b>`:''}</span>
+      <span class="ai-settings-edit">修改</span></summary>
+    <div class="ai-provider-body"><div class="ai-keys">
+    <p class="ai-tip">${USES[card.provider]} · 钥匙只显示末 4 位</p>${add}
     ${card.keys.length?`<ul>${card.keys.map((key,index)=>keyRow(key,card,index,ui)).join('')}</ul>`:''}
     ${card.keys.filter(key=>!key.builtin).length>1?'<p class="ai-tip">从上往下用，用不了自动换下一把。</p>':''}
     ${off?'<p class="ai-tip">服务器内置的钥匙停用中，删光自己加的才会再用。</p>':''}
     ${adding?keyForm(card,ui):''}
-    ${ui.form?.provider===card.id?'':aiMessage(ui.messages['form:'+card.id])}</div>${usageBlock(card,ui)}</div></article>`;
+    ${ui.form?.provider===card.id?'':aiMessage(ui.messages['form:'+card.id])}</div>${usageBlock(card,ui)}</div></details>`;
 }
 export function noticeStrip(notices) {
   const fresh=(notices||[]).filter(item=>!item.seen).slice(0,3);
@@ -154,19 +165,16 @@ export function noticeStrip(notices) {
 }
 /** ui：正在填的表单、测试结果、展开了哪些。都由 ai-key-settings.mjs 管，重画多少次都不丢。 */
 export function renderProviderCards(box,ui) {
-  const top='<h2>我的钥匙与 AI 资源</h2>',{view}=box;
+  const top='<h2>服务与费用</h2>',{view}=box;
   if(!view)return top+(box.error?`<p role="alert">${e(box.error)}</p>${aiButton('重试','reload')}`:'<p class="hdy-wait" role="status">正在读取…</p>');
   const shown={...ui,busy:box.busy,builtinActive:view.providers.some(card=>card.builtin?.active)};
   const main=view.providers.filter(card=>card.provider!=='compatible'),others=view.providers.filter(card=>card.provider==='compatible');
-  const adding=ui.form?.kind==='add'&&ui.form.provider==='compatible',trouble=others.find(card=>!['ok','none'].includes(card.state));
+  const adding=ui.form?.kind==='add'&&ui.form.provider==='compatible';
   const refresh=aiButton(box.loading?'正在刷新…':'刷新状态','reload',{busy:box.busy||box.loading});
   return `<div class="ai-resource-head">${top}${refresh}</div>${box.error?`<p class="ai-tip is-warn" role="alert">刷新失败，仍显示上次结果</p>`:''}
-    ${noticeStrip(view.notices)}<p class="ai-tip">钥匙加密保存在网站上，这里只显示最后 4 位。</p>
-    <p class="ai-tip">钥匙能用不代表赠额到账。手填和估算只供参考。自动选用会在调用前核对额度与扣费限制。时间为北京时间。</p>
-    ${main.map(card=>providerCard(card,shown)).join('')}
-    <details class="ai-others" data-ai-fold="others"${flagAttr('open',ui.folds.others||adding)}><summary><b>其他服务</b><span>${
-      others.length?`${others.length} 家${trouble?' · '+e(trouble.name+' '+CHIPS[trouble.state][0]):''}`:'DeepSeek 这类兼容 OpenAI 的'}</span></summary>
-    ${others.map(card=>providerCard(card,shown)).join('')}
+    ${noticeStrip(view.notices)}<p class="ai-tip">本期费用按网站调用估算，未计价的另列。</p>
+    ${[...main,...others].map(card=>providerCard(card,shown)).join('')}
+    <details class="ai-others" data-ai-fold="others"${flagAttr('open',ui.folds.others||adding)}><summary><b>其他服务</b><span>添加兼容 OpenAI 的服务</span></summary>
     ${adding?keyForm({provider:'compatible',id:'compatible'},shown):aiButton('添加其他服务','add',{provider:'compatible',kind:'btn'})}
     ${adding?'':aiMessage(ui.messages['form:compatible'])}</details>`;
 }

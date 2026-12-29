@@ -167,6 +167,8 @@ def check(width):
             for name,provider in [('口述转写','openai'),('日记整理','gemini')]:
                 card=page.locator('[data-ai-provider='+provider+']')
                 expect(card).to_be_visible(timeout=30000)
+                expect(card.locator('[data-ai-do=add]')).not_to_be_visible()
+                card.locator('summary.ai-settings-line').first.click()
                 card.locator('[data-ai-do=add]').click()
                 fake=secrets.token_hex(24)
                 card.locator('[name=key]').fill(fake)

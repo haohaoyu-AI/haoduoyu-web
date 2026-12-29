@@ -54,10 +54,10 @@ function cardActions(item, readOnly) {
   const id = e(item.id), busy = marking.has(item.id) ? " disabled" : "";
   if(item.token&&!readOnly){
     const step=item.status==='step';
-    const advance=step?`<button type="button" data-action="idea-mark" data-id="${id}" data-to="active"${busy}>继续推进</button>
-      <button type="button" data-action="idea-mark" data-id="${id}" data-to="parked"${busy}>先放一放</button>
-      <button type="button" data-action="idea-mark" data-id="${id}" data-to="landed"${busy}>确认落地</button>`:'';
-    return `<button type="button" class="btn text small" data-nw-source="${id}">看原文</button>${advance||(!SINK[item.status]?
+    const point=item.pieces?.find(p=>p.source===item.id);
+    const advance=step?`<button class="btn small text" type="button" data-action="idea-mark" data-id="${id}" data-to="active"${busy}>继续推进</button>`:'';
+    return `<button type="button" class="btn text small" data-nw-source="${id}"${point?` data-nw-point="${e(point.id)}"`:''}>看原文</button>
+      ${advance||(!SINK[item.status]?
       `<button class="btn small text idea-todo-btn" type="button" data-action="idea-todo" data-id="${id}">${item.todos.length?'补充待办':'转成待办'}</button>`:
       `<button type="button" class="btn small text" data-action="idea-mark" data-id="${id}" data-to="active"${busy}>${
         item.status==='parked'?'继续推进':'撤回'}</button>`)}
@@ -73,10 +73,8 @@ function cardActions(item, readOnly) {
 export function ideaMenu(item) {
   const id = e(item.id);
   const mark = (to, label) => `<button type="button" role="menuitem" data-action="idea-mark" data-id="${id}" data-to="${to}">${label}</button>`;
-  if(item.token)return (SINK[item.status]?mark("active","继续推进"):"")+
-    (item.status!=="parked"?mark("parked","先放一放"):"")+(item.status!=="landed"?mark("landed","确认落地"):"")+
-    (item.status!=="dropped"?mark("dropped","不做了"):"")+
-    `<button type="button" role="menuitem" data-nw-source="${id}">查看原文和关联</button>`;
+  if(item.token)return (item.status!=="parked"?mark("parked","先放一放"):"")+
+    (item.status!=="landed"?mark("landed","确认落地"):"")+(item.status!=="dropped"?mark("dropped","不做了"):"");
   // Landed because every linked 待办 is done: that comes from the 待办, so there is nothing to put back here.
   const linked = item.status === "landed" && (item.has_todos || item.todos.some(todo => !todo.deleted));
   const marks = linked ? "" : SINK[item.status] ? mark("idea", "撤回") : mark("landed", "已落地") + mark("dropped", "不做了");
@@ -93,7 +91,8 @@ function ownNote(item) {
 }
 function card(item, readOnly) {
   const body = ideaBody(item.text), open = view.open.has(item.id), long = body.length > 80 || body.split("\n").length > 2;
-  const refs=(item.pieces||[]).filter(ref=>ref.source!==item.id||ref.text!==item.text);
+  const primary=item.pieces?.find(p=>p.source===item.id);
+  const refs=(item.pieces||[]).filter(ref=>ref!==primary);
   const sources=refs.length?`<details class="nw-related"><summary>相关原话 · ${refs.length}</summary>${refs.map(ref=>
     `<button type="button" data-nw-source="${e(ref.source)}" data-nw-point="${e(ref.id)}">
       <time>${e(day(ref.date))}</time> ${e(ref.changed?'原文有改动，点开核对':ref.text)}</button>`).join('')}</details>`:'';
@@ -130,8 +129,7 @@ function ideasContent(state) {
   const empty = state.items.length ? `<p class="ideas-empty">这里还没有。</p>` :
     `<p class="ideas-empty">还没有 · 在碎碎念 ⋯ → 💡 放进来</p>`;
   return `<section class="ideas-page">
-<div class="nw-idea-head"><div class="ideas-filters" role="tablist" aria-label="按状态看">${tabs}</div>
-${state.private?'<button class="btn small text" type="button" data-nw-shelf="diary">素材</button>':''}</div>
+<div class="nw-idea-head"><div class="ideas-filters" role="tablist" aria-label="按状态看">${tabs}</div></div>
 ${state.truncated ? `<p class="muted">只显示最新的 ${state.items.length} 条（共 ${state.total} 条）。</p>` : ""}
 <div class="ideas-list">${shown.length ? shown.map(item => card(item, state.readOnly)).join("") : empty}</div>
 </section>`;
@@ -267,7 +265,7 @@ async function condense(id, text) {
 }
 // 转成待办 for a plain 碎碎念 (from its ⋯): the same form, with nothing to link afterwards.
 export function openNoteTodo(text,id) {
-  if(organizeSource(id,{mode:'todo'}))return;
+  if(organizeSource(id,{mode:'todo',original:text}))return;
   const today = bjtDate(), tomorrow = bjtDate(Date.now() + 864e5);
   openModal("转成待办", `<form id="idea-todo-form" data-id="" data-mode="note">
 <p class="muted idea-todo-source">来自碎碎念：${e(ideaTitle(text).slice(0, 60))}</p>

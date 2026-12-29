@@ -62,7 +62,8 @@ test('标题和首句只取自原文，代码、链接与 HTML 作为文本处�
 
 test('周报提示只介绍现有流程，无明示署名和状态不猜测，旧稿、引文、示例和否定句不能判成已生效', () => {
   const shell = renderAiReports();
-  assert.match(shell,/二哈每周日北京时间 20:00.*写作技能包.*等主人确认.*同一份周报.*生效步骤/);
+  assert.doesNotMatch(shell,/二哈每周日|ai-weekly-note|ai-read-axis|ai-read-by|ai-read-query|data-ai-unfold|全部展开/);
+  assert.match(shell,/data-ai-report-month/);
   assert.doesNotMatch(shell,/小小鱼每周日|周一|生成周报/);
   for (const summary_md of ['旧稿，二哈建议下周更新。','主人已确认','原来的写作规则已生效。','状态：未生效','如果已生效，请更新。','> 状态：已生效',
     '```\n署名：二哈\n状态：已生效\n```','## 生效步骤\n待复核','## 往期规则\n- 已生效。']) {
@@ -79,7 +80,9 @@ test('周报提示只介绍现有流程，无明示署名和状态不猜测，�
   const html = renderWeeklyReview({reports},{account:'V字',writing:true});
   assert.doesNotMatch(html,/二哈|已生效|生成|另一个账号|<script>|<img /);
   assert.match(html,/&lt;img src=x&gt;.*等主人确认/);
-  assert.match(html,/未署名.*状态未注明/);
+  assert.match(html,/未署名/);
+  assert.doesNotMatch(html,/状态未注明/);
+  assert.equal((html.match(/ai-weekly-state/g)||[]).length,1);
   assert.match(html,/原始记录 &lt;script&gt;危险&lt;\/script&gt;/);
   assert.equal(renderWeeklyReview({reports:[]},{account:'V字',writing:true}),'');
 });

@@ -184,11 +184,12 @@ export function renderAiSettings(ai, extra = {}) {
   const data = ai.data, draft = ai.draft || data.settings, message = ai.messages?.settings, saving = ai.busy === 'settings';
   return box(`<p class="ai-today">今天用了 <b>${data.usage.used}</b> / ${data.usage.limit} 次${data.transcription?.minutes
       ? `，本月录音转文字约 ${data.transcription.minutes} 分钟` : ''}</p>
+    <details id="ai-usage-edit"${extra.usageOpen||ai.dirty||saving||message?.error?' open':''}><summary class="ai-settings-line">修改调用上限和常用词</summary>
     <form id="ai-settings-form"><label class="ai-settings-limit">每天最多调用几次<input class="input" type="number" min="0" max="200" step="1"
       inputmode="numeric" data-ai-setting="daily_limit" value="${known(draft.daily_limit) ? draft.daily_limit : ''}"></label>
     <label class="ai-settings-limit ai-settings-words">常用词（转文字时照着写）<textarea class="input" rows="3" maxlength="500"
       data-ai-setting="vocabulary" placeholder="人名、专有名词，用顿号或换行隔开">${e(draft.vocabulary || '')}</textarea></label>
     <div class="form-actions"><button class="btn primary" type="submit"${saving || !ai.dirty ? ' disabled' : ''}>${saving ? '正在保存…' : '保存'}</button>
     <span role="${message?.error ? 'alert' : 'status'}" class="${message?.error ? 'ai-run-failed' : 'muted'}">${e(message?.text || (ai.dirty
-      ? '有未保存的修改' : ''))}</span></div></form>${recentRuns(data.runs || [], extra)}`);
+      ? '有未保存的修改' : ''))}</span></div></form></details>${recentRuns(data.runs || [], extra)}`);
 }

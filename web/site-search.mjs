@@ -5,7 +5,7 @@ import {$, $$, e} from './core/dom.mjs';
 import {bjtDate} from './core/format.mjs';
 import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from './core/daily-notes-state.mjs';
 import {markSearchStep, openedFromSearch, takeSearchStep, updateRoute} from './core/router.mjs';
-import {earlierNoteSources, noteSearchQuery, noteSearchResults} from './core/notes-search.mjs';
+import {earlierNoteSources, noteSearchQuery, noteSearchResults, withoutNoteFilter} from './core/notes-search.mjs';
 import {revealNoteText} from './notes-preview.mjs';
 import {itemKey, markWords, mergeResults} from './core/search-match.mjs';
 import {runtime, state} from './core/state.mjs';
@@ -43,8 +43,13 @@ function showPanel() {
   $('.modal-head > div', modal).insertAdjacentHTML('beforeend', searchField);
   const field = huntInput(), scroller = $('.modal-body', modal);
   scroller.addEventListener('click', event => {
-    const mode = event.target.closest('[data-note-search-mode]');
-    if (mode && hunt && sameHunt(hunt)) huntTyped(false, mode.dataset.noteSearchMode);
+    const remove = event.target.closest('[data-note-search-remove]');
+    if (!remove || !hunt?.noteQuery || !sameHunt(hunt)) return;
+    const changed = withoutNoteFilter(hunt.noteQuery, remove.dataset.noteSearchRemove);
+    field.value = changed.text;
+    huntTyped(false, changed);
+    field.focus({preventScroll:true});
+    askNow();
   });
   field.addEventListener('input', event => huntTyped(event.isComposing));
   field.addEventListener('compositionend', () => huntTyped());
@@ -97,15 +102,14 @@ async function readPhone(search) {
 const huntItems = search => search.noteQuery ? noteSearchResults(search, noteSearchLabels) : search.terms.length ?
   mergeResults({local: search.local || undefined, remote: [...search.remote.values()],
   edges: search.edges, terms: search.terms}) : [];
-function huntTyped(composing = false, mode = '') {
+function huntTyped(composing = false, changed = null) {
   const search = hunt, q = tidySearch(huntInput()?.value);
-  if (!search || !sameHunt(search) || !huntInput() || !mode && q === search.q) return;
+  if (!search || !sameHunt(search) || !huntInput() || !changed && q === search.q) return;
   huntPressed = false; // 已经在打字了，手指不在列表上
   stopAsking();
-  const parsed = state.me.login && noteSearchQuery(q, undefined, noteSearchLabels());
-  const noteQuery = mode === 'plain' ? null : parsed;
+  const noteQuery = state.me.login && (changed ? changed.query : noteSearchQuery(q, undefined, noteSearchLabels()));
   const terms = searchTerms(q), size = searchSize(terms), oneWord = size === 1 && HANZI.test(q);
-  Object.assign(search, freshHunt(), {q, parsed, noteQuery, before:undefined, oneWord,
+  Object.assign(search, freshHunt(), {q, noteQuery, before:undefined, oneWord,
     terms:noteQuery ? searchTerms(noteQuery.words) : size > 1 || oneWord ? terms : [],
     phase:noteQuery ? 'wait' : !size ? 'empty' : size < 2 ? 'short' : 'wait'});
   if (Date.now() - search.readAt > LOCAL_MS) void readPhone(search);
@@ -166,16 +170,15 @@ async function ask(search, before) {
   }
 }
 function noteSearchContext(search, more) {
-  if (!search.parsed) return search.phase === 'empty' && state.me.login ?
+  if (!search.noteQuery) return search.phase === 'empty' && state.me.login ?
     '<p class="gs-hint">找碎碎念可以试试「上个月 #工作 开会」或「第一次提到青团」。</p>' : '';
-  const query = search.noteQuery;
-  const switcher = '<button type="button" class="btn text" data-note-search-mode="' + (query ? 'plain' : 'notes') + '">' +
-    (query ? '按原句搜全部' : '按条件搜碎碎念') + '</button>';
-  if (!query) return switcher;
-  const {start,end,label,first,words} = query;
-  const filters = [start === end ? start : start + ' 至 ' + end, label && '#' + label, words, first && '第一次提到'].filter(Boolean);
+  const {start,end,label,first} = search.noteQuery;
+  const chip = (key, value) => `<button type="button" class="btn text" data-note-search-remove="${key}"
+    aria-label="取消筛选：${e(value)}">${e(value)}<span aria-hidden="true">×</span></button>`;
+  const filters = [start && chip('date',start === end ? start : start + ' 至 ' + end),
+    label && chip('label','#' + label), first && chip('first','第一次提到')].filter(Boolean);
   const incomplete = first && more && search.phase === 'done' ? '还没查完，继续核对最早的一条。' : '';
-  return '<div class="gs-note-filters"><span>碎碎念 · ' + e(filters.join(' · ')) + '</span>' + switcher + '</div>' + incomplete;
+  return '<div class="gs-note-filters">碎碎念' + filters.join('') + '</div>' + incomplete;
 }
 function paintHunt() {
   const search = hunt, results = $('#overlay #gs-results');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {noteWhen,splitNote,sketchPlan,selectedWords,notePart,nextIdeaAction} from '../web/core/note-segments.mjs';
+import {noteWhen,splitNote,sketchPlan,selectedWords,notePart,nextIdeaAction,taskDraft,taskAnchor} from '../web/core/note-segments.mjs';
 
 const day='2026-12-27';
 test('Chinese speech: grouped actions share one date, even without commas before the next topic',()=>{
@@ -61,4 +61,23 @@ test('the next step always uses the selected idea, keeps the original and skips 
   assert.equal(nextIdeaAction(part,{next:['另一个想法','无关']}).text,second.text);
   assert.match(nextIdeaAction(part,suggestion,[first,second]).text,/材料/);
   assert.equal(part.quote,'还有一个想法：给书桌做盏阅读灯。');
+});
+
+test('转待办优先带出同条记录里明确要做的事，改写标题保留对应原话',()=>{
+  const note={date:day,text:'今天路过旧书店，门前的树有些发黄了。明天把借来的书还回去。'};
+  const chosen=taskDraft({note,tasks:[]},{mode:'todo'},null,null,day);
+  assert.equal(chosen.text,'把借来的书还回去');
+  assert.equal(chosen.date,'2026-12-28');
+  const source=taskAnchor(note,chosen,'归还借来的书');
+  assert.equal(note.text.slice(source.start,source.end),'明天把借来的书还回去。');
+});
+test('多个待办按原句顺序预填，改写后的旧待办不占用下一条，重名时不猜另一句',()=>{
+  const note={date:day,text:'今天寄书。明天寄书。后天买花。'};
+  const first=taskDraft({note,tasks:[]},{mode:'todo'},null,null,day);
+  assert.equal(first.date,day);
+  const next=taskDraft({note,tasks:[{...first,text:'把新书寄给朋友'}]},{mode:'todo'},null,null,day);
+  assert.equal(next.quote,'明天寄书。');
+  assert.equal(taskAnchor(note,next,'买花').quote,'后天买花。');
+  assert.equal(taskAnchor(note,next,'买花',next).quote,'明天寄书。');
+  assert.equal(taskAnchor(note,next,'寄书').quote,'明天寄书。');
 });

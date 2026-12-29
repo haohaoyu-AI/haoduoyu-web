@@ -776,21 +776,21 @@ progress::-moz-progress-bar { background:var(--ink-2); }
   #main .ideas-page .idea-card[data-status=step] .idea-card-actions button { font-size:13px; padding:0 2px; min-width:26px; }
   #main .ideas-page .idea-card[data-status=step] .idea-card-actions button::before { inset:0; }
 }
-/* Keep 整理 in the time row until there is actual progress to show. */
-#main #daily-notes #notes-entry-list > .note-entry-saved:has(> [data-note-actions-for] .nw-compact button:only-child) {
-  grid-template-columns:auto minmax(0,1fr) auto auto auto auto;
-}
-#main #daily-notes #notes-entry-list > .note-entry-saved > [data-note-actions-for] { grid-row:4; }
-#main #daily-notes #notes-entry-list > .note-entry-saved > [data-note-actions-for]:has(.nw-compact button:only-child) {
-  grid-column:3; grid-row:3; align-self:center;
-}
-#notes-entry-list .nw-compact button:only-child { min-width:40px; min-height:34px; }
-#main #daily-notes #notes-entry-list > .note-entry-saved:has(.nw-compact button:only-child) > .note-entry-more { grid-column:4; }
-#main #daily-notes #notes-entry-list > .note-entry-saved:has(.nw-compact button:only-child) > .note-entry-edit { grid-column:5; }
-#main #daily-notes #notes-entry-list > .note-entry-saved:has(.nw-compact button:only-child) > .note-entry-bin { grid-column:6; }
+[data-note-actions-for]:empty { display:none; }
+#main #daily-notes #notes-entry-list > .note-entry-saved > [data-note-actions-for] { grid-row:4; grid-column:1/-1; }
+.nw-form { display:grid; gap:16px; margin:0; }
+.nw-form label { display:block; font-weight:500; min-width:0; }
+.nw-form label small { font-weight:400; color:var(--ink-2); margin-left:6px; }
+.nw-form .input { display:block; width:100%; min-width:0; max-width:100%; margin-top:6px; box-sizing:border-box; }
+.nw-form textarea { resize:vertical; line-height:1.65; user-select:text; -webkit-user-select:text; }
+.nw-form .form-actions { margin:0; justify-content:flex-end; }
+.nw-form .btn { min-height:44px; }
+.nw-modal .nw-start { margin-bottom:8px; }
+.nw-modal .nw-source + .nw-reference { margin-top:12px; }
+#notes-history .nw-history-menu { margin-left:auto; min-width:44px; min-height:36px; }
+@media (min-width:601px) { .modal.nw-modal:has(.nw-form) { max-width:460px; } }
 .idea-card[data-status=step] .idea-card-actions { display:flex; flex-wrap:wrap; gap:6px; }
 .idea-card[data-status=step] .idea-card-foot { flex-wrap:wrap; }
-.nw-writing { margin:0 0 8px 4px; }
 .nw-book-sheet { margin:auto; padding:18px; color:var(--ink); background:var(--surface); border-radius:var(--r-md); width:min(91vw,560px);
   max-height:85vh; overflow:auto; border:1px solid var(--line); }
 .nw-book-sheet h2 { font-size:var(--fs-xl); margin:0; }

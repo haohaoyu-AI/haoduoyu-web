@@ -3,7 +3,7 @@ import {loadProviderModels,providerBox,repaintBox,sendProviders} from './ai-prov
 import {renderFeatureRows} from './pages/ai-feature-rows.mjs';
 
 // bases：打开修改时网站上存的是什么，保存前拿来比，别处改过的不会被悄悄盖掉。
-const freshFeatureUi=()=>({drafts:{},messages:{},bases:{}});
+const freshFeatureUi=()=>({drafts:{},messages:{},bases:{},folds:{}});
 let featureUi=freshFeatureUi(),featureEpoch;
 const featurePanel=()=>document.querySelector('#ai-feature-settings');
 const featureOf=id=>providerBox().view?.features.find(item=>item.id===id);
@@ -123,6 +123,10 @@ async function flipSwitch(target) {
   }
 }
 export function registerFeatureSettings() {
+  document.addEventListener('toggle',({target})=>{
+    const id=target.dataset?.aiFeatureFold;
+    if(id&&featureEpoch===providerBox().epoch&&featurePanel()?.contains(target))featureUi.folds[id]=target.open;
+  },true);
   document.addEventListener('click',event=>{
     const target=event.target.closest?.('#ai-feature-settings [data-ai-do]');
     if(!target||featureEpoch!==providerBox().epoch)return;

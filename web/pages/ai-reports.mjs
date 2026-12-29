@@ -13,14 +13,6 @@ export function renderAiReports() {
         <button class="btn" type="button" data-ai-daily-tab="weekly" aria-pressed="false">周报</button>
       </div></header>
       <section data-ai-daily-panel="reports">
-      <div class="ai-read-filters">
-        <select class="input" id="ai-read-axis" aria-label="按哪种日期查看">
-          <option value="work">工作日期</option><option value="submitted">提交日期</option>
-        </select>
-        <select class="input" id="ai-read-by" aria-label="按作者筛选"><option value="">全部作者</option></select>
-        <label class="ai-read-search">${icon('search')}<input class="input" id="ai-read-query" type="search"
-          placeholder="跨月搜标题、正文或署名" aria-label="跨月搜标题、正文或署名" autocomplete="off"></label>
-      </div>
       <div class="ai-calendar-layout">
         <button class="btn ai-calendar-step" type="button" data-ai-report-month="-1" aria-label="上个月">‹</button>
         <button type="button" id="ai-report-date-title" aria-expanded="false" aria-controls="ai-report-calendar" title="选择日期"></button>
@@ -29,13 +21,10 @@ export function renderAiReports() {
       </div>
       <div id="ai-report-calendar" hidden></div>
       <div class="ai-read-tools"><p id="ai-report-list-status" role="status"></p>
-        <button type="button" class="ai-read-action" data-ai-clear hidden>清除筛选</button>
-        <button type="button" class="ai-read-action" data-ai-unfold hidden>全部展开</button>
       </div>
       <div id="ai-report-list"></div>
       </section>
       <section data-ai-daily-panel="weekly" hidden>
-        <p class="ai-weekly-note">二哈每周日北京时间 20:00 整理写作技能包升级草案，标明「等主人确认」。主人确认、改动生效后，二哈会在同一份周报里补记生效步骤。</p>
         <p id="ai-weekly-status" role="status"></p>
         <div id="ai-weekly-list" class="content-review"></div></section>
       </section>
@@ -151,11 +140,11 @@ export function reportBody(row) {
   return `<div class="ai-report-markdown">${renderSafeMarkdown(reportEntry(row).body)}</div>`;
 }
 
-function reportCard(row, axis, open) {
+function reportCard(row, open) {
   const {author,workDate,title,stamp,submitted} = reportEntry(row);
   const time = stamp ? stamp.slice(11) : '';
-  const work = !workDate ? '未写工作日期' : axis === 'submitted' && submitted !== workDate ? `工作日 ${workDate}` : '';
-  const full = submitted && axis !== 'submitted' && submitted !== workDate;
+  const work = !workDate ? '未写工作日期' : '';
+  const full = submitted && submitted !== workDate;
   const stampText = full && workDate?.slice(0,4) === submitted.slice(0,4) ? stamp.slice(5) : stamp;
   const meta = [work, submitted ? `${full ? stampText : time} 提交` : '提交时间未知'].filter(Boolean)
     .map(text => `<span>${e(text)}</span>`).join('');
@@ -169,19 +158,15 @@ function reportCard(row, axis, open) {
 export function paintAiReports(items, error = '', loading = false, selectedDate = dailyNotesToday(), visibleMonth = selectedDate.slice(0,7), options = {}) {
   const root = document.querySelector('#ai-reports');
   if (!root) return;
-  const {axis,range = '',expanded = new Set()} = options, days = reportDays(items, options);
+  const {range = '',expanded = new Set()} = options, days = reportDays(items);
   paintAiCalendar(selectedDate, visibleMonth, '#ai-reports', new Set(days.keys()));
   const dates = [...days.keys()].filter(day => day.startsWith(range)).sort().reverse();
   const count = dates.reduce((n, day) => n + days.get(day).length, 0);
-  const empty = !items.length ? '还没有日报。' : options.query || options.author ? '没有找到符合条件的日报。' :
-    range.length === 10 ? '这天没有日报。' : '这个月还没有日报。';
+  const empty = !items.length ? '还没有日报。' : range.length === 10 ? '这天没有日报。' : '这个月还没有日报。';
   root.querySelector('#ai-report-list-status').textContent = error || (loading ? '正在读取日报…' : count ? `${count} 份 · 北京时间` : empty);
-  const toggle = root.querySelector('[data-ai-unfold]');
-  toggle.hidden = !count || loading || Boolean(error);
-  toggle.textContent = expanded.size && dates.every(day => days.get(day).every(row => expanded.has(row.id))) ? '全部收起' : '全部展开';
   root.querySelector('#ai-report-list').innerHTML = loading || error ? '' : dates.map(date => {
     const heading = date ? (range ? '' : date.slice(0,4) + '年') + reportDayTitle(date) : '日期未知';
     return `<section class="ai-read-day"><h3>${e(heading)}</h3>` +
-      days.get(date).map(row => reportCard(row, axis, expanded.has(row.id))).join('') + '</section>';
+      days.get(date).map(row => reportCard(row, expanded.has(row.id))).join('') + '</section>';
   }).join('');
 }

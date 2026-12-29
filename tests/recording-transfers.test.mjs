@@ -47,9 +47,16 @@ test('百分比只算网站确认收下的：分块收下算一半，整段确�
   assert.deepEqual([row.state,row.bytes,row.parts,row.name,row.site.status],['sent',file.size,3,'公开课 第一讲','transcribing']);
   assert.match(app.cards(),/查看录音/);assert.match(app.cards(),/已上传 · 原声已保存，等待后台转写/);
   assert.doesNotMatch(app.cards(),/文字稿已完成/,'网站没说转好就不说转好');
+  assert.equal(app.run('transferBrief().processing'),1);
+  assert.match(app.run('transferButtonHtml()'),/正在处理 1 个/);
+  assert.doesNotMatch(app.run('transferButtonHtml()'),/ hidden/);
   app.run(`transferSite(${JSON.stringify(row.id)},{status:'done',status_label:''})`);
   assert.match(app.cards(),/文字稿已完成/);
   assert.deepEqual(plain(app.run('transferBrief()')),{sending:0,sent:1,attention:0,percent:0});
+  assert.match(app.run('transferButtonHtml()'),/ hidden/);
+  app.run("ui.source='import'");
+  assert.doesNotMatch(app.run('transferButtonHtml()'),/transfer-open" hidden/);
+  assert.match(app.run('transferButtonHtml()'),/导入记录/);
   // 窗口开着时自己去问转好没有：一次最多 3 条；转好的、传完两小时还没好的不再问
   app.run(`transferView.hooks={...transferView.hooks,shown:()=>true,read:async id=>{shared.polled.push(id);return {status:'transcribing',status_label:''};}};
     shared.polled=[];document.hidden=false;navigator.onLine=true;transferView.open=true;`);

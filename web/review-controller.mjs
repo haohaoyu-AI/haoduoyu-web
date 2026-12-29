@@ -4,7 +4,7 @@ import {loadReviewAi, reviewAiClick, reviewAiInput, reviewAiView, watchReviewAi}
 import {currentPrompts} from './core/review-rule-scopes.mjs';
 import {normalizeReviewData} from './core/review-data.mjs';
 import {renderContentReviewContent, REVIEW_VIEWS, REVIEW_SECTIONS, REVIEW_SECTION_GROUPS} from './pages/content-review.mjs';
-import {articleDensity, reviewSortKeys} from './pages/review-article-list.mjs';
+import {reviewSortKeys} from './pages/review-article-list.mjs';
 import {day,shiftDay} from './core/review-data.mjs';
 import {commitRoute} from './core/router.mjs';
 import {localCopies} from './core/local-first.mjs';
@@ -758,16 +758,9 @@ export function reviewUp() {
 }
 
 const ARTICLE_VIEW_KEY = 'haoduoyu-review-article-view';
-const ARTICLE_DENSITY_KEY = 'haoduoyu-review-article-density';
 function savedArticleView() {
-  try { return {group:localStorage.getItem(ARTICLE_VIEW_KEY) || '',density:articleDensity(localStorage.getItem(ARTICLE_DENSITY_KEY))}; }
+  try { return {group:localStorage.getItem(ARTICLE_VIEW_KEY) || ''}; }
   catch { return {}; }
-}
-function chooseArticleDensity(value) {
-  vm.filters.density = articleDensity(value);
-  try { localStorage.setItem(ARTICLE_DENSITY_KEY,vm.filters.density); } catch { /* The VM still retains the choice. */ }
-  paintContentReviewPage();
-  root()?.querySelector(`[data-review-density="${CSS.escape(vm.filters.density)}"]`)?.focus({preventScroll:true});
 }
 function chooseArticleView(value) {
   vm.filters.group = value;
@@ -776,8 +769,7 @@ function chooseArticleView(value) {
   root()?.querySelector(`[data-review-view="${CSS.escape(value)}"]`)?.focus({preventScroll:true});
 }
 function changeArticleList(target) {
-  const {reviewSort,reviewPattern,reviewDimension,reviewPatternClear,reviewDensity} = target.dataset;
-  if (reviewDensity !== undefined) { chooseArticleDensity(reviewDensity); return true; }
+  const {reviewSort,reviewPattern,reviewDimension,reviewPatternClear} = target.dataset;
   if (reviewSortKeys.includes(reviewSort)) {
     const current = vm.filters.sort;
     const ascending = current?.key === reviewSort && current.direction === 'descending';

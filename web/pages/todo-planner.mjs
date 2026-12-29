@@ -2,17 +2,15 @@ import { $, e } from "../core/dom.mjs";
 import { api, apiNetwork } from "../core/api.mjs";
 import { state } from "../core/state.mjs";
 import { mergeTodo, todoDay, todosState, validTodoDate } from "../core/todos-state.mjs";
-import { canPlan, currentPlan, isPriority, liveHabits, markCalendarChanged, planRequest, planView,
-  readPlan, scheduledRows, withPlan } from "../core/todo-plan-store.mjs";
-import { planDay, planDayName, suggestPriorities } from "../core/todo-planning.mjs";
+import { canPlan, currentPlan, isPriority, markCalendarChanged, planRequest, planView,
+  readPlan, scheduledRows } from "../core/todo-plan-store.mjs";
+import { planDay, planDayName } from "../core/todo-planning.mjs";
 import { getOfflineRuntime } from "../offline/runtime.mjs";
 import { closeModal, openModal } from "../ui/modal.mjs";
 import { actionToast, toast } from "../ui/toast.mjs";
-import { todoTagOf } from "../focus-controller.mjs";
 import { settleQueuedTodo } from "./todo-actions.mjs";
 import { futureTodoView, refreshFutureTodos, scheduleUnscheduledTodo } from "./unscheduled-todos.mjs";
 import { keepOtherDayTodo, loadTodos, paintTodos, setTodoPanel } from "./todos.mjs";
-import { planReminders } from "./todo-plan-ui.mjs";
 
 export async function refreshPlan() {
   if (!canPlan()) return true;
@@ -54,26 +52,6 @@ async function changeStars(model, ids, on, source, token = crypto.randomUUID()) 
   if (source === "suggestion") model.undo = token;
   if (!saved.some(x => x.on && x.token === model.undo)) model.undo = null;
 }
-function choosePriorities(model) {
-  const day = todoDay(model.today);
-  const items = [...day.items, ...planReminders(futureTodoView().items, day), ...liveHabits()]
-    .filter(x => !x.deleted_at && !day.removals.has(x.id)).map(x => ({ ...withPlan(x), tag: todoTagOf(x.id) }));
-  const existing = items.filter(x => isPriority(x.id));
-  const suggested = suggestPriorities(items, model.stars, model.today);
-  const manual = existing.length ? `<p>已保留：${existing.map(x => e(x.text)).join("、")}</p>` : "";
-  openModal("帮我选重点", `<div id="tp-choose" class="tp-modal"><p class="muted">按本地规则推荐，只参考待办和习惯，不调用 AI。</p>${manual}` +
-    (suggested.length ? suggested.map(row => `<label class="tp-choice"><input type="checkbox" value="${e(row.id)}" checked>` +
-      `<span>${e(row.text)}<small>${e(row.reason)}</small></span></label>`).join("") : "<p>暂时没有需要新增的重点。</p>") +
-    `<div class="form-actions"><button class="btn" type="button" data-action="close-modal">不采纳</button>` +
-    (suggested.length ? '<button type="button" class="btn primary" id="tp-accept">采纳选中的</button>' : "") + "</div></div>");
-  const root = $("#tp-choose");
-  $("#tp-accept", root)?.addEventListener("click", () => {
-    const ids = [...root.querySelectorAll("input:checked")].map(x => x.value);
-    closeModal();
-    if (ids.length) void editPlan(model, () => changeStars(model, ids, true, "suggestion"));
-  });
-}
-
 export async function saveHabitGoal(goal, previous, model = planView()) {
   const { text, unit, period, target, active = true } = goal;
   const body = { text: text.trim(), unit, period, target, active, date: model.today, token: crypto.randomUUID(),
@@ -247,7 +225,6 @@ function planClick(target) {
   }
   if (model.busy) return;
   if (tp === "retry") return refreshPlan();
-  if (tp === "suggest") return choosePriorities(model);
   if (tp === "goal") return openHabitGoal(habit || futureTodoView().items.find(x => x.id === id));
   if (tp === "complete-future") return scheduleUnscheduledTodo(id, { complete: true });
   if (tp === "open-day") {
@@ -256,7 +233,7 @@ function planClick(target) {
     return setTodoPanel("history");
   }
   void editPlan(model, async () => {
-    if (tp === "star") return changeStars(model, [id], !isPriority(id), "manual");
+    if (tp === "star" && isPriority(id)) return changeStars(model, [id], false, "manual");
     if (tp === "undo-stars") {
       const ids = model.stars.filter(x => x.on && x.token === model.undo && x.source === "suggestion").map(x => x.id);
       return changeStars(model, ids, false, "undo", model.undo);

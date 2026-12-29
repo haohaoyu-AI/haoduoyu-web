@@ -1,4 +1,4 @@
-import { e, icon } from "../core/dom.mjs";
+import { e } from "../core/dom.mjs";
 import { state } from "../core/state.mjs";
 import { bjtDate } from "../core/format.mjs";
 import { canPlan, isPriority, liveHabits, planUnverified, planView, scheduledRows, withPlan } from "../core/todo-plan-store.mjs";
@@ -22,16 +22,10 @@ export function planButton(action, label, id = "", extra = "", css = "btn small 
 }
 export function priorityTools(item, pending = false) {
   if (!canPlan() || state.todoPanel || planUnverified()) return "";
-  const on = isPriority(item.id);
-  if (item.completed && !on) return "";
+  if (!isPriority(item.id)) return "";
   const disabled = pending && !planView().busy ? "disabled" : "";
-  const label = (on ? "取消重点" : "设为今日重点") + "：" + item.text;
-  return `<span class="tp-tools">${on ? focusShortcut(item) : ""}` +
-    planButton("star", on ? "★" : "☆", item.id, `aria-pressed="${on}" aria-label="${e(label)}" ${disabled}`, "tp-star") + "</span>";
-}
-function focusShortcut(row) {
-  return `<button type="button" class="tp-timer" data-action="todo-focus-start" data-id="${e(row.id)}" data-text="${e(row.text)}"
-    aria-label="开始专注：${e(row.text)}">${icon("timer", 17)}</button>`;
+  return '<span class="tp-tools">' + planButton("star", "★", item.id,
+    'aria-pressed="true" aria-label="取消重点：' + e(item.text) + '" ' + disabled, "tp-star") + '</span>';
 }
 export function groupBlock(key, label, count, content, hint = "") {
   const closed = planView().collapsed.has(key);
@@ -52,7 +46,7 @@ function habitTrail(row, today, future) {
     return `<div class="tp-record"><time>${e(planDayName(log.date))} ${time}</time>` +
       planButton("undo-log", "撤销", row.id, `data-token="${e(log.token)}" data-date="${log.date}"`) + "</div>";
   }).join("") : '<p class="muted">近七天还没有记录。</p>') +
-    `<div class="tp-goal-tools">${planButton("goal", "修改目标", row.id)}${!future && isPriority(row.id) ? "" : focusShortcut(row)}` +
+    `<div class="tp-goal-tools">${planButton("goal", "修改目标", row.id)}` +
     `<button class="btn small text" type="button" data-action="todo-edit-text" data-future="1" data-id="${e(row.id)}">改名称</button></div></div>`;
 }
 export function habitRow(row, future = false) {
@@ -100,7 +94,7 @@ export function todayGroups(day, future, render) {
   }
   for (const row of planReminders(future, day)) (isPriority(row.id) ? priority : due).push(reminderRow(withPlan(row)));
   for (const row of liveHabits()) (isPriority(row.id) ? priority : habits).push(habitRow(row));
-  return (priority.length ? groupBlock("priority", "今日重点", priority.length, priority.join(""), "建议选 1 至 3 件") : "") +
+  return (priority.length ? groupBlock("priority", "今日重点", priority.length, priority.join("")) : "") +
     (due.length ? groupBlock("due", "快到期了", due.length, due.join("")) : "") +
     regular.join("") + (carried.length ? groupBlock("carry", "之前没做完的", `${left} 件未完成`, carried.join("")) : "") +
     (habits.length ? groupBlock("habits", "习惯", habits.length, habits.join("")) : "");
@@ -108,9 +102,9 @@ export function todayGroups(day, future, render) {
 export function plannerBar(future = false) {
   if (!canPlan()) return state.me?.login ? '<p class="muted">请重新登录后核对安排和习惯。</p>' : "";
   const model = planView();
-  return `<div class="tp-bar">${!future ? planButton("suggest", "帮我选重点", "", planUnverified() ? "disabled" : "") : ""}` +
-    planButton("goal", "＋ 习惯") + (!future && model.undo ? planButton("undo-stars", "撤销本次新增重点") : "") +
-    (model.error ? `<small role="status">${e(model.error)}${planButton("retry", "重试")}</small>` : "") + "</div>";
+  const buttons = future ? planButton("goal", "＋ 习惯") : "";
+  const error = model.error ? '<small role="status">' + e(model.error) + planButton("retry", "重试") + '</small>' : "";
+  return buttons || error ? '<div class="tp-bar">' + buttons + error + '</div>' : "";
 }
 export function scheduledList() {
   const rows = scheduledRows();

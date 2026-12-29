@@ -151,11 +151,10 @@ test('核数：每个号各算各的总数、有效、缺样本、名次和筛�
   assert.equal(z.groups.find(g=>g.writer==='反重力').m.全部稿件.list.some(row=>row.sample?.reads===333),true);
   // 筛选候选、榜上的名字只来自当前账号。
   const html=account=>writerBoardHtml(board(all,account),{...writerView({},account,new Date(NOW)),more:true},[]);
-  assert.match(html('Z极客'),/<option value="只在极客写的人"/);
+  assert.match(html('Z极客'),/>只在极客写的人<\/button>/);
   assert.doesNotMatch(html('V字'),/只在极客写的人/);
-  const choices=account=>html(account).match(/name="writer">(.+?)<\/select>/)[1];
-  assert.match(choices('V字'),/<option value="待核实"/);
-  assert.doesNotMatch(choices('Z极客'),/<option value="待核实"/,'Z极客 没有待核实的稿，候选里就没有');
+  assert.match(html('V字'),/>待核实<\/button>/);
+  assert.doesNotMatch(html('Z极客'),/>待核实<\/button>/);
   assert.match(html('V字'),/<h2>写手排行榜 · V字<\/h2>/);
   assert.doesNotMatch(html('V字'),/两号合榜|Z极客/);
   // 筛选后、换时间范围后同样只在这个号里算。
@@ -171,11 +170,11 @@ test('核数：每个号各算各的总数、有效、缺样本、名次和筛�
     assert.equal(board(all,account).rows.length,0);
   }
   const empty=writerBoardHtml(board(all.filter(row=>row.account==='V字'),'Z极客'),writerView({},'Z极客',new Date(NOW)),[]);
-  assert.match(empty,/Z极客 还没有写手数据。这里不会拿另一个号的数来凑。/);
+  assert.match(empty,/Z极客 还没有写手数据。/);
   assert.doesNotMatch(empty,/data-cell=/);
 });
 
-test('明细：榜上每个能点的数字，点开的文章数、分母、分子都和它对得上，而且全是当前账号的',async t=>{
+test('点名字只看当前账号的稿件，所有原有统计仍与明细的分子、分母一致',async t=>{
   const app=bench(t);seed(app);
   const all=(await app.get('writers')).data.rows;
   const median=list=>{const s=[...list].sort((a,b)=>a-b),n=s.length;return n?(s[Math.floor(n/2)]+s[Math.floor((n-1)/2)])/2:null;};
@@ -185,11 +184,22 @@ test('明细：榜上每个能点的数字，点开的文章数、分母、分�
     const model=board(all,account),links=[];
     for(const g of model.groups)view.open.add(JSON.stringify(['main',g.writer,g.category]));
     const html=writerBoardHtml(model,view,links);
-    assert.ok(links.length>100,'榜单、全部指标、交叉比较、改稿、风险各处的数字都能点');
+    assert.deepEqual(links.map(link=>link.writer),model.groups.map(g=>g.writer));
+    assert.ok(links.every(link=>link.key==='全部稿件'&&link.scope==='main'));
+    for(const link of links){
+      const cell=writerCell(model,link),detail=writerDetailHtml(model,link,NOW);
+      assert.ok(cell.list.every(r=>r.account===account&&r.writer===link.writer));
+      assert.equal((detail.match(/class="writer-detail-item"/g)||[]).length,cell.list.length);
+      assert.ok(detail.includes(link.writer+' · '+cell.list.length+' 篇稿件'));
+    }
     assert.equal((html.match(/data-cell="/g)||[]).length,links.length);
     assert.doesNotMatch(html,/ style=/,'不写行内样式');
     let checked=0;
-    for(const link of links) {
+    const metricsOf=(groups,scope)=>groups.flatMap(g=>Object.keys(g.m)
+      .filter(key=>key!=='全部稿件').map(key=>({scope,writer:g.writer,category:g.category,key})));
+    const metrics=[...metricsOf(model.groups,'main'),...metricsOf(model.parts,'part')];
+    assert.ok(metrics.length>100);
+    for(const link of metrics) {
       const cell=writerCell(model,link);
       assert.ok(cell,'找得到这一格：'+JSON.stringify(link));
       assert.ok(cell.list.every(row=>row.account===account),JSON.stringify(link));
@@ -277,7 +287,7 @@ test('切号和迟到的回话：各号各记各的筛选；切走就收掉明�
   assert.deepEqual(await old,{rows:[row('Z极客','Gemini网页版')]});
 });
 
-test('页面：写手排行榜和驾驶舱、文章详情用同一条账号切换；首屏三列，其余指标展开能看到',()=>{
+test('页面：写手排行榜和驾驶舱、文章详情用同一条账号切换；只显示六列，点名字看稿件',()=>{
   for(const account of writerAccounts) {
     const html=renderContentReviewContent({articles:[]},{account,secondary:'writers',filters:{}});
     const tabs=[...html.matchAll(/<button[^>]*data-review-account="([^"]+)"[^>]*aria-pressed="(true|false)"/g)].map(m=>[m[1],m[2]]);
@@ -295,13 +305,19 @@ test('页面：写手排行榜和驾驶舱、文章详情用同一条账号切�
   view.open.add(JSON.stringify(['main','Claude','']));view.sections.add('proof');
   const links=[],open=writerBoardHtml(model,view,links);
   const keys=links.filter(link=>link.scope==='main').map(link=>link.key);
-  assert.deepEqual(keys.sort(),Object.keys(model.groups[0].m).sort(),'展开后所有指标都能对应到稿件');
+  assert.deepEqual(keys,['全部稿件']);
+  assert.deepEqual([...closed.matchAll(/<th scope="col"[^>]*>([^<]+)<\/th>/g)].map(m=>m[1]),
+    ['名次','写手','有效篇数','阅读中位数','爆文率','扑文率']);
+  assert.doesNotMatch(closed,/全部指标|交叉比较|改稿与审稿|平台风险记录|筛选与排序|data-writer-form|writer-highlight/);
+  assert.match(closed,/name="range"/);
+  assert.match(closed,/有效稿满 10 篇/);
+  assert.doesNotMatch(open.split('<dialog')[0],/data-writer-form|全部指标/);
   assert.match(open,/<dialog class="writer-detail"/);
   assert.match(open,/补到 <strong>V字<\/strong> 名下/);
   assert.match(open,/<input type="hidden" name="account" value="V字">/);
 });
 
-test('榜首按中位数列出并列者，样本不足和待核实单列，其他排序不授名次',()=>{
+test('中位数并列第一后排第三，样本不足和待核实排在末尾且无名次',()=>{
   const make=(writer,n,reads)=>Array.from({length:n},(_,i)=>({account:'V字',writer,time:'2026-12-20 10:00',
     sample:{reads,age_hours:25},verdict:i<2?'爆':'中',risks:null}));
   const rows=[...make('甲',10,1234),...make('乙',10,1234),...make('丙',10,0),...make('丁',9,9000),...make('待核实',12,9999)];
@@ -311,19 +327,16 @@ test('榜首按中位数列出并列者，样本不足和待核实单列，其�
     return writerBoardHtml(writerBoardModel(rows,'V字',{...view.filters,...filters}),view);
   };
   const html=show();
-  assert.match(html,/甲、乙 · 并列第一.*阅读中位数 1,234/);
-  assert.match(html,/第 3 名/);
-  assert.match(html,/有效 10 篇/);
-  assert.match(html,/>20%<\/button>/);
-  assert.match(html,/未参评 · 2 组/);
-  assert.doesNotMatch(html,/丁|9,999|name="writer"/);
-  assert.match(show({},true),/主笔待核实 · 有效 12 篇/);
-  assert.match(show({},true),/样本少 · 有效 9 篇/);
-  assert.match(show({writer:'甲'}),/仅此一位达标/);
-  assert.match(show({writer:'丁'}),/当前没有符合排名条件的写手/);
-  for(const filters of [{sort:'最高阅读'},{direction:1},{writer:'待核实'}]){
-    const sorted=show(filters);
-    assert.doesNotMatch(sorted,/· 第一|writer-place|is-first/);
-    if(filters.sort)assert.match(sorted,/按最高阅读从高到低查看/);
-  }
+  assert.equal((html.match(/<tr class="is-first">\s*<td>1<\/td>/g)||[]).length,2);
+  assert.match(html,/<td>3<\/td>/);
+  assert.equal((html.match(/<td data-title="有效">10<\/td>/g)||[]).length,3);
+  assert.match(html,/>20%<\/td>/);
+  assert.equal((html.match(/class="is-unranked"/g)||[]).length,2);
+  assert.equal((html.match(/aria-label="未参评"/g)||[]).length,2);
+  assert.ok(html.indexOf('>丙</button>')<html.indexOf('>丁</button>'));
+  assert.ok(html.indexOf('>丙</button>')<html.indexOf('>待核实</button>'));
+  assert.match(show({writer:'甲'}),/is-first/);
+  assert.doesNotMatch(show({writer:'丁'}),/is-first/);
+  assert.equal(show({},true),html);
+  for(const filters of [{sort:'最高阅读'},{direction:1},{writer:'待核实'}])assert.doesNotMatch(show(filters),/is-first/);
 });

@@ -13,18 +13,14 @@ import {draftBuddyExcerpt} from './pages/fish-buddy-chat.mjs';
 import {BUDDY_CHAT_TEXT_MAX} from './fish-buddy-chat.mjs';
 import {noteRecordingCopies} from './recording-copy.mjs';
 import {installNoteOpener,noteScope,organizeSource,workspaceCall,validNoteId} from './note-workspace-api.mjs';
-import {advisedTask,splitNote,notePart,sketchPlan,selectedWords,nextIdeaAction} from './core/note-segments.mjs';
-import {quoteWithMark,workspaceHtml,rowsHtml,pieceOptions,pieceHtml,shelfRows,shelfFrame} from './note-workspace-view.mjs';
+import {advisedTask,splitNote,notePart,selectedWords,taskDraft,taskAnchor} from './core/note-segments.mjs';
+import {quoteWithMark,workspaceHtml,ideaOptions,shelfRows,shelfFrame} from './note-workspace-view.mjs';
 import {invalidate,observeNotes,mountTasks,toggleTask,expandTasks} from './note-workspace-index.mjs';
 
 const alertOf=(err,fallback='暂时无法读取，请重试。')=>err?.name==='AbortError'?'':err?.message||fallback;
 const ctxLive=m=>m.root.isConnected&&m.scope===noteScope()&&m.serial===runtime.modalRequestVersion;
 const by=(parent,sel)=>parent.querySelector(sel);
-const norm=text=>String(text||'').normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' ');
-const matchesTask=(p,t)=>!t.changed&&norm(p.text)===norm(t.text)&&(p.date||null)===(t.date||null)&&
-  (t.start===undefined||p.start===t.start&&p.end===t.end);
-const checked=m=>m.parts.filter(p=>p.checked);
-const pickedLabels=m=>[...m.root.querySelectorAll('[data-nw-label]:checked')].map(el=>el.value);
+const titles={todo:'转成待办',next:'添加下一步',idea:'放进想法池',excerpt:'摘录原话',tasks:'关联待办',refs:'原文与引用'};
 const selectionMsg='原文刚有变化，请重新打开再选。';
 
 async function afterLink(id,result,session,identity) {
@@ -46,7 +42,6 @@ async function linkAdvice(id,session,original,todos){
 }
 function showPoint(m,part){
   const area=by(m.root,'.nw-source');
-  area.open=true;
   const content=by(area,'.nw-original');
   by(area,'.nw-changed').hidden=!part?.changed;
   content.innerHTML=quoteWithMark(m.data.note,part);
@@ -60,155 +55,77 @@ function signal(m,text){
   target.textContent=text;
   if(text)target.scrollIntoView({block:'nearest'});
 }
-function update(m){
-  const count=checked(m).length,labels=pickedLabels(m).length;
-  const accept=by(m.root,'[data-nw-apply]');
-  accept.disabled=m.busy||!(count+labels);
-  accept.textContent=m.busy?'正在保存…':count+labels?'保存所选 · '+(count+labels):'保存所选';
-  by(m.root,'[data-nw-preview]').disabled=m.busy||!count;
-  by(m.root,'[data-nw-more]').hidden=m.visible>=m.parts.length;
-  for(const el of m.root.querySelectorAll('[data-nw-row]')){
-    el.classList.toggle('nw-chosen',Boolean(m.parts[Number(el.dataset.nwRow)]?.checked));
-  }
+function modelFor(data,options,session){
+  const {note,references,tasks}=data,{mode}=options;
+  if(options.original!==undefined&&options.original!==note.text)throw Error(selectionMsg);
+  const point=references.find(r=>r.id===options.point)||(options.todo?tasks.find(t=>t.original===options.todo||t.id===options.todo):null);
+  const part=mode==='todo'||mode==='next'?taskDraft(data,options,point,adviceForNote(note),bjtDate()):null;
+  return {data,point,mode,part,scope:session,identity:notesIdentityNow()};
 }
-function kindOptions(m,index){
-  const p=m.parts[index];
-  by(m.root,'[data-nw-row="'+index+'"] .nw-edit').innerHTML=pieceOptions(index,p,m.pool,m.today);
-}
-function noteChange(m,target){
-  const row=target.closest('[data-nw-row]');
-  if(!row){update(m);return;}
-  const index=Number(row.dataset.nwRow),part=m.parts[index];
-  if(!part)return;
-  const ds=target.dataset;
-  if('nwCheck' in ds)part.checked=target.checked;
-  if('nwKind' in ds&&part.kind!==target.value){
-    part.kind=target.value;
-    part.checked=Boolean(part.kind);
-    by(row,'[data-nw-check]').checked=part.checked;
-    kindOptions(m,index);
-  }
-  if('nwText' in ds)part.text=target.value;
-  if('nwTarget' in ds)part.target=target.value;
-  if('nwDay' in ds)part.date=target.value;
-  if('nwWhen' in ds){
-    const value=target.value,input=by(row,'[data-nw-day]');
-    input.hidden=value!=='date';
-    if(value===part.defaultSchedule?.key)Object.assign(part,part.defaultSchedule.spec);
-    else {
-      part.date=input.hidden?null:input.value;
-      part.period=value&&value!=='date'?value:null;
-      part.recurrence=null;part.due_date=null;
-    }
-  }
-  update(m);
-}
-function copyRow(m,part){
-  if(m.parts.length>=5000)throw Error('片段过多，请分次整理。');
-  const next={...part,source:m.data.note.id,kind:'',checked:false,ai:false,existing:false,referenced:false};
-  m.parts.splice(m.visible,0,next);
-  const index=m.visible++;
-  by(m.root,'.nw-pieces').insertAdjacentHTML('beforeend',pieceHtml(next,index,m));
-  const row=by(m.root,'[data-nw-row="'+index+'"]');
-  row.scrollIntoView({block:'center'});by(row,'[data-nw-kind]').focus({preventScroll:true});
-  update(m);
-}
-function customRange(m){
-  const text=m.data.note.text,box=by(m.root,'.nw-custom textarea');
-  // Textareas collapse CRLF to LF. Keep original UTF-16 offsets, including emoji.
+function chosenExcerpt(m){
+  const {text,date}=m.data.note,box=by(m.root,'[data-nw-excerpt]');
+  // textarea 把换行转成 LF。写入仍使用原文的 UTF-16 位置。
   const offset=n=>{
     if(!text.includes('\r\n'))return n;
     let i=0;
     while(n-->0&&i<text.length){if(text[i]==='\r'&&text[i+1]==='\n')i++;i++;}
     return i;
   };
-  const part=notePart(text,offset(box.selectionStart),offset(box.selectionEnd),m.data.note.date);
-  if(!part)throw Error('请在原文里选中要用的那一句。');
-  by(m.root,'.nw-custom').hidden=true;
-  copyRow(m,part);
+  const selected=box.selectionEnd>box.selectionStart;
+  const part=notePart(text,selected?offset(box.selectionStart):0,selected?offset(box.selectionEnd):text.length,date);
+  if(!part)throw Error('请选中要用的那句话。');
+  return part;
 }
-function modelFor(data,options,session) {
-  const {note,references,tasks}=data,today=bjtDate(),advice=adviceForNote(note),mode=options.mode;
-  const point=references.find(r=>r.id===options.point)||(options.todo?tasks.find(t=>t.original===options.todo):null);
-  const parts=sketchPlan(note,advice,today);
-  if(mode==='todo'||mode==='next'||mode==='idea'){
-    const kind=mode==='idea'?'idea':'todo';
-    const hit=point&&!point.changed&&notePart(note.text,point.start,point.end,note.date,kind);
-    const proposed=parts.filter(p=>p.kind===kind&&!tasks.some(t=>matchesTask(p,t)));
-    if(hit||!proposed.length||mode==='next'){
-      const match=hit||parts.find(p=>p.kind==='idea')||parts[0]||notePart(note.text,0,note.text.length,note.date,kind);
-      if(match){
-        const next=mode==='next'||(mode==='todo'&&Boolean(hit)&&!proposed.length);
-        if(!next&&parts.includes(match))Object.assign(match,{kind,checked:true});
-        else parts.unshift({...match,kind,checked:true,...(next?
-          {...nextIdeaAction(match,advice,tasks),date:null,period:null,recurrence:null,due_date:null}:{})});
-      }
-    }else if(proposed.length===1)proposed[0].checked=true;
-    parts.sort((a,b)=>Number(b.kind===kind)-Number(a.kind===kind));
+function formChoice(m){
+  if(m.part){
+    const text=by(m.root,'[data-nw-text]').value.trim();
+    if(!text)throw Error('请补上待办内容。');
+    const {start,end}=taskAnchor(m.data.note,m.part,text,m.point);
+    return {kind:'todo',text,date:by(m.root,'[data-nw-day]').value||null,start,end,period:null,recurrence:null,due_date:null};
   }
-  for(const p of parts){
-    p.source=note.id;
-    if(p.recurrence||p.due_date){
-      const {period,recurrence,due_date}=p;
-      p.defaultSchedule={key:recurrence||due_date,spec:{date:null,period,recurrence,due_date}};
-    }
-    p.existing=p.kind==='todo'&&tasks.some(t=>matchesTask(p,t));
-    p.referenced=references.some(r=>!r.changed&&r.start===p.start&&r.end===p.end&&r.kind===p.kind);
-    if(p.existing||p.referenced)p.checked=false;
-  }
-  return {data,parts,point,mode,scope:session,today,advice,identity:notesIdentityNow(),visible:Math.min(6,parts.length)};
-}
-
-function toChoice(p) {
-  const {kind,start,end}=p;
-  if(!kind)throw Error('请给勾选的每一段选一个去向。');
-  if(kind==='todo'){
-    if(!p.text.trim())throw Error('请补上待办内容。');
-    if(p.date==='')throw Error('请选好执行日期，或改成待安排。');
-    return {start,end,kind,text:p.text.trim(),date:p.date||null,
-      period:p.period||null,recurrence:p.recurrence||null,due_date:p.due_date||null};
-  }
-  return {start,end,kind,...(kind==='idea'&&p.target?{idea:p.target}:{})};
+  const {start,end}=chosenExcerpt(m),kind=by(m.root,'[data-nw-kind]').value,target=by(m.root,'[data-nw-target]').value;
+  return {start,end,kind,...(kind==='idea'&&target?{idea:target}:{})};
 }
 async function saveSelection(m){
-  const {id,version}=m.data.note,choices=checked(m).map(toChoice),labels=pickedLabels(m);
-  if(m.busy||!choices.length&&!labels.length)return;
-  const payload={id,version,choices,labels};
+  if(m.busy||m.loading||!ctxLive(m))return;
+  const {id,version}=m.data.note,choice=formChoice(m);
+  const payload={id,version,choices:[choice],labels:[]};
   const signature=JSON.stringify(payload);
   if(m.signature!==signature){m.signature=signature;m.request=crypto.randomUUID();}
-  m.busy=true;update(m);
-  const controls=[...m.root.querySelectorAll('input,select,button:not([disabled])')].filter(el=>!el.disabled);
+  const controls=[...m.root.querySelectorAll('input,textarea,select,button')].filter(el=>!el.disabled);
+  const button=by(m.root,'[data-nw-apply]'),title=button.textContent;
+  m.busy=true;signal(m,'');
   for(const c of controls)c.disabled=true;
+  button.textContent='正在保存…';
   try{
     const result=await workspaceCall(null,{...payload,request_id:m.request},{scope:m.scope});
     if(!ctxLive(m))return;
-    const counts=[result.tasks.length&&'待办 '+result.tasks.length,result.refs.length&&'引用 '+result.refs.length,
-      result.labels.length&&'标签 '+result.labels.length,result.skipped&&'已跳过重复 '+result.skipped].filter(Boolean);
     closeModal();
-    toast(counts.join(' · ')||'已保留原有的关联');
+    toast(result.skipped?'已有相同关联':choice.kind==='todo'?'已添加待办，已关联原话':choice.kind==='idea'?'已放进想法池':'已保存摘录');
     quietNoteAdvice(id);
     await afterLink(id,result,m.scope,m.identity);
   }finally{
     m.busy=false;
-    if(ctxLive(m)){for(const c of controls)c.disabled=false;update(m);}
+    if(ctxLive(m)){for(const c of controls)c.disabled=false;button.textContent=title;}
   }
 }
 async function loadTargets(m,button){
-  if(m.pool||m.loading)return;
-  m.loading=true;
-  button.disabled=true;
+  if(m.loading)return;
+  m.loading=true;button.disabled=true;
   try{
     const {items}=await workspaceCall({pool:'1'},null,{scope:m.scope,context:m.context});
     if(!ctxLive(m))return;
-    m.pool=items.filter(i=>i.id!==m.data.note.id);
-    for(let i=0;i<m.visible;i++)if(m.parts[i].kind==='idea')kindOptions(m,i);
-    if(!m.pool.length)signal(m,'还没有其他想法。可以先把这一句放进想法池。');
+    const pool=items.filter(i=>i.id!==m.data.note.id),select=by(m.root,'[data-nw-target]');
+    if(!pool.length)return signal(m,'还没有其他想法，可以先保存为新想法。');
+    select.innerHTML=ideaOptions(pool);
+    select.hidden=false;button.hidden=true;select.focus();
   }finally{button.disabled=false;m.loading=false;}
 }
 function preview(m,show) {
   const panel=by(m.root,'.nw-preview');
   if(show) {
-    m.words=selectedWords(m.data.note,checked(m));
+    m.excerpt=chosenExcerpt(m);
+    m.words=selectedWords(m.data.note,[m.excerpt]);
     if(m.words.length>BUDDY_CHAT_TEXT_MAX)throw Error('这次原话超过 '+BUDDY_CHAT_TEXT_MAX+' 字，请少选一些。');
     by(panel,'.nw-say').textContent=m.words;
   }else{
@@ -224,7 +141,7 @@ async function toBuddy(m,who) {
   try{
     const {note}=await workspaceCall({note:m.data.note.id},null,{scope:m.scope,context:m.context});
     if(!ctxLive(m))return;
-    if(note.version!==m.data.note.version||selectedWords(note,checked(m))!==m.words)throw Error(selectionMsg);
+    if(note.version!==m.data.note.version||selectedWords(note,[m.excerpt])!==m.words)throw Error(selectionMsg);
     const words=m.words;
     if(by(m.root,'.nw-say').textContent!==words||by(m.root,'.nw-preview').hidden)return;
     await navigate('buddy',undefined,true);
@@ -241,25 +158,8 @@ async function toBuddy(m,who) {
 async function sheetClick(m,target) {
   if(m.busy)return;
   const ds=target.dataset;
-  signal(m,'');
-  if('nwMore' in ds){
-    const from=m.visible;
-    m.visible=Math.min(m.parts.length,from+8);
-    by(m.root,'.nw-pieces').insertAdjacentHTML('beforeend',rowsHtml(m,from));
-    update(m);return;
-  }
-  if('nwShow' in ds)return showPoint(m,m.parts[Number(ds.nwShow)]);
   if('nwRef' in ds)return showPoint(m,m.data.references.find(r=>r.id===ds.nwRef));
-  if('nwSelect' in ds){
-    const panel=by(m.root,'.nw-custom'),area=by(panel,'textarea');
-    panel.hidden=!panel.hidden;
-    if(!panel.hidden){area.value=m.data.note.text;area.focus();area.scrollIntoView({block:'nearest'});}
-    return;
-  }
-  if('nwDuplicate' in ds)return copyRow(m,m.parts[Number(ds.nwDuplicate)]);
-  if('nwRange' in ds)return customRange(m);
   if('nwIdeas' in ds)return loadTargets(m,target);
-  if('nwApply' in ds)return saveSelection(m);
   if('nwPreview' in ds)return preview(m,true);
   if('nwBack' in ds)return preview(m,false);
   if('nwShare' in ds)return toBuddy(m,ds.nwShare);
@@ -275,7 +175,7 @@ async function openSource(id,options) {
   const session=noteScope();
   if(!session)return;
   closePopover();
-  openModal('整理碎碎念','<div class="nw-sheet hdy-wait" role="status">正在核对原文和关联…</div>');
+  openModal(titles[options.mode]||'碎碎念原文','<div class="nw-sheet hdy-wait" role="status">正在核对原文和关联…</div>');
   const serial=runtime.modalRequestVersion,context=beginModalRequests();
   const body=by(document,'#overlay .modal-body');
   if(!body)return;
@@ -287,22 +187,24 @@ async function openSource(id,options) {
     body.innerHTML=workspaceHtml(m);m.root=body.firstElementChild;
     const own=by(document,'#overlay .modal');
     own?.classList.add('nw-modal');
-    noteRecordingCopies(by(m.root,'.nw-copies'),{id,recordingCopies:data.note.recording_copies},false);
-    mountTasks(by(m.root,'.nw-task-list')||m.root,id,data.tasks,session,m);
-    m.root.addEventListener('input',event=>{
-      if(ctxLive(m)&&event.target.matches('input,select'))noteChange(m,event.target);
+    const copies=by(m.root,'.nw-copies');
+    if(copies)noteRecordingCopies(copies,{id,recordingCopies:data.note.recording_copies},false);
+    mountTasks(by(m.root,'.nw-task-list'),id,data.tasks,session,m);
+    by(m.root,'[data-nw-form]')?.addEventListener('submit',event=>{
+      event.preventDefault();
+      void saveSelection(m).catch(err=>{if(ctxLive(m))signal(m,alertOf(err));});
     });
-    m.root.addEventListener('change',event=>{
-      if(ctxLive(m)&&event.target.matches('input,select'))noteChange(m,event.target);
+    by(m.root,'[data-nw-kind]')?.addEventListener('change',event=>{
+      by(m.root,'[data-nw-link-idea]').hidden=event.target.value!=='idea';
+      signal(m,'');
     });
     m.root.addEventListener('click',event=>{
       const button=event.target.closest('button');
       if(!button||!ctxLive(m))return;
       void sheetClick(m,button).catch(err=>{if(ctxLive(m))signal(m,alertOf(err));});
     });
-    update(m);
     by(own,'.modal-head button')?.focus({preventScroll:true});
-    if(m.point)requestAnimationFrame(()=>{if(ctxLive(m))showPoint(m,m.point);});
+    if(m.point&&by(m.root,'.nw-source'))requestAnimationFrame(()=>{if(ctxLive(m))showPoint(m,m.point);});
   }catch(error){
     if(live()){body.textContent=alertOf(error);body.setAttribute('role','alert');}
   }
@@ -317,7 +219,7 @@ async function shelfPage(m) {
     const {items,next}=await workspaceCall({shelf:m.kind,...(m.before?{before:m.before}:{})},null,m);
     if(!ctxLive(m))return;
     list.insertAdjacentHTML('beforeend',shelfRows(items));
-    message.textContent=list.firstChild?'':'还没有素材。打开一条碎碎念，点「整理」即可添加。';
+    message.textContent=list.firstChild?'':'还没有素材。在碎碎念的「⋯」里选「摘录原话」即可添加。';
     m.before=next;more.hidden=!next;
   }catch(error){
     if(ctxLive(m)){message.textContent=alertOf(error);more.textContent='重试';more.hidden=false;}
@@ -327,6 +229,7 @@ async function shelfPage(m) {
 }
 function openShelf(kind) {
   if(!['diary','writing','book'].includes(kind)||!noteScope())return;
+  closePopover();
   openModal('我的素材',shelfFrame(kind));
   const root=by(document,'#overlay .nw-shelf');
   if(!root)return;

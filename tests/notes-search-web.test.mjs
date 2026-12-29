@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {earlierNoteSources, noteSearchQuery, noteSearchResults} from '../web/core/notes-search.mjs';
+import {earlierNoteSources, noteSearchQuery, noteSearchResults, withoutNoteFilter} from '../web/core/notes-search.mjs';
 import {groupNoteCards} from '../web/notes-cards.mjs';
 import {labelMatches} from '../web/note-label-pins.mjs';
 import {noteActions, notePreview, revealNoteText} from '../web/notes-preview.mjs';
@@ -21,6 +21,19 @@ test('碎碎念组合查找能识别跨年、周一开始的整周、闰日和�
   assert.equal(query('2023-02-29 计划'),null);
   assert.equal(query('2023年3月到2月'),null);
   assert.equal(query('普通 待办'),null);
+});
+test('逐一取消日期和标签，保留关键词。最后一个条件取消后恢复全站搜索',()=>{
+  const all=query('上个月 #工作 第一次提到青团');
+  const left=withoutNoteFilter(all,'date');
+  assert.deepEqual(left.query,query('#工作 第一次提到青团'));
+  assert.equal(left.text,'#工作 第一次提到 青团');
+  const one=withoutNoteFilter(left.query,'label');
+  assert.deepEqual(withoutNoteFilter(one.query,'first'),{text:'青团',query:null});
+  const keep=withoutNoteFilter(all,'label');
+  assert.deepEqual(query(keep.text),{...all,label:''});
+  assert.deepEqual(withoutNoteFilter(query('昨天 #生活'),'date'),{text:'#生活',query:query('#生活')});
+  assert.deepEqual(withoutNoteFilter(query('#生活'),'label'),{text:'',query:null});
+  assert.deepEqual(withoutNoteFilter(query('昨天 今天'),'date'),{text:'今天',query:null});
 });
 test('本机查找按同一个日期、父标签和全部词过滤，网站已翻过的旧副本不算，保留本机改动',()=>{
   const row=(id,date,labels=['旅行/江南'],text='桂花 青团')=>({source:'life',id,date,labels,text,created_at:date+'T01:00:00Z'});

@@ -86,7 +86,7 @@ test('article rows contain nine columns and isolate references and details', () 
   const html=render(input,{secondary:'articles'}), row=html.match(/<tr data-review-row="a">([\s\S]*?)<\/tr>/)?.[1];
   assert.ok(row); assert.equal((row.match(/<td\b/g)||[]).length,6);
   const fullRow=render(input,{secondary:'articles',filters:{group:'@table',range:'all',density:'full'}}).match(/<tr data-review-row="a">([\s\S]*?)<\/tr>/)?.[1];
-  assert.equal((fullRow.match(/<td\b/g)||[]).length,9);
+  assert.equal(fullRow,row);
   assert.doesNotMatch(row,/REFERENCE_TITLE/);
   assert.doesNotMatch(row,/OTHER_REASON|RULE_ONLY_IN_MANUAL/);
   const otherRow=html.match(/<tr data-review-row="b">([\s\S]*?)<\/tr>/)?.[1];

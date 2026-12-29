@@ -16,7 +16,17 @@ const ui=(more={})=>({form:null,tested:{},accounts:{},messages:{},folds:{},...mo
 const box=(providers,more={})=>({view:{version:1,providers,features:[],info:[],notices:[],...more},error:'',busy:'',models:{}});
 const three=(openai=[],claude=[],gemini=[])=>[card('openai',openai),card('claude',claude),card('gemini',gemini)];
 
-test('一把钥匙都没有：三张卡都能直接添加，别的服务收着',()=>{
+test('打开只见服务、费用和异常。展开修改后可添加或替换钥匙，重画时保留表单',()=>{
+  const card1=card('openai',[key('a1b2')],{account:account({usage:{calls:3,estimated_usd:2.5},low:true})});
+  const html=renderProviderCards(box([card1]),ui());
+  assert.match(html,/data-ai-fold="provider:openai">/);
+  const summary=html.split('</summary>')[0];
+  assert.match(summary,/OpenAI[\s\S]*可用[\s\S]*约 \$2.50[\s\S]*估算余额偏低/);
+  assert.doesNotMatch(summary,/a1b2|校准|上移|删除|测试/);
+  assert.match(renderProviderCards(box([card1]),ui({folds:{'provider:openai':true}})),/data-ai-fold="provider:openai" open>/);
+});
+
+test('一把钥匙都没有：展开后都能添加，别的服务收着',()=>{
   const html=renderProviderCards(box(three()),ui());
   assert.deepEqual([...html.matchAll(/data-ai-provider="(\w+)"/g)].map(match=>match[1]),['openai','claude','gemini']);
   assert.equal(html.match(/>添加钥匙</g).length,3);

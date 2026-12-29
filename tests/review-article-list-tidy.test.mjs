@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {renderArticleList, articleDensity, articlePatternGroups, renderDetailPatterns} from '../web/pages/review-article-list.mjs';
+import {renderArticleList, articlePatternGroups, renderDetailPatterns} from '../web/pages/review-article-list.mjs';
 
 const article = {id:'a1',account:'V字',title:'合成文章',published_at:'2026-11-18T03:00:00Z',publish_status:'published',verdict:'中'};
 const snapshots = [
@@ -11,11 +11,14 @@ const withSample = (row,list) => ({...row,sample24h:list[0],reads_24h:list[0].re
 const vm = filters => ({now:'2026-11-21T10:00:00Z',filters:{range:'all',...filters},tags:null});
 const cell = (html,label) => html.match(new RegExp(`<td data-label="${label}"[^>]*>([\\s\\S]*?)</td>`))?.[1];
 
-test('compact shows four metrics; full adds the other three; unknown density falls back to compact', () => {
+test('文章列表只留四项核心指标，沿用旧偏好也不重复篇数', () => {
   const heads = html => [...html.matchAll(/<th scope="col" class="review-cell-([^"]+)"/g)].map(m => m[1]);
   assert.deepEqual(heads(renderArticleList([article],vm({}),snapshots,'')),['published','funnel','reads','ctr','completion_rate','avg_read_seconds']);
-  assert.equal(heads(renderArticleList([article],vm({density:'full'}),snapshots,'')).length,9);
-  assert.equal(articleDensity('wide'),'compact');
+  const old=renderArticleList([article],vm({density:'full'}),snapshots,'');
+  assert.equal(heads(old).length,6);
+  assert.doesNotMatch(old,/data-review-density|review-view-count/);
+  assert.equal((old.match(/review-summary-total/g)||[]).length,1);
+  assert.match(old,/data-review-article="a1"/);
 });
 
 test('reads and click rate stay on the 24h observation; completion and read time fall back to the latest collection', () => {

@@ -1,5 +1,6 @@
 // Synthetic, in-memory API only. Serve the built workbench and its assets from local files.
 import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {frontendSource} from './frontend-client.mjs';
 
@@ -47,7 +48,7 @@ try {
         errors.push(url.pathname); return route.abort();
       }
       if (url.pathname === '/app.js') return route.fulfill({contentType:'text/javascript',body:source});
-      return route.fulfill({path:new URL('../public'+(url.pathname === '/' ? '/index.html' : url.pathname),import.meta.url).pathname});
+      return route.fulfill({path:fileURLToPath(new URL('../public'+(url.pathname === '/' ? '/index.html' : url.pathname),import.meta.url))});
     });
     await context.addInitScript(value => localStorage.setItem('haoduoyu.skin',value),skin);
     const page = await context.newPage();
@@ -73,46 +74,34 @@ try {
     await click('[data-ai-row=b] summary');
     await el('[data-ai-row=b] .ai-report-markdown').waitFor();
     assert.equal(await el('[data-ai-row][open]').count(),1);
-    await click('[data-ai-unfold]');
-    assert.equal(await el('[data-ai-row][open] .ai-report-markdown').count(),4);
+    assert.equal(await el('#ai-read-by,#ai-read-axis,#ai-read-query,[data-ai-unfold],[data-ai-clear],.ai-weekly-note').count(),0);
     await snapshot('expanded');
-    await click('[data-ai-unfold]');
+    await click('[data-ai-row=b] summary');
     assert.equal(await el('[data-ai-row][open]').count(),0);
     await click('[data-ai-report-month="-1"]');
     await click('#ai-report-date-title');
     await snapshot('calendar');
     await click('[data-ai-report-select="2026-11-30"]');
-    await click('[data-ai-unfold]');
+    await click('[data-ai-row=late] summary');
+    await click('[data-ai-row=x] summary');
     const original = await el('[data-ai-row=late] .ai-report-markdown').innerText();
     assert.match(original,/只在第二页/);
     assert.equal(await el('[data-ai-row=x] img, [data-ai-row=x] script, [data-ai-row=x] svg[onload]').count(),0);
     await snapshot('work');
-    await el('#ai-read-by').selectOption('二哈');
-    await el('#ai-read-axis').selectOption('submitted');
-    assert.equal(await el('[data-ai-row]').count(),0);
+    await click('[data-ai-range]');
+    assert.equal(await el('[data-ai-row]').count(),2);
+    await click('[data-ai-range]');
+    assert.equal(await el('[data-ai-row]').count(),102);
+    const headings=await el('.ai-read-day > h3').allTextContents();
+    assert.match(headings[0],/12月3日/);
+    assert.match(headings.at(-1),/10月31日/);
+    await click('[data-ai-range]');
     await click('[data-ai-report-month="1"]');
     await click('#ai-report-date-title');
     await click('[data-ai-report-select="2026-12-03"]');
-    assert.equal(await el('[data-ai-row]').count(),1);
-    await click('[data-ai-row=late] summary');
-    await el('[data-ai-row=late] .ai-report-markdown').waitFor();
-    assert.equal(await el('[data-ai-row=late] .ai-report-markdown').innerText(),original);
-    assert.match(await el('[data-ai-row=late] summary').innerText(),/2026-11-30.*00:00/s);
-    await snapshot('submitted');
-    await el('#ai-read-axis').selectOption('work');
-    // Android keyboards may finish the composition without a further input event.
-    await el('#ai-read-query').evaluate(field => {
-      field.value='跨月检查';
-      field.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
-      field.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
-    });
-    assert.equal(await el('[data-ai-row]').count(),2);
-    await snapshot('search');
-    await el('#ai-read-query').fill('只在第二页');
-    assert.equal(await el('[data-ai-row]').count(),1);
-    await el('#ai-read-query').fill('二哈');
     assert.equal(await el('[data-ai-row]').count(),3);
-    await click('[data-ai-clear]');
+    assert.equal(await el('[data-ai-row=late]').count(),0,'补交的稿子只归实际工作日');
+    await snapshot('selected');
     assert.deepEqual(await page.evaluate(()=>probe.paths),['/ai-reports?offset=0','/ai-reports?offset=100']);
     await click('[data-ai-row=b] summary');
     await el('[data-ai-row=b] .ai-report-markdown').waitFor();
@@ -128,7 +117,7 @@ try {
     assert.match(await el('[data-ai-row=b][open] .ai-report-markdown').innerText(),/核对后补记/);
     await click('[data-ai-daily-tab=weekly]');
     await click('.review-weekly-older > summary');
-    assert.deepEqual(await el('.ai-weekly-state').allTextContents(),['等主人确认','已生效','状态未注明']);
+    assert.deepEqual(await el('.ai-weekly-state').allTextContents(),['等主人确认']);
     assert.deepEqual(await el('.ai-weekly-sign').allTextContents(),['二哈','二哈','未署名']);
     await snapshot('weekly');
     // The previous login's slow daily and weekly reads finish only after a fresh login on the same DOM.

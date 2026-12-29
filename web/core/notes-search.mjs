@@ -87,6 +87,19 @@ export function noteSearchQuery(input, today = dailyNotesToday(), known = []) {
   return {start, end, label, first, words};
 }
 
+// 取消一个条件时只改对应字段。余下的词可能也像日期或标签，不要再把它当条件解析一次。
+export function withoutNoteFilter(query, key) {
+  const next = {...query};
+  if (key === 'date') next.start = next.end = '';
+  if (key === 'label') next.label = '';
+  if (key === 'first') next.first = false;
+  const {start,end,label,first,words} = next;
+  const date = start === end ? start : start + ' 至 ' + end;
+  const tag = label && '#' + (/\s/.test(label) ? '「' + label + '」' : label);
+  const active = start || label || first && words;
+  return {text:active ? [date,tag,first && '第一次提到',words].filter(Boolean).join(' ') : words, query:active ? next : null};
+}
+
 const chronological = (a,b) => a.date.localeCompare(b.date) || String(a.created_at || '').localeCompare(b.created_at || '') ||
   itemKey(a).localeCompare(itemKey(b));
 export function noteSearchResults({noteQuery, local, remote, edges}, labelsOf) {

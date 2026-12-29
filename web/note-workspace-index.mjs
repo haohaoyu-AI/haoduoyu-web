@@ -32,7 +32,7 @@ function paintSoon(){
         clearPrivateIdeas();clearNoteWorkflow();
         if(by(document,'#overlay .nw-sheet'))closeModal();
         for(const el of document.querySelectorAll('[data-note-origin-for],[data-note-actions-for]')){
-          el.replaceChildren();delete el.dataset.noteUnlinked;
+          el.replaceChildren();delete el.dataset.noteUnlinked;delete el.dataset.nwKey;
           if(el.dataset.noteOriginFor)el.hidden=true;
         }
       }
@@ -53,7 +53,7 @@ function fetchBatch(type,ids,cache){
     for(const id of batch)cache.set(id,null);
     for(const entry of items)cache.set(entry.id,entry);
   }).catch(()=>{
-    // 不在断网时循环读取。点击整理仍可主动重试。
+    // 不在断网时循环读取。重新联网后再更新。
     if(ticket===epoch)for(const id of batch)cache.set(id,false);
   }).finally(()=>{
     if(ticket!==epoch)return;
@@ -71,7 +71,7 @@ function decorate(){
     const id=node.dataset.noteActionsFor;
     if(!validNoteId(id)||node.closest('[hidden]'))continue;
     const info=summaries.get(id),key=[id,info?.total,info?.done,info?.habits,info?.refs].join('|');
-    if(!node.firstChild||node.dataset.nwKey!==key){
+    if(node.dataset.nwKey!==key){
       const open=by(node,'.nw-inline');
       node.dataset.nwKey=key;
       node.innerHTML=summaryButtons(id,info);
@@ -80,7 +80,7 @@ function decorate(){
         by(node,'[data-nw-progress]').setAttribute('aria-expanded','true');
       }
     }
-    if(!summaries.has(id)&&near(node))notes.push(id);
+    if(!summaries.has(id)&&near(node.parentElement))notes.push(id);
   }
   for(const node of document.querySelectorAll('[data-note-origin-for]')){
     const id=node.dataset.noteOriginRoot||node.dataset.noteOriginFor;

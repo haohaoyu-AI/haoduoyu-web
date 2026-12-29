@@ -515,7 +515,7 @@ export function forgetTodoTotals() { focus.todoTotals.clear(); refreshTodoMeta()
 /** 网站有变化（别的设备结束专注、改标签）：画面上的待办重读累计和标签，旧数字先留着不闪。 */
 export function refreshTodoMeta() { focus.metaStale = true; focus.pendingIds = new Set(); loadTodoMeta(); }
 export function todoFocusMenuItems(attributes) {
-  return `<button data-action="todo-focus-start" ${attributes}>开始专注</button><button data-action="todo-tag" ${attributes}>设置标签</button>`;
+  return `<button data-action="todo-tag" ${attributes}>设置标签</button>`;
 }
 export function startTodoFocus({id, text}) {
   if (!id || !text) return;

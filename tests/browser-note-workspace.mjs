@@ -30,6 +30,8 @@ async function run({origin,today},width,height,skin){
     if(path==='/api/v1/auth/buddy-chat-devices')return ok({state:'allowed',grant:'synthetic',devices:[{current:true}]});
     if(path==='/api/v1/buddy/chat'&&method==='GET')return ok({device:'allowed',grant:'synthetic',
       chats:{aya:mockChat('aya'),erha:mockChat('erha')},desk:{on:{aya:'all',erha:'all'},slots:{aya:[0],erha:[0,1]}},can:{aya:'',erha:''}});
+    if(path==='/api/v1/buddy/chat/reader'&&method==='GET')return ok({device:'allowed',grant:'synthetic',chats:{reader:mockChat('reader')}});
+    if(path==='/api/v1/speech/realtime'&&method==='GET')return ok({enabled:false,configured:false});
     if(path.startsWith('/api/v1/buddy/')){errors.push('unexpected '+path);return route.abort();}
     if(path==='/api/v1/note-suggest')return ok({needs_model:false,enabled:false,off:true});
     return route.continue();
@@ -68,19 +70,44 @@ async function run({origin,today},width,height,skin){
     const other=await seed('想法：给小书桌做一盏小灯。其他想法等明年再说。');
     await seed('今天沿着湖边散步。树叶轻轻晃动，老朋友发来几张旅行照片。');
     await go('notes');
-    const organize=async()=>{await el(sel+' [data-nw-source="'+id+'"]:not([data-nw-mode])').click();await el(open).waitFor();};
-    await organize();
-    const items=async()=>page.locator('[data-nw-kind]').evaluateAll(list=>list.map(s=>s.value));
-    assert.deepEqual(await items(),['book','diary','todo','todo','writing','idea']);
+    const noteMenu=async key=>el('[data-note-entry="'+key+'"] [data-note-more]').click();
+    const apply=async()=>{
+      await el('[data-nw-apply]').click();
+      await el(open).waitFor({state:'detached'});
+    };
+    const convert=async(key=id)=>{
+      await noteMenu(key);await el('[data-note-todo]').click();
+      await el('[data-nw-day]').waitFor();
+      assert.equal(await page.locator('[data-nw-form] input, [data-nw-form] select, [data-nw-form] textarea').count(),2);
+    };
+    const excerpt=async(word,kind='writing',key=id)=>{
+      await noteMenu(key);await el('[data-nw-mode=excerpt]').click();
+      await el('[data-nw-excerpt]').evaluate((box,word)=>{
+        const start=box.value.indexOf(word);
+        if(start<0)throw Error('没有找到要摘录的原话');
+        box.setSelectionRange(start,start+word.length);
+      },word);
+      await el('[data-nw-kind]').selectOption(kind);
+    };
+    await el('[data-note-entry="'+id+'"]').waitFor();
+    assert.equal(await page.locator('[data-history-mode], [data-nw-label], [data-nw-check]').count(),0);
     await shot('note-select');
     assert.equal((await api('ideas/organize?note='+id)).references.length,0);
-    for(let i=0;i<6;i++)await el('[data-nw-check="'+i+'"]').check();
-    await el('[data-nw-text="2"]').fill('花市挑一束花');
-    await el('[data-nw-day="2"]').fill(today);
-    await el('[data-nw-when="3"]').selectOption('');
+    await convert();
+    assert.equal(await el('[data-nw-text]').inputValue(),'买花');
+    assert.equal(await el('[data-nw-day]').inputValue(),shift(today,1));
+    await el('[data-nw-text]').fill('花市挑一束花');
+    await el('[data-nw-day]').fill(today);
     await shot('note-save');
-    await el('[data-nw-apply]').click();
-    await el(open).waitFor({state:'detached'});
+    await apply();
+    await convert();
+    assert.equal(await el('[data-nw-text]').inputValue(),'寄书');
+    await el('[data-nw-day]').fill('');
+    await apply();
+    for(const [part,kind] of [[book,'book'],['今天很开心。','diary'],['可以写一篇关于植物的文章。','writing'],['还有一个想法：给书桌做盏阅读灯。','idea']]){
+      await excerpt(part,kind);
+      await apply();
+    }
     const actual=await api('ideas/organize?note='+id);
     assert.equal(actual.note.text,text);
     assert.equal(actual.references.length,4);
@@ -128,12 +155,10 @@ async function run({origin,today},width,height,skin){
     assert.match(await el('.nw-original mark').textContent(),/买花/);
     await shot('todo-origin');
     const changed=actual.tasks[0].id,habit=actual.tasks[1];
-    const linkedTask='.nw-sheet [data-nw-toggle="'+changed+'"]';
-    await el(linkedTask).click();
-    await el(linkedTask+'[aria-checked=true]').waitFor();
+    assert.equal(await page.locator('.nw-sheet [data-nw-form], .nw-sheet [data-nw-toggle]').count(),0);
     await close();
-    await page.waitForFunction(id=>document.getElementById('todo-check-'+id)?.checked||
-      !document.querySelector('#todo-main .daily-todo-row[data-id="'+id+'"]'),changed);
+    await el('#todo-check-'+changed).check({force:true});
+    await page.waitForFunction(id=>document.getElementById('todo-check-'+id)?.checked,changed);
     await go('notes');
     await el(sel+' '+taskSelector).click();
     await el(sel+' [data-nw-toggle="'+changed+'"][aria-checked=true]').click();
@@ -155,16 +180,20 @@ async function run({origin,today},width,height,skin){
     await shot('habit-return');
     await api('todos/plan/goal','POST',{...goal,token:randomUUID(),active:false,version:1},headers);
     await go('notes');
-    await el('[data-note-actions-for="'+other+'"] button').click();
-    await el('[data-nw-kind="0"]').selectOption('idea');
-    await el('[data-nw-check="0"]').check();
+    await excerpt('想法：给小书桌做一盏小灯。','idea',other);
     await el('[data-nw-ideas]').click();
-    await el('[data-nw-target="0"] option[value="'+id+'"]').waitFor({state:'attached'});
-    await el('[data-nw-target="0"]').selectOption(id);
+    await el('[data-nw-target] option[value="'+id+'"]').waitFor({state:'attached'});
+    await el('[data-nw-target]').selectOption(id);
     await el('[data-nw-apply]').click();
     await el(open).waitFor({state:'detached'});
     await go('ideas');
-    await el('[data-idea="'+id+'"] .nw-related summary').click();
+    const idea='[data-idea="'+id+'"]';
+    assert.equal(await page.locator('[data-nw-shelf]').count(),0);
+    await el(idea+' button[data-nw-point][data-nw-source="'+id+'"]:visible').click();
+    await el('.nw-original mark').waitFor();
+    assert.match(await el('.nw-original mark').textContent(),/阅读灯/);
+    await shot('idea-origin');await close();
+    await el(idea+' .nw-related summary').click();
     assert.match(await el('.nw-related').textContent(),/一盏小灯/);
     await shot('idea-refs');
     await el('.nw-related button').click();await el('.nw-original mark').waitFor();await close();
@@ -175,7 +204,9 @@ async function run({origin,today},width,height,skin){
     await page.reload();
     await el('[data-idea="'+id+'"][data-status=step]').waitFor();
     await shot('idea-step');
-    await el('[data-idea="'+id+'"] button[data-to="parked"]').click();
+    await el(idea+' [data-action=idea-more]').click();
+    assert.equal(await page.locator('button[data-to=parked][data-id="'+id+'"]').count(),1);
+    await el('button[data-to=parked][data-id="'+id+'"]').click();
     await el('[data-idea="'+id+'"]').waitFor({state:'detached'});
     await el('[data-action="ideas-filter"][data-filter=parked]').click();
     await el('[data-idea="'+id+'"] button[data-to=active]').click();
@@ -187,13 +218,17 @@ async function run({origin,today},width,height,skin){
     await api('todos/'+changed,'PATCH',{version:firstTodo.version+1,completed:true});
     await page.reload();
     await el('[data-idea="'+id+'"][data-status=step] button[data-to=active]').click();
-    await el('[data-nw-text="0"]').waitFor();
-    const proposed=await el('[data-nw-text="0"]').inputValue();
+    await el('[data-nw-text]').waitFor();
+    const proposed=await el('[data-nw-text]').inputValue();
     assert.match(proposed,/阅读灯/);
     assert.doesNotMatch(proposed,/温故而知新|寄书|植物/);
     assert.equal((await api('ideas/organize?note='+id)).tasks.length,2);
     await close();
     assert.equal((await api('ideas/organize?note='+id)).note.text,text);
+    await go('notes');await noteMenu(id);
+    await el('[data-nw-shelf=writing]').click();
+    await el('.nw-list button').waitFor();
+    assert.match(await el('.nw-list').textContent(),/植物/);
     await el('[data-nw-shelf="diary"]').click();
     await el('.nw-list button').waitFor();
     assert.match(await el('.nw-list').textContent(),/今天很开心/);
@@ -202,8 +237,8 @@ async function run({origin,today},width,height,skin){
     assert.equal(await el('.nw-original mark').textContent(),book);
     await shot('materials-original');await close();
     await go('diary');await el('#diary [data-nw-shelf=diary]').click();await el('.nw-list button').waitFor();await close();
-    await go('review');await el('.nw-writing').click();await el('.nw-list button').waitFor();
-    assert.match(await el('.nw-list').textContent(),/植物/);await close();
+    await go('review');
+    assert.equal(await page.locator('.nw-writing').count(),0);
     await go('notes');
     await el('button[data-action=open-reading]:visible').click();
     await page.getByRole('button',{name:'读书心得',exact:true}).click();
@@ -222,12 +257,12 @@ async function run({origin,today},width,height,skin){
     const separate=await seed('今天寄书。明天寄书。每月浇花。');
     const pair='[data-note-actions-for="'+separate+'"]';
     await go('notes');
-    await el(pair+' [data-nw-source]:not([data-nw-mode])').click();
-    await el('[data-nw-check="0"]').check();
-    await el('[data-nw-check="1"]').check();
-    assert.equal(await el('[data-nw-day="1"]').inputValue(),shift(today,1));
-    await el('[data-nw-apply]').click();
-    await el(open).waitFor({state:'detached'});
+    await convert(separate);
+    assert.equal(await el('[data-nw-day]').inputValue(),today);
+    await apply();
+    await convert(separate);
+    assert.equal(await el('[data-nw-day]').inputValue(),shift(today,1));
+    await apply();
     const choices=(await api('ideas/organize?note='+separate)).tasks;
     assert.deepEqual(choices.map(t=>[t.text,t.date]),[['寄书',today],['寄书',shift(today,1)]]);
     const recurring=await api('ideas/organize','POST',{id:separate,request_id:randomUUID(),version:1,choices:[
@@ -246,7 +281,8 @@ async function run({origin,today},width,height,skin){
     await api('unscheduled-todos/'+scheduled+'/move','POST',{date:today,version:1});
     await go('todos');
     const shiftTask=async()=>{
-      await el('[data-tp=star][data-id="'+scheduled+'"]').waitFor();
+      await el(menu).waitFor();
+      assert.equal(await page.locator('[data-tp=star][data-id="'+scheduled+'"]').count(),0);
       await el(menu).click();
       await el('[data-todo-move="'+tomorrow+'"]').click();
       await el('.toast.has-action:has-text("已改到")').waitFor();
@@ -273,22 +309,22 @@ async function run({origin,today},width,height,skin){
     assert.ok(dropped);
     assert.equal(retrace,1,'recover a lost receipt with one read, without a duplicate move');
     await go('notes');
-    await organize();await el('[data-nw-check="0"]').check();
+    await excerpt(book,'book');
     await el('[data-nw-preview]').click();
     assert.equal(await el('.nw-say').textContent(),book);
     await shot('excerpt-preview');
     await el('[data-nw-share=erha]').click();
     await page.waitForFunction(v=>document.querySelector('#buddy-chat[data-who=erha] .buddy-chat-text')?.value===v,book);
     await shot('excerpt-draft');
+    // Excerpts are deliberately memory-only, even after edits. Clear the
+    // excerpt first, then create a regular saved draft across navigation.
+    assert.equal(await page.evaluate(v=>Object.keys(localStorage).some(k=>k.startsWith('hdy-buddy-chat:')&&localStorage[k].includes(v)),book),false);
+    await el('.buddy-chat-text').fill('');
     await el('.buddy-chat-text').fill('已有一条草稿');
-    await go('notes');await organize();
-    await el('[data-nw-check="1"]').check();await el('[data-nw-preview]').click();await el('[data-nw-share=erha]').click();
+    await go('notes');await excerpt('今天很开心。','diary');
+    await el('[data-nw-preview]').click();await el('[data-nw-share=erha]').click();
     await page.waitForFunction(()=>document.querySelector('#buddy-chat[data-who=erha] .buddy-chat-text')?.value==='已有一条草稿');
-    await go('notes');await organize();
-    await el('[data-nw-select]').click();
-    await el('.nw-custom textarea').evaluate((el,word)=>el.setSelectionRange(el.value.indexOf(word),el.value.indexOf(word)+word.length),'温故而知新');
-    await el('[data-nw-range]').click();
-    await page.locator('[data-nw-kind]').last().selectOption('writing');
+    await go('notes');await excerpt('温故而知新');
     await el('[data-nw-preview]').click();
     assert.equal(await el('.nw-say').textContent(),'温故而知新');
     await el('[data-nw-back]').click();
