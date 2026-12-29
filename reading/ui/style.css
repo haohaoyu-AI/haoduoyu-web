@@ -639,6 +639,8 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
 @media(max-width:385px){
  #import span{display:none}
  #library #import .icon{margin:0}
+ #library .rail #filters{margin-right:0;padding-right:0;gap:0;justify-content:space-between}
+ #library .rail #filters button{font-size:13px;padding-inline:clamp(4px,calc(8vw - 21px),9px)}
  #reader .controls{gap:0}
  #reader .reader-bar .control:not(.to-desk){min-width:38px;padding:0 4px}
  #organize-bar button{padding:0 5px}
@@ -683,8 +685,12 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
 }
 @container(max-width:860px){
  #reader[data-bars=off]>.reader-bar:first-child:not(:has(:focus-visible)) #reader-tutor{
-  transform:translateY(100%);opacity:.86;background:var(--bg);border-radius:0 0 0 14px;
-  position:absolute;right:0;bottom:0;min-height:0;width:40px
+  transform:translateY(100%);background:transparent;box-shadow:none;padding:0;
+  position:absolute;right:0;bottom:0;min-height:0;width:44px;height:44px;display:flex;justify-content:flex-end
+ }
+ /* 手指仍有完整的点击区，睡猫只占文字的右侧留白。 */
+ #reader[data-bars=off]>.reader-bar:first-child:not(:has(:focus-visible)) #reader-tutor .book-cat{
+  width:clamp(22px,6cqw,36px);flex:none
  }
 }
 #record-tutor.control{width:48px;height:48px;padding:2px}

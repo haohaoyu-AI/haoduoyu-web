@@ -249,11 +249,24 @@ try{
   console.log('✓ 第二台设备收到读完、精准书签、记忆，可忘记，可选句存书签和按位置取消');
   const tiny=await pageFor(320,640);
   assert.equal(await tiny.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.ok(await tiny.locator('#filters').evaluate(f=>f.lastElementChild.getBoundingClientRect().right<=innerWidth),'窄屏下六项筛选完整显示');
   await tiny.click('#organize');
   await tiny.getByRole('button',{name:'选择《山中旧事》'}).click();
   assert.equal(await tiny.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await tiny.locator('#library').evaluate(el=>{el.scrollTop=0;document.scrollingElement.scrollTop=0;});
   await shot(tiny,'13-small');
+  await tiny.click('#organize');
+  await read(tiny);
+  await tiny.touchscreen.tap(160,320);
+  await tiny.locator('#reader[data-bars="off"]').waitFor();
+  await tiny.waitForTimeout(380);
+  assert.ok(await tiny.evaluate(()=>{
+    const cat=document.querySelector('#reader-tutor .book-cat').getBoundingClientRect();
+    const para=document.querySelector('#text p').getBoundingClientRect();
+    return cat.left>=para.right-1&&cat.top>=0&&cat.right<=innerWidth;
+  }),'收起工具栏后，猫留在右边且不遮正文');
+  await tiny.tap('#reader-tutor');
+  await tiny.locator('.tutor:not([hidden]) .tutor-ask').waitFor();
   assert.deepEqual(errors,[]);
   assert.ok(requests.every(s=>s.startsWith(origin)),'不请求站外内容');
 }finally{

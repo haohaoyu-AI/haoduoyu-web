@@ -33,6 +33,10 @@ if(onBack)$('return-home').onclick=e=>{e.preventDefault();desk();};
 for(const button of root.querySelectorAll('.to-desk'))button.onclick=desk;
 for(const mark of root.querySelectorAll('[data-icon]'))mark.innerHTML=icon(mark.dataset.icon);
 const query=$('query');
+const compactSearch=matchMedia('(max-width:420px)'),fullHint=query.placeholder;
+const hintSearch=()=>{query.placeholder=compactSearch.matches?'在书架找书':fullHint;};
+hintSearch();
+compactSearch.addEventListener?.('change',hintSearch,{signal:ui.signal});
 const page=$('library');
 // Windows 独立阅读小窗会先按书名寻找单卷。它找完才收起套书，以免续读时跳到另一本。
 const widget=!onBack&&typeof window.chrome?.webview?.postMessage==='function';
@@ -138,7 +142,11 @@ function learnCovers(table){
   covers.learn(table);
   checked=verdicts(table);
 }
-const choice=(book,key)=>preferences.get(key+':'+book.id)??(book.read?preferences.get(key+':weread-'+book.read.id):null);
+const choice=(book,key)=>{
+  const primary=key+':'+book.id;
+  // 归并前在微信读书上选过，归并后又明确恢复自动时，不再用那份旧选择。
+  return preferences.stamp(primary)||!book.read?preferences.get(primary):preferences.get(key+':weread-'+book.read.id);
+};
 function arrange(){
   shelf=buildShelf({local,drive,weread,meta,links,checked}).map(book=>({...book,manual:choice(book,'state'),now:state(book)}))
     .sort((a,b)=>b.now.at-a.now.at||a.title.localeCompare(b.title,'zh'));

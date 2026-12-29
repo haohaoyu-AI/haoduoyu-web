@@ -578,7 +578,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   async function precise(pick){
     if(marking||!current?.ready||!textual()||!Number.isInteger(pick.paragraph))return;
     const active=current,source={...place(pick),focus:pick.focus||0};
-    const duplicate=(active.spots||[]).find(n=>n.precise&&['chapter','paragraph','start','quote'].every(k=>n.source[k]===source[k]));
+    const duplicate=(active.spots||[]).find(n=>n.precise&&['chapter','paragraph','start'].every(k=>n.source[k]===source[k]));
     marking=true;
     try{
       remember();
