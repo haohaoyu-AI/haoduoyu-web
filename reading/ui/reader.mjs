@@ -377,15 +377,19 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       const delta=target.getBoundingClientRect().top-bars.pane().top;
       view.scrollTop+=delta-16;
     }
+    const placed=view.scrollTop,initialHeight=view.scrollHeight;
     meter();
     await frame();
     if(signal.aborted)return;
     current.ready=true;
     current.top=view.scrollTop;
+    // 第一屏绘制和下一帧之间，滚动事件可能先于 ready 到达。只补记排版未变时的实际移动。
+    const moved=!app.dataset.paused&&initialHeight===view.scrollHeight&&Math.abs(current.top-placed)>1;
+    if(moved)meter();
     // 字一露出来就选了的，这时补上浮条。
     menu.look();
     void decorate();
-    if(explicit)schedule();
+    if(explicit||moved)schedule();
     arm();
     return true;
   }

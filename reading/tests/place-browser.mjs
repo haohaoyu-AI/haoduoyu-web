@@ -9,11 +9,19 @@ const show=(ok,what)=>{console.log((ok?'✓ ':'✗ ')+what);if(!ok)wrong.push(wh
 const chapter=name=>[name,...Array.from({length:30},(_,i)=>`合成段落 ${i+1}。山路绕过竹林，溪水在石头间慢慢流过，远处有人推着小车往桥边走去。天色一点点暗下来，灯一盏一盏地亮了。`)].join('\n');
 // 几种屏幕一起走，各看各的书，不然会当成几台设备在读同一本。
 const bookFor=name=>Buffer.from(['第一回　纸船出发','第二回　雨后小院','第三回　灯下'].map(chapter).join('\n')+'\n'+name);
-async function open(name,width,height,phone){
+async function open(name,width,height,phone,firstScroll=0){
   const page=await browser.newPage({viewport:{width,height},...(phone?{isMobile:true,hasTouch:true}:{})});
   page.setDefaultTimeout(15000);
   await page.goto(origin+'/reading/');
   await page.locator('#import:enabled').waitFor();
+  if(firstScroll)await page.evaluate(y=>{
+    const changed=new MutationObserver(()=>{
+      if(!document.querySelector('#text h1'))return;
+      changed.disconnect();
+      document.querySelector('#viewport').scrollTop=y;
+    });
+    changed.observe(document.querySelector('#text'),{childList:true});
+  },firstScroll);
   await page.setInputFiles('#file',{name:'合成的书.txt',mimeType:'text/plain',buffer:bookFor(name)});
   await page.locator('#reader:not([hidden]) #text h1').waitFor();
   return page;
@@ -117,6 +125,19 @@ const cases=[['手机 390',390,760,true],['窄手机 320',320,640,true],['横过
     is(near(await top(page),here)||(await top(page)).line===here.line,`${name}：开着转成横的再关上，最上面还是那一段 ${JSON.stringify([here,await top(page)])}`);
   }
   await page.close();
+});
+// 确定性地让第一次滚动发生在正文挂上之后、浏览器的下一帧之前。
+cases.push(async is=>{
+  const name='首屏就往下读',page=await open(name,760,390,true,700);
+  try{
+    const id='local-'+createHash('sha256').update(bookFor(name)).digest('hex');
+    await page.waitForTimeout(1400);
+    const saved=await progress(page,id),value=await page.locator('#seek').inputValue();
+    is(await at(page)===700&&saved?.offset>0&&Number(value)>0,'横屏刚打开就往下读，也能记住第一屏和进度条');
+    await ask(page);
+    await page.waitForTimeout(1200);
+    is(!!saved&&same(await progress(page,id),saved)&&await page.locator('#seek').inputValue()===value,'立即问小书童，不改第一屏刚记下的位置');
+  }finally{await page.close();}
 });
 // 这几样各用各的书。一段话长短不一，换行不同时按比例算就对不上原处。
 const long=(name,n=70)=>['第一回　潮水',...Array.from({length:n},(_,i)=>`第${i+1}段，`+'老周把船系在码头边的木桩上，抬头看见云从西山那边压过来，镇上的人都在收晾着的鱼干。'.repeat(1+(i*7+3)%5)),name].join('\n');
