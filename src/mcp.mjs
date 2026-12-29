@@ -18,12 +18,16 @@ export const MCP_PATHS=['/mcp','/oauth/register','/oauth/authorize','/oauth/toke
   '/.well-known/oauth-authorization-server','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'];
 // Muse（Meta 的助理）的回调只认这一整串，一个字符都不能多不能少：不按域名、不按前缀放行。
 const MUSE_REDIRECT='https://agent.meta.ai/api/hatch/oauth/callback';
+// https://docs.grok.com/build/agents-window/mcp#static-redirect-url
+// The other registered address is the existing localhost callback. The form
+// already includes its selected redirect origin, so don't add this origin to unrelated forms.
+const GROK_REDIRECT='https://www.cursor.com/agents/mcp/oauth/callback';
 const REDIRECTS=['https://claude.ai/api/mcp/auth_callback','https://claude.com/api/mcp/auth_callback',MUSE_REDIRECT];
 // Also ChatGPT's connectors and Codex on the owner's own computer (a loopback callback, RFC 8252); PKCE is required either way.
-const allowed=uri=>REDIRECTS.includes(uri)||/^https:\/\/chatgpt\.com\/connector[A-Za-z0-9_/-]*$/.test(uri)||
+const allowed=uri=>uri===GROK_REDIRECT||REDIRECTS.includes(uri)||/^https:\/\/chatgpt\.com\/connector[A-Za-z0-9_/-]*$/.test(uri)||
   /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?\/[A-Za-z0-9_/-]*$/.test(uri);
 /** Who is asking, from where the answer goes back to. */
-const clientName=uri=>uri===MUSE_REDIRECT?'Muse':/^https:\/\/claude\./.test(uri)?'Claude':/^https:\/\/chatgpt\./.test(uri)?'ChatGPT':'Codex（本机）';
+const clientName=uri=>uri===GROK_REDIRECT?'Grok Bot（Cursor）':uri===MUSE_REDIRECT?'Muse':/^https:\/\/claude\./.test(uri)?'Claude':/^https:\/\/chatgpt\./.test(uri)?'ChatGPT':'Codex（本机）';
 const CODE_MINUTES=10,PENDING='mcp-pending';
 // 保存授权时的 Drive 目录绑定。老连接没有这个字段，不自动追加云盘授权。
 const LIFE=/^life:(?:-|[a-f0-9]{64})$/;
@@ -75,7 +79,7 @@ function callbackHint(value) {
   return [url.protocol+'//'+url.host+path,...flags].join('，');
 }
 function registrationError(uris,index) {
-  const policy='只接受 Claude、ChatGPT、Muse 或本机 Codex 的回调地址';
+  const policy='只接受 Claude、ChatGPT、Muse、Grok Bot 或本机助理 的回调地址';
   if(Date.now()>=Date.parse('2027-01-05T08:00:00Z'))return oauthError('invalid_redirect_uri',policy);
   const reason=uris===undefined?'缺少 redirect_uris':!Array.isArray(uris)?'redirect_uris 必须是数组':
     !uris.length?'redirect_uris 是空数组':'首个拒绝的回调为第 '+(index+1)+' 项（共 '+uris.length+' 项，脱敏） '+callbackHint(uris[index]);
@@ -94,7 +98,7 @@ function authorizeParams(params) {
   const value=name=>params.get(name)||'';
   const out={client_id:value('client_id'),redirect_uri:value('redirect_uri'),state:value('state'),code_challenge:value('code_challenge'),
     code_challenge_method:value('code_challenge_method'),response_type:value('response_type')};
-  if(!allowed(out.redirect_uri))throw fail(400,'VALIDATION_ERROR','回调地址不是 Claude、ChatGPT、Muse 或本机 Codex 的');
+  if(!allowed(out.redirect_uri))throw fail(400,'VALIDATION_ERROR','回调地址不是 Claude、ChatGPT、Muse、Grok Bot 或本机助理 的');
   if(out.response_type!=='code'||out.code_challenge_method!=='S256'||!/^[A-Za-z0-9_-]{43,128}$/.test(out.code_challenge)||
     !out.client_id||out.client_id.length>100||out.state.length>500)throw fail(400,'VALIDATION_ERROR','授权参数不完整');
   return out;
