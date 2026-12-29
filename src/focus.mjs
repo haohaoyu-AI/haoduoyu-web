@@ -1,4 +1,3 @@
-import {notePageChange} from './page-revision.mjs';
 // 专注记录（多台设备合计、长期保存）、挂件标签设置、待办标签。
 // 数据都归碎碎念主人（DAILY_NOTES_OWNER_ID），读写权限与碎碎念相同：公开工作区免登录可读写，
 // 写入需要同源 + X-Public-Business: 1。时间一律由服务器记，按北京时间切日。
@@ -181,39 +180,16 @@ export async function focusSummary(store,owner,{period='day',date,label}={},now=
     sessions:sessions.reverse().slice(0,200)};
 }
 
-// An unchanged clock needs no history lookup. The token is only a freshness
-// hint: the owner check and both sides of consistentRead still run on every call.
-// Older windows get the full, unchanged response. Active clocks use a precise baseline and server time.
-async function currentFocus(store,request,owner,now,today,revision) {
-  const seen=request.headers.get('X-Focus-Check'),marker=today+':'+revision;
-  if(seen===marker)return {same:true,marker,server_time:iso(now)};
-  const start=dayStart(today),end=start+DAY,before=iso(start),after=iso(end);
-  // One pass instead of two. Keep paused sessions across any number of midnights.
-  const rows=await store.all(`SELECT ${fields} FROM matrix_focus_sessions WHERE user_id=? AND deleted_at IS NULL
-    AND (status IN ('running','paused') OR (started_at<? AND (ended_at IS NULL OR ended_at>=?)))
-    ORDER BY started_at LIMIT ?`,owner,after,before,RANGE_ROWS+2);
-  let active=null,total=0,count=0;
-  for(const row of rows) {
-    if(row.status==='running'||row.status==='paused')active=row;
-    if(row.started_at>=after||row.ended_at!=null&&row.ended_at<before)continue;
-    if(++count>RANGE_ROWS)throw fail(413,'FOCUS_TOO_LARGE','这段时间的专注记录太多，请缩小范围');
-    total+=splitByDay(segmentsOf(row),now,start,end,row.planned_seconds).get(today)??0;
-  }
-  const session=active?sessionView(active,now):null;
-  const current={session,today:{date:today,total_seconds:Math.floor(total/1000)},server_time:iso(now)};
-  if(seen===null)return current;
-  if(!active)return {...current,marker};
-  if(active.status==='running'&&!(Date.parse(session.running_since)<=now))return current;
-  return {...current,marker,clock:{today_ms:total,focused_ms:focusedMs(segmentsOf(active),now,active.planned_seconds)}};
-}
-
-async function handleRead(store,request,route,owner,env,origin,query,revision) {
+async function handleRead(store,request,route,owner,env,origin,query) {
   await reader(store,request,owner,env,origin);
   await ownerReady(store,owner);
   const now=Date.now(),today=beijingDay(now);
   if(route==='/focus/current') {
     queryFor(query,[]);
-    return currentFocus(store,request,owner,now,today,revision);
+    const row=await activeRow(store,owner);
+    // 今天已专注（含进行中的这一次），给顶栏和挂件直接显示。
+    const day=await focusSummary(store,owner,{period:'day',date:today},now);
+    return {session:row?sessionView(row,now):null,today:{date:today,total_seconds:day.total_seconds},server_time:iso(now)};
   }
   if(route==='/focus/summary') {
     queryFor(query,['period','date','label']);
@@ -315,7 +291,6 @@ async function handleWrite(db,request,route,owner,env,origin) {
     const actor=await noteEditor(store,request,owner,env,'notes',origin,{write:true});
     await ownerReady(store,owner);
     const result=await operation(store,owner,Date.now());
-    if(!result.replayed&&route.startsWith('/focus/'))notePageChange(store,'focus');
     return result.replayed?{replayed:true,response:json(result.value)}:{actor,response:json(result.value)};
   })).response;
 }
@@ -493,6 +468,6 @@ function saveTodoTag(todoId,input) {
 export async function handleFocus(db,request,route,env,origin,initialRevision) {
   const owner=dailyNotesOwner(env),query=new URL(request.url).searchParams;
   await ensureFocusSchema(db);
-  if(request.method==='GET')return consistentRead(db,async (store,revision)=>json(await handleRead(store,request,route,owner,env,origin,query,revision)),initialRevision);
+  if(request.method==='GET')return consistentRead(db,async store=>json(await handleRead(store,request,route,owner,env,origin,query)),initialRevision);
   return handleWrite(db,request,route,owner,env,origin);
 }

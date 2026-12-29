@@ -9,7 +9,7 @@ import {navigate} from './controller.mjs';
 import {mergeTodo, todoDay} from './core/todos-state.mjs';
 import {paintTodos, observeTodoChanges} from './pages/todos.mjs';
 import {beforeRefresh} from './offline/sw-client.mjs';
-import {notifyFocusHost, readFocusCurrent, refreshFocus, rememberTodoTag, todoTagOf} from './focus-controller.mjs';
+import {notifyFocusHost, refreshFocus, rememberTodoTag, todoTagOf} from './focus-controller.mjs';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 function checkedId(id) {
@@ -119,7 +119,7 @@ function bridgeExtras(workspace, updateTodo) {
       return {tags: settings.tags, available: settings.available, version: settings.version};
     },
     processRecording: input => { workspace(); return processRecording(input); },
-    focusCurrent() { workspace(); return readFocusCurrent(); },
+    focusCurrent() { workspace(); return api('/focus/current'); },
     focusSummary({period = 'day', date, label} = {}) {
       workspace();
       const query = new URLSearchParams({period});

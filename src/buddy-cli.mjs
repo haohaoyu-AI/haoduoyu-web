@@ -1,4 +1,3 @@
-import {measure,buddyBatch} from './read-meter.mjs';
 // 模型直聊不占用两位助手的会话或队列。每轮问题和答案同一行，状态和编号有独立前缀。
 import {chatDevicesAllowed,chatGeneration,chatGrantArgs,chatGrantGuard} from './ayah-devices.mjs';
 import {READING_LIMITS,readingQuestion} from '../reading/question.mjs';
@@ -31,9 +30,9 @@ export const READER_LIVE=Object.freeze({
   warm:65000,  // 标记多久没续就算离开了。页面每 30 秒续一次，漏一次不算
   desk:20,     // 东京一次最多能要几秒
   // 免费额度里每次请求只有 10 毫秒计算时间，看一次库连同醒来约花 0.7 毫秒，所以一次请求等着的时候最多看六次，等满了由对方接着来。
-  // look 是隔多久看一次，hold 是一次最多等多久。没人在书房时最多看六次，间隔 2.2 秒。五秒短请求仍等两轮，进入书房及时唤醒。
+  // look 是隔多久看一次，hold 是一次最多等多久。没人在书房时一次等十秒，请求比原来九秒来一次还少一点，刚打开书房两秒内也能知道。
   look:450,hold:3000,page:2700,
-  shelf:{look:1000,hold:6000},idle:{look:2200,hold:14000},
+  shelf:{look:1000,hold:6000},idle:{look:2000,hold:12000},
 });
 const sleep=ms=>new Promise(done=>setTimeout(done,ms));
 // 写到一半的字只在回答途中留着，结束、停下、撤权时一起去掉。
@@ -69,12 +68,12 @@ async function page(db,owner,model,url,device,now) {
     .bind(...args,...(before?[before]:args),size+1);
   const history=rows=>rows.slice(0,size).reverse().flatMap(row=>visible(row,now));
   if(before){
-    const {results}=measure(db,'buddy',await query.all());
+    const {results}=await query.all();
     return reply({who:model,more:results.length>size,messages:history(results)});
   }
   const agent=identities.includes(model);
   // 同一快照里只多读两位固定助手未结束的状态，不带出另一人的正文、编号或模型设置。
-  const [desk,marks,rows,active]=await buddyBatch(db,[
+  const [desk,marks,rows,active]=await db.batch([
     db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(agent?agentDeskId(owner):deskId(owner)),
     db.prepare('SELECT '+epochSql+' AS epoch').bind(...args),query,
     ...(agent?[db.prepare(`SELECT json_extract(meta_json,'$.model') AS who,state FROM matrix_buddy_chat
@@ -129,7 +128,7 @@ async function readerPage(db,owner,request,device){
 async function readerReady(db,owner,body,device,at){
   const key=Object.keys(body).join();
   if(key==='shelf'?body.shelf!==true:key!=='model'||!models.includes(body.model))throw bad();
-  const [,desk]=await buddyBatch(db,[markWarm(db,owner,body.model,device,at),
+  const [,desk]=await db.batch([markWarm(db,owner,body.model,device,at),
     db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner))]);
   return reply(readerDesk(desk.results[0],device,Date.now()));
 }
@@ -193,7 +192,7 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
       throw fail(409,'CHAT_OFFLINE','这位助手的模型或强度暂时不可用，草稿已保留。');
     Object.assign(details,{engine,effort,instance:rowMeta(desk).instance});
   }else if(!modelReady(desk,reader?engine:model,device,now))throw fail(409,'CHAT_OFFLINE','这个模型暂时未连接，草稿已保留。');
-  const [written,found]=await buddyBatch(db,[
+  const [written,found]=await db.batch([
     db.prepare(stampSql+" SELECT ?,?,'-',?,'me',?,?,?,?,? WHERE "+chatGrantGuard+
       ' AND '+epochSql+'=? AND NOT '+openSql+
       " AND (SELECT COUNT(*) FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND role='me' AND created_at>?)<120 ON CONFLICT(id) DO NOTHING")
@@ -231,7 +230,7 @@ async function cliPull(db,owner,input,env,stamp) {
     }
     return {items,warm};
   };
-  const [,first]=await buddyBatch(db,[
+  const [,first]=await db.batch([
     db.prepare(stampSql+" VALUES(?,?,'-',0,'state','cli-live','',?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json "+
       'WHERE updated_at<excluded.updated_at AND (updated_at<? OR meta_json<>excluded.meta_json)')
       // 长等待的来得稀，早一点续，免得漏一次就被当成不在线。
@@ -244,7 +243,7 @@ async function cliPull(db,owner,input,env,stamp) {
   // 主人进了书房、打开了书、换了模型，都早点回，好让东京跟着换。
   while(!found.items.length&&state()===known&&Date.now()+pace.look<end){
     await sleep(pace.look);
-    found=sort(measure(db,'buddy',await look().all()));
+    found=sort(await look().all());
   }
   return reply(found);
 }
@@ -263,7 +262,7 @@ async function agentPull(db,owner,input,env,stamp){
   if(Object.keys(input).sort().join()!=='agents,instance,op'||typeof instance!=='string'||!uuid.test(instance))throw bad();
   validateAgents(agents);
   const at=iso(stamp),info=JSON.stringify({agents,instance,generation:chatGeneration(env)});
-  const [,rows]=await buddyBatch(db,[
+  const [,rows]=await db.batch([
     db.prepare(stampSql+" VALUES(?,?,'-',0,'state','agent-live','',?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json "+
       'WHERE updated_at<excluded.updated_at AND (updated_at<? OR meta_json<>excluded.meta_json)')
       .bind(agentDeskId(owner),owner,info,at,at,iso(stamp-40000)),
@@ -318,7 +317,7 @@ async function cliWork(db,owner,input,env) {
       if(!claimed.meta.changes)throw gone();
       return reply({text:row.text,history:[]});
     }
-    const [claim,history]=await buddyBatch(db,[claimSql,
+    const [claim,history]=await db.batch([claimSql,
       db.prepare("SELECT text,json_extract(meta_json,'$.answer') AS answer FROM matrix_buddy_chat WHERE changes()=1 AND "+thread+
         " AND state=? AND epoch=? AND created_at<? ORDER BY created_at DESC,rowid DESC LIMIT ?").bind(owner,model,prefix+'-done',row.epoch,row.created_at,agent?48:6)]);
     if(!claim.meta.changes)throw gone();

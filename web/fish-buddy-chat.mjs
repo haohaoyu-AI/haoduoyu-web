@@ -237,14 +237,14 @@ export function buddyChatCanReset(desk, who, epoch = 0) {
 
 /**
  * 网页端轮询间隔（毫秒）。
- * 有待回消息的第 1 分钟 1.2 秒一次；1–3 分钟 3 秒；3–10 分钟 4 秒；10–30 分钟 10 秒；更久或刚空闲时 20 秒，连续三次没变化时 45 秒。
+ * 有待回消息的第 1 分钟 1.2 秒一次；1–3 分钟 3 秒；3–10 分钟 4 秒；10–30 分钟 10 秒；更久或闲时 20 秒。
  * 所有在办消息都处于额度/批准等待时温和退避（6 秒 / 15 秒），不白烧免费额度。
  */
-export function buddyChatPollDelay({device, code, again = false, tries = 0, messages = [], now = Date.now(), quiet = false}) {
+export function buddyChatPollDelay({device, code, again = false, tries = 0, messages = [], now = Date.now()}) {
   if (device === "waiting") return code ? 5000 : 0;
   if (device !== "allowed") return again ? Math.min(20000, 2500 * 2 ** tries) : 0;
   const open = (Array.isArray(messages) ? messages : []).filter(buddyChatIsOpen);
-  if (!open.length) return quiet && !again ? 45000 : 20000;
+  if (!open.length) return 20000;
   const held = row => row.state === "taken" && String(row.stage || "").startsWith("hold-");
   const active = open.filter(row => !held(row));
   const pool = active.length ? active : open;
