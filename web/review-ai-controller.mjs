@@ -1,3 +1,6 @@
+import {recentArticles} from '../shared/review-analytics.mjs';
+import {reviewPublishState} from '../shared/review-publish-state.mjs';
+import {patternStats} from '../shared/review-experiments.mjs';
 import {captureLogin} from './core/state.mjs';
 import {apiNetwork} from './core/api.mjs';
 
@@ -20,7 +23,16 @@ export function resetReviewAi() {
   account = ''; aiReadDone = false; aiReadContext = null; aiByAccount.clear();
 }
 
-export async function loadReviewAi(nextAccount = 'V字', {force = false, silent = false, context} = {}) {
+export function withReviewArticles(summary, page, account) {
+  if (summary?.account !== account || !Array.isArray(page?.articles) || !Number.isSafeInteger(page.readRevision)) return null;
+  if (!page.articles.every(row => row.account === account && 'reads_24h' in row && 'verdict' in row)) return null;
+  const {article_stats, ...data} = summary;
+  const titles = page.articles.filter(row => !row.title_pattern && !data.titles[row.id]).length;
+  const published = page.articles.filter(row => reviewPublishState(row) === 'published').sort(recentArticles);
+  return {...data, patterns:patternStats(published,data.titles), pending:{...data.pending,titles}};
+}
+
+export async function loadReviewAi(nextAccount = 'V字', {force = false, silent = false, context, page} = {}) {
   reviewAiView();
   // 能不能直接用，看结果里写的是哪个账号；正在读的那次要是已经跟着别的页取消了，就不算在读。
   const mine = ai.data?.account === nextAccount;
@@ -36,7 +48,13 @@ export async function loadReviewAi(nextAccount = 'V字', {force = false, silent 
   if (!quiet || !mine) emit();
   try {
     // 内容复盘把这一页的取消信号带进来：换页时和主资料一起取消。
-    const data = await request('/review/ai?account=' + encodeURIComponent(nextAccount), context ? {context} : {});
+    const path = '/review/ai?account=' + encodeURIComponent(nextAccount), options = context ? {context} : {};
+    let data = await request(path, page ? {...options, headers:{'X-Review-Articles':'page'}} : options);
+    if (page && data?.article_stats === 'page') {
+      const rows = await page;
+      if (current !== ticket || !aiLogin()) return;
+      data = withReviewArticles(data,rows,nextAccount) || await request(path,options);
+    }
     if (current !== ticket || !aiLogin()) return;
     aiReadDone = true;
     if (data?.account) aiByAccount.set(data.account, data);

@@ -1,3 +1,4 @@
+import {measure} from './read-meter.mjs';
 import {editionIds,linkNoteEdition,recordingSource,websiteEdition} from './recording-editions.mjs';
 import {QUEUED,queuedLong,completeLong} from './long-transcription.mjs';
 import {museGrant} from './muse.mjs';
@@ -784,7 +785,7 @@ async function dropAudio(env,id) {
 }
 async function purgeOld(db,env,owner) {
   const cutoff=Date.now()-KEEP_MS;
-  const rows=(await db.prepare('SELECT id,user_id,source,mode,status,drive_state FROM matrix_recordings WHERE user_id=? AND deleted_at IS NOT NULL AND deleted_at<? ORDER BY deleted_at LIMIT 10').bind(owner,cutoff).all()).results;
+  const rows=measure(db,'recordings',await db.prepare('SELECT id,user_id,source,mode,status,drive_state FROM matrix_recordings WHERE user_id=? AND deleted_at IS NOT NULL AND deleted_at<? ORDER BY deleted_at LIMIT 10').bind(owner,cutoff).all()).results;
   for(const row of rows) {
     if(!await dropAudio(env,row.id))continue;
     try {
@@ -808,7 +809,7 @@ async function expireNoteAudio(db,env,owner) {
       SELECT 1 FROM matrix_note_entries n WHERE n.user_id=matrix_recordings.user_id
         AND n.id=matrix_recordings.note_entry_id AND n.deleted_at IS NULL AND trim(n.text)<>''
     )))`;
-  const rows=(await db.prepare(`SELECT id FROM matrix_recordings WHERE ${eligible} ORDER BY started_at LIMIT 10`).bind(owner,cutoff).all()).results;
+  const rows=measure(db,'recordings',await db.prepare(`SELECT id FROM matrix_recordings WHERE ${eligible} ORDER BY started_at LIMIT 10`).bind(owner,cutoff).all()).results;
   const now=Date.now();
   for(const row of rows) {
     if(!await dropAudio(env,row.id))continue;
@@ -830,10 +831,10 @@ async function expireNoteAudio(db,env,owner) {
 // 已删除的、等本人确认的、还有段在转的都不碰。
 async function closeSettledDiaries(db,env,origin,owner) {
   const busy="SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND ";
-  const {results}=await db.prepare(`SELECT id FROM matrix_recordings WHERE user_id=? AND mode='diary' AND deleted_at IS NULL AND (
+  const {results}=measure(db,'recordings',await db.prepare(`SELECT id FROM matrix_recordings WHERE user_id=? AND mode='diary' AND deleted_at IS NULL AND (
     status='transcribing' AND transcript IS NOT NULL AND NOT EXISTS (${busy}status IN ('recording','transcribing'))
     OR status='failed' AND coalesce(error,'') NOT IN (?,?,?) AND EXISTS (${busy}status='done')
-      AND NOT EXISTS (${busy}coalesce(status,'')<>'done')) ORDER BY updated_at LIMIT 2`).bind(owner,SPARSE,PARTIAL,NO_SPEECH).all();
+      AND NOT EXISTS (${busy}coalesce(status,'')<>'done')) ORDER BY updated_at LIMIT 2`).bind(owner,SPARSE,PARTIAL,NO_SPEECH).all());
   for(const {id} of results) {
     try {
       const {row,segments}=await load(db,owner,id);
@@ -843,23 +844,32 @@ async function closeSettledDiaries(db,env,origin,owner) {
   }
 }
 async function maintainRecordings(db,request,env,origin,owner) {
-  await purgeOld(db,env,owner);
-  await expireNoteAudio(db,env,owner);
+  // 一次取候选标记，真正处理时仍按原条件逐条核对，不能凭标记清理文件或重试。
+  const now=Date.now();
+  const [work]=measure(db,'recordings',await db.prepare(`SELECT
+    MAX(deleted_at IS NOT NULL AND deleted_at<?) AS purge,
+    MAX(mode='note' AND audio_store IN ('buffer','r2') AND started_at<?) AS expire,
+    MAX(status IN ('recording','transcribing')) AS active,
+    MAX(status='failed' AND mode<>'note' AND deleted_at IS NULL) AS retry,
+    MAX(mode='diary' AND deleted_at IS NULL AND status IN ('failed','transcribing')) AS settle
+    FROM matrix_recordings WHERE user_id=?`).bind(now-KEEP_MS,now-NOTE_AUDIO_MS,owner).all()).results;
+  if(work.purge)await purgeOld(db,env,owner);
+  if(work.expire)await expireNoteAudio(db,env,owner);
   // 自动重试必须发生在列表查询之前，否则这次响应还是旧的失败状态。
   // 只有带了 CSRF 或公开写入头才转写：普通跨站 GET 不能拿着 cookie 去花钥匙的钱。
   const staleAt=Date.now()-RETRY_GAP_MS;
   // 列表可能先于手机回收超时转写。仅原生课堂需要保留手机识别的免费重试提示。
-  await db.prepare(`UPDATE matrix_recording_segments SET status='failed',
+  measure(db,'recordings',await db.prepare(`UPDATE matrix_recording_segments SET status='failed',
     error=CASE WHEN recording_id IN (SELECT recording_id FROM matrix_recording_lectures) THEN ? ELSE '转写没有完成' END,updated_at=?
-    WHERE status='transcribing' AND updated_at<? AND recording_id IN (SELECT id FROM matrix_recordings WHERE user_id=?)`)
-    .bind(FREE_WAIT,Date.now(),staleAt,owner).run();
+    WHERE status='transcribing' AND updated_at<? AND EXISTS (SELECT 1 FROM matrix_recordings r WHERE r.id=matrix_recording_segments.recording_id AND r.user_id=?)`)
+    .bind(FREE_WAIT,Date.now(),staleAt,owner).run());
   // 整条标成失败只给已经收尾的：随手记一段就是整条，原生课堂看 final_count。网页日记、长录音只有手机自己调 /finish 才算完，
   // 手机可能还拿着后面几段（比如在等限流），列表不能替它收尾。
-  await db.prepare(`UPDATE matrix_recordings SET status='failed',error='转写没有完成' WHERE user_id=? AND status IN ('recording','transcribing')
-    AND updated_at<? AND (mode='note' OR id IN (SELECT recording_id FROM matrix_recording_lectures WHERE final_count IS NOT NULL)) AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed')`).bind(owner,staleAt).run();
+  if(work.active)measure(db,'recordings',await db.prepare(`UPDATE matrix_recordings SET status='failed',error='转写没有完成' WHERE user_id=? AND status IN ('recording','transcribing')
+    AND updated_at<? AND (mode='note' OR id IN (SELECT recording_id FROM matrix_recording_lectures WHERE final_count IS NOT NULL)) AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed')`).bind(owner,staleAt).run());
   const sideEffect=request.headers.get('x-csrf-token')||request.headers.get('x-public-business')==='1';
-  if(sideEffect) {
-    const due=await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND mode<>'note' AND deleted_at IS NULL AND (status='failed' OR status IN ('recording','transcribing') AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures)) AND updated_at<? AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures WHERE final_count IS NULL) AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed' AND attempts<3) ORDER BY id IN (SELECT recording_id FROM matrix_recording_lectures),updated_at LIMIT 1").bind(owner,staleAt).first();
+  if(sideEffect&&(work.active||work.retry)) {
+    const [due]=measure(db,'recordings',await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND mode<>'note' AND deleted_at IS NULL AND (status='failed' OR status IN ('recording','transcribing') AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures)) AND updated_at<? AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures WHERE final_count IS NULL) AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed' AND attempts<3) ORDER BY id IN (SELECT recording_id FROM matrix_recording_lectures),updated_at LIMIT 1").bind(owner,staleAt).all()).results;
     if(due) {
       // 同源 GET 通常不带 Origin。自定义头已经挡住跨站请求，缺 Origin 时补上站点来源，校验才过得去。
       const headers=new Headers(request.headers);
@@ -868,7 +878,7 @@ async function maintainRecordings(db,request,env,origin,owner) {
       try {await retryRecording(db,retryReq,env,origin,owner,(await load(db,owner,due.id)).row,{one:true});} catch {/* 列表照样返回，下一轮再试 */}
     }
   }
-  await closeSettledDiaries(db,env,origin,owner).catch(()=>{});
+  if(work.settle)await closeSettledDiaries(db,env,origin,owner).catch(()=>{});
 }
 async function listRecordings(db,request,env,origin,owner) {
   if(!museGrant(request))await maintainRecordings(db,request,env,origin,owner);
@@ -895,7 +905,7 @@ async function listRecordings(db,request,env,origin,owner) {
     AND NOT (status='done' AND mode IN ('diary','long') AND coalesce(drive_state,'') IN ('pending','failed'))`;
   if(q){sql+=" AND (ifnull(title,'') LIKE ? ESCAPE '\\' OR ifnull(transcript,'') LIKE ? ESCAPE '\\')";args.push(like,like);}
   sql+=' ORDER BY business_day DESC, started_at DESC LIMIT 1000';
-  const rows=(await db.prepare(sql).bind(...args).all()).results;
+  const rows=measure(db,'recordings',await db.prepare(sql).bind(...args).all()).results;
   const folders=await recordingFolders(db,request,owner,rows,env);
   const copies=env.verifiedLoginUserId===owner&&!deleted&&!museGrant(request)?
     await editionIds(storeFor(db),owner,'site',rows.filter(r=>r.mode==='note'&&r.note_entry_id&&r.status==='done').map(r=>r.id)):null;
@@ -907,7 +917,7 @@ async function listRecordings(db,request,env,origin,owner) {
     if(copies?.has(row.id))item.has_recording_copy=true;
     group.items.push(item);
   }
-  const failed=(await db.prepare("SELECT count(*) AS n FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND status='failed'").bind(owner).first()).n;
+  const failed=measure(db,'recordings',await db.prepare("SELECT count(*) AS n FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND status='failed'").bind(owner).all()).results[0].n;
   const more=!deleted&&(await db.prepare('SELECT id FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND business_day<? LIMIT 1').bind(owner,start).first());
   const auto=!deleted&&!before&&await autoOrganizeOn(db,request,env,owner).catch(()=>false);
   return json({days,failed_count:Number(failed)||0,more:Boolean(more),before:start,...(auto?{auto_organize:true}:{})});
@@ -1199,7 +1209,7 @@ async function confirmArchived(db,env,owner,row,body) {
   if(!keep&&!await dropAudio(env,row.id))throw fail(500,'AUDIO_CLEANUP_FAILED','归档已记下，缓存还没删干净，请再确认一次');
   return json({id:row.id,drive_state:'done',drive_path:path,audio_store:'drive'});
 }
-async function handleSync(db,request,route,env,origin) {
+async function handleSync(db,request,route,env,origin,revision) {
   const owner=dailyNotesOwner(env);
   const queue=route==='/recording-sync/long-queue'&&request.method==='GET';
   const result=request.method==='POST'&&/^\/recording-sync\/([0-9a-f-]{36})\/long-result$/.exec(route);
@@ -1209,7 +1219,7 @@ async function handleSync(db,request,route,env,origin) {
     await verifySync(db,request,env,origin,route,{post:Boolean(result),raw});
     await diaryOwner(db,env);
     await ensureRecordingSchema(db);
-    return json(queue?await queuedLong(db,owner):await completeLong(db,owner,result[1],raw));
+    return json(queue?await queuedLong(db,owner,revision):await completeLong(db,owner,result[1],raw));
   }
   // 自动整理由归档服务来推：转完文字顺带问一声、一步步做完。和上面一样只认签名，不走用户会话。
   const organizeQueue=route==='/recording-sync/organize-queue'&&request.method==='GET';
@@ -1265,8 +1275,8 @@ async function handleSync(db,request,route,env,origin) {
   keysOf(body,['drive_path','sha256','segments']);
   return confirmArchived(db,env,owner,row,body);
 }
-export async function handleRecordings(db,request,route,env,origin) {
-  if(route.startsWith('/recording-sync'))return handleSync(db,request,route,env,origin);
+export async function handleRecordings(db,request,route,env,origin,revision) {
+  if(route.startsWith('/recording-sync'))return handleSync(db,request,route,env,origin,revision);
   await ensureRecordingSchema(db);
   if(route.endsWith('/transcript'))return handleDiaryInput(db,request,route,env,origin,view);
   const {owner}=await editor(db,request,env,origin,!['GET','HEAD'].includes(request.method));

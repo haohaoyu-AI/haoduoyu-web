@@ -568,7 +568,7 @@ async function handle(request,env,trace) {
     if((route==='/recordings'||route.startsWith('/recordings/')||route.startsWith('/recording-sync'))&&env.RECORDING_LIBRARY!=='1')
       throw fail(404,'NOT_FOUND','接口不存在');
     if(route==='/recordings'||route.startsWith('/recordings/')||route.startsWith('/recording-sync')) {
-      const answer=await handleRecordings(db,request,route,env,origin);
+      const answer=await handleRecordings(db,request,route,env,origin,state.revision);
       // 归档服务来过以后，把已归档的日记录音接回回听（见 diary-archive-pair.mjs）。放到回完话以后做，成不成都不影响这次回话。
       if(answer.ok&&route.startsWith('/recording-sync/')) {
         const pairing=autoPairArchived(db,env,route,method);

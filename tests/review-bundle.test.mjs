@@ -210,3 +210,22 @@ test('the page assembles the same review data from the bundle as from page-by-pa
     'benchmark-articles,notes,account-health,prompts/current']);
   assert.deepEqual(plain(borrowed),plain(await readContentReviewData(read,'Z极客')));
 });
+
+test('复盘页复用本次整组数据，分类、待整理数及排序与单独打开 AI 页完全相同',async t=>{
+  const {withReviewArticles}=await import('../web/review-ai-controller.mjs');
+  const app=fixture(t);seed(app);
+  const read=async path=>(await app.call(path.replace(/^\/review\//,''))).data;
+  for(const account of ['V字','Z极客','没有的号']) {
+    const path='ai?account='+encodeURIComponent(account);
+    const page=await readReviewDataOnce(read,account,()=>true);
+    const original=await app.call(path);
+    assert.equal(original.status,200);
+    app.counter.texts=[];
+    const light=await app.call(path,'GET',{...app.publicHeaders,'X-Review-Articles':'page'});
+    assert.equal(light.status,200);
+    assert.ok(!app.counter.texts.some(sql=>/FROM matrix_review_(articles|snapshots)\b/.test(sql)));
+    assert.deepEqual(withReviewArticles(light.data,page,account),original.data);
+    assert.equal(withReviewArticles(light.data,page,'其他账号'),null);
+    assert.equal(withReviewArticles(light.data,{...page,readRevision:undefined},account),null);
+  }
+});
