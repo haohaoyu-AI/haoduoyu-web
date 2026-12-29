@@ -172,3 +172,39 @@ test('focus_summary reads the focus summary as the owner', async () => {
   assert.match(result.content[0].text, /"total_seconds": 60/);
   assert.deepEqual(seen, ['/api/v1/focus/summary?period=week&date=2026-12-05&label=%E5%B7%A5%E4%BD%9C']);
 });
+
+test('temporary registration feedback identifies the first rejected callback without returning secrets',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-29T08:00:00Z')});
+  const local='http://localhost:8787/callback';
+  const register=redirect_uris=>call('/oauth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({redirect_uris})});
+  async function rejected(uris){
+    const res=await register(uris);
+    assert.equal(res.status,400);
+    const {error,error_description:message}=await res.json();
+    assert.equal(error,'invalid_redirect_uri');
+    assert.doesNotMatch(message,/PRIVATE|[<>\r\n]|state=|token=/);
+    assert.ok(message.length<350);
+    return message;
+  }
+  const ok=await register([local]);
+  assert.equal(ok.status,201);
+  assert.deepEqual((await ok.json()).redirect_uris,[local]);
+  const mixed=[local,'https://PRIVATE:PRIVATE@agent.example.org/api/oauth/callback?state=PRIVATE#PRIVATE'];
+  const feedback=await rejected(mixed);
+  assert.match(feedback,/第 2 项.*共 2 项.*https:\/\/agent\.example\.org\/api\/oauth\/callback/);
+  assert.doesNotMatch(feedback,/8787/);
+  assert.match(await rejected([local+'?token=PRIVATE']),/第 1 项.*localhost:8787\/callback.*查询参数/);
+  assert.match(await rejected(['https://agent.example.org/PRIVATE/callback']),/example\.org\/…\/callback/);
+  assert.match(await rejected([' '+local]),/空白/);
+  assert.match(await rejected(['grok://oauth/callback']),/grok:\/\/oauth\/callback/);
+  assert.match(await rejected(['<PRIVATE>']),/格式/);
+  assert.match(await rejected([null]),/字符串/);
+  assert.match(await rejected([]),/空数组/);
+  assert.match(await rejected(local),/数组/);
+  assert.match(await rejected(undefined),/缺少/);
+  assert.match(await rejected(['PRIVATE'.repeat(1000)]),/过长/);
+  assert.match(await rejected(['https://agent.example.org/'+ 'api/'.repeat(9)+'PRIVATE']),/已截断/);
+  assert.match(await rejected(['https://agent.example.org/callback?token=PRIVATE',local,'https://PRIVATE.example.org']),/第 1 项.*共 3 项/);
+  t.mock.timers.setTime(Date.parse('2027-01-05T08:00:00Z'));
+  assert.equal(await rejected(mixed),'只接受 Claude、ChatGPT、Muse 或本机 Codex 的回调地址');
+});
