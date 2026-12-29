@@ -1,5 +1,5 @@
 // Keeps an open page (website, desktop app, phone app) in step with saves made on other devices.
-// It asks the server for one number (the page revision, or the global revision on an older server) and re-reads the visible page
+// It asks the server for one number (the global revision every save advances) and re-reads the visible page
 // only when that number moved. Nothing runs while the page is hidden; coming back checks at once.
 export const AUTO_SYNC_INTERVAL_MS = 60000;
 // focus + visibilitychange (+ pageshow/resume) arrive together when a window comes back: one check is enough.

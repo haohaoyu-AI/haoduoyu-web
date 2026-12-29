@@ -1,4 +1,3 @@
-import {notePageChange} from '../../src/page-revision.mjs';
 // 小书童找书的中转站。网站自己不去外面找，也不写云盘：这里只排队，东京去找、去存，再把结果和回执送回来。
 // 不加表：用现有的回执表，一次搜索一行，要存的每本一行。几天后自动清掉，不留书单。
 import {bodyFor, fail, now} from '../../src/security.mjs';
@@ -50,7 +49,6 @@ async function change(request, env, owner) {
     const text = line(find.text, 80, 1) ? find.text.normalize('NFC').trim() : '';
     if (!only(find, ['id', 'text']) || !uuid.test(find.id) || !text) return json({error: 'INVALID_REQUEST'}, 400);
     await mutate(env.DB, async store => {
-      notePageChange(store,'reading');
       const rows = await rowsOf(store, actor), finds = rows.filter(row => row.key.startsWith('f:'));
       if (finds.some(row => row.key === 'f:' + find.id)) return {};                 // 重送的同一次
       const limit = new Date(Date.now() - days * 86400000).toISOString(), old = new Set();
@@ -76,7 +74,6 @@ async function change(request, env, owner) {
   } else if (save) {
     if (!only(save, ['id', 'ref']) || !uuid.test(save.id)) return json({error: 'INVALID_REQUEST'}, 400);
     await mutate(env.DB, async store => {
-      notePageChange(store,'reading');
       const rows = await rowsOf(store, actor), row = rows.find(r => r.key === 'f:' + save.id);
       const book = row?.status === 200 && JSON.parse(row.response_json).books.find(b => b.ref === save.ref);
       if (!book || book.format === 'other') throw fail(400, 'NOT_FOUND', '这一本不在刚才找到的里面');
@@ -88,10 +85,7 @@ async function change(request, env, owner) {
       return {};
     });
   } else if (typeof drop === 'string' && uuid.test(drop)) {
-    await mutate(env.DB, async store => {
-      notePageChange(store,'reading');
-      forget(store, actor, drop); return {};
-    });
+    await mutate(env.DB, async store => { forget(store, actor, drop); return {}; });
   } else return json({error: 'INVALID_REQUEST'}, 400);
   return list(env, owner);
 }
@@ -126,7 +120,6 @@ export async function handleFinderDesk(request, env) {
       typeof at !== 'string' || !(finding ? validFound(reply) : validSaved(reply))) return json({error: 'INVALID_REQUEST'}, 400);
     let done = false;
     await mutate(env.DB, async store => {
-      notePageChange(store,'reading');
       const row = await store.get('SELECT response_json FROM idempotency WHERE actor=? AND key=? AND status=202 AND created_at=?', actor, key, at);
       done = Boolean(row);
       if (row) store.queue('UPDATE idempotency SET response_json=?,status=200 WHERE actor=? AND key=?',

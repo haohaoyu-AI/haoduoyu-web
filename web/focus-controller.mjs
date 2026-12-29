@@ -1,4 +1,3 @@
-import {createFocusRead} from "./core/focus-read.mjs";
 // 专注：顶栏按钮、专注面板、跨设备接力。专注记录存在网站上（/api/v1/focus/...），
 // 哪台设备开始的都一样，别的设备能看到、暂停、继续或结束。时间以服务器为准。
 // 统计也在面板里：今天合计 + 本周 / 本月每日条形图。专注不再分标签（旧数据的 label 字段留着，界面不用）。
@@ -66,7 +65,6 @@ export function notifyFocusHost() {
 }
 let refreshSeq = 0, readingFocus, lastFocusRead = 0;
 const focusOwner = () => JSON.stringify([runtime.sessionEpoch,state.me?.id,state.me?.recordingScope,canPlan()]);
-export const readFocusCurrent = createFocusRead(marker => api("/focus/current", {headers: {"X-Focus-Check": marker}}), focusOwner);
 function checkFocusOwner() {
   const owner = focusOwner();
   if (focus.owner !== owner) {
@@ -87,7 +85,7 @@ export async function refreshFocus(force = false) {
   if (!force && readingFocus) return readingFocus;
   const seq = ++refreshSeq;
   lastFocusRead = Date.now();
-  const job = readFocusCurrent(force).then(current => {
+  const job = api("/focus/current").then(current => {
     if (owner !== focusOwner() || seq !== refreshSeq || focus.session?.local) return;
     const next = current?.session, prev = focus.session;
     if (prev && next?.id === prev.id && next.version < prev.version) return;
@@ -438,13 +436,13 @@ function tick() {
   }
   void finishOnTime();
 }
-/** 启动后常驻：每秒走表；页面可见时每 10 秒（专注中）或 45 秒和网站对一次。 */
+/** 启动后常驻：每秒走表；页面可见时每 10 秒（专注中）或 20 秒和网站对一次。 */
 export function startFocusClock() {
   if (ticking) return;
   ticking = window.setInterval(tick, 1000);
   const poll = (wake = false) => {
     if (document.visibilityState !== "visible" || !state.me || focus.busy || focus.finishing) return;
-    const gap = wake ? 1000 : focus.session ? 10000 : 45000;
+    const gap = wake ? 1000 : focus.session ? 10000 : 20000;
     if (Date.now() - lastFocusRead >= gap) void refreshFocus();
   };
   polling = window.setInterval(poll, 5000);

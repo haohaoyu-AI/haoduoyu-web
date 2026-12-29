@@ -1,4 +1,3 @@
-import {notePageChange} from '../../src/page-revision.mjs';
 import {mutate,storeFor} from '../../src/storage.mjs';
 import {bodyFor,fail,now} from '../../src/security.mjs';
 import {json} from './http.mjs';
@@ -17,7 +16,6 @@ export async function preferences(request,env,owner){
     if(Object.keys(body||{}).length!==1||!Array.isArray(changes)||!changes.length||changes.length>300||
       !changes.every(validChange)||new Set(changes.map(row=>row.key)).size!==changes.length)return json({error:'INVALID_PREFS'},400);
     const outcome=await mutate(env.DB,async store=>{
-      notePageChange(store,'reading');
       const list=await rows(store,who),byKey=new Map(list.map(row=>[row.key,row]));
       let writes=0;
       for(const {key,stamp,value,base} of changes){

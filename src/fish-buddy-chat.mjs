@@ -1,4 +1,3 @@
-import {buddyBatch} from './read-meter.mjs';
 // 鱼搭子里的聊天：主人在网站上选阿雅或二哈，直接说话、交办、追问；东京接单台把话送进那位 bot 的专用对话，再把回信写回来。
 // 这里只管三件事：
 //   一、认人。收、发、读历史、开新对话，都要主人登录着，而且这次登录的设备开通过「鱼搭子聊天」这个范围、没被撤销。
@@ -159,14 +158,14 @@ const TAG=/^[0-9a-f]{32}$/;
 /** 页面带着上次的版本号来问：没变就只回一句「没变」，不读聊天。变了、没带、带的不像样，都返回 null，由整份那条路回。 */
 async function unchanged(db,owner,device,seen) {
   if(!TAG.test(seen||''))return null;
-  const now=Date.now(),{tag}=await glance(await buddyBatch(db,glanceSql(db,owner)),owner,device,now);
+  const now=Date.now(),{tag}=await glance(await db.batch(glanceSql(db,owner)),owner,device,now);
   return tag===seen?reply({now:new Date(now).toISOString(),device:'allowed',grant:device.tag,same:true,tag}):null;
 }
 async function snapshot(db,owner,device,expire=true) {
   const now=Date.now(),thread=who=>db.prepare(`SELECT ${COLUMNS} FROM matrix_buddy_chat WHERE user_id=?1 AND who=?2 AND role IN ('me','buddy')
     AND created_at>=${sinceOf(3)} AND epoch=${epochOf(3)} ORDER BY created_at DESC,rowid DESC LIMIT ?4`).bind(owner,who,stateId(owner,who),CHAT_LIMITS.page+1);
   // 版本号和聊天在同一批里读，说的是同一刻的样子。
-  const [aya,erha,...rest]=await buddyBatch(db,[thread('aya'),thread('erha'),...glanceSql(db,owner)]);
+  const [aya,erha,...rest]=await db.batch([thread('aya'),thread('erha'),...glanceSql(db,owner)]);
   // 页面只在网站核对后认定超时。若认领与作废同时发生，只让一次状态转换成功，再读最终状态。
   const stale=[...aya.results,...erha.results].filter(r=>r.state==='queued'&&now-Date.parse(r.created_at)>CHAT_LIMITS.stale);
   if(expire&&stale.length) {
@@ -208,7 +207,7 @@ async function say(db,request,owner,who,device) {
   const one=id=>db.prepare(`SELECT ${COLUMNS},user_id FROM matrix_buddy_chat WHERE id=?`).bind(id);
   const openSql="SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE state IN ('queued','taken') AND user_id=? AND who=? AND updated_at>?";
   const hourSql="SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE user_id=? AND who=? AND created_at>? AND role='me'";
-  const [had,desk,signal,state,target]=await buddyBatch(db,[one(input.id),one(deskId(owner)),
+  const [had,desk,signal,state,target]=await db.batch([one(input.id),one(deskId(owner)),
     db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(SIGNAL_ROW),
     one(stateId(owner,who)),one(input.target||'')]);
   const same=row=>row.user_id===owner&&row.who===who&&row.role==='me'&&row.text===input.text&&(meta(row).kind||'say')===input.kind&&
@@ -248,7 +247,7 @@ async function say(db,request,owner,who,device) {
       ...(input.target?[input.target,epoch,owner,who,input.target]:[owner,who,alive(now),CHAT_LIMITS.open,owner,who,hour,CHAT_LIMITS.hourly])).run();
   const saved=await one(input.id).first();
   if(!saved&&!input.target) {
-    const [open,recent]=await buddyBatch(db,[db.prepare(openSql).bind(owner,who,alive(now)),db.prepare(hourSql).bind(owner,who,hour)]);
+    const [open,recent]=await db.batch([db.prepare(openSql).bind(owner,who,alive(now)),db.prepare(hourSql).bind(owner,who,hour)]);
     if(open.results[0].n>=CHAT_LIMITS.open)throw fail(409,'CHAT_BUSY','前面还有 '+CHAT_LIMITS.open+' 句没办完，等回了再发');
     if(recent.results[0].n>=CHAT_LIMITS.hourly)throw fail(429,'RATE_LIMITED','发得太密了，过一会儿再发');
   }
@@ -270,7 +269,7 @@ const switchId=(owner,who)=>'switch:'+owner+':'+who;
 async function reset(db,request,owner,who,device) {
   const input=await bodyFor(request);
   if(!['epoch','challenge,epoch'].includes(Object.keys(input).sort().join())||('challenge' in input&&!UUID.test(input.challenge))||!Number.isInteger(input.epoch)||input.epoch<0)throw fail(400,'VALIDATION_ERROR','对话编号不对');
-  const id=stateId(owner,who),[state,open]=await buddyBatch(db,[db.prepare('SELECT epoch FROM matrix_buddy_chat WHERE id=?').bind(id),
+  const id=stateId(owner,who),[state,open]=await db.batch([db.prepare('SELECT epoch FROM matrix_buddy_chat WHERE id=?').bind(id),
     db.prepare("SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE state IN ('queued','taken') AND user_id=? AND who=? AND updated_at>?").bind(owner,who,alive(Date.now()))]);
   const epoch=state.results[0]?.epoch||0;
   // 页面手里的编号已经旧了（连点两下、另一台设备刚开过）：不再开第二次。
@@ -298,7 +297,7 @@ async function reset(db,request,owner,who,device) {
     throw fail(409,'CHAT_NO_SPARE','未能确认备用对话，当前对话不变。');
   if(ticket.state==='checking')return reply({epoch,pending:true},202);
   // 先前的查询只用来提示。真正切换时在同一个写入中检查票据、当前对话、设备和所有在办消息。
-  const [moved]=await buddyBatch(db,[
+  const [moved]=await db.batch([
     db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)
       SELECT ?,?,?,?,'state','-','',?,?,? WHERE COALESCE((SELECT epoch FROM matrix_buddy_chat WHERE id=?),0)=?
       AND NOT EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE user_id=? AND who=? AND state IN ('queued','taken') AND updated_at>?)
@@ -364,7 +363,7 @@ async function deskPull(db,owner,input,env,stamp,acceptViewing,acceptHome) {
   const on=JSON.stringify({on:negotiating?{aya:'off',erha:'off'}:input.on,
     slots:negotiating?{aya:[],erha:[]}:input.slots,generation,home:hasHome?homeReport(input):undefined});
   // 报到时间只能向前推进。只有赢得这次写入的请求才能读取同一事务里的索引。
-  const [tick,desk,open,visits]=await buddyBatch(db,[
+  const [tick,desk,open,visits]=await db.batch([
     db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at) VALUES(?,?,'-',0,'state','-','',?,?,?)
       ON CONFLICT(id) DO UPDATE SET meta_json=excluded.meta_json,updated_at=excluded.updated_at WHERE excluded.updated_at>matrix_buddy_chat.updated_at`)
       .bind(deskId(owner),owner,on,at,at),
@@ -477,7 +476,7 @@ async function deskReply(db,owner,input,env,stamp) {
   const late=['done','failed'].includes(row.state)&&now-Date.parse(row.updated_at)<CHAT_LIMITS.late;
   if(row.state!=='taken'&&!late)throw fail(409,'CHAT_GONE','这句已经不收回信了');
   const final=input.tag!=='progress';
-  const [added]=await buddyBatch(db,[
+  const [added]=await db.batch([
     db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at) VALUES(?,?,?,?,'buddy','shown',?,?,?,?)
       ON CONFLICT(id) DO NOTHING`).bind(row.id+':r'+input.n,owner,row.who,row.epoch,text,JSON.stringify({to:row.id,tag:input.tag}),at,at),
     final?db.prepare(`UPDATE matrix_buddy_chat SET state='done',updated_at=? WHERE id=? AND state='taken' AND changes()=1`).bind(at,row.id):
@@ -555,7 +554,7 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','授权已变化，请核对后重新操作');
   if(action==='home')return homeView(db,request,session.userId,who,device,async now=>{
     const at=[stateId(session.userId,who),deskId(session.userId)].map(id=>db.prepare('SELECT epoch,meta_json,updated_at FROM matrix_buddy_chat WHERE id=?').bind(id));
-    const [here,desk,signal]=await buddyBatch(db,[...at,db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(SIGNAL_ROW)]);
+    const [here,desk,signal]=await db.batch([...at,db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(SIGNAL_ROW)]);
     const epoch=here.results[0]?.epoch||0,link=reach(desk.results[0],signal.results[0],now,device.generation);
     return {epoch,desk:desk.results[0],can:available(link,who,now,epoch)};
   });

@@ -17,7 +17,7 @@ async function readMarker() {
   try {
     // 一直没回应也要有个头，不然网络恢复了这里还卡着，页面不会补核对。
     response = await withinTime(signal => fetch("/api/v1/sync-marker", {credentials:"same-origin", cache:"no-store", signal,
-      headers:{Accept:"application/json", "X-Page-Sync": state.page === "review" ? "review" : "workbench"}}), 30000);
+      headers:{Accept:"application/json"}}), 30000);
   } catch { throw new Error("offline"); }
   if (!response.ok) {
     // 网站要登录、这台的登录没了（在别处退出、过期）：放着没动的页面，下一次问变化号时也回登录框（先存好正在录的）。
@@ -27,8 +27,7 @@ async function readMarker() {
   }
   siteLoginPassed(); // 打开时页面藏着等认人：这一趟答上来就够了（core/site-login-local.mjs）
   // 答了 200 却不是网站自己的格式：代理塞回来的页面，算网站这边的问题，不算没网。
-  const data = (await response.json().catch(() => null))?.data;
-  const revision = data?.page_revision ?? data?.revision;
+  const revision = (await response.json().catch(() => null))?.data?.revision;
   if (!Number.isSafeInteger(revision)) throw Object.assign(new Error("sync marker"), {notFromSite: true});
   getOfflineRuntime()?.siteAnswered(); // 设置页还挡着「需联网」的，现在就去核实身份（offline/reconnect.mjs）
   return revision;
