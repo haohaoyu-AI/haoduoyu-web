@@ -1199,7 +1199,7 @@ async function confirmArchived(db,env,owner,row,body) {
   if(!keep&&!await dropAudio(env,row.id))throw fail(500,'AUDIO_CLEANUP_FAILED','归档已记下，缓存还没删干净，请再确认一次');
   return json({id:row.id,drive_state:'done',drive_path:path,audio_store:'drive'});
 }
-async function handleSync(db,request,route,env,origin) {
+async function handleSync(db,request,route,env,origin,revision) {
   const owner=dailyNotesOwner(env);
   const queue=route==='/recording-sync/long-queue'&&request.method==='GET';
   const result=request.method==='POST'&&/^\/recording-sync\/([0-9a-f-]{36})\/long-result$/.exec(route);
@@ -1209,7 +1209,7 @@ async function handleSync(db,request,route,env,origin) {
     await verifySync(db,request,env,origin,route,{post:Boolean(result),raw});
     await diaryOwner(db,env);
     await ensureRecordingSchema(db);
-    return json(queue?await queuedLong(db,owner):await completeLong(db,owner,result[1],raw));
+    return json(queue?await queuedLong(db,owner,revision):await completeLong(db,owner,result[1],raw));
   }
   // 自动整理由归档服务来推：转完文字顺带问一声、一步步做完。和上面一样只认签名，不走用户会话。
   const organizeQueue=route==='/recording-sync/organize-queue'&&request.method==='GET';
@@ -1265,8 +1265,8 @@ async function handleSync(db,request,route,env,origin) {
   keysOf(body,['drive_path','sha256','segments']);
   return confirmArchived(db,env,owner,row,body);
 }
-export async function handleRecordings(db,request,route,env,origin) {
-  if(route.startsWith('/recording-sync'))return handleSync(db,request,route,env,origin);
+export async function handleRecordings(db,request,route,env,origin,revision) {
+  if(route.startsWith('/recording-sync'))return handleSync(db,request,route,env,origin,revision);
   await ensureRecordingSchema(db);
   if(route.endsWith('/transcript'))return handleDiaryInput(db,request,route,env,origin,view);
   const {owner}=await editor(db,request,env,origin,!['GET','HEAD'].includes(request.method));
