@@ -1,3 +1,4 @@
+import {setLocalTranscriptionFirst} from './local-transcription-pref.mjs';
 // 设置 → API 管理 →「每个功能用哪家」：一次改一个功能，点「保存」才算数。数据在 ai-providers-store.mjs。
 import {loadProviderModels,providerBox,repaintBox,sendProviders} from './ai-providers-store.mjs';
 import {renderFeatureRows} from './pages/ai-feature-rows.mjs';
@@ -136,6 +137,14 @@ export function registerFeatureSettings() {
     else if(action==='reset-feature')void sendFeature(id,'reset-feature::'+id,{routes:{[id]:null}},'已恢复原来的顺序');
   });
   document.addEventListener('change',event=>{
+    const local=event.target.closest?.('#ai-feature-settings [data-local-asr-preference]');
+    if(local){
+      const ok=setLocalTranscriptionFirst(local.value==='local');
+      if(ok)paintFeatures();
+      const tip=featurePanel()?.querySelector('[data-local-asr-feedback]');
+      if(tip)tip.textContent=ok?'已保存本机首选方式。':'本机无法保存设置，请重试。';
+      return;
+    }
     if(featureEpoch!==providerBox().epoch)return;
     if(event.target.closest?.('#ai-feature-settings [data-ai-pick]'))pickFeature(event.target);
     else if(event.target.closest?.('#ai-feature-settings [data-ai-switch]'))void flipSwitch(event.target);

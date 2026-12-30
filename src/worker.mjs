@@ -641,6 +641,14 @@ async function handle(request,env,trace) {
   const headers={'Content-Type':asset.type};
   if(path==='/privacy') headers['Content-Security-Policy']=
     "default-src 'none'; style-src 'sha256-8RZbiHNaP8XqLnrokddX8kl8VwvLDiyuu79NFXk6DzE='; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+  // Keep the main application CSP unchanged. Only the dedicated TinyASR page may fetch pinned public model bytes.
+  if(path==='/tinyasr-local.html') headers['Content-Security-Policy']=
+    "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://raw.githubusercontent.com; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'";
+  if(path==='/tinyasr-engine-worker.js') headers['Content-Security-Policy']=
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+  if(['/tinyasr-local.html','/tinyasr-local.js','/tinyasr-local.css','/tinyasr-engine-worker.js','/tinyasr-license.txt'].includes(path)) {
+    headers['Cache-Control']='no-cache';headers.ETag=asset.etag;
+  }
   // New AudioContexts also reuse the versioned worklet before the service worker takes control.
   if(path==='/native-record-pcm.js' && /^[a-f0-9]{64}$/.test(url.searchParams.get('__shell') || ''))
     headers['Cache-Control']='private, max-age=300';

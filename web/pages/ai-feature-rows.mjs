@@ -1,3 +1,4 @@
+import {localTranscriptionFirst,localTranscriptionSetting} from '../local-transcription-pref.mjs';
 // 设置 → API 管理 →「每个功能用哪家」：每个功能一张小卡，先看现在用谁，点「修改」再选先后、模型和强度。
 import {e} from '../core/dom.mjs';
 import {aiButton,aiMessage} from './ai-provider-cards.mjs';
@@ -38,7 +39,7 @@ function featureText(feature) {
 }
 const eligible=(card,feature)=>card?.resources?.filter(row=>row.verified&&!row.reason&&!row.reported&&row.features.includes(feature.name))||[];
 function providerSelect(feature,draft,index,cards) {
-  const mine=draft.providers[index]?.provider||'',label=draft.automatic?`可选服务 ${index+1}`:index?`备用 ${index}`:'先用';
+  const mine=draft.providers[index]?.provider||'',label=draft.automatic?`可选服务 ${index+1}`:index?`备用 ${index}`:feature.id==='transcribe'?'API 先用':'先用';
   const options=feature.choices.map(choice=>{
     const keyed=cards.some(card=>card.provider===choice.provider&&card.keys.length),taken=draft.providers.some((item,at)=>at!==index&&
       item.provider===choice.provider);
@@ -142,13 +143,14 @@ function featureRow(feature,ui) {
   return `<li class="ai-feature" data-ai-feature-row="${feature.id}">
     <details data-ai-feature-fold="${feature.id}"${open?' open':''}><summary class="ai-settings-line">
       <strong>${e(feature.name)}</strong><span class="ai-service-cost${!service&&!feature.off&&ui.keyed||fallback?' is-warn':''}">
-      ${e(summary)}${fallback?' · 备用':feature.automatic?.enabled&&service?' · 自动':''}</span>
+      ${feature.id==='transcribe'&&localTranscriptionFirst()?'TinyASR 本地优先':e(summary)}${feature.id==='transcribe'&&localTranscriptionFirst()?'':fallback?' · 备用':feature.automatic?.enabled&&service?' · 自动':''}</span>
       <span class="ai-settings-edit">${feature.fixed&&!feature.cloud_captions?'查看':'修改'}</span></summary>
     <header>${feature.fixed||draft||!ui.keyed&&!feature.automatic?'':
     aiButton(feature.automatic?'模式和模型':feature.effort_supported?'选模型和强度':'选模型','edit-feature',
       {id:feature.id,more:` aria-label="${e(feature.name)}：选服务、模型和使用方式"`})}
     ${ABOUT[feature.id]?`<p class="ai-tip">${ABOUT[feature.id]}</p>`:''}</header>
-    ${draft?featureEditor(feature,draft,ui):`${currentMode(feature,ui)}${featureSwitch(feature,ui)}${
+    ${feature.id==='transcribe'?localTranscriptionSetting():''}
+    ${draft?featureEditor(feature,draft,ui):`${feature.id==='transcribe'?'<p class="ai-tip">下方是现有云端 API 路由（独立于本机 TinyASR 设置）。</p>':''}${currentMode(feature,ui)}${featureSwitch(feature,ui)}${
       ui.messages[feature.id]?aiMessage(ui.messages[feature.id]):''}`}</details></li>`;
 }
 export function renderFeatureRows(box,ui) {

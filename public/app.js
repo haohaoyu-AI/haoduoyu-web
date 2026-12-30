@@ -7157,8 +7157,8 @@ function getOfflineRuntime() {
   return singleton;
 }
 async function forgetOfflineLogin() {
-  const opened = initialization ? await initialization.catch(() => null) : null;
-  if (opened) return opened.invalidate({ forget: true, drop: true });
+  const opened2 = initialization ? await initialization.catch(() => null) : null;
+  if (opened2) return opened2.invalidate({ forget: true, drop: true });
   const db = await openOfflineDB();
   await createOfflineCache({ db, getScope: () => null }).forgetIdentity();
   await dropReadCopies(db);
@@ -16057,6 +16057,98 @@ var init_note_label_pins = __esm({
   }
 });
 
+// web/local-transcription-pref.mjs
+function localTranscriptionFirst(storage2) {
+  try {
+    return (storage2 || globalThis.localStorage).getItem(KEY) !== "api";
+  } catch {
+    return true;
+  }
+}
+function setLocalTranscriptionFirst(first, storage2) {
+  try {
+    (storage2 || globalThis.localStorage).setItem(KEY, first ? "local" : "api");
+    return true;
+  } catch {
+    return false;
+  }
+}
+function localTranscriptionSetting() {
+  const first = localTranscriptionFirst();
+  return `<fieldset class="ai-pick local-asr-setting"><legend>录音库手动转文字 · 这台设备</legend>
+    <label>首选方式<select class="input" data-local-asr-preference aria-label="录音转文字首选方式">
+      <option value="local"${first ? " selected" : ""}>TinyASR 本地转写（首选，不扣 API）</option>
+      <option value="api"${first ? "" : " selected"}>原 API 转写优先</option>
+    </select></label><p class="ai-tip">首次准备约40MB中文模型；本地失败不会自动调用收费 API。下面的 API 顺序保留为备选，正在进行的实时字幕与后台自动转写目前维持原设置。</p>
+    <a class="btn" href="/tinyasr-local.html" target="_blank" rel="noopener noreferrer">本地转写试用与模型准备</a>
+    <p class="ai-tip" data-local-asr-feedback role="status"></p></fieldset>`;
+}
+var KEY;
+var init_local_transcription_pref = __esm({
+  "web/local-transcription-pref.mjs"() {
+    KEY = "haoduoyu.recording-transcribe-preference.v1";
+  }
+});
+
+// web/local-transcription-dialog.mjs
+function localTranscriptionButton({ compact: compact2 = false } = {}) {
+  const first = localTranscriptionFirst();
+  return `<button type="button" class="btn ${first ? "primary" : ""}" data-rl-action="local-transcribe">${compact2 ? "本地转文字" : first ? "本地转文字（首选）" : "本地转文字（备用）"}</button>`;
+}
+function closeLocalTranscription() {
+  if (!opened) return;
+  const dialog = opened;
+  opened = null;
+  try {
+    dialog.close();
+  } catch {
+  }
+  dialog.remove();
+}
+function openLocalTranscription({ title = "", urls = [] } = {}) {
+  closeLocalTranscription();
+  const dialog = document.createElement("dialog");
+  dialog.className = "local-asr-dialog";
+  dialog.setAttribute("aria-label", "TinyASR 本地转写");
+  const bar = document.createElement("div");
+  bar.className = "local-asr-dialog-bar";
+  const heading3 = document.createElement("strong");
+  heading3.textContent = "本地转写（TinyASR）";
+  const close = document.createElement("button");
+  close.className = "btn";
+  close.type = "button";
+  close.textContent = "关闭";
+  close.addEventListener("click", closeLocalTranscription);
+  bar.append(heading3, close);
+  const frame = document.createElement("iframe");
+  frame.title = "本地录音转写";
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.addEventListener("load", () => {
+    if (opened !== dialog || !frame.contentWindow) return;
+    frame.contentWindow.postMessage({ type: "hdy-local-asr-source-v1", title: String(title).slice(0, 150), urls }, location.origin);
+  }, { once: true });
+  frame.src = "/tinyasr-local.html";
+  dialog.append(bar, frame);
+  document.body.append(dialog);
+  opened = dialog;
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeLocalTranscription();
+  });
+  dialog.addEventListener("close", () => {
+    if (opened === dialog) closeLocalTranscription();
+  });
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+}
+var opened;
+var init_local_transcription_dialog = __esm({
+  "web/local-transcription-dialog.mjs"() {
+    init_local_transcription_pref();
+    opened = null;
+  }
+});
+
 // web/history-recordings.mjs
 function historyStatusLabel(status) {
   switch (status) {
@@ -17553,7 +17645,7 @@ var init_audio_split = __esm({
 // web/recording-import.mjs
 function readImported() {
   try {
-    const rows2 = JSON.parse(localStorage.getItem(KEY));
+    const rows2 = JSON.parse(localStorage.getItem(KEY2));
     return Array.isArray(rows2) ? rows2.filter((row) => row?.id && Date.now() - row.at < KEEP_MS) : [];
   } catch {
     return [];
@@ -17612,15 +17704,15 @@ async function organizeImported(owner3, items, { read: read3, organize }) {
     tidying = false;
   }
 }
-var KEY, KEEP_MS, MAX_FILES, writeImported, nameOf, importing, importBusy, importedBefore, tidying;
+var KEY2, KEEP_MS, MAX_FILES, writeImported, nameOf, importing, importBusy, importedBefore, tidying;
 var init_recording_import = __esm({
   "web/recording-import.mjs"() {
     init_audio_split();
     init_recording_hooks();
-    KEY = "hdy-imported-recordings", KEEP_MS = 7 * 864e5, MAX_FILES = 10;
+    KEY2 = "hdy-imported-recordings", KEEP_MS = 7 * 864e5, MAX_FILES = 10;
     writeImported = (rows2) => {
       try {
-        localStorage.setItem(KEY, JSON.stringify(rows2));
+        localStorage.setItem(KEY2, JSON.stringify(rows2));
       } catch {
       }
     };
@@ -18212,7 +18304,7 @@ var init_recording_transfers = __esm({
 // web/core/saved-session.mjs
 function savedSession() {
   try {
-    const row = JSON.parse(storage.get(KEY2));
+    const row = JSON.parse(storage.get(KEY3));
     if (typeof row?.me?.id !== "string" || typeof row.me.username !== "string" || !Array.isArray(row.accounts)) return null;
     return { ...row, diaryPage: row.diaryPage === true };
   } catch {
@@ -18223,7 +18315,7 @@ function rememberSession(me2, change3) {
   if (!me2?.id) return;
   const old = savedSession(), { id: id2, username } = me2;
   const kept = sameIdentity(old?.me, me2) ? old : { accounts: [] };
-  storage.set(KEY2, JSON.stringify({ ...kept, me: {
+  storage.set(KEY3, JSON.stringify({ ...kept, me: {
     id: id2,
     username,
     ...me2.publicBusiness === true ? { publicBusiness: true } : {},
@@ -18232,13 +18324,13 @@ function rememberSession(me2, change3) {
   }, ...change3 }));
 }
 function forgetSession() {
-  storage.set(KEY2, "");
+  storage.set(KEY3, "");
 }
-var KEY2, sameIdentity;
+var KEY3, sameIdentity;
 var init_saved_session = __esm({
   "web/core/saved-session.mjs"() {
     init_storage();
-    KEY2 = "haoduoyu.session.v1";
+    KEY3 = "haoduoyu.session.v1";
     sameIdentity = (a3, b) => Boolean(a3 && b) && a3.id === b.id && a3.publicBusiness === true === (b.publicBusiness === true) && a3.login === true === (b.login === true) && a3.recordingScope === b.recordingScope;
   }
 });
@@ -18984,6 +19076,7 @@ function paintLectureEntry(section) {
   }
 }
 function clearHeader() {
+  closeLocalTranscription();
   detailController?.abort();
   transferClose();
   if (libraryRoot()?.hidden) {
@@ -19163,6 +19256,7 @@ function stopPlayer() {
   ui.playing = false;
 }
 function clearSelection() {
+  closeLocalTranscription();
   listPlayback = false;
   detailController?.abort();
   stopPlayer();
@@ -19542,6 +19636,7 @@ function paintPane() {
     <div class="rl-actions">
       ${(detail.readOnly ? detail[ui.tab === "text" ? "transcript" : "markdown"] : detail.transcript) ? `<button class="btn" type="button" data-rl-action="copy">${icon2("copy", 16)}${ui.tab === "text" || !tabbed(detail) ? "复制全文" : "复制整理"}</button>` : ""}
       <button class="btn" type="button" data-rl-action="find-todos" hidden>${icon2("check", 16)}找出待办${todoReadingText(detail.transcript).cut ? `（前 ${TODO_READ_MAX} 字）` : ""}</button>
+      ${audio && state.me?.login && !detail.deleted_at && !failed ? localTranscriptionButton() : ""}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon2("down", 16)}下载音频</button>` : ""}
       ${detail.readOnly || detail.pendingKind || detail.phone ? "" : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>` : failed && !detail.confirmation ? "" : `<button class="btn text rl-danger" type="button"
@@ -19660,7 +19755,7 @@ function failHtml(detail) {
   const hint2 = !canPlay(detail) ? "" : detail.mode === "note" ? "可以回听原声。重试出的文字需要你确认后才存进碎碎念。" : "已保留原声，可以回听。";
   return `<div class="rl-fail-box"><b>${icon2("alert", 16, 2.4)} 这条没转成文字</b>
     <p>${esc(recordingMessage(detail.error) || "转写没有完成")}。<br>${hint2}</p>
-    <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon2("retry", 16)}重试转文字</button>
+    <div class="rl-actions">${canPlay(detail) && state.me?.login ? localTranscriptionButton() : ""}<button class="btn ${canPlay(detail) && localTranscriptionFirst() ? "" : "primary"}" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon2("retry", 16)}${canPlay(detail) && state.me?.login ? localTranscriptionFirst() ? "API 备选 · " : "API 首选 · " : ""}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除这条</button></div></div>
     <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}${onDevice(detail) ? "不想要了可以从本机移除，移除后找不回。" : "不想要了可以直接删除，30 天内还能在「最近删除」里找回。"}</p>`;
 }
@@ -19933,7 +20028,10 @@ function beginDetailRequest(id2) {
   return { current: current4, options: { headers: authHeaders(), signal: signal2 } };
 }
 function displayDetail(detail) {
-  if (ui.detail && ui.detail !== detail) stopPlayer();
+  if (ui.detail && ui.detail !== detail) {
+    stopPlayer();
+    closeLocalTranscription();
+  }
   if (detail.mode === "long" && detail.transcript && !detail.organized && !detail.markdown) ui.tab = "text";
   ui.detail = detail;
   paneKey = "";
@@ -19955,6 +20053,7 @@ function displayDetail(detail) {
   paintPane();
 }
 async function openItem(id2, indexed, listen = false) {
+  closeLocalTranscription();
   listPlayback = listen;
   if (phoneRow(id2)?.active) {
     paintLecture();
@@ -21354,6 +21453,7 @@ async function discardRecording() {
   toast2(await marked ? "没删掉，录音还在这台设备上，下次打开会再删。" : "没删掉，录音还在这台设备上，下次打开会再问一次。", true);
 }
 async function loginKeepTake(owner3 = "") {
+  closeLocalTranscription();
   closeHistory(libraryRoot()?.querySelector?.(".rl-history"), true);
   if (rec && !rec.stopped) void stopRecording(false, true).catch(() => {
   });
@@ -22727,6 +22827,17 @@ function onClick(event) {
     findTodos();
     return;
   }
+  if (action2 === "local-transcribe") {
+    if (!state.me?.login) return;
+    const detail = target.closest(".rl-detail") ? ui.detail : null;
+    const urls = canPlay(detail) && !detail.deleted_at ? detail.segments.map((seg) => audioSource(detail, seg)) : [];
+    if (detail && (!urls.length || urls.some((url) => !url))) {
+      toast2("原声不完整，请先核对录音库。", true);
+      return;
+    }
+    openLocalTranscription({ title: detail ? itemTitle(detail) : "", urls });
+    return;
+  }
   if (action2 === "download") {
     downloadAudio();
     return;
@@ -22939,6 +23050,7 @@ function install() {
     observePhoneCaptions();
     window.__haoduoyuLecture = receiveLecture;
     window.addEventListener("haoduoyu:lecture-reset", () => {
+      closeLocalTranscription();
       clearTimeout(phoneTimer);
       if (lecture) document.getElementById("rl-rec-layer")?.remove();
       state.lectureActive = false;
@@ -23105,6 +23217,8 @@ async function openRecording({ id: id2 } = {}) {
 var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, listPlayback, KIND_TABS, libraryTabs, historyEntry, kindFilters, importButton, localPlayer, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
+    init_local_transcription_pref();
+    init_local_transcription_dialog();
     init_recording_copy();
     init_history_recordings();
     init_caption_scroll();
@@ -23208,7 +23322,7 @@ var init_recording_library = __esm({
     libraryTabs = () => state.historyRecordings && !state.diaryPage ? [...KIND_TABS, ["history", "历史录音"]] : KIND_TABS;
     historyEntry = () => state.historyRecordings && state.diaryPage ? '<button type="button" class="btn rl-history-open" data-rl-action="filter" data-mode="history">历史录音</button>' : "";
     kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${libraryTabs().map(([mode, label]) => `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join("")}</div>`;
-    importButton = () => state.me?.login ? `<div class="rl-import-bar">${historyEntry()}${transferButtonHtml()}
+    importButton = () => state.me?.login ? `<div class="rl-import-bar">${historyEntry()}${transferButtonHtml()}${localTranscriptionButton()}
   <button type="button" class="btn primary rl-new" data-rl-action="import">${icon2("plus", 16)}导入录音</button>
   <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : "";
     recordingOrigin = (item) => item.source === "dedao" ? "dedao" : item.imported || importedRecording(item.id) ? "import" : "haoduoyu";
@@ -28881,7 +28995,7 @@ function featureText(feature) {
     ${backup.length ? `<p class="ai-tip">备用：${backup.map((item) => saidProvider(item)).join("，再用 ")}</p>` : feature.fixed || feature.choices.filter((item) => item.allowed).length < 2 ? "" : '<p class="ai-tip">没有备用</p>'}`;
 }
 function providerSelect(feature, draft3, index, cards) {
-  const mine2 = draft3.providers[index]?.provider || "", label = draft3.automatic ? `可选服务 ${index + 1}` : index ? `备用 ${index}` : "先用";
+  const mine2 = draft3.providers[index]?.provider || "", label = draft3.automatic ? `可选服务 ${index + 1}` : index ? `备用 ${index}` : feature.id === "transcribe" ? "API 先用" : "先用";
   const options3 = feature.choices.map((choice2) => {
     const keyed = cards.some((card4) => card4.provider === choice2.provider && card4.keys.length), taken = draft3.providers.some((item, at2) => at2 !== index && item.provider === choice2.provider);
     const cli = draft3.automatic && eligible2(cards.find((card4) => card4.provider === choice2.provider), feature).some((row) => row.kind === "cli");
@@ -28966,7 +29080,7 @@ function featureRow(feature, ui2) {
   return `<li class="ai-feature" data-ai-feature-row="${feature.id}">
     <details data-ai-feature-fold="${feature.id}"${open ? " open" : ""}><summary class="ai-settings-line">
       <strong>${e(feature.name)}</strong><span class="ai-service-cost${!service && !feature.off && ui2.keyed || fallback ? " is-warn" : ""}">
-      ${e(summary3)}${fallback ? " · 备用" : feature.automatic?.enabled && service ? " · 自动" : ""}</span>
+      ${feature.id === "transcribe" && localTranscriptionFirst() ? "TinyASR 本地优先" : e(summary3)}${feature.id === "transcribe" && localTranscriptionFirst() ? "" : fallback ? " · 备用" : feature.automatic?.enabled && service ? " · 自动" : ""}</span>
       <span class="ai-settings-edit">${feature.fixed && !feature.cloud_captions ? "查看" : "修改"}</span></summary>
     <header>${feature.fixed || draft3 || !ui2.keyed && !feature.automatic ? "" : aiButton(
     feature.automatic ? "模式和模型" : feature.effort_supported ? "选模型和强度" : "选模型",
@@ -28974,7 +29088,8 @@ function featureRow(feature, ui2) {
     { id: feature.id, more: ` aria-label="${e(feature.name)}：选服务、模型和使用方式"` }
   )}
     ${ABOUT[feature.id] ? `<p class="ai-tip">${ABOUT[feature.id]}</p>` : ""}</header>
-    ${draft3 ? featureEditor(feature, draft3, ui2) : `${currentMode(feature, ui2)}${featureSwitch(feature, ui2)}${ui2.messages[feature.id] ? aiMessage(ui2.messages[feature.id]) : ""}`}</details></li>`;
+    ${feature.id === "transcribe" ? localTranscriptionSetting() : ""}
+    ${draft3 ? featureEditor(feature, draft3, ui2) : `${feature.id === "transcribe" ? '<p class="ai-tip">下方是现有云端 API 路由（独立于本机 TinyASR 设置）。</p>' : ""}${currentMode(feature, ui2)}${featureSwitch(feature, ui2)}${ui2.messages[feature.id] ? aiMessage(ui2.messages[feature.id]) : ""}`}</details></li>`;
 }
 function renderFeatureRows(box, ui2) {
   const top = "<h2>每个功能用哪家</h2>", { view: view5 } = box;
@@ -28988,6 +29103,7 @@ function renderFeatureRows(box, ui2) {
 var ABOUT, EFFORTS, effortName, DEFAULT_MODELS, pickedAttr, saidProvider, eligible2, spoken;
 var init_ai_feature_rows = __esm({
   "web/pages/ai-feature-rows.mjs"() {
+    init_local_transcription_pref();
     init_dom();
     init_ai_provider_cards();
     ABOUT = {
@@ -29148,6 +29264,14 @@ function registerFeatureSettings() {
     } else if (action2 === "reset-feature") void sendFeature(id2, "reset-feature::" + id2, { routes: { [id2]: null } }, "已恢复原来的顺序");
   });
   document.addEventListener("change", (event) => {
+    const local = event.target.closest?.("#ai-feature-settings [data-local-asr-preference]");
+    if (local) {
+      const ok = setLocalTranscriptionFirst(local.value === "local");
+      if (ok) paintFeatures();
+      const tip = featurePanel()?.querySelector("[data-local-asr-feedback]");
+      if (tip) tip.textContent = ok ? "已保存本机首选方式。" : "本机无法保存设置，请重试。";
+      return;
+    }
     if (featureEpoch !== providerBox().epoch) return;
     if (event.target.closest?.("#ai-feature-settings [data-ai-pick]")) pickFeature(event.target);
     else if (event.target.closest?.("#ai-feature-settings [data-ai-switch]")) void flipSwitch(event.target);
@@ -29162,6 +29286,7 @@ function registerFeatureSettings() {
 var freshFeatureUi, featureUi, featureEpoch, featurePanel, featureOf, featureDraft, sameJson, routeOf, featureDirty, savedChoice, rebaseFeature, captionsChanged;
 var init_ai_feature_settings = __esm({
   "web/ai-feature-settings.mjs"() {
+    init_local_transcription_pref();
     init_ai_providers_store();
     init_ai_feature_rows();
     freshFeatureUi = () => ({ drafts: {}, messages: {}, bases: {}, folds: {} });
@@ -31019,8 +31144,8 @@ async function buddyDeviceCard(context) {
   try {
     const { devices } = await apiNetwork(BUDDY_CHAT_DEVICES, { context, cache: "no-store" });
     const rows2 = devices.map((row) => {
-      const name = row.label + (row.current ? "（这台）" : ""), opened = time(row.allowed_at);
-      return `<li class="site-login-connector"><div><strong>${e(name)}</strong><div class="cell-sub">${e(opened)} 开通</div></div><button type="button" class="btn small danger" data-action="buddy-device-revoke" data-id="${e(row.id)}" data-current="${Boolean(row.current)}" data-name="${e(name)}" data-opened="${e(opened)}">撤销</button></li>`;
+      const name = row.label + (row.current ? "（这台）" : ""), opened2 = time(row.allowed_at);
+      return `<li class="site-login-connector"><div><strong>${e(name)}</strong><div class="cell-sub">${e(opened2)} 开通</div></div><button type="button" class="btn small danger" data-action="buddy-device-revoke" data-id="${e(row.id)}" data-current="${Boolean(row.current)}" data-name="${e(name)}" data-opened="${e(opened2)}">撤销</button></li>`;
     }).join("");
     body4 = rows2 ? `<p class="hint">撤销后，那台设备不能再发话或查看聊天记录。登录和碎碎念交办不受影响。</p><ul class="site-login-connector-list">${rows2}</ul>` : `<p class="muted">还没有设备开通聊天。</p>`;
   } catch (error2) {
@@ -31030,9 +31155,9 @@ async function buddyDeviceCard(context) {
   return `<section class="card panel ayah-device" id="buddy-devices"><h2>鱼搭子聊天设备</h2>${body4}</section>`;
 }
 async function buddyDeviceRevoke({ target, id: id2 }, revokedHere) {
-  const { name, opened, current: current4 } = target.dataset, session = runtime.sessionEpoch;
+  const { name, opened: opened2, current: current4 } = target.dataset, session = runtime.sessionEpoch;
   if (!globalThis.confirm?.(`撤销「${name}」的鱼搭子聊天权限？
-开通时间：${opened}
+开通时间：${opened2}
 
 已提交投递的话仍可能送到，无法撤回。`)) return;
   const card4 = target.closest("#buddy-devices");
@@ -32575,19 +32700,19 @@ async function readBuddyHome({ who: who2, grant, version: version2, revision: re
     }
     if (data2?.id !== item.id) throw bad();
     if (data2.pending === true) return null;
-    let opened;
+    let opened2;
     try {
-      opened = await openBox(item, who2, data2.box);
+      opened2 = await openBox(item, who2, data2.box);
     } catch {
       throw bad();
     }
     guard(who2, item, signal2);
-    if (opened.revision !== revision2) throw Object.assign(bad(), { code: "HOME_CHANGED" });
-    item.revision = opened.revision;
+    if (opened2.revision !== revision2) throw Object.assign(bad(), { code: "HOME_CHANGED" });
+    item.revision = opened2.revision;
     item.at = now;
     item.id = null;
     item.keyPair = null;
-    return opened;
+    return opened2;
   } catch (error2) {
     item.id = null;
     item.keyPair = null;
@@ -39183,11 +39308,11 @@ function registerEvents() {
 }
 function restoreReviewStep() {
   if (!root() || vm.error || route().account !== vm.account) return false;
-  const opened = vm.article;
+  const opened2 = vm.article;
   if (vm.loading) vm = { ...vm, ...route() };
   else syncViewFromRoute();
   paintContentReviewPage();
-  if (opened && !vm.article) showArticlePlace();
+  if (opened2 && !vm.article) showArticlePlace();
   else focusBenchmark(vm.benchmark);
   return true;
 }
@@ -43322,7 +43447,7 @@ function djPlaceReopened() {
     return false;
   }
 }
-function djPlaceTake(scope3, step, now = Date.now(), { opened = 0, reopened = true } = {}) {
+function djPlaceTake(scope3, step, now = Date.now(), { opened: opened2 = 0, reopened = true } = {}) {
   const store = djPlaceStore();
   if (!store || !Number.isSafeInteger(step)) return null;
   let saved;
@@ -43333,7 +43458,7 @@ function djPlaceTake(scope3, step, now = Date.now(), { opened = 0, reopened = tr
   }
   if (!saved || saved.step !== step || saved.scope !== String(scope3 || "") || !djPlaceMonth(saved.month)) return null;
   if (!Number.isFinite(saved.at) || now - saved.at > DJ_PLACE_MS || saved.at - now > 6e4) return null;
-  if (saved.at < opened && !reopened) return null;
+  if (saved.at < opened2 && !reopened) return null;
   const searched2 = saved.mode === "search", date2 = djPlaceDate(saved.date) ? saved.date : "";
   if (searched2 && !date2) return null;
   const row = !searched2 && !saved.fromCalendar && djPlaceRow(saved.row);
