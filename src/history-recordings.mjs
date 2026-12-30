@@ -269,28 +269,52 @@ async function previewResults(store,args,catalog) {
   return json(stats);
 }
 
+// 只在新网页主动请求时汇总。先应用原来的标题、日期和线索条件，再按卡片统计，最后分页。
+// 不能回听有可能只是暂时没取到播放入口，只有归档明确标记缺件才记作缺原声。
+function inspectHistory(rows,found,inspect,catalog) {
+  if(!inspect)return {selected:rows};
+  const flags={
+    all:()=>true,review:card=>card.result_status==='needs_review',
+    warning:card=>['decode_anomaly','duration_anomaly'].includes(card.status),
+    missing:card=>card.status==='missing_audio',linked:card=>card.alias_count>0,
+    unknown:card=>card.result_status==='unavailable'
+  };
+  if(!Object.hasOwn(flags,inspect))throw fail(400,'INVALID_QUERY','请选择历史录音的核对范围');
+  const totals=Object.fromEntries(Object.keys(flags).map(key=>[key,0]));
+  const selected=rows.filter(({id})=>{
+    const {card}=found.get(id);
+    for(const [key,test] of Object.entries(flags))if(test(card))totals[key]++;
+    return flags[inspect](card);
+  });
+  if(!catalog)totals.review=totals.linked=null;
+  return {selected,totals};
+}
+
 async function resultPage(store,args,catalog,params,q,offset,enabled,owner) {
   const byClue=params.get('group')==='clue',needle=q.toLowerCase();
-  const found=new Map();
+  const found=new Map(),inspect=params.get('inspect'),aliases=new Map();
+  if(inspect&&catalog)for(const {target} of catalog.aliases.values())aliases.set(target,(aliases.get(target)||0)+1);
   for(const row of await resultRows(store,args,catalog)) {
     const {id,date,hint,file,title,duration_ms,status,review}=row;
     if(params.get('pending')==='1'&&date)continue;
     if(!byClue&&((params.has('from')&&(!date||date<params.get('from')))||
       (params.has('to')&&(!date||date>params.get('to')))))continue;
     const fields=resultFields(row);
+    if(row.item&&aliases.has(row.key))fields.alias_count=aliases.get(row.key);
     if(needle&&![title,fields.original_title,fields.title].some(t=>t.toLowerCase().includes(needle)))continue;
     const audio=enabled&&file?{play:file.playId,extension:file.name.slice(file.name.lastIndexOf('.'))}:{};
     found.set(id,{id,date,hint,identity:historyIdentity(row),card:{...fields,date,duration_ms,status,review,raw_date_hint:hint,...audio}});
   }
   const rows=byClue?orderedClues([...found.values()],params):[...found.values()];
-  const page=rows.slice(offset,offset+25);
+  const {selected,totals}=inspectHistory(rows,found,inspect,catalog);
+  const page=selected.slice(offset,offset+25);
   const copies=await historyEditionIds(store,owner,page.map(row=>found.get(row.id).identity));
   const items=page.map(({id,group,clue_dates})=>{
     const card=found.get(id).card;
     return {...card,...(byClue?{group,clue_dates}:{}),
       ...(card.result_status==='needs_review'&&copies.get(found.get(id).identity)?{copy_id:id.slice(8)}:{})};
   });
-  return json({result_version:1,items,next:rows.length>offset+25?offset+25:null});
+  return json({result_version:1,items,next:selected.length>offset+25?offset+25:null,...(totals?{totals}:{})});
 }
 
 // 只记已通过查重的指纹，不缓存许可或任何文件。正式导入、更正和撤销都推进全局版本。

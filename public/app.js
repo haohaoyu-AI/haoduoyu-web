@@ -5715,10 +5715,10 @@ function registerConflictDraftGuard(factory) {
   return () => factories.delete(factory);
 }
 function captureConflictDraftGuard(entity_id) {
-  const checks = [...factories].map((factory) => factory(entity_id)).filter(Boolean);
-  if (checks.some((check3) => typeof check3 !== "function")) throw new TypeError("Conflict draft guard must return a function");
+  const checks2 = [...factories].map((factory) => factory(entity_id)).filter(Boolean);
+  if (checks2.some((check3) => typeof check3 !== "function")) throw new TypeError("Conflict draft guard must return a function");
   return () => {
-    for (const check3 of checks) check3();
+    for (const check3 of checks2) check3();
   };
 }
 function createMemoConflictDraftGuard({
@@ -15717,8 +15717,27 @@ function historyMonthRange(year, month) {
   last2.setUTCMonth(month, 0);
   return [prefix + "-01", last2.toISOString().slice(0, 10)];
 }
+function historyChecks() {
+  return '<div class="rl-checks" role="group" aria-label="按历史录音状态筛选" hidden>' + checks.map(([key, label]) => `<label><input type="radio" name="inspect" value="${key}"${key === "all" ? " checked" : ""}><span>${label} <b></b></span></label>`).join("") + '</div><div class="rl-check-hint rl-note" hidden></div>';
+}
+function updateChecks(form, totals) {
+  const group = form.querySelector(".rl-checks"), hint2 = form.querySelector(".rl-check-hint");
+  const selected = form.elements.inspect.value;
+  group.hidden = !totals;
+  hint2.hidden = true;
+  if (!totals) return;
+  for (const input of group.querySelectorAll("input")) {
+    const count3 = totals[input.value], label = input.parentElement;
+    label.hidden = !input.checked && (count3 == null || !count3 && input.value === "unknown");
+    label.querySelector("b").textContent = count3 ?? "—";
+  }
+  hint2.textContent = totals[selected] == null ? "转写清单暂不可用，无法核实这一类。" : checks.find(([key]) => key === selected)?.[2] || "";
+  hint2.hidden = !hint2.textContent;
+}
 function paintHistoryForm(root2) {
-  root2.innerHTML = `<form>
+  root2.innerHTML = `<div class="rl-history-top">
+    <button type="button" class="btn text rl-history-back" data-rl-action="filter" data-mode="previous">‹ 返回录音库</button>
+    <strong>历史录音</strong></div><form>
     <input class="input" type="search" placeholder="搜标题或原题" name="q" maxlength="200" aria-label="搜历史录音标题或原题">
     <button type="submit" class="btn">查询</button>
     <button type="button" class="btn rl-month-choice" aria-expanded="false">全部月份</button>
@@ -15732,7 +15751,7 @@ function paintHistoryForm(root2) {
       <label><input type="checkbox" name="conflict" value="1"> 线索冲突</label>
       <button type="submit" class="btn">应用筛选</button>
     </div>
-    <div class="rl-history-conditions rl-note" hidden></div></form>
+    <div class="rl-history-conditions rl-note" hidden></div>${historyChecks()}</form>
     <div class="rl-history-list"></div><span role="status" class="rl-note"></span><button type="button" class="btn" hidden>加载更多</button>`;
 }
 function monthGrid(year, years, selected) {
@@ -15819,6 +15838,7 @@ function setupHistoryFilters(form, load2) {
     event.preventDefault();
     apply();
   };
+  form.querySelector(".rl-checks").onchange = () => form.requestSubmit();
   form.addEventListener("invalid", () => show(range2), true);
   form.onreset = () => setTimeout(() => {
     if (form.isConnected) apply();
@@ -15919,13 +15939,38 @@ function historyHeading(row) {
   ].filter(Boolean);
   return { title, date: date2, source };
 }
-function historyPlayer(card4, row, list2, active6, { toast: toast3, wholeAudio: wholeAudio2 }) {
+function historyPlayer(card4, row, list2, active6, { toast: toast3, wholeAudio: wholeAudio2, progress }) {
   const audio = document.createElement("audio"), play = document.createElement("button"), download = document.createElement("button");
   audio.controls = true;
   audio.hidden = true;
   audio.preload = "none";
-  audio.src = "/api/v1/history-recordings/audio/" + encodeURIComponent(row.play);
+  const src = "/api/v1/history-recordings/audio/" + encodeURIComponent(row.play);
+  const issue = document.createElement("div");
+  issue.className = "rl-play-issue rl-note";
+  issue.setAttribute("role", "status");
+  issue.hidden = true;
+  const here = () => active6() && audio.isConnected;
+  const resting = () => audio.error ? "重试回听" : progress.has(row.play) ? "继续回听" : "回听";
+  audio.src = src;
+  audio.onloadedmetadata = () => {
+    const at2 = progress.get(row.play);
+    if (at2 && here() && at2 < audio.duration) audio.currentTime = at2;
+  };
+  audio.ontimeupdate = () => {
+    if (!here() || audio.error || audio.ended) return;
+    if (audio.currentTime > 0) progress.set(row.play, audio.currentTime);
+    else if (audio.readyState > 0) progress.delete(row.play);
+  };
+  audio.onended = () => {
+    progress.delete(row.play);
+    play.textContent = "回听";
+  };
   audio.onplay = () => {
+    if (!here()) {
+      audio.pause();
+      return;
+    }
+    issue.hidden = true;
     list2.querySelectorAll("audio").forEach((other) => {
       if (other !== audio) {
         other.pause();
@@ -15935,16 +15980,24 @@ function historyPlayer(card4, row, list2, active6, { toast: toast3, wholeAudio: 
     play.textContent = "暂停";
   };
   audio.onpause = () => {
-    play.textContent = "回听";
+    play.textContent = resting();
   };
   audio.onerror = () => {
-    if (active6()) toast3("无法播放，可下载原件后尝试其他播放器", true);
+    if (!here()) return;
+    play.textContent = "重试回听";
+    issue.textContent = audio.error?.code === 3 ? "播放器没能解码这段音频。可以重试或下载原件。" : "暂时无法播放，请检查网络和登录状态后重试。";
+    issue.hidden = false;
   };
   play.type = download.type = "button";
   play.className = "btn rl-listen";
-  play.textContent = "回听";
+  play.textContent = resting();
   play.onclick = () => {
-    if (!audio.paused) return audio.pause();
+    if (!here()) return;
+    if (audio.error) {
+      audio.src = src;
+      audio.load();
+    } else if (!audio.paused) return audio.pause();
+    issue.hidden = true;
     audio.hidden = false;
     void audio.play().catch((error2) => {
       if (active6() && audio.isConnected && !audio.error && error2.name !== "AbortError") toast3("请点播放器重试", true);
@@ -15969,7 +16022,7 @@ function historyPlayer(card4, row, list2, active6, { toast: toast3, wholeAudio: 
     }
   };
   card4.querySelector(".rl-history-actions").append(play, download);
-  card4.append(audio);
+  card4.append(audio, issue);
 }
 function historyCard(row, options3, list2, active6, read3) {
   const { esc: esc2, recClock: recClock2 } = options3;
@@ -15980,6 +16033,7 @@ function historyCard(row, options3, list2, active6, read3) {
   const length = row.duration_ms ? "时长 " + recClock2(row.duration_ms) : "时长未知";
   const labels5 = [historyStatusLabel(row.status)];
   if (row.review && row.status !== "suspected_duplicate") labels5.push("疑似重复待核");
+  if (row.alias_count > 0) labels5.push("另有 " + Number(row.alias_count) + " 条重复引用");
   if (!row.play && row.status !== "missing_audio") labels5.push("暂不能回听");
   if (row.result_status === "needs_review") labels5.push("待回听");
   if (row.result_status === "unavailable") labels5.push("文字暂不可用");
@@ -16019,23 +16073,27 @@ function showHistory(root2, options3) {
       });
       root2.replaceChildren();
       readers.delete(root2);
+      if (root2.isConnected && !root2.hidden) {
+        root2.innerHTML = `<button type="button" class="btn text rl-history-back" data-rl-action="filter" data-mode="previous">‹ 返回录音库</button>
+          <p class="rl-note" role="status">已停止读取，请重新登录或确认权限。</p>`;
+      }
     }
   }
   readers.set(root2, close);
   function denied(error2) {
     if (![401, 403].includes(error2?.status)) return false;
     close(true);
-    root2.textContent = "已停止读取，请重新登录或确认权限。";
     return true;
   }
   const reader2 = historyReader(api2, active6, close, denied);
+  const local = { ...options3, progress: /* @__PURE__ */ new Map() };
   function append(row) {
     const period = historyPeriod(row);
     if (period !== month) {
       month = period;
       list2.insertAdjacentHTML("beforeend", '<div class="rl-month">' + esc2(month) + "</div>");
     }
-    historyCard(row, options3, list2, active6, reader2.read);
+    historyCard(row, local, list2, active6, reader2.read);
   }
   async function load2(reset) {
     listRequest?.abort();
@@ -16043,7 +16101,10 @@ function showHistory(root2, options3) {
     const current4 = ++request2;
     if (reset) {
       close();
-      list2.querySelectorAll("audio").forEach((audio) => audio.pause());
+      list2.querySelectorAll("audio").forEach((audio) => {
+        audio.pause();
+        audio.removeAttribute("src");
+      });
       list2.replaceChildren();
       month = "";
       next = 0;
@@ -16057,8 +16118,10 @@ function showHistory(root2, options3) {
         { cache: "no-store", signal: listRequest.signal }
       );
       if (!active6() || current4 !== request2) return;
+      updateChecks(form, page.totals);
       page.items.forEach(append);
-      info.textContent = list2.children.length ? "" : "没有找到这样的历史录音。";
+      const unknown2 = page.totals && page.totals[form.elements.inspect.value] == null;
+      info.textContent = list2.children.length || unknown2 ? "" : "没有找到这样的历史录音。";
       next = page.next;
       more2.hidden = next == null;
       more2.textContent = "加载更多";
@@ -16074,10 +16137,18 @@ function showHistory(root2, options3) {
   more2.onclick = () => load2(false);
   setupHistoryFilters(form, load2);
 }
-var readers;
+var checks, readers;
 var init_history_recordings = __esm({
   "web/history-recordings.mjs"() {
     init_recording_copy();
+    checks = [
+      ["all", "全部", ""],
+      ["review", "待回听", "尚无可靠的自动转写，可回听原声。"],
+      ["warning", "导入异常", "导入时发现编码或时长异常，原件已保留。"],
+      ["missing", "缺原声", "导入时未取得音频，只保留索引和日期线索。"],
+      ["linked", "重复关联", "同一份原声只显示一张卡片，其他来源已关联到它。"],
+      ["unknown", "文字待查", "暂时读不到转写清单，原声是否可播放请看每条记录。"]
+    ];
     readers = /* @__PURE__ */ new WeakMap();
   }
 });
@@ -22129,9 +22200,15 @@ function filterList(action2, target) {
     return;
   }
   if (action2 === "filter") {
+    const root2 = libraryRoot(), history2 = root2?.querySelector(".rl-history");
+    const mode = target.dataset.mode, back = mode === "previous";
+    if (mode === "history" && history2) history2.dataset.previous = ui.filter;
     clearSelection();
-    ui.filter = target.dataset.mode;
+    ui.filter = back ? history2?.dataset.previous || "all" : mode;
+    if (back && !state.historyRecordings) return render(root2?.parentElement);
     paintList();
+    if (mode === "history") history2?.querySelector(".rl-history-back")?.focus({ preventScroll: true });
+    if (back) root2?.querySelector(".rl-history-open")?.focus({ preventScroll: true });
     return;
   }
 }
@@ -22664,7 +22741,7 @@ async function openRecording({ id: id2 } = {}) {
   await openItem(id2, row);
   return { opened: ui.detail?.id === id2 && scope3 === catalogScope() };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, listPlayback, KIND_TABS, libraryTabs, kindFilters, importButton, localPlayer, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, listPlayback, KIND_TABS, libraryTabs, historyEntry, kindFilters, importButton, localPlayer, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_copy();
@@ -22767,9 +22844,10 @@ var init_recording_library = __esm({
     fishSince = /* @__PURE__ */ new Map();
     listPlayback = false;
     KIND_TABS = [["all", "全部"], ["long", "长录音"], ["diary", "日记"]];
-    libraryTabs = () => state.historyRecordings ? [...KIND_TABS, ["history", "历史录音"]] : KIND_TABS;
+    libraryTabs = () => state.historyRecordings && !state.diaryPage ? [...KIND_TABS, ["history", "历史录音"]] : KIND_TABS;
+    historyEntry = () => state.historyRecordings && state.diaryPage ? '<button type="button" class="btn rl-history-open" data-rl-action="filter" data-mode="history">历史录音</button>' : "";
     kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${libraryTabs().map(([mode, label]) => `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join("")}</div>`;
-    importButton = () => state.me?.login ? `<div class="rl-import-bar">${transferButtonHtml()}
+    importButton = () => state.me?.login ? `<div class="rl-import-bar">${historyEntry()}${transferButtonHtml()}
   <button type="button" class="btn primary rl-new" data-rl-action="import">${icon2("plus", 16)}导入录音</button>
   <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : "";
     recordingOrigin = (item) => item.source === "dedao" ? "dedao" : item.imported || importedRecording(item.id) ? "import" : "haoduoyu";

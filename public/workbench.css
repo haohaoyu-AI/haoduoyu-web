@@ -2952,8 +2952,31 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 .rl-lib.show-history > :not(.rl-toolbar,.rl-history),
 .rl-lib.show-history .rl-import-bar { display:none; }
 .rl-history { min-width:0; }
+#notes-recordings .rl-archive.show-history > .rl-toolbar { display:none; }
+.rl-history-top { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; }
+.rl-history-top .rl-history-back { color:var(--site-accent); font-size:15px; padding-inline:2px; min-height:42px; }
+.rl-import-bar:has(.rl-history-open) { flex-wrap:wrap; }
+.rl-import-bar .rl-history-open { min-height:40px; color:var(--site-accent); background:var(--site-accent-soft); }
+@media (max-width:420px) {
+  .rl-import-bar:has(.rl-history-open) .btn { padding-inline:9px; font-size:14px; }
+}
 .rl-history form, .rl-history .rl-range:not([hidden]) { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .rl-history form { margin-bottom:16px; }
+.rl-history .rl-checks { flex-basis:100%; display:flex; flex-wrap:wrap; gap:6px; margin-top:2px; }
+.rl-history .rl-checks[hidden], .rl-history .rl-checks label[hidden] { display:none; }
+.rl-checks label { position:relative; cursor:pointer; }
+.rl-checks input { position:absolute; width:1px; height:1px; opacity:0; }
+.rl-checks span { display:flex; align-items:center; justify-content:center; gap:5px; min-height:38px; padding:0 10px;
+  font-size:13px; font-variant-numeric:tabular-nums; border:1px solid var(--glass-edge); border-radius:12px; color:var(--color-text-muted); }
+.rl-checks b { font-weight:600; }
+.rl-checks input:checked + span { color:var(--site-accent); background:var(--site-accent-soft); border-color:currentColor; }
+.rl-checks input:focus-visible + span { outline:2px solid currentColor; outline-offset:2px; }
+.rl-check-hint { flex-basis:100%; line-height:1.55; }
+.rl-play-issue { grid-column:1/-1; line-height:1.5; color:var(--color-warning); }
+@media (max-width:600px) {
+  .rl-history .rl-checks label { flex:1 1 calc(33.333% - 4px); min-width:82px; }
+  .rl-history .rl-checks span { width:100%; padding:0 2px; gap:4px; min-height:42px; }
+}
 .rl-history form label { display:flex; gap:4px; align-items:center; white-space:nowrap; font-size:14px; }
 .rl-history input[type=search] { flex:1 1 220px; min-width:0; }
 .rl-history input[type=date] { width:144px; padding-inline:6px; }
