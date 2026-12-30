@@ -83,6 +83,12 @@ test('手机里的：删掉的、网站没了的、归档的不搜，没传上�
 test('各种状态都有话说，内容都转义，日记和录音只给入口', () => {
   const base = {q: '<i>', terms: ['<i>'], phase: 'done', open: new Set(), more: false};
   const items = [todo(1, '<i>x</i>', '2020-01-02', {note: '也有 <i>'}), {source: 'life', id: id(2), idea: true, text: '<i>', date: '2020-01-01', category: 'life'}];
+  const empty = searchBody({...base,phase:'empty'},[]);
+  assert.equal((empty.match(/data-search-example/g)||[]).length,1);
+  assert.doesNotMatch(empty,/搜待办/);
+  const filled = searchBody({...base,phase:'empty',example:true},[]);
+  assert.equal((filled.match(/data-search-submit/g)||[]).length,1);
+  assert.doesNotMatch(filled,/data-search-example/);
   const html = searchBody({...base, diary: true, recordings: true}, items);
   assert.doesNotMatch(html, /<i>/);
   assert.match(html, /备注：/); assert.match(html, /想法池/); assert.match(html, /2020年1月2日/);

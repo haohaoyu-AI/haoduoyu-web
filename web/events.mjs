@@ -117,9 +117,12 @@ async function handleClick(event) {
       if (target.dataset.notesDate) setDailyNotesRouteDate(target.dataset.notesDate);
       navigate("notes", undefined, link);
     }
+    else if (target.dataset.nav === "settings" && target.matches(".sync-conflicts")) navigate("settings", "about", true);
+    else if (target.dataset.nav === "settings" && target.dataset.dcAlert) navigate("settings", "data", link);
     else navigateLink(target.dataset.nav, link);
     return;
   }
+  if (target.matches(".menu-focus")) target.closest("details").open = false;
   const action = target.dataset.action, id = target.dataset.id;
   try {
     const handler = Object.hasOwn(actions, action) ? actions[action] : null;

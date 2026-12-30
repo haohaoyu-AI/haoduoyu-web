@@ -131,6 +131,8 @@ export function reportDays(items, {axis = 'work', author = '', query = ''} = {})
 
 function reportAvatar(author) {
   const name = author.trim();
+  if (name === '小书童') return '<span class="ai-read-face" aria-hidden="true">童' +
+    '<img class="ai-reader-cat" src="/reading/schoolcat.webp" alt="" loading="lazy" width="72" height="36"></span>';
   const who = name === '阿雅' ? 'aya' : ['二哈','二哈写作'].includes(name) ? 'erha' : '';
   const image = who ? `<img src="/buddy-avatar-${who}.webp" alt="" loading="lazy" width="36" height="36">` : '';
   return `<span class="ai-read-face" aria-hidden="true">${e(String.fromCodePoint(name.codePointAt(0) || 63))}${image}</span>`;

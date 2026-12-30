@@ -355,10 +355,11 @@ function modeChip(mode) {
 function setDot(on) {
   document.querySelectorAll('[data-notes-view="recordings"] .rl-new-dot, .library-link .rl-new-dot').forEach(dot => dot.classList.toggle('is-on', on));
 }
+let listPlayback = false;
 function applyDetailChrome() {
   const header = document.querySelector('#page-header');
   const root = libraryRoot();
-  const open = Boolean(root && !root.hidden && !wide() && ui.selected && ui.detail);
+  const open = Boolean(root && !root.hidden && !wide() && !listPlayback && ui.selected && ui.detail);
   root?.classList.toggle('is-detail', open);
   root?.classList.toggle('is-wide', wide());
   if (open) header?.setAttribute('data-rl-detail', '');
@@ -488,8 +489,10 @@ function sourceOptions() {
 function archiveTools() {
   return `<div class="dj-tools"><label class="dj-search">${icon('search')}
     <input type="search" class="rl-search" maxlength="40" placeholder="搜标题和录音里说的话" aria-label="搜标题和录音里说的话" value="${esc(ui.query)}">
-    </label><select class="dj-btn rl-source${ui.source === 'all' ? '' : ' is-on'}" aria-label="录音来源">${sourceOptions()}</select></div>
-    <div class="rl-toolbar">${kindFilters()}${importButton()}</div>`;
+    </label><button type="button" class="dj-btn rl-filter-toggle" data-rl-action="filters"
+      aria-expanded="${ui.source !== 'all' || ui.filter !== 'all'}">筛选</button></div>
+    <div class="rl-toolbar"><select class="dj-btn rl-source${ui.source === 'all' ? '' : ' is-on'}" aria-label="录音来源">${sourceOptions()}</select>
+      ${kindFilters()}${importButton()}</div>`;
 }
 const KIND_TABS = [['all','全部'],['long','长录音'],['diary','日记']];
 const libraryTabs = () => state.historyRecordings ? [...KIND_TABS, ['history','历史录音']] : KIND_TABS;
@@ -568,6 +571,7 @@ function releaseLocalPlayer() {
   const player = localPlayer;
   localPlayer = null;
   if (!player) return;
+  syncListPlayback();
   player.button.textContent = '回听本机原声';
   player.button.disabled = false;
   void player.context.close().catch(() => {});
@@ -594,6 +598,7 @@ async function playLocalPart(player, index) {
     source.connect(context.destination);
     source.onended = () => { source.disconnect(); void playLocalPart(player,index+1); };
     source.start();
+    syncListPlayback();
     button.textContent = '暂停回听' + (parts.length > 1 ? ' · 第 ' + (index+1) + ' 段' : '');
     button.disabled = false;
   } catch {
@@ -610,6 +615,7 @@ async function listenLocal(button) {
       const {context} = localPlayer;
       const pause = context.state === 'running';
       await (pause ? context.suspend() : context.resume());
+      syncListPlayback();
       button.textContent = pause ? '继续回听' : '暂停回听';
       return;
     }
@@ -643,6 +649,7 @@ function stopPlayer() {
   ui.playing = false;
 }
 function clearSelection() {
+  listPlayback = false;
   detailController?.abort();
   stopPlayer();
   ui.selected = '';
@@ -704,6 +711,8 @@ function paintList(withDetail = true) {
   root.querySelectorAll('.rl-kind-tabs [data-mode]').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.mode === ui.filter));
   });
+  const toggle = root.querySelector('.rl-filter-toggle');
+  if (toggle) toggle.textContent = ui.source === 'all' && ui.filter === 'all' ? '筛选' : '已筛选';
   const desktop = wide();
   paintLabelFilter(root);
   const groups = visibleGroups();
@@ -730,6 +739,7 @@ function paintList(withDetail = true) {
     applyRecordingMetrics(list);
   }
   recordingListHtml = html;
+  syncListPlayback();
   const foot = root.querySelector('.rl-foot');
   if (foot) {
     if (state.diaryPage) foot.innerHTML = ui.more && ui.source !== 'dedao' && !ui.deleted
@@ -915,8 +925,47 @@ function classification(item) {
 // 列表里只写要留意的：正在转、没传完、出错。已经存好的不再每条都写一遍，点开详情能看到。
 function statusRow(item) {
   const tags = tagsFor(item).filter(([kind]) => kind !== 'ok' || item.deleted_at);
+  if (!item.deleted_at && item.status === 'failed' && !item.localOnly && !item.phone) {
+    const reason = recordingMessage(item.error);
+    if (reason && reason !== recordingMessage(item.status_label)) tags.push(['bad','alert',reason]);
+    else if (!item.status_label) tags.push(['bad','alert','转写未完成，点标题查看详情']);
+  }
   if (!item.deleted_at && item.readOnly && item.status_label === '暂无原声') tags.push(['wait','alert','暂无原声']);
   return tags.length ? `<div class="rl-status">${tagHtml(tags)}</div>` : '';
+}
+function playFromList() {
+  const local = libraryRoot()?.querySelector('[data-rl-action="listen-local"]');
+  if (ui.detail?.pendingKind && local) void listenLocal(local);
+  else if (canPlay(ui.detail)) togglePlay();
+  else toast(audioHint(ui.detail), true);
+}
+function audioHint(item) {
+  if (item.sending || item.status === 'recording') return '原声正在上传，请稍后再听';
+  if (item.audio_store === 'none' && item.transcript && !item.localOnly && item.drive_state === 'none') return '仅有文字';
+  return '暂无原声可播，请稍后重试';
+}
+function listControl(item) {
+  if (item.deleted_at || item.phone && !phoneRow(item.id)?.site || item.localOnly && !item.pendingKind) return '';
+  if (item.readOnly && item.audio_count === 0) return '';
+  return `<button type="button" class="rl-list-play" ${ui.selected === item.id ? 'data-current' : ''} data-rl-action="list-play" data-id="${esc(item.id)}"
+    aria-label="播放：${esc(itemTitle(item))}">${icon('play',18)}</button>`;
+}
+function syncListPlayback() {
+  const button = libraryRoot()?.querySelector('.rl-list-play[data-current]');
+  if (!button || !ui.detail || button.dataset.id !== ui.detail.id) return;
+  const active = Boolean(ui.playing || localPlayer?.context.state === 'running');
+  const audio = audioNode();
+  const duration = button.closest?.('.rl-item')?.querySelector('.rl-dur');
+  if (duration && audio?.dataset?.seq && !ui.detail.unknownTiming && ui.detail.duration_ms) {
+    const current = playerClock(placedMs(audio, ui.detail));
+    const state = audio.ended ? '已播完' : active ? '播放中' : '已暂停';
+    const text = state + ' ' + current + ' / ' + playerClock(ui.detail.duration_ms);
+    if (duration.textContent !== text) duration.textContent = text;
+  }
+  if (button.dataset.playing === String(active)) return;
+  button.dataset.playing = String(active);
+  button.setAttribute('aria-label', (active ? '暂停：' : '播放：') + itemTitle(ui.detail));
+  button.innerHTML = icon(active ? 'pause' : 'play',18);
 }
 function cardHtml(item, desktop) {
   if (protectedDelete(item)) return `<article class="rl-item">
@@ -930,7 +979,8 @@ function cardHtml(item, desktop) {
       ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
   return `<article class="rl-item${failed ? ' is-failed' : ''}${selected ? ' is-selected' : ''}"
     data-rl-action="open" data-id="${esc(item.id)}">
-    <div class="rl-item-top">${modeChip(item.pendingKind ? 'pending' : item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span></div>
+    <div class="rl-item-top">${modeChip(item.pendingKind ? 'pending' : item.mode)}
+      <span class="rl-title">${esc(itemTitle(item))}</span>${listControl(item)}</div>
     <div class="rl-meta"><span>${esc(listMeta(item))}${savedNoteCopy(item) ? ' · 有助理稿' : ''}</span>
       ${item.duration_ms > 0 ? '<span class="rl-dur">时长 ' + esc(playerClock(item.duration_ms)) + '</span>' : ''}
     </div>${recordingCardLabels(item)}
@@ -985,7 +1035,7 @@ function paintPane() {
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
     <div class="rl-labels">${labelEditor(detail)}</div>
     ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>'
-      : audio ? playerHtml(detail) : draft ? '' : '<p class="rl-note">暂无原声</p>'}
+      : audio ? playerHtml(detail) : draft ? '' : '<p class="rl-note">' + audioHint(detail) + '</p>'}
     ${recordingCopy(detail.recording_copy)}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail)}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
@@ -1222,7 +1272,11 @@ function wirePlayer(node) {
   if (detail.driveAudio) announceSlow(node,message => toast(message,false,true));
   node.defaultPlaybackRate = ui.speed;
   node.playbackRate = ui.speed;
-  const bump = () => { ui.playing = !node.paused; paintPlayerTime(); };
+  const bump = () => {
+    if (node.isConnected === false || detail !== ui.detail || node !== audioNode()) return;
+    ui.playing = !node.paused;
+    paintPlayerTime();
+  };
   node.addEventListener('timeupdate', bump);
   node.addEventListener('loadedmetadata', () => {
     learnDuration(detail,detail.segments[index()],node.duration);
@@ -1241,13 +1295,17 @@ function wirePlayer(node) {
   bump();
 }
 function paintPlayerTime() {
+  syncListPlayback();
   const audio = document.getElementById('rl-audio');
   const read = document.querySelector('#notes-recordings .rl-time-read');
   const bar = document.querySelector('#notes-recordings .rl-bar');
   const speed = document.querySelector('#notes-recordings .rl-speed');
   const play = document.querySelector('#notes-recordings .rl-play');
   if (speed) speed.textContent = ui.speed + '×';
-  if (play) play.innerHTML = icon(ui.playing ? 'pause' : 'play', 22);
+  if (play) {
+    play.innerHTML = icon(ui.playing ? 'pause' : 'play', 22);
+    play.setAttribute('aria-label', ui.playing ? '暂停' : '播放');
+  }
   if (!read || !bar) return;
   const current = previewMs(bar) ?? (audio ? placedMs(audio, ui.detail) : 0);
   const duration = ui.detail?.duration_ms || 0;
@@ -1263,6 +1321,7 @@ function paintPlayerTime() {
   if (fill) fill.style.setProperty('--w', width);
   if (knob) knob.style.setProperty('--w', width);
   bar.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+  bar.setAttribute('aria-valuetext', read.textContent);
 }
 
 // 开着的那条传完了：重新打开，换成网站上的最新状态。正在听、正在写新标签的不打断，只换那句说明；人在别的页就等回来再说。
@@ -1408,7 +1467,8 @@ function displayDetail(detail) {
   }
   paintPane();
 }
-async function openItem(id, indexed) {
+async function openItem(id, indexed, listen = false) {
+  listPlayback = listen;
   if (phoneRow(id)?.active) { paintLecture(); return; }
   const phone = phoneRow(id);
   if (phone && !phone.site && !phone.deleting && phone.has_caption_draft) {
@@ -1429,6 +1489,7 @@ async function openItem(id, indexed) {
   if (local?.localOnly) {
     ui.detail = local;
     paintPane();
+    if (listen) playFromList();
     return;
   }
   try {
@@ -1442,6 +1503,7 @@ async function openItem(id, indexed) {
     if (detail.readOnly && !detail.markdown) ui.tab = 'text';
     forgetOrganizing(id);
     displayDetail(detail);
+    if (listen) playFromList();
     if (detail.sending) sentNow(detail, findItem(id)); // 请求还在路上时刚好传完的
   } catch (error) {
     if (current() && !isRequestAbort(error)) {
@@ -3739,6 +3801,42 @@ async function viewImported(id) {
 function recordingSettings(event) {
   if (event.isTrusted && window.__haoduoyuRecordingSettings === true) window.chrome?.webview?.postMessage('recording-settings');
 }
+function returnToRecordingList() {
+  const audio = audioNode();
+  const row = libraryRoot()?.querySelector('.rl-list-play[data-current]');
+  if (!wide() && audio?.dataset?.seq && !audio.error && row && row.dataset.id === ui.detail?.id) {
+    audio.pause();
+    listPlayback = true;
+    applyDetailChrome();
+    row.focus({preventScroll:true});
+  } else { clearSelection(); paintList(); }
+}
+function openListRow(action,id) {
+  if (action === 'list-play') {
+    if (ui.detail?.id === id && ui.selected === id && (canPlay(ui.detail) || ui.detail.pendingKind)) playFromList();
+    else void openItem(id, undefined, true);
+    return;
+  }
+  if (action === 'open') {
+    if (listPlayback && ui.detail?.id === id && ui.selected === id) {
+      listPlayback = false;
+      applyDetailChrome();
+    } else void openItem(id);
+    return;
+  }
+}
+function filterList(action,target) {
+  if (action === 'filters') {
+    target.setAttribute('aria-expanded', String(target.getAttribute('aria-expanded') !== 'true'));
+    return;
+  }
+  if (action === 'filter') {
+    clearSelection();
+    ui.filter = target.dataset.mode;
+    paintList();
+    return;
+  }
+}
 function onClick(event) {
   const target = event.target.closest?.('[data-rl-action]');
   if (!target) return;
@@ -3754,12 +3852,7 @@ function onClick(event) {
     return;
   }
   if (action === 'reload') { void refresh(false); return; }
-  if (action === 'filter') {
-    clearSelection();
-    ui.filter = target.dataset.mode;
-    paintList();
-    return;
-  }
+  if (action === 'filters' || action === 'filter') return filterList(action,target);
   if (action === 'import') { pickImportFiles(); return; }
   if (transferAction(action, target)) return;
   if (labelAction(action, target, id)) return;
@@ -3779,8 +3872,8 @@ function onClick(event) {
   if (action === 'pause') { void togglePause(); return; }
   if (action === 'stop') { void stopRecording(); return; }
   if (action === 'collapse') { collapseTakePanel(target); return; }
-  if (action === 'open') { void openItem(target.dataset.id); return; }
-  if (action === 'back') { clearSelection(); paintList(); return; }
+  if (action === 'list-play' || action === 'open') return openListRow(action,id);
+  if (action === 'back') { returnToRecordingList(); return; }
   if (action === 'tab') { ui.tab = target.dataset.tab === 'text' ? 'text' : 'ai'; paneKey = ''; paintPane(); return; }
   if (action === 'confirm-content') {
     if (busy) return;
@@ -3833,7 +3926,7 @@ function togglePlay() {
 function seekBy(seconds) {
   const audio = audioNode();
   if (!audio || !ui.detail) return;
-  seekTo(Math.max(0, placedMs(audio, ui.detail) / 1000 + seconds));
+  seekTo(Math.max(0, placedMs(audio, ui.detail) / 1000 + seconds), audio.paused);
 }
 function seekTo(seconds, paused = false) {
   const audio = audioNode();

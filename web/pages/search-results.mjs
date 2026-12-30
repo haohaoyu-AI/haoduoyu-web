@@ -56,7 +56,9 @@ export function searchStatus(view, count) {
   return count ? `${view.more ? '先找到' : '共'} ${count} 条` : '';
 }
 export function searchBody(view, items) {
-  if (view.phase === 'empty') return '<p class="gs-hint">搜待办、碎碎念和想法。几个词用空格隔开。</p>';
+  if (view.phase === 'empty') return view.example ?
+    '<p class="gs-hint"><button type="button" class="btn" data-search-submit>搜索这组词</button></p>' :
+    '<p class="gs-hint">试试 <button type="button" class="btn text" data-search-example>读书 笔记</button></p>';
   const failed = ['offline', 'error'].includes(view.phase), busy = view.phase === 'wait';
   const none = !items.length && !busy && !(view.phase === 'short' && !view.oneWord) ?
     `<p class="gs-hint">没有找到「${e(view.q)}」${view.more || failed ? '，更早的还没搜' : ''}</p>` : '';

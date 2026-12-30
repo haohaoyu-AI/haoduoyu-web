@@ -124,11 +124,13 @@ function writerBoard(model,links) {
   const header=labels.map((name,i)=>`<th scope="col"${i===3?' aria-sort="descending"':''}>${name}</th>`).join('');
   const rows=model.groups.map(g=>{
     const rank=writerEligible(g)&&g.rank||null;
+    const reason=rank?'':g.writer===unknown?'主笔待核实':g.m.有效.value<10?'有效稿不足 10 篇':'当前排序不排名';
     const id=links.push({scope:'main',writer:g.writer,category:g.category,key:'全部稿件'})-1;
     const metrics=writerLead.map((key,i)=>`<td data-title="${labels[i+3]}">${writerMetric(key,g.m[key])}</td>`).join('');
     return `<tr${rank===1?' class="is-first"':rank?'':' class="is-unranked"'}>
       <td>${rank||'<span aria-label="未参评">—</span>'}</td>
-      <th scope="row"><button type="button" data-cell="${id}" aria-haspopup="dialog" title="查看稿件">${e(g.writer)}</button></th>
+      <th scope="row"><button type="button" data-cell="${id}" aria-haspopup="dialog" title="查看稿件">${e(g.writer)}</button>
+        ${reason?`<small class="writer-exclusion">${reason}</small>`:''}</th>
       <td data-title="有效">${writerFmt(g.m.有效.value)}</td>${metrics}</tr>`;
   }).join('');
   return head+`<section class="writer-rank" aria-label="${e(model.account)} 写手排行">
@@ -213,6 +215,7 @@ export function writerDetailHtml(model,detail,now=Date.now(),notice='') {
     <div class="writer-detail-head"><button class="btn" type="button" data-writer-close>← 返回榜单</button>
     <span class="review-note">${e(model.account)} · ${e(f.start)} 至 ${e(f.end)}</span>${notice}</div>
     <h2 id="writer-detail-title">${e(who)} · ${list.length} 篇稿件</h2>
+    <p class="writer-rates">${writerLead.slice(1).map(k=>k.slice(0,-1)+' '+writerMetric(k,writerCell(model,{...detail,key:k}))).join(' · ')}</p>
     <ol class="writer-detail-list">${list.map(item).join('')}</ol></div>`;
   const fact=(k,v)=>`<div><dt>${e(k)}</dt><dd>${v}</dd></div>`;
   return `<div class="writer-detail-body"><div class="writer-detail-head"><button class="btn" type="button" data-writer-close>← 返回榜单</button>

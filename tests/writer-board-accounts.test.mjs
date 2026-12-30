@@ -191,6 +191,7 @@ test('点名字只看当前账号的稿件，所有原有统计仍与明细的�
       assert.ok(cell.list.every(r=>r.account===account&&r.writer===link.writer));
       assert.equal((detail.match(/class="writer-detail-item"/g)||[]).length,cell.list.length);
       assert.ok(detail.includes(link.writer+' · '+cell.list.length+' 篇稿件'));
+      assert.match(detail,/class="writer-rates">爆文率 [^<]+ · 扑文率 [^<]+<\/p>/);
     }
     assert.equal((html.match(/data-cell="/g)||[]).length,links.length);
     assert.doesNotMatch(html,/ style=/,'不写行内样式');
@@ -333,6 +334,8 @@ test('中位数并列第一后排第三，样本不足和待核实排在末尾�
   assert.match(html,/>20%<\/td>/);
   assert.equal((html.match(/class="is-unranked"/g)||[]).length,2);
   assert.equal((html.match(/aria-label="未参评"/g)||[]).length,2);
+  assert.match(html,/主笔待核实/);
+  assert.match(html,/有效稿不足 10 篇/);
   assert.ok(html.indexOf('>丙</button>')<html.indexOf('>丁</button>'));
   assert.ok(html.indexOf('>丙</button>')<html.indexOf('>待核实</button>'));
   assert.match(show({writer:'甲'}),/is-first/);

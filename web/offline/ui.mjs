@@ -127,14 +127,16 @@ function pageAnnotation(document, state) {
 function paintConflictChips(document, state, open) {
   const label = state.identity && state.conflicts ? `${state.conflicts} 处冲突` : '';
   for (const line of document.querySelectorAll?.('.sync-status') || []) {
+    const pending = state.identity && state.pending && line.dataset?.action === 'sync-time' ? state.pending + ' 条待同步' : '';
+    const message = label || pending;
     const next = line.nextElementSibling;
     let chip = next?.classList.contains('sync-conflicts') ? next : null;
-    if (!label) { chip?.remove(); continue; }
+    if (!message) { chip?.remove(); continue; }
     if (!chip) {
       chip = textNode(document, 'button', '', 'sync-conflicts'); chip.type = 'button';
       chip.dataset.nav = 'settings'; chip.addEventListener('click', open); line.after(chip);
     }
-    if (chip.textContent !== label) { chip.textContent = label; chip.setAttribute('aria-label', label + '，点开处理'); }
+    if (chip.textContent !== message) { chip.textContent = message; chip.setAttribute('aria-label', message + '，点开处理'); }
   }
 }
 function historyControls(document,runtime,history,refresh) {

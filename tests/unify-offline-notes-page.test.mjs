@@ -165,7 +165,7 @@ test('the card bin keeps the edit button, the ⋯ menu and the existing delete f
   const [page, controller, css, mobile] = await Promise.all(['../web/pages/daily-notes.mjs', '../web/daily-notes-controller.mjs', '../public/workbench.css',
     '../public/mobile.css'].map(path => readFile(new URL(path, import.meta.url), 'utf8')));
   // 「编辑」「⋯」原样还在，垃圾桶紧跟在「编辑」后面；图标是线框的 trash，有读屏用的名字。
-  const more = page.indexOf('class="btn text note-entry-more" type="button" data-note-more aria-label="更多：编辑、放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button>');
+  const more = page.indexOf('class="btn text note-entry-more" type="button" data-note-more aria-label="更多操作" aria-haspopup="menu" hidden>⋯</button>');
   const edit = page.indexOf('<button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button>');
   const bin = page.indexOf('<button class="icon-btn plain note-entry-bin" type="button" data-note-entry-action="delete" aria-label="删除这条碎碎念" title="删除" hidden>');
   assert.ok(more > 0 && edit > more && bin > edit && bin - edit < 400, [more, edit, bin].join());
@@ -178,7 +178,10 @@ test('the card bin keeps the edit button, the ⋯ menu and the existing delete f
   assert.match(controller, /else if \(action === 'delete'\) \{ notesConfirmEntry = id; paintDailyNotesPage\(\); if \(onCard\) focusNoteCard\(id, 'cancel-delete'\); \}/);
   assert.match(controller, /else if \(action === 'cancel-delete'\) \{ notesConfirmEntry = ''; paintDailyNotesPage\(\); if \(onCard\) focusNoteCard\(id, 'delete'\); \}/);
   assert.match(controller, /event\.key !== 'Escape'/);
-  // 电脑：44px 的点按区，「编辑」往左让一格；手机：排在这一行最右边。
+  assert.match(controller, /popover\(trigger, edit \+ tools \+ remove, menu\)/);
+  assert.match(controller, /data-note-menu-delete/);
+  assert.match(css, /#notes-entry-list > \.note-entry-saved > \.note-entry-bin \{ display:none;/);
+  // 保留旧版卡片的样式兼容。
   assert.match(css, /\.note-entry-saved \.note-entry-bin \{ position:absolute; top:6px; right:6px; width:var\(--size-control\)/);
   assert.match(css, /\.note-entry-saved:has\(> \.note-entry-bin:not\(\[hidden\]\)\) > \.note-entry-edit \{ right:calc\(6px \+ var\(--size-control\)\); \}/);
   assert.match(mobile, /> \.note-entry-saved > \.note-entry-bin \{\s*order:6; top:auto; right:auto; width:44px; min-width:44px; height:36px;/);

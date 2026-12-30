@@ -46,7 +46,13 @@ async function checkDeviceSkins(browser, origin) {
       await picker.waitFor();
       assert.equal(await picker.isChecked(),true);
       assert.equal(await page.locator('html').getAttribute('data-skin'),skin==='warm'?null:skin);
+      const categories = page.locator('[data-action="settings-picker"]');
+      assert.equal(await categories.getAttribute('aria-expanded'),'false');
+      await categories.tap();
+      assert.equal(await categories.getAttribute('aria-expanded'),'true');
       const settingsTab = page.locator('[data-action="settings-tab"]').first();
+      assert.equal(await settingsTab.innerText(),'通用');
+      assert.equal(await settingsTab.getAttribute('aria-pressed'),'true');
       verifyPressed(await hold(page,settingsTab,'skin-'+skin,{cancel:true}));
     }
   } finally {await context.close();}

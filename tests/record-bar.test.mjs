@@ -531,17 +531,25 @@ test('原位计时，超过一小时显示小时数，录完恢复，普通浏�
 test('切回碎碎念时暂停隐藏的播放器，保留进度，迟到的 ended 不会续播下一段', async () => {
   const f = await fixture();
   f.run(`init_recording_library();
-    const section = { hidden: false, classList: { remove() {} } };
+    const section = document.createElement('section'), listPlayNode = document.createElement('button'), listDurationNode = document.createElement('span');
+    listPlayNode.dataset.id = 'sample';
+    listPlayNode.closest = () => ({querySelector: q => q === '.rl-dur' ? listDurationNode : null});
+    section.querySelector = q => q === '.rl-list-play[data-current]' ? listPlayNode : null;
     const player = Object.assign(new EventTarget(), {
       isConnected: true, paused: false, currentTime: 15, dataset: {seq: '1'},
       pause() { this.paused = true; }, play() { calls.push('续播'); return Promise.resolve(); }
     });
     document.getElementById = id => id === 'rl-audio' ? player : null;
     document.querySelector = q => q === '#notes-recordings' ? section : null;
-    ui.detail = {segments:[{seq:1},{seq:2}]}; wirePlayer(player); clearHeader();`);
+    ui.detail = {id:'sample',title:'合成录音',duration_ms:60000,segments:[{seq:1},{seq:2}]}; wirePlayer(player); clearHeader();`);
+  assert.equal(f.run('listPlayNode.dataset.playing'), 'true');
+  assert.equal(f.run('listDurationNode.textContent'), '播放中 0:15 / 1:00');
   assert.equal(f.run('player.paused'), false);
   f.run("section.hidden = true; clearHeader(); player.dispatchEvent(new Event('ended'))");
   assert.equal(f.run('player.paused'), true);
   assert.equal(f.run('player.currentTime'), 15);
+  f.run("player.dispatchEvent(new Event('pause'))");
+  assert.equal(f.run('listPlayNode.dataset.playing'), 'false');
+  assert.equal(f.run('listDurationNode.textContent'), '已暂停 0:15 / 1:00');
   assert.deepEqual(f.calls, []);
 });

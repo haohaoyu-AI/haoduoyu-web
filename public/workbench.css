@@ -3221,3 +3221,73 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 #daily-todos #tp-calendar-habits small { display:block; margin-top:4px; color:var(--ink-2); }
 #daily-todos .tp-week small { white-space:nowrap; }
 #daily-todos .tp-bar .btn, #daily-todos .tp-record .btn { min-height:36px; }
+
+/* 工作台导航 */
+:is(.sidebar,.module-menu) .nav-item[data-dc-alert] .nav-label { position:relative; overflow:visible; }
+:is(.sidebar,.module-menu) .nav-item[data-dc-alert] .nav-label::after {
+  content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px; vertical-align:middle; background:var(--color-danger);
+}
+:is(.sidebar,.module-menu) .nav-item[data-dc-alert=warn] .nav-label::after { background:#c98a1b; }
+@media (min-width:1200px) { .sidebar .nav-item[data-dc-alert]::before { display:none; } }
+.module-menu .nav-item[data-dc-alert]::before, .shell[data-sidebar-expanded=true] .sidebar .nav-item[data-dc-alert]::before { display:none; }
+.todo-template-manage > summary { width:fit-content; cursor:pointer; padding:10px 0; color:var(--accent); }
+.todo-template-manage:not([open]) ~ #todo-template-items :is(.btn,.todo-template-progress),
+.todo-template-manage:not([open]) ~ #todo-template-items > .already-added,
+.todo-template-manage:not([open]) ~ details { display:none; }
+.todo-template-manage:not([open]) ~ #todo-template-items .todo-template-use::before { content:"＋"; margin-right:8px; color:var(--accent); }
+.todo-template-manage[open] ~ #todo-template-items .todo-template-line { flex-wrap:wrap; }
+.todo-template-manage[open] ~ #todo-template-items .todo-template-use { flex-basis:100%; }
+.rl-list-play { flex:none; margin-left:auto; width:42px; height:42px; border:0; border-radius:50%; display:grid; place-items:center;
+  cursor:pointer; color:var(--site-accent-deep,var(--accent)); background:var(--accent-weak); }
+.rl-list-play[data-playing=true] { color:white; background:var(--site-accent,var(--accent)); }
+#notes-recordings .rl-archive:has(.rl-filter-toggle[aria-expanded=false]) .rl-toolbar :is(.rl-source,.rl-kind-tabs) { display:none !important; }
+#notes-recordings .rl-archive .rl-toolbar { flex-wrap:wrap; }
+#notes-recordings .rl-archive .rl-kind-tabs { flex-wrap:wrap; min-width:min(100%,220px); }
+
+#main #daily-notes #notes-entry-list > .note-entry-saved > .note-entry-bin { display:none; }
+[role=menuitem][data-note-menu-delete] { color:var(--color-danger); border-top:1px solid var(--color-divider); }
+#daily-todos .todo-stat-details > summary { display:flex; align-items:center; justify-content:space-between; cursor:pointer; min-height:44px; }
+#daily-todos .todo-stat-details > summary::after { content:"查看统计"; flex:none; font-size:13px; color:var(--ink-2); }
+#daily-todos .todo-stat-details[open] > summary::after { content:"收起统计"; }
+#daily-todos .todo-stat-details > summary::before { display:none; }
+.settings-picker, .dc-menu-note { display:none; }
+@media (max-width:767px) {
+  #main > .settings-picker { display:flex; width:100%; align-items:center; justify-content:space-between; padding:0 12px;
+    color:var(--color-text); background:var(--color-surface); border:1px solid var(--color-divider); border-radius:14px;
+    font:inherit; font-weight:600; min-height:48px; margin-bottom:10px; }
+  .settings-picker > span:last-child { color:var(--color-text-secondary); font-size:13px; font-weight:400; }
+  .settings-picker > span:last-child::after { content:" ▾"; }
+  .settings-picker[aria-expanded=true] > span:last-child::after { content:" ▴"; }
+  #main > .settings-picker[aria-expanded=false] + .page-tabs { display:none; }
+  #main > .settings-picker[aria-expanded=true] + .page-tabs { display:flex; flex-direction:column; align-items:stretch;
+    border-radius:16px; gap:0; padding:0; background:transparent; overflow:visible; }
+  #main > .settings-picker + .page-tabs > .btn { justify-content:flex-start; width:100%; min-height:46px; height:auto;
+    padding:10px 14px; text-align:left; border-radius:0; box-shadow:none; white-space:normal; flex-wrap:wrap;
+    border:0; border-bottom:1px solid var(--color-divider); background:var(--color-surface); }
+  #main > .settings-picker + .page-tabs > .btn[data-tab=ai] { margin-top:12px; }
+  #main > .settings-picker + .page-tabs > .btn:is(:first-child,[data-tab=ai]) { border-radius:14px 14px 0 0; }
+  #main > .settings-picker + .page-tabs > .btn:is(:last-child,[data-tab=recording]) { border-radius:0 0 14px 14px; border-bottom:0; }
+  #main > .settings-picker + .page-tabs > .btn[aria-pressed=true] { color:var(--color-primary); font-weight:700; }
+  #main > .settings-picker + .page-tabs > .btn .dc-menu-note { display:block; order:2; flex-basis:100%; width:100%; font-size:12px;
+    line-height:1.5; font-weight:400; color:var(--color-text-secondary); overflow-wrap:anywhere; }
+}
+
+.sidebar-bottom > button.sync-status { background:none; border:0; cursor:pointer; text-align:left; min-height:36px; }
+.sidebar-bottom:has(> .sync-conflicts) > .is-synced { display:none; }
+.shell[data-sidebar-expanded=false] .sidebar-bottom > :is(.sync-status,.sync-conflicts) {
+  width:100%; margin-inline:0; padding-inline:0; white-space:normal; overflow-wrap:anywhere; text-align:center;
+}
+.shell[data-sidebar-expanded=false] .sidebar-bottom > .is-synced { font-size:0; }
+.shell[data-sidebar-expanded=false] .sidebar-bottom > .is-synced::before { content:"✓"; font-size:18px; color:var(--color-success); }
+
+#buddy-chat .buddy-channels:has(> summary:empty) { display:none; }
+#buddy-chat .buddy-channels > summary { list-style:none; min-width:0; overflow:hidden; white-space:nowrap; font-size:13px; }
+#buddy-chat .buddy-channels > summary::before, #buddy-chat .buddy-channels > summary::-webkit-details-marker { display:none; }
+#buddy-chat .buddy-channel-panel { position:absolute; z-index:15; right:8px; top:100%; width:min(300px,calc(100% - 16px));
+  box-sizing:border-box; border:1px solid var(--line); border-radius:16px; padding:16px; background:var(--buddy-chat-card);
+  box-shadow:0 8px 32px #0002; max-height:60vh; overflow:auto; }
+#buddy-chat .buddy-channel-panel p { font-size:13px; color:var(--ink-2); line-height:1.6; margin:12px 0 6px; }
+#buddy-chat .buddy-channel-panel #buddy-model { max-width:100%; height:auto; justify-content:flex-start; }
+#buddy-chat .buddy-channel-panel .buddy-model-pick { min-height:42px; width:100%; max-width:100%; box-sizing:border-box; justify-content:space-between; }
+#buddy-chat .buddy-channel-panel .buddy-home-card { position:static; max-width:none; width:auto; box-shadow:none; }
+#buddy-chat .buddy-channel-panel .buddy-home-info { width:100%; }

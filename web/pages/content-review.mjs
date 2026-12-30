@@ -194,10 +194,16 @@ function archives(data,vm,rows,override,archive = '',lead = '') {
   const selected = activeSection(vm);
   const body = override ?? sectionBody(selected,data,vm,rows);
   const labelById = new Map(REVIEW_SECTIONS);
+  const short = {cockpit:'概览', articles:'文章', writers:'写手榜'};
+  const tabbable = id => selected === id || id === 'cockpit' && more.includes(selected);
   const tabHtml = id => `<button type="button" id="review-secondary-${id}" role="tab" data-review-secondary="${id}" ` +
-    `aria-controls="review-secondary-panel" aria-selected="${selected === id}" tabindex="${selected === id ? '0' : '-1'}">` +
-    `${e(labelById.get(id) || id)}</button>`;
-  const groupsHtml = REVIEW_SECTION_GROUPS.flatMap(([, , ids]) => ids).map(tabHtml).join('');
+    `aria-controls="review-secondary-panel" aria-selected="${selected === id}" tabindex="${tabbable(id) ? '0' : '-1'}">` +
+    `<span>${e(labelById.get(id) || id)}</span>${short[id] ? '<span class="review-short">' + short[id] + '</span>' : ''}</button>`;
+  const ids = REVIEW_SECTION_GROUPS.flatMap(([, , group]) => group);
+  const more = ids.slice(3);
+  const groupsHtml = ids.map(tabHtml).join('') +
+    `<select class="review-more" aria-label="其他栏目"><option value="" disabled ${more.includes(selected) ? '' : 'selected'}>其他栏目</option>` +
+    more.map(id => `<option value="${id}" ${selected === id ? 'selected' : ''}>${e(labelById.get(id))}</option>`).join('') + '</select>';
   return `<section class="review-secondary"><div class="review-secondary-bar">${lead}` +
     `<div class="review-secondary-tabs" role="tablist" aria-label="内容复盘">${groupsHtml}</div>${archive}</div>${updatedLine(data,selected)}` +
     `<div class="review-secondary-panel" id="review-secondary-panel" role="tabpanel" aria-labelledby="review-secondary-${selected}">` +

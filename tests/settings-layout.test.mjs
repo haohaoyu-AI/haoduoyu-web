@@ -40,6 +40,8 @@ test('本地待处理和版本号只在「关于与更新」；老 App 还能从
     const html = app.main(tab), about = tab === 'about';
     assert.equal(html.includes('id="offline-settings-entry"'), about, tab);
     assert.equal(html.includes('settings-build-info'), about, tab);
+    assert.match(html,new RegExp('data-action="settings-picker" aria-expanded="'+(tab==='todo')+'"'));
+    assert.equal((html.match(/class="settings-picker"/g)||[]).length,1);
     // 客户端靠这几个属性认标签。
     assert.match(html, new RegExp(`data-action="settings-tab" data-tab="${tab}" aria-pressed="true"`));
     assert.match(html, new RegExp(`id="page-header"[^>]* data-settings-tab="${tab}"`));

@@ -11,39 +11,11 @@ function templateUnavailable(store, day, id) {
   return !store.loaded || !day.loaded || day.loading || day.adding || store.pending.has(id) || todoTemplateAdded(day, id) ||
     [...day.removals.values()].some(ticket => ticket.phase === "restoring" && ticket.item.template_id === id);
 }
-function inlineTodoTemplateContent(store) {
-  const day = todoDay(), label = day.date === bjtDate() ? "今日已添加" : "当日已添加";
-  const status = "";
-  const error = store.error ? `<p class="form-message" role="alert">${e(store.error)}
-<button class="btn text small" data-action="todo-reload">重新读取</button></p>` : "";
-  return status + error + store.items.map(item => {
-    const added = todoTemplateAdded(day, item.id);
-    return `<button type="button" class="todo-template-chip${added ? " is-added" : ""}" data-action="todo-template-use" data-id="${e(item.id)}"
-aria-label="${e(added ? item.text + '，' + label : '添加：' + item.text)}" ${templateUnavailable(store, day, item.id) ? "disabled" : ""}>
-<span class="todo-template-chip-text">${e(item.text)}</span>${added ? `<span class="todo-template-chip-status">${label}</span>` : ""}</button>`;
-  }).join("");
-}
-function inlineTodoTemplatesEmpty(store) {
-  return store.loaded && !store.items.length && !store.loading && !store.error;
-}
-function renderInlineTodoTemplates() {
-  const store = templateState();
-  return `<div id="todo-inline-templates" class="todo-inline-templates" role="group" aria-label="常用待办"
-aria-busy="${store.loading}" ${inlineTodoTemplatesEmpty(store) ? "hidden" : ""}>${inlineTodoTemplateContent(store)}</div>`;
-}
-function paintInlineTodoTemplates(store) {
-  const root = $("#todo-inline-templates");
-  if (!root) return;
-  const html = inlineTodoTemplateContent(store);
-  if (root.innerHTML !== html) root.innerHTML = html;
-  root.hidden = inlineTodoTemplatesEmpty(store);
-  root.setAttribute("aria-busy", String(store.loading));
-}
 function todoTemplateRows(store) {
   const day = todoDay();
   const added = id => todoTemplateAdded(day, id);
   const addedLabel = day.date === bjtDate() ? "今日已添加" : "当日已添加";
-  return store.items.map((item) => `<li class="todo-template-row" data-template-id="${e(item.id)}">
+  return store.items.map((item) => `<li class="todo-template-row${added(item.id) ? " already-added" : ""}" data-template-id="${e(item.id)}">
 <div class="todo-template-line"><button class="todo-template-use" data-action="todo-template-use" data-id="${e(item.id)}"
 aria-label="添加：${e(item.text)}" ${templateUnavailable(store, day, item.id) ? "disabled" : ""}>${e(item.text)}</button>
 <button class="btn text small" data-action="todo-template-edit" data-id="${e(item.id)}" ${store.pending.has(item.id) ? "disabled" : ""}>改名</button>
@@ -71,6 +43,7 @@ function renderTodoTemplates(floatingControl = "") {
 <div id="todo-template-editor">${todoTemplateEditor(store)}</div>
 <p id="todo-template-feedback" class="form-message" role="alert">${e(store.error)}</p>
 <p id="todo-template-status" class="daily-todo-status" role="status"></p>
+<details class="todo-template-manage"><summary>管理常用</summary></details>
 <ul id="todo-template-items" class="todo-template-items">${todoTemplateRows(store)}</ul>
 <details><summary>已归档</summary><div id="todo-template-archived">${archivedRows(store)}</div></details></div></section>`;
 }
@@ -93,10 +66,17 @@ function syncTemplateForm(root, id, value, pending) {
     button.setAttribute("aria-busy", String(pending));
   }
 }
+function templateStatus(store) {
+  const day = todoDay();
+  if (!day.loaded || !store.loaded || store.error || day.error) return "";
+  const available = store.items.filter(item => !todoTemplateAdded(day, item.id)).length;
+  const date = day.date === bjtDate() ? "今日" : e(day.date);
+  return !store.items.length ? "还没有常用事项" : available ? "点事项加入" + date + " · 可添加 " + available + " 项" : date + "已全部添加";
+}
 function paintTodoTemplates() {
   if (state.page !== "todos" || !state.me) return;
   const store = templateState();
-  paintInlineTodoTemplates(store);
+
   const root = $("#todo-templates");
   if (!root) return;
   const editor = $("#todo-template-editor", root), form = $("#todo-template-edit-form", root);
@@ -107,7 +87,8 @@ function paintTodoTemplates() {
   syncTemplateForm(root, "#todo-template-text", store.draft, store.adding);
   syncTemplateForm(root, "#todo-template-edit-text", store.editDraft, store.pending.has(store.editing?.id));
   for (const [id, html] of Object.entries({ "todo-template-items": todoTemplateRows(store),
-    "todo-template-feedback": e(store.error), "todo-template-status": "", "todo-template-archived": archivedRows(store) })) {
+    "todo-template-feedback": e(store.error || todoDay().error), "todo-template-status": templateStatus(store),
+    "todo-template-archived": archivedRows(store) })) {
     const node = $("#" + id, root);
     if (node && node.innerHTML !== html) node.innerHTML = html;
   }
@@ -286,5 +267,5 @@ function refreshOpenTodoTemplates() {
 }
 export {
   cancelTodoTemplateEdit, editTodoTemplate, inputTodoTemplate, loadTodoTemplates, paintTodoTemplates, refreshOpenTodoTemplates,
-  renderInlineTodoTemplates, renderTodoTemplates, submitTodoTemplateEdit, submitTodoTemplateForm, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate
+  renderTodoTemplates, submitTodoTemplateEdit, submitTodoTemplateForm, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate
 };

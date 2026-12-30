@@ -125,8 +125,23 @@ export function paintDataCenterAlert() {
   for (const node of doc.querySelectorAll('[data-nav="settings"], [data-action="settings-tab"][data-tab="data"]')) {
     if (level) node.setAttribute("data-dc-alert", level); else node.removeAttribute("data-dc-alert");
     const tab = node.getAttribute("data-tab") === "data", base = tab ? "数据管理中心" : "设置";
+    let hint = "";
+    if (tab && level) {
+      const reason = dcView.data && dcAssessed().alerts.find(item => item.state === level);
+      hint = reason ? reason.label + " · " + reason.text : level === "bad" ? "有异常，点开查看" : "有事项需要留意，点开查看";
+    }
+    if (tab && node.querySelector) {
+      const note = node.querySelector(".dc-menu-note");
+      if (!hint) note?.remove();
+      else {
+        const line = note || doc.createElement("small");
+        line.className = "dc-menu-note";
+        line.textContent = hint;
+        if (!note) node.append(line);
+      }
+    }
     const label = level === "bad" ? base + "，数据管理中心有异常" : level === "warn" ? base + "，数据管理中心有要留意的" : "";
-    if (label) node.setAttribute("aria-label", label);
+    if (label) node.setAttribute("aria-label", hint ? base + "，" + hint : label);
     else if (tab) node.removeAttribute("aria-label");
     else if (node.hasAttribute("aria-label")) node.setAttribute("aria-label", "设置");
   }

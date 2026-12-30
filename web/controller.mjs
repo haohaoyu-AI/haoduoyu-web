@@ -91,7 +91,9 @@ function availableSettingsTabs() {
 }
 function mainContent() {
   const tab = state.page === "settings" ? state.settingsTab : "";
-  const tabs = tab ? segmented("settings-tab", Object.entries(availableSettingsTabs()), tab, "设置分类", "tab", "page-tabs") : "";
+  const picker = tab ? `<button type="button" class="settings-picker" data-action="settings-picker" aria-expanded="${tab === 'todo'}">
+    <span>${e(availableSettingsTabs()[tab] || '设置')}</span><span>切换分类</span></button>` : "";
+  const tabs = tab ? picker + segmented("settings-tab", Object.entries(availableSettingsTabs()), tab, "设置分类", "tab", "page-tabs") : "";
   // data-settings-tab：老版 Windows 往每个标签都塞「桌面端更新」，靠它只在「关于与更新」里露出来（workbench.css）。
   return `<div id="page-header" class="page-head"${tab ? ` data-settings-tab="${e(tab)}"` : ""}>${renderPageHeader()}</div>${tabs}` +
     `<div id="page-content"></div>` +
@@ -140,7 +142,7 @@ href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}
  "close")}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" \
 aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button>\
 <nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div \
-class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div>\
+class="sidebar-bottom"><button type="button" class="sync-status" data-action="sync-time"></button>${settingsNavigation()}</div>\
 </aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">\
 ${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}${readingEntry()}\
 <span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
