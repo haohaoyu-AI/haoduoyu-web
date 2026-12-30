@@ -60,6 +60,9 @@ jobs:
       - run: node scripts/frontend-build.mjs --check
         if: matrix.part == 1
       - run: npm run build
+      - name: Check the Worker against the release size limit
+        if: matrix.part == 1
+        run: npm run check:worker-size
       - run: npm test
         if: fromJSON(needs.scope.outputs.plan).tier == 'serial'
       - run: node scripts/ci-scope.mjs run ${{ matrix.part }}

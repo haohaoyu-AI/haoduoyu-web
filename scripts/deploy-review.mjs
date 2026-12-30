@@ -6,6 +6,7 @@ import {resolve,dirname,join,parse,relative,isAbsolute} from 'node:path';
 import {tmpdir,homedir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {publishExistingWorker,versionSnapshot} from '../.github/scripts/cloudflare-publish.mjs';
+import {workerBuildOptions} from './worker-build.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const exec=promisify(execFile);
@@ -63,9 +64,7 @@ async function verifyWorker(commit) {
   try {
     bytes=await readFile(join(root,'dist/server/index.js'));
     const {build}=await import('esbuild');
-    result=await build({absWorkingDir:root,entryPoints:[join(root,'src/worker.mjs')],bundle:true,format:'esm',
-      platform:'neutral',external:['node:*'],target:'es2022',outfile:join(root,'dist/server/index.js'),
-      write:false,logLevel:'silent'});
+    result=await build({...workerBuildOptions(root,join(root,'dist/server/index.js')),write:false,logLevel:'silent'});
   }catch{throw new ReviewFailure('WORKER_SOURCE_CHECK_FAILED');}
   check(result.outputFiles.length===1&&bytes.equals(Buffer.from(result.outputFiles[0].contents)),
     'STALE_WORKER_BUILD');

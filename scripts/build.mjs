@@ -8,6 +8,7 @@ import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { frontendBundle } from './frontend-build.mjs';
 import { cloudflareConfig } from './cloudflare-config.mjs';
+import {workerBuildOptions} from './worker-build.mjs';
 import {articleMigrationTag,validateMigrationSource,labelMigrationTag,validateLabelMigrationSource,labelSetsMigrationTag,validateLabelSetsMigrationSource,labelArchivesMigrationTag,validateLabelArchivesMigrationSource,aiReportsMigrationTag,validateAiReportsMigrationSource} from './migration-contract.mjs';
 import {buildStampedShell} from './service-worker-build.mjs';
 import {reviewMigrationTag,validateReviewMigrationSource,reviewAttributionMigrationTag,validateReviewAttributionMigrationSource,reviewResourcesMigrationTag,validateReviewResourcesMigrationSource,reviewLegacyExtensionsMigrationTag,validateReviewLegacyExtensionsMigrationSource,reviewDraftStatusMigrationTag,validateReviewDraftStatusMigrationSource,reviewArchiveMigrationTag,validateReviewArchiveMigrationSource} from './migration-contract.mjs';
@@ -118,7 +119,7 @@ assert.equal(relative(root,dist),'dist','Build output must remain inside this pr
 const output=target==='platform'?dist:resolve(dist,'cloudflare');
 const entry=target==='platform'?resolve(output,'server/index.js'):resolve(output,'index.js');
 await rm(output,{recursive:true,force:true});await mkdir(dirname(entry),{recursive:true});
-await build({entryPoints:[resolve(root,'src/worker.mjs')],bundle:true,format:'esm',platform:'neutral',external:['node:*'],target:'es2022',outfile:entry});
+await build(workerBuildOptions(root,entry));
 if(target==='platform') {
   await mkdir(resolve(output,'.openai'),{recursive:true});
   await cp(resolve(root,'.openai/hosting.json'),resolve(output,'.openai/hosting.json'));
