@@ -1,7 +1,8 @@
+import {startSkin} from '../../web/core/skin.mjs';
 import {createSync,fileID,openStore} from './store.mjs';
 import {button,el,createUI} from './common.mjs';
 import {icon,jacket} from './art.mjs';
-import {cat} from './cat.mjs';
+import {kitten} from './cat.mjs';
 import {createMind} from './mind.mjs';
 import {studyPreferences} from './preferences.mjs';
 import {createOrganizer} from './arrange.mjs';
@@ -29,6 +30,8 @@ const {$,app,panel,notify}=ui;
 const scroll=onBack?app:window;
 const home=()=>onBack?onBack():location.assign('/');
 const desk=onDesk||onBack||(()=>window.open('/','_blank','noopener'));
+// 单独打开时，皮肤由自己照工作台的设置换；嵌在工作台里就跟着外面。
+if(!onBack)startSkin();
 if(onBack)$('return-home').onclick=e=>{e.preventDefault();desk();};
 for(const button of root.querySelectorAll('.to-desk'))button.onclick=desk;
 for(const mark of root.querySelectorAll('[data-icon]'))mark.innerHTML=icon(mark.dataset.icon);
@@ -723,7 +726,7 @@ async function bootstrap(){
   report();
   const back=onBack||(()=>history.back());
   $('record-back').onclick=back;
-  $('record-tutor').innerHTML=cat();
+  kitten($('record-tutor'),{signal:ui.signal});
   $('record-tutor').onclick=askRecord;
   record.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||event.defaultPrevented||event.repeat)return;
@@ -749,9 +752,9 @@ async function bootstrap(){
   void preferences.refresh();
   if(locked)return;
   for(const node of [query,$('shelf-cat'),$('shelf-companion'),$('organize'),$('import'),$('discover')])node.disabled=false;
-  const kitten=$('shelf-cat');
-  kitten.innerHTML=cat();
-  kitten.onclick=()=>{
+  const napper=$('shelf-cat');
+  kitten(napper,{signal:ui.signal});
+  napper.onclick=()=>{
     if(tutor.close())return;
     tutor.open({kind:'shelf',source:{bookId:'',title:'书房',chapterTitle:'书架',quote:''},
       find:(name,online)=>{
@@ -763,7 +766,7 @@ async function bootstrap(){
   };
   // 从书架打开的对话，点书或开始整理就收起。读书时的对话不受影响。
   page.addEventListener('click',e=>{
-    if(app.dataset.tutor==='shelf'&&!kitten.contains(e.target))tutor.close();
+    if(app.dataset.tutor==='shelf'&&!napper.contains(e.target))tutor.close();
   },{capture:true,signal:ui.signal});
   $('shelf-companion').onclick=()=>companion.open();
   query.oninput=()=>{filter='全部';draw();};

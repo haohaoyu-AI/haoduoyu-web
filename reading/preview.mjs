@@ -88,6 +88,9 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
         return Readable.fromWeb(result.body).on('error',()=>res.destroy()).pipe(res);
       }
       if (path==='/'||path==='/reading') return res.writeHead(302,{Location:'/reading/'}).end();
+      // 皮肤和颜色用工作台的同一份。
+      if (path==='/skin-init.js'||path==='/tokens.css') return res.writeHead(200,{'Content-Type':types[path.split('.').pop()],'Cache-Control':'no-store'})
+        .end(await readFile(new URL('../public'+path,import.meta.url)));
       if (!/^\/reading\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]*$/.test(path) || path.includes('..')) return res.writeHead(404).end();
       const file = path==='/reading/'?'/reading/index.html':path;
       const content = await readFile(new URL('./dist'+file,import.meta.url));
