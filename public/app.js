@@ -32496,8 +32496,10 @@ function buddyChatRemember() {
     outbox2[who2] = view5.outbox[who2].filter((row) => !row.transient);
   }
   try {
+    const who2 = !view5.front || !buddyAgent(view5.who) ? view5.who : view5.who === "agent-erha" ? "erha" : "aya";
     localStorage.setItem(buddyChatKey(), JSON.stringify({
-      who: view5.who,
+      who: who2,
+      at: view5.who,
       pinned: view5.pinned,
       main: view5.main,
       front: view5.front,
@@ -32574,8 +32576,8 @@ function buddyChatRecall() {
     kept = null;
   }
   if (!kept || typeof kept !== "object") return;
-  if (buddyTargets.includes(kept.who)) {
-    buddyChatView.who = kept.who;
+  if (buddyTargets.includes(kept.at || kept.who)) {
+    buddyChatView.who = kept.at || kept.who;
     buddyChatView.pinned = kept.pinned === true;
     buddyChatView.main = kept.main === true;
     buddyChatView.front = kept.front === true;

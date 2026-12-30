@@ -128,7 +128,9 @@ function buddyChatRemember() {
     outbox[who] = view.outbox[who].filter(row => !row.transient);
   }
   try {
-    localStorage.setItem(buddyChatKey(), JSON.stringify({who: view.who, pinned: view.pinned, main: view.main, front: view.front, choices: view.choices,
+    // at 才是现在看着的。who 是给没有前台的老版网页认的：万一退回去，直接停在主聊天，不会停在一个离线的头像上。
+    const who = !view.front || !buddyAgent(view.who) ? view.who : view.who === "agent-erha" ? "erha" : "aya";
+    localStorage.setItem(buddyChatKey(), JSON.stringify({who, at: view.who, pinned: view.pinned, main: view.main, front: view.front, choices: view.choices,
       drafts, seen: view.seen, outbox, heard}));
   } catch { /* 存不下就只留在这一页 */ }
 }
@@ -165,8 +167,8 @@ function buddyChatRecall() {
   let kept = null;
   try { kept = JSON.parse(localStorage.getItem(buddyChatKey()) || "null"); } catch { kept = null; }
   if (!kept || typeof kept !== "object") return;
-  if (buddyTargets.includes(kept.who)) {
-    buddyChatView.who = kept.who;
+  if (buddyTargets.includes(kept.at || kept.who)) {
+    buddyChatView.who = kept.at || kept.who;
     buddyChatView.pinned = kept.pinned === true;
     buddyChatView.main = kept.main === true;
     buddyChatView.front = kept.front === true;
