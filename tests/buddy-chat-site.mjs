@@ -34,7 +34,7 @@ export async function chatSite(t,more={}) {
     const cookie=r.headers.get('set-cookie').split(';')[0];
     const web=(method,path,body,extra={})=>call('/api/v1'+path,{method,body,headers:{Origin:origin,Cookie:cookie,'X-Public-Business':'1',...extra}});
     const me={cookie,web,
-      chat:(method,path='',body,grant=me.grant)=>web(method,'/buddy/chat'+path,body,{'X-Buddy-Chat':'1','X-Buddy-Grant':grant||''}),
+      chat:(method,path='',body,grant=me.grant,extra={})=>web(method,'/buddy/chat'+path,body,{'X-Buddy-Chat':'1','X-Buddy-Grant':grant||'',...extra}),
       say:(who,text,id=randomUUID())=>me.chat('POST','/'+who,{id,text}),
       open:async(base='/auth/buddy-chat-devices')=>{const code=(await web('POST',base+'/apply',{})).data.code;
         assert.equal((await approve(code,'approve',base.includes('chat')?'buddy-chat':undefined)).status,200);

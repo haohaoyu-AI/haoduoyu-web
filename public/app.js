@@ -31785,8 +31785,7 @@ function reportDays(items, { axis = "work", author = "", query = "" } = {}) {
 }
 function reportAvatar(author) {
   const name = author.trim();
-  if (name === "小书童") return '<span class="ai-read-face" aria-hidden="true">童<img class="ai-reader-cat" src="/reading/schoolcat.webp" alt="" loading="lazy" width="72" height="36"></span>';
-  const who2 = name === "阿雅" ? "aya" : ["二哈", "二哈写作"].includes(name) ? "erha" : "";
+  const who2 = name === "阿雅" ? "aya" : ["二哈", "二哈写作"].includes(name) ? "erha" : name === "小书童" ? "shutong" : "";
   const image = who2 ? `<img src="/buddy-avatar-${who2}.webp" alt="" loading="lazy" width="36" height="36">` : "";
   return `<span class="ai-read-face" aria-hidden="true">${e(String.fromCodePoint(name.codePointAt(0) || 63))}${image}</span>`;
 }
@@ -32678,7 +32677,7 @@ function buddyChatPollDelay({ device, code, again = false, tries = 0, messages =
   const all = Array.isArray(messages) ? messages : [], open = all.filter((row) => buddyChatIsOpen(row) && !row.via);
   if (!open.length) {
     const away = all.filter((row) => row.via && buddyChatIsOpen(row)).map((row) => Math.max(0, now - Date.parse(row.at)));
-    if (all.some((row) => row.find?.waiting || row.find?.books?.some((book3) => book3.save?.waiting))) away.push(6e4);
+    if (buddyChatFinding(all)) away.push(6e4);
     if (away.length && Math.min(...away) < 6e5) return Math.min(...away) < 6e4 ? 4e3 : 8e3;
     return quiet && !again ? 45e3 : 2e4;
   }
@@ -32704,6 +32703,7 @@ function buddyChatProgressLabel(rows2) {
 }
 function buddyChatConfirmActions(text, ask2 = "") {
   if (ask2 === "forget") return [{ label: "确认忘掉", reply: "确认忘掉", primary: true }, { label: "先不", reply: "先不", primary: false }];
+  if (ask2 === "late") return [{ label: "还要，送过去", reply: "确认", primary: true }, { label: "先不", reply: "先不", primary: false }];
   const parts2 = String(text || "").split(/(?<=[。！!？?；;\n])/).map((part) => part.trim()).filter(Boolean);
   const asks = parts2.filter((part) => /[？?]$/.test(part)), last2 = asks.length === 1 ? asks[0] : asks.length ? "" : parts2.at(-1) || "";
   const hits = /不|别|取消|撤|还是/.test(last2) ? [] : BUDDY_CHAT_ASKS.filter(([words]) => words.test(last2));
@@ -32793,7 +32793,7 @@ async function buddyChatSend({ who: who2, id: id2, text, stop = null, post }) {
     return { sent: false, keep: false, code: error2.code, problem: error2.message || "没发出去，请稍后再试。" };
   }
 }
-var BUDDY_CLI, BUDDY_AGENTS, BUDDY_FACES, buddyFront, BUDDY_EFFORT, BUDDY_HOME_EFFORT, buddyAgent, buddyDirect, buddyChatSelection, BUDDY_CHAT_PEOPLE, BUDDY_CHAT_WHO, BUDDY_CHAT_TEXT_MAX, BUDDY_CHAT_STALE_MS, BUDDY_CHAT_OPEN, BUDDY_CHAT_TAGS, buddyChatTag, BUDDY_HAND_WHY, buddyChatWhy, buddyChatStage, buddyChatIsOpen, buddyChatSettled, BUDDY_CHAT_ASKS, buddyChatUnread, buddyChatLost;
+var BUDDY_CLI, BUDDY_AGENTS, BUDDY_FACES, buddyFront, BUDDY_EFFORT, BUDDY_HOME_EFFORT, buddyAgent, buddyDirect, buddyChatSelection, BUDDY_CHAT_PEOPLE, BUDDY_CHAT_WHO, BUDDY_CHAT_TEXT_MAX, BUDDY_CHAT_STALE_MS, BUDDY_CHAT_OPEN, BUDDY_CHAT_TAGS, buddyChatTag, BUDDY_HAND_WHY, buddyChatWhy, buddyChatStage, buddyChatIsOpen, buddyChatSettled, buddyChatFinding, BUDDY_CHAT_ASKS, buddyChatUnread, buddyChatLost;
 var init_fish_buddy_chat = __esm({
   "web/fish-buddy-chat.mjs"() {
     BUDDY_CLI = Object.freeze({
@@ -32887,6 +32887,7 @@ var init_fish_buddy_chat = __esm({
       const known3 = new Set((messages || []).map((row) => row.id));
       return (outbox2 || []).filter((row) => !known3.has(row.id));
     };
+    buddyChatFinding = (rows2) => (rows2 || []).some((row) => row.find?.waiting || row.find?.books?.some((book3) => book3.save?.waiting));
     BUDDY_CHAT_ASKS = [
       [/删除|删掉|移除/, "确认删除", "先不删"],
       [/发布|上线/, "确认发布", "先不发"],
@@ -33395,8 +33396,13 @@ ${buddyChatTools()}<div id="buddy-model">${buddyModelSelect()}</div><div id="bud
 function buddyChatSet(root2, id2, html) {
   const node3 = root2.querySelector("#" + id2);
   if (!node3 || node3.buddyChatHtml === html) return false;
+  const faces = new Map(Array.from(node3.querySelectorAll?.(".buddy-chat-ava img") || [], (img) => [img.getAttribute("src"), img]));
   node3.innerHTML = html;
   node3.buddyChatHtml = html;
+  if (faces.size) for (const img of node3.querySelectorAll(".buddy-chat-ava img")) {
+    const had = faces.get(img.getAttribute("src"));
+    if (had) img.replaceWith(had);
+  }
   return true;
 }
 function buddyChatPaintTop(root2) {
@@ -33669,22 +33675,29 @@ function buddyChatDefault(view5) {
   if (!view5.main && BUDDY_CHAT_WHO.includes(who2) && buddyFront(view5.agents)) return "agent-" + who2;
   return !view5.pinned && !["taken", "queued"].includes(view5.agentActivity?.[who2]) && !view5.chats[who2].messages.some((row) => ["queued", "taken"].includes(row.state)) ? buddyMain(person2) : who2;
 }
+function buddyChatReadHeaders(view5, target, seen) {
+  return {
+    ...buddyChatViewing(),
+    // 主人正看着三位里的一位：东京好先备着，第一个字来得快。
+    // 看了一会儿没说话就不再叫它醒着，动一下键盘或屏幕又算在看。
+    ...target && buddyAgent(view5.who) && !document.hidden && !(view5.quietReads >= 3) ? { "X-Buddy-Front": "1" } : {},
+    // 有书在找、在存时才让网站去看书房那边。
+    ...target && view5.who === "agent-shutong" && buddyChatFinding(view5.chats[view5.who].messages) ? { "X-Buddy-Finds": view5.finds || "0" } : {},
+    ...seen ? { "X-Buddy-Seen": seen } : {}
+  };
+}
 async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(buddyChatView.who) && !(buddyAgent(buddyChatView.who) && buddyChatView.front), chooseDefault = true) {
   const view5 = buddyChatView, seq = ++view5.seq, current4 = buddyChatBound();
   view5.again = false;
   try {
     const seen = buddyChatReady() ? view5.tag : "";
     const target = !discover && buddyDirect(view5.who) ? "/" + view5.who : "";
-    const data2 = await buddyChatRequest("/buddy/chat" + target, { headers: {
-      ...buddyChatViewing(),
-      // 主人正看着三位里的一位：东京好先备着，第一个字来得快。
-      ...target && buddyAgent(view5.who) && !document.hidden ? { "X-Buddy-Front": "1" } : {},
-      ...seen ? { "X-Buddy-Seen": seen } : {}
-    } });
+    const data2 = await buddyChatRequest("/buddy/chat" + target, { headers: buddyChatReadHeaders(view5, target, seen) });
     if (!current4() || seq !== view5.seq) return;
     if (target && data2?.model !== view5.who) throw new Error("没有收到所选模型的对话");
     if (!target && data2?.model) throw new Error("没有收到本人对话");
     view5.quietReads = data2?.same === true ? (view5.quietReads || 0) + 1 : 0;
+    if (typeof data2?.finds === "string") view5.finds = data2.finds;
     if (data2?.same === true && data2.device === "allowed" && data2.grant) {
       if (view5.grant && data2.grant !== view5.grant) {
         buddyChatClose();
@@ -33763,6 +33776,11 @@ function buddyChatRest() {
 function buddyChatActivity() {
   if (!buddyChatHere() || document.hidden) return;
   buddyChatLastUse = buddyChatClock();
+  if (buddyChatReady() && buddyAgent(buddyChatView.who) && buddyChatView.quietReads >= 3 && !buddyChatView.reading) {
+    buddyChatView.quietReads = 0;
+    void loadBuddyChat().catch(() => {
+    });
+  }
   if (buddyChatView.device !== "idle") return;
   buddyChatEnter();
   void loadBuddyChat().catch(() => {
@@ -34137,13 +34155,7 @@ function buddyChatQuickReply(id2, reply) {
   const key = "quick:" + id2;
   if (view5.acting.has(key)) return;
   if (buddyAgent(who2) && need.from) {
-    return buddyChatActing(key, async () => {
-      try {
-        await buddyChatPost(who2, { id: crypto.randomUUID(), to: need.from, text, epoch: view5.chats[who2].epoch, reply: id2 }, "/tell");
-      } finally {
-        await loadBuddyChat();
-      }
-    });
+    return buddyChatActing(key, () => buddyChatTell(key, need.from, { id: crypto.randomUUID(), to: need.from, text, epoch: view5.chats[who2].epoch, reply: id2 }));
   }
   view5.acting.add(key);
   const row = buddyChatDraftRow(who2, { text, kind: "say", heard: false });
@@ -34158,13 +34170,21 @@ function buddyChatHand(id2, to) {
   const found = buddyChatFind(id2), view5 = buddyChatView;
   if (!found || !buddyAgent(found.who) || found.row.role !== "me" || found.row.via || !BUDDY_CHAT_WHO.includes(to)) return;
   return buddyChatActing(id2, async () => {
-    try {
-      await buddyChatPost(found.who, { id: id2, to }, "/tell");
-      view5.inspected = null;
-    } finally {
-      await loadBuddyChat();
-    }
+    await buddyChatTell("hand:" + id2, to, { id: id2, to }, found.who);
+    view5.inspected = null;
   });
+}
+async function buddyChatTell(key, to, body4, who2 = buddyChatView.who) {
+  const view5 = buddyChatView, late = view5.stale === key;
+  view5.stale = "";
+  try {
+    await buddyChatPost(who2, { ...body4, ...late ? { late: true } : {} }, "/tell", view5.grant, view5.mains?.[to]?.route || "");
+  } catch (error2) {
+    if (error2?.code === "CHAT_STALE") view5.stale = key;
+    throw error2;
+  } finally {
+    await loadBuddyChat();
+  }
 }
 function buddyChatSave(find, ref) {
   const view5 = buddyChatView, who2 = "agent-shutong";

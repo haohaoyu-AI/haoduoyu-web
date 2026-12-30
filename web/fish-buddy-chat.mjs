@@ -262,6 +262,9 @@ export function buddyChatCanReset(desk, who, epoch = 0) {
   return list.some(slot => Number.isInteger(slot) && slot > epoch);
 }
 
+/** 这一屏里有没有还在找、还在存的书。 */
+export const buddyChatFinding = rows => (rows || []).some(row => row.find?.waiting || row.find?.books?.some(book => book.save?.waiting));
+
 /**
  * 网页端轮询间隔（毫秒）。
  * 有待回消息的第 1 分钟 1.2 秒一次；1–3 分钟 3 秒；3–10 分钟 4 秒；10–30 分钟 10 秒；更久或刚空闲时 20 秒，连续三次没变化时 45 秒。
@@ -274,7 +277,7 @@ export function buddyChatPollDelay({device, code, again = false, tries = 0, mess
   if (!open.length) {
     // 转给主聊天的事一办就是几分钟，看得勤没有用，只白读。找书、存书也一样。
     const away = all.filter(row => row.via && buddyChatIsOpen(row)).map(row => Math.max(0, now - Date.parse(row.at)));
-    if (all.some(row => row.find?.waiting || row.find?.books?.some(book => book.save?.waiting))) away.push(60000);
+    if (buddyChatFinding(all)) away.push(60000);
     if (away.length && Math.min(...away) < 600000) return Math.min(...away) < 60000 ? 4000 : 8000;
     return quiet && !again ? 45000 : 20000;
   }
@@ -310,6 +313,8 @@ const BUDDY_CHAT_ASKS = [[/删除|删掉|移除/, "确认删除", "先不删"], 
 export function buddyChatConfirmActions(text, ask = "") {
   // 忘掉一件记着的事：回话要一字不差，东京才认。
   if (ask === "forget") return [{label: "确认忘掉", reply: "确认忘掉", primary: true}, {label: "先不", reply: "先不", primary: false}];
+  // 隔了很久才点头：前台又问了一句还要不要。
+  if (ask === "late") return [{label: "还要，送过去", reply: "确认", primary: true}, {label: "先不", reply: "先不", primary: false}];
   const parts = String(text || "").split(/(?<=[。！!？?；;\n])/).map(part => part.trim()).filter(Boolean);
   const asks = parts.filter(part => /[？?]$/.test(part)), last = asks.length === 1 ? asks[0] : asks.length ? "" : parts.at(-1) || "";
   // 同一句里前半截常是背景（「正式发出属于对外发送，确认现在发出去吗？」），整句一起看：两种动作同时出现就不猜。

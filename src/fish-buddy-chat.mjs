@@ -80,6 +80,11 @@ function ensureSchema(db) {
 }
 
 const stateId=(owner,who)=>'state:'+owner+':'+who,deskId=owner=>'desk:'+owner;
+/** 那一位最近一封回信是什么时候、是谁转来的事。跟着回信一起记在那一位的那一行里，页面看一眼就知道有没有新回信。 */
+const keepLast=(db,owner,who,{at,via},now,only)=>db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)
+  SELECT ?,?,?,0,'state','-','',?,?,? WHERE ${only===true?'?=1':'EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE id=? AND created_at=?)'}
+  ON CONFLICT(id) DO UPDATE SET meta_json=json_set(matrix_buddy_chat.meta_json,'$.last',json(?))${only===true?" WHERE json_extract(matrix_buddy_chat.meta_json,'$.last') IS NULL":''}`)
+  .bind(stateId(owner,who),owner,who,JSON.stringify({last:{at,...(via?{via}:{})}}),now,now,...(only===true?[1]:[only,at]),JSON.stringify({at,...(via?{via}:{})}));
 const routeGuard=`COALESCE((SELECT json_extract(meta_json,?) FROM matrix_buddy_chat WHERE id=?),'')=?`;
 const routeArgs=(owner,who,destination)=>['$.home.'+who+'.destination',deskId(owner),destination||''];
 // 仅给当前开通设备的页面比对点击时的目的地。切换模型与忙闲状态不改变标记。
@@ -306,7 +311,8 @@ async function reset(db,request,owner,who,device) {
       AND NOT EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE user_id=? AND who=? AND state IN ('queued','taken') AND updated_at>?)
       AND EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE id=? AND epoch=? AND state='yes' AND meta_json=? AND updated_at>?)
       AND EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE id=? AND meta_json=?)
-      AND ${grantGuard} ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,meta_json=excluded.meta_json,updated_at=excluded.updated_at`)
+      AND ${grantGuard} ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,updated_at=excluded.updated_at,
+        meta_json=json_set(excluded.meta_json,'$.last',json(COALESCE(json_extract(matrix_buddy_chat.meta_json,'$.last'),'null')))`)
       .bind(id,owner,who,next,JSON.stringify({since:at}),at,at,id,epoch,owner,who,alive(Date.now()),key,epoch,ticket.meta_json,
         new Date(Date.now()-6000).toISOString(),deskId(owner),desk.meta_json,...grantArgs(device,owner)),
     db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)
@@ -484,7 +490,8 @@ async function deskReply(db,owner,input,env,stamp) {
       ON CONFLICT(id) DO NOTHING`).bind(row.id+':r'+input.n,owner,row.who,row.epoch,text,JSON.stringify({to:row.id,tag:input.tag}),at,at),
     final?db.prepare(`UPDATE matrix_buddy_chat SET state='done',updated_at=? WHERE id=? AND state='taken' AND changes()=1`).bind(at,row.id):
       db.prepare(`UPDATE matrix_buddy_chat SET meta_json=json_set(meta_json,'$.stage','working','$.stamp',?),updated_at=?
-        WHERE id=? AND state='taken' AND changes()=1 AND COALESCE(json_extract(meta_json,'$.stamp'),0)<?`).bind(stamp,at,row.id,stamp)]);
+        WHERE id=? AND state='taken' AND changes()=1 AND COALESCE(json_extract(meta_json,'$.stamp'),0)<?`).bind(stamp,at,row.id,stamp),
+    keepLast(db,owner,row.who,{at,via:meta(row).via},at,row.id+':r'+input.n)]);
   if(added.meta.changes)return reply({saved:true});
   const prior=await db.prepare(`SELECT text,meta_json FROM matrix_buddy_chat
     WHERE id=? AND role='buddy' AND user_id=? AND who=? AND epoch=?`).bind(row.id+':r'+input.n,owner,row.who,row.epoch).first();
@@ -521,7 +528,7 @@ async function deskHistory(db,owner,input) {
   return reply({messages:rows.reverse().filter(row=>row.role==='buddy'||row.state==='done').map(row=>({role:row.role,text:row.text.slice(0,1200)}))});
 }
 // 前台要用到主聊天这边的几样算法，由这里交过去，两边算的是同一套。
-const FRONT={CHAT_LIMITS,SIGNAL_ROW,alive,available,deskId,meta,reach,routeArgs,routeGuard,routeTag,shown,stateId};
+const FRONT={CHAT_LIMITS,SIGNAL_ROW,alive,available,deskId,keepLast,meta,reach,routeArgs,routeGuard,routeTag,shown,stateId};
 const DESK_OPS={...cliDeskOps,agentTake:(db,owner,input,env,stamp)=>cliDeskOps.agentTake(db,owner,input,env,stamp,frontContext),
   agentHand:(db,owner,input,env)=>agentHand(db,owner,input,env,FRONT),agentAct,homeReply,pull:deskPull,claim:deskClaim,permit:deskPermit,commit:deskCommit,verify:deskVerify,stage:deskStage,reply:deskReply,fail:deskFail,settle:deskSettle,history:deskHistory};
 

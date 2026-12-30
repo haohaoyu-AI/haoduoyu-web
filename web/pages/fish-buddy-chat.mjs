@@ -14,6 +14,7 @@ import { readBuddyHome, changeBuddyHome, clearBuddyHome } from "../buddy-home-li
 import { BUDDY_AGENTS, BUDDY_EFFORT, BUDDY_FACES, buddyFront, buddyHandLine, BUDDY_HOME_EFFORT, buddyAgent,
   buddyAgentOptions, buddyChatSelection, buddyDirect, buddyHomeTimeline,
   BUDDY_CLI, BUDDY_CHAT_PEOPLE, BUDDY_CHAT_TEXT_MAX, BUDDY_CHAT_WHO, buddyChatApply, buddyChatBanner, buddyChatCanReset, buddyChatConfirmActions,
+  buddyChatFinding,
   buddyChatGate, buddyChatGroupMessages, buddyChatMerge, buddyChatPollDelay, buddyChatProgressLabel, buddyChatSame, buddyChatScope,
   buddyChatSend, buddyChatStatus, buddyChatTimeMark, buddyChatTypingState, buddyChatUnread } from "../fish-buddy-chat.mjs";
 import { BUDDY_CHAT_DEVICES } from "./buddy-device.mjs";
@@ -633,7 +634,13 @@ ${buddyChatTools()}<div id="buddy-model">${buddyModelSelect()}</div><div id="bud
 function buddyChatSet(root, id, html) {
   const node = root.querySelector("#" + id);
   if (!node || node.buddyChatHtml === html) return false;
+  // 头像用原来那张接着放：新建的图片要重新解码，会空白一下。
+  const faces = new Map(Array.from(node.querySelectorAll?.(".buddy-chat-ava img") || [], img => [img.getAttribute("src"), img]));
   node.innerHTML = html; node.buddyChatHtml = html;
+  if (faces.size) for (const img of node.querySelectorAll(".buddy-chat-ava img")) {
+    const had = faces.get(img.getAttribute("src"));
+    if (had) img.replaceWith(had);
+  }
   return true;
 }
 function buddyChatPaintTop(root) {
@@ -875,6 +882,16 @@ function buddyChatDefault(view) {
   return !view.pinned && !["taken", "queued"].includes(view.agentActivity?.[who]) &&
     !view.chats[who].messages.some(row => ["queued", "taken"].includes(row.state)) ? buddyMain(person) : who;
 }
+/** 这一次读带哪些头。没有的就不带，旧版网站不认的头照样回整份。 */
+function buddyChatReadHeaders(view, target, seen) {
+  return {...buddyChatViewing(),
+    // 主人正看着三位里的一位：东京好先备着，第一个字来得快。
+    // 看了一会儿没说话就不再叫它醒着，动一下键盘或屏幕又算在看。
+    ...(target && buddyAgent(view.who) && !document.hidden && !(view.quietReads >= 3) ? {"X-Buddy-Front": "1"} : {}),
+    // 有书在找、在存时才让网站去看书房那边。
+    ...(target && view.who === "agent-shutong" && buddyChatFinding(view.chats[view.who].messages) ? {"X-Buddy-Finds": view.finds || "0"} : {}),
+    ...(seen ? {"X-Buddy-Seen": seen} : {})};
+}
 async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(buddyChatView.who) && !(buddyAgent(buddyChatView.who) && buddyChatView.front),
   chooseDefault = true) {
   const view = buddyChatView, seq = ++view.seq, current = buddyChatBound();
@@ -885,13 +902,12 @@ async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(bud
     // 从直聊或固定助手重新进入时，先核对这次授权下的两个头像。直聊自己的快照没有主聊天能力。
     // 前台那一屏自己带着三位和两边主聊天的情况，上次见过前台就直接读它，少一趟。
     const target = !discover && buddyDirect(view.who) ? "/" + view.who : "";
-    const data = await buddyChatRequest("/buddy/chat" + target, {headers: {...buddyChatViewing(),
-      // 主人正看着三位里的一位：东京好先备着，第一个字来得快。
-      ...(target && buddyAgent(view.who) && !document.hidden ? {"X-Buddy-Front": "1"} : {}), ...(seen ? {"X-Buddy-Seen": seen} : {})}});
+    const data = await buddyChatRequest("/buddy/chat" + target, {headers: buddyChatReadHeaders(view, target, seen)});
     if (!current() || seq !== view.seq) return;
     if (target && data?.model !== view.who) throw new Error("没有收到所选模型的对话");
     if (!target && data?.model) throw new Error("没有收到本人对话");
     view.quietReads = data?.same === true ? (view.quietReads || 0) + 1 : 0;
+    if (typeof data?.finds === "string") view.finds = data.finds;
     if (data?.same === true && data.device === "allowed" && data.grant) {
       if (view.grant && data.grant !== view.grant) { buddyChatClose(); return; }
       if (!buddyChatSame(view, data, seq)) { view.tag = ""; return await buddyChatRead(); }
@@ -964,6 +980,11 @@ function buddyChatRest() {
 function buddyChatActivity() {
   if (!buddyChatHere() || document.hidden) return;
   buddyChatLastUse = buddyChatClock();
+  // 停了一会儿又动了：马上报一声「在看」，东京趁主人打字先备好。
+  if (buddyChatReady() && buddyAgent(buddyChatView.who) && buddyChatView.quietReads >= 3 && !buddyChatView.reading) {
+    buddyChatView.quietReads = 0;
+    void loadBuddyChat().catch(() => {});
+  }
   if (buddyChatView.device !== "idle") return;
   buddyChatEnter();
   void loadBuddyChat().catch(() => {});
@@ -1310,11 +1331,9 @@ export function buddyChatQuickReply(id, reply) {
   const key = "quick:" + id;
   if (view.acting.has(key)) return;
   // 主聊天在问的，直接回给它，不过前台。网站只认问完以后的第一次回话，连点或两台设备同时点也只有一次。
+  // 问了很久的，网站先不送，回一句是多久以前问的；主人看过再点一次才算。
   if (buddyAgent(who) && need.from) {
-    return buddyChatActing(key, async () => {
-      try { await buddyChatPost(who, {id: crypto.randomUUID(), to: need.from, text, epoch: view.chats[who].epoch, reply: id}, "/tell"); }
-      finally { await loadBuddyChat(); }
-    });
+    return buddyChatActing(key, () => buddyChatTell(key, need.from, {id: crypto.randomUUID(), to: need.from, text, epoch: view.chats[who].epoch, reply: id}));
   }
   view.acting.add(key);
   const row = buddyChatDraftRow(who, {text, kind: "say", heard: false});
@@ -1326,10 +1345,15 @@ export function buddyChatQuickReply(id, reply) {
 export function buddyChatHand(id, to) {
   const found = buddyChatFind(id), view = buddyChatView;
   if (!found || !buddyAgent(found.who) || found.row.role !== "me" || found.row.via || !BUDDY_CHAT_WHO.includes(to)) return;
-  return buddyChatActing(id, async () => {
-    try { await buddyChatPost(found.who, {id, to}, "/tell"); view.inspected = null; }
-    finally { await loadBuddyChat(); }
-  });
+  return buddyChatActing(id, async () => { await buddyChatTell("hand:" + id, to, {id, to}, found.who); view.inspected = null; });
+}
+/** 主人点的按钮，直接交给主聊天。带上刚才看到的那个主聊天的记号，换过了就不送。 */
+async function buddyChatTell(key, to, body, who = buddyChatView.who) {
+  const view = buddyChatView, late = view.stale === key;
+  view.stale = "";
+  try { await buddyChatPost(who, {...body, ...(late ? {late: true} : {})}, "/tell", view.grant, view.mains?.[to]?.route || ""); }
+  catch (error) { if (error?.code === "CHAT_STALE") view.stale = key; throw error; }
+  finally { await loadBuddyChat(); }
 }
 /** 找到的书后面那个「存」。 */
 export function buddyChatSave(find, ref) {
