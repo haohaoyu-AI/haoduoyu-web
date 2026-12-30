@@ -149,7 +149,7 @@ async function walk(width,height,mobile){
   await shot('没有正文的书');
   await page.locator('#record-view').getByText('人不必急着给每一天都找到用处。').click();
   await act('ask');
-  await tutorBox.getByText(/只根据你的划线回答/).waitFor();
+  await tutorBox.getByText(/只看过你的划线/).waitFor();
   await tutorBox.getByRole('button',{name:'存笔记'}).waitFor();
   assert.equal(await tutorBox.getByRole('button',{name:'本章概括'}).count(),0);
   await shot('划线问书童');

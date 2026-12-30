@@ -104,7 +104,7 @@ test('问法都放得下最长的追问，写明拿不准就直说；上一版�
   }
   for(const key of ['ask','passage','part','story','who','guide','recap','follow'])for(const table of [prompts,deep]){
     const words=call(table[key],'老周',3);
-    assert.match(words,/不剧透|不透露|不要提摘录之后|不提后面/,key);
+    assert.match(words,/不剧透|不透露|不要提摘录之后|不提后面|不要主动说破/,key);
     assert.match(words,/拿不准|不确定|看不出来|只根据摘录/,key);
   }
   // 编号由这些字算出来。改动其中一个字，主人以前答过的就都认不出来了。
@@ -112,4 +112,6 @@ test('问法都放得下最长的追问，写明拿不准就直说；上一版�
   const mark=createHash('sha256').update(Object.keys(earlier).sort().map(key=>key+call(earlier[key],'甲',2)).join('\n')).digest('hex').slice(0,16);
   assert.equal(mark,'56704048886ae96a');
   assert.equal(createHash('sha256').update(previous.ask+'\n'+previous.passage).digest('hex').slice(0,16),'d3636741b6c0a264');
+  assert.equal(createHash('sha256').update(previous.follow('甲')).digest('hex').slice(0,16),'613bc8608dc7f561');
+  assert.match(prompts.follow('甲'),/第一行只写「译文：」，再按原文顺序逐句译/,'要翻译时的格式页面靠它认');
 });

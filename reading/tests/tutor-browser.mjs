@@ -150,7 +150,7 @@ test('没有正文的书不提供段落和本章概括，写明只根据划线',
   const {box,open,button}=await setup(t,s);
   await open({bodyless:true,context:source.quote,marks:['第一条划线','第二条划线']});
   await box.getByText('解释',{exact:true}).waitFor();
-  await box.getByText(/这里没有正文，只根据你的划线回答/).waitFor();
+  await box.getByText(/我没有正文，只看过你的划线/).waitFor();
   assert.equal(await button('段落大意').count()+await button('本章概括').count(),0);
   await button('本章划线讲什么').click();
   await box.getByText('你关注潮水').waitFor();

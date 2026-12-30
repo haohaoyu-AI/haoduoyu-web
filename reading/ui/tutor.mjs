@@ -371,7 +371,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
         const before=past(id);
         const about=shelf?'还在书架上，没有打开书。请根据读者的问题讨论阅读或推荐读物，不猜测读者的藏书和阅读进度。':
           point?'读者当前指的这一段（仅限可见原文）：\n'+point.quote:whole?await background?.()||'（还没有读过的正文）':passage();
-        return {...(point?{chapterTitle:point.chapterTitle.slice(0,300)}:{}),quote:about+(before?'\n前面的问答（回答由 AI 生成）：\n'+before:''),...wording('follow',question)};
+        return {...(point?{chapterTitle:point.chapterTitle.slice(0,300)}:{}),quote:about+(before?'\n前面的问答（回答由 AI 生成）：\n'+before:''),...wording('follow',question),before:previous.follow(question)};
       }})
     };
     const chips=el('div',null,'tutor-chips'),offered=new Map();
@@ -479,8 +479,8 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
       cut=()=>{if(!quote.hasAttribute('data-open'))quote.disabled=line.scrollWidth<=line.clientWidth+1&&!source.quote.includes('\n');};
     }else if(shelf){
       body.append(el('p','今天想读点什么？','shelf-greeting'),el('p','可以问我，也可以说「找书 西游记」或「搜新书 西游记」。','muted'));
-    }else if(!start&&!bodyless&&!location)body.append(el('p','只用你读过的部分回答，后面的不说。','muted'));
-    if(bodyless)body.append(el('p','这本书在微信读书里，这里没有正文，只根据你的划线回答。','muted'));
+    }else if(!start&&!bodyless&&!location)body.append(el('p','我照你读到的地方聊，后面的先不说破。','muted'));
+    if(bodyless)body.append(el('p','这本书在微信读书里，我没有正文，只看过你的划线。','muted'));
     body.append(list,chips);
     box.replaceChildren(grip,head,body,form);
     box.removeAttribute('data-tall');
