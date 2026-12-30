@@ -39,6 +39,7 @@ import {installNoteWorkspace} from "./note-workspace.mjs";
 // 写手排行榜点开的明细：返回先收它，榜单、筛选和位置都不动。
 const writerDetail = () => $('dialog.writer-detail[open]');
 const buddyMenuOpen = () => state.page === "buddy" && $("#buddy-chat-menu:not([hidden])");
+const todoSuggestOpen = () => state.page === "todos" && $("#todo-suggest");
 function workbenchBack() {
   if (readingBack()) return true;
   const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
@@ -241,11 +242,12 @@ function handlePopstate() {
   if (readingPopstate()) return;
   // 弹窗、小菜单开着时，浏览器的返回只关它，页面不换。
   const modal = $("#overlay")?.firstChild;
-  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen()) && undoRouteStep()) {
+  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen() || todoSuggestOpen()) && undoRouteStep()) {
     if (runtime.activePopover) closePopover();
     else if (modal) requestCloseModal();
     else if (writerDetail()) writerDetail().close();
-    else buddyChatCloseMenu();
+    else if (buddyMenuOpen()) buddyChatCloseMenu();
+    else closeTodoSuggest();
     return;
   }
   const results = returningToResults();

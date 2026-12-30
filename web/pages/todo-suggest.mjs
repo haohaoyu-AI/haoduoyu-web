@@ -7,7 +7,8 @@ import { addDayTemplate, dropTodoDraft } from "./todos.mjs";
 
 // 常用待办的搜索提示：点输入框才出现，盖在清单上面，不占地方。只用页面已经读到的常用和当天清单，自己不发任何读取。
 const SUGGEST_ROW = 44;
-const suggestView = { open: false, date: "", query: "", ids: [], ready: false, active: "", html: "", room: false, floor: 0, tall: 0 };
+const suggestView = { open: false, date: "", query: "", ids: [], ready: false, active: "", html: "",
+  room: false, up: false, floor: 0, want: 0, at: 0, wide: 0, keyboard: false };
 
 const suggestInput = () => $("#todo-text");
 const suggestPlain = text => String(text || "").normalize("NFKC").toLowerCase().trim();
@@ -63,7 +64,7 @@ function suggestContent(store, day) {
 }
 function closeTodoSuggest() {
   const was = Boolean($("#todo-suggest")), input = suggestInput();
-  Object.assign(suggestView, { open: false, ids: [], active: "", ready: false, room: false });
+  Object.assign(suggestView, { open: false, ids: [], active: "", ready: false, room: false, want: 0 });
   $("#todo-suggest")?.remove();
   input?.setAttribute("aria-expanded", "false");
   input?.removeAttribute("aria-activedescendant");
@@ -80,6 +81,7 @@ function paintTodoSuggest() {
     closeTodoSuggest();
     return;
   }
+  if (!input.value) suggestView.query = ""; // 找到、加上以后字已经清掉了：接着列出全部
   const html = suggestContent(templateState(), day);
   let box = $("#todo-suggest");
   if (!html) {
@@ -101,7 +103,14 @@ function paintTodoSuggest() {
   input.setAttribute("aria-expanded", String(listed));
   if (active) input.setAttribute("aria-activedescendant", "todo-suggest-" + active);
   else input.removeAttribute("aria-activedescendant");
+  steadySuggest(input);
   placeTodoSuggest();
+}
+/** 日历页的清单在输入框上面：加一条，输入框就被往下挤一行。跟着滚一行，手指底下还是原来那条。 */
+function steadySuggest(input) {
+  const at = input.form.getBoundingClientRect().top + window.scrollY, moved = at - suggestView.at;
+  if (suggestView.room && moved) window.scrollBy({ top: moved, behavior: "instant" });
+  suggestView.at = at;
 }
 /** 屏幕上真正看得见的底边：键盘和底部导航都不算。 */
 function suggestFloor() {
@@ -109,26 +118,50 @@ function suggestFloor() {
   const floor = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
   return (nav?.height && nav.top > floor / 2 ? Math.min(floor, nav.top) : floor) - 8;
 }
+/** 上边能用到哪：屏幕顶上，或者还露着的顶栏底下。 */
+function suggestCeiling() {
+  const top = window.visualViewport?.offsetTop || 0;
+  return Math.max(top, $(".mobile-bar")?.getBoundingClientRect().bottom || 0) + 8;
+}
+/** 放在下面还是上面。下面放得下（算上把页面往上推）就在下面；放不下、上面更宽就往上弹，底下的日期识别照样看得见。
+ *  top、foot：输入框的上沿，和它连同日期识别的下沿；spare：页面还能往上推多少。 */
+function suggestSide({ want, top, foot, ceiling, floor, spare }) {
+  const below = floor - foot - 6, above = top - ceiling - 6;
+  const lift = Math.max(0, Math.min(want - below, top - ceiling, spare));
+  if (below + lift >= want || below + lift >= above) return { up: false, lift };
+  // 往上弹时输入框（和日期识别）自己得露着，但不为它把上面的地方挤没了。
+  return { up: true, lift: Math.max(0, Math.min(foot - floor, above - want, spare)) };
+}
+/** 页面还能往上推多少。列表自己会把页面撑长，先拿开再量，不然推上去又会弹回来。 */
+function suggestSpare(box) {
+  const page = document.scrollingElement, scrolled = box.scrollTop;
+  box.style.display = "none";
+  const spare = Math.max(0, page.scrollHeight - page.clientHeight - window.scrollY);
+  box.style.display = "";
+  box.scrollTop = scrolled;
+  return spare;
+}
 function placeTodoSuggest() {
   const box = $("#todo-suggest"), input = suggestInput(), host = box?.offsetParent;
   if (!host || !input) return;
-  const anchor = ($("#todo-smart") || input.form).getBoundingClientRect(), form = input.form.getBoundingClientRect();
-  const edge = host.getBoundingClientRect();
-  box.style.left = form.left - edge.left - host.clientLeft + "px";
-  box.style.top = anchor.bottom - edge.top - host.clientTop + 6 + "px";
-  box.style.width = form.width + "px";
+  const measure = () => ({ top: input.form.getBoundingClientRect().top, foot: ($("#todo-smart") || input.form).getBoundingClientRect().bottom,
+    ceiling: suggestCeiling(), floor: suggestFloor() });
   // 手机先露四条半，露出的半条让人知道还能往下滑。
   const want = Math.min(box.scrollHeight + 2, SUGGEST_ROW * (touchMode() ? 4.5 : 7.5));
-  let space = suggestFloor() - anchor.bottom - 6;
-  if (!suggestView.room) {
-    suggestView.room = true;
-    box.style.maxHeight = want + "px";
-    // 键盘占了地方就把输入框往上推，最多推到屏幕顶上，输入框自己不能推没了。
-    const lift = Math.min(want - space, form.top - (window.visualViewport?.offsetTop || 0) - 12);
-    if (lift > 1) { window.scrollBy(0, lift); space = suggestFloor() - ($("#todo-smart") || input.form).getBoundingClientRect().bottom - 6; }
+  const room = at => suggestView.up ? at.top - at.ceiling - 6 : at.floor - at.foot - 6;
+  let at = measure();
+  // 开着的时候不换边；变长了又放不下、或者这一边没地方了，才重新挑。
+  if (!suggestView.room || want > suggestView.want && room(at) < want || room(at) < SUGGEST_ROW) {
+    const side = suggestSide({ want, ...at, spare: suggestSpare(box) });
+    Object.assign(suggestView, { room: true, up: side.up });
+    if (side.lift > 1) { window.scrollBy({ top: side.lift, behavior: "instant" }); at = measure(); }
   }
-  suggestView.floor = suggestFloor();
-  box.style.maxHeight = Math.max(SUGGEST_ROW * 2, Math.min(want, space)) + "px";
+  Object.assign(suggestView, { floor: at.floor, want, at: at.top + window.scrollY });
+  box.style.maxHeight = Math.max(SUGGEST_ROW, Math.min(want, room(at))) + "px";
+  const form = input.form.getBoundingClientRect(), edge = host.getBoundingClientRect();
+  box.style.left = form.left - edge.left - host.clientLeft + "px";
+  box.style.width = form.width + "px";
+  box.style.top = (suggestView.up ? at.top - 6 - box.offsetHeight : at.foot + 6) - edge.top - host.clientTop + "px";
 }
 /** 点一条，或者方向键选中后回车：加进当天，列表留着接着点。 */
 async function pickTodoSuggest(id) {
@@ -174,13 +207,24 @@ function suggestTyped(event) {
   openTodoSuggest(query);
 }
 // 键盘会把页面压矮的浏览器（安卓）里，底部导航会浮在键盘上面，占掉列表的位置：打字这会儿让样式把它藏起来。
+// 每种宽度各记一个没弹键盘时的高度：转成横屏本来就矮，不能当成弹了键盘。
+const suggestTall = new Map();
+function suggestScreen(fresh = false) {
+  const width = window.innerWidth, height = window.visualViewport?.height || window.innerHeight;
+  if (fresh) suggestTall.clear();
+  // 键盘开着转屏：新方向的高度没见过，差不多就是原来的宽度。
+  if (!suggestTall.has(width) && suggestView.keyboard) suggestTall.set(width, suggestView.wide);
+  suggestTall.set(width, Math.max(height, suggestTall.get(width) || 0));
+  Object.assign(suggestView, { wide: width, keyboard: suggestTall.get(width) - height > 120 });
+  return suggestView.keyboard;
+}
 function markSuggestKeyboard() {
-  const input = suggestInput(), height = window.visualViewport?.height || window.innerHeight;
-  if (document.activeElement === input) input?.form.toggleAttribute("data-keyboard", touchMode() && suggestView.tall - height > 120);
+  const input = suggestInput();
+  if (document.activeElement === input) input?.form.toggleAttribute("data-keyboard", suggestScreen() && touchMode());
 }
 function registerTodoSuggest() {
   document.addEventListener("focusin", event => {
-    if (event.target.id === "todo-text") suggestView.tall = window.visualViewport?.height || window.innerHeight;
+    if (event.target.id === "todo-text") suggestScreen(true);
   });
   document.addEventListener("click", event => {
     if (event.target.id === "todo-text") openTodoSuggest(event.target.value);
@@ -201,13 +245,19 @@ function registerTodoSuggest() {
     setTimeout(() => { if (document.activeElement !== suggestInput()) closeTodoSuggest(); }, 0);
   });
   // 键盘弹出来（看得见的地方一下少了一截）才重新腾位置；地址栏收放那一点高度只重算大小，不推页面。
+  let settled = 0;
   const moved = () => {
     markSuggestKeyboard();
     if (!suggestView.open) return;
     if (suggestFloor() < suggestView.floor - 80) suggestView.room = false;
     placeTodoSuggest();
+    settled = Date.now() + 600;
   };
   window.addEventListener("resize", moved);
   window.visualViewport?.addEventListener("resize", moved);
+  // 键盘刚弹出来，浏览器会自己把画面挪到输入框，跟着再量一次；平时人自己滑页面不管，免得跟手指抢。
+  const followed = () => { if (suggestView.open && Date.now() < settled) placeTodoSuggest(); };
+  window.addEventListener("scroll", followed);
+  window.visualViewport?.addEventListener("scroll", followed);
 }
-export { closeTodoSuggest, paintTodoSuggest, pickTodoSuggest, registerTodoSuggest, suggestMatches };
+export { closeTodoSuggest, paintTodoSuggest, pickTodoSuggest, registerTodoSuggest, suggestMatches, suggestScreen, suggestSide };

@@ -1533,3 +1533,61 @@ test('words typed to find an item are cleared only while unchanged',()=>{
   c.run("dropTodoDraft(todoDay(),'咖啡')");assert.equal(c.run('todoDay().draft'),'');
   assert.match(c.run('todoForm(todoDay())'),/id="todo-text"[\s\S]*role="combobox"[^>]*aria-expanded="false" aria-controls="todo-suggest-list"/);
 });
+
+test('the suggestions open upwards when the space below the box is behind the bottom bar',()=>{
+  const c=suggestClient();
+  const side=at=>JSON.parse(c.run(`JSON.stringify(suggestSide(${JSON.stringify({want:198,ceiling:8,spare:0,...at})}))`));
+  // 日历页滑到底、键盘没弹出：320×568 和 390×844，底栏占 76。
+  assert.deepEqual(side({top:386,foot:444,floor:484}),{up:true,lift:0});
+  assert.deepEqual(side({top:662,foot:720,floor:760}),{up:true,lift:0});
+  assert.deepEqual(side({top:256,foot:444,floor:484}),{up:true,lift:0},'with the date reading under the box');
+  assert.deepEqual(side({top:205,foot:249,floor:760}),{up:false,lift:0},'the day page still opens downwards');
+  assert.deepEqual(side({top:205,foot:249,floor:292,spare:400}),{up:false,lift:161},'the page is pushed up first when it can be');
+  assert.deepEqual(side({top:500,foot:640,floor:484,spare:20}),{up:true,lift:20},'the box and the date reading come out from behind the bar');
+  assert.deepEqual(side({top:60,foot:104,floor:180}),{up:false,lift:0},'neither side is enough: the wider one');
+});
+
+test('the suggestions are measured without themselves and sit right above the box when opened upwards',()=>{
+  const c=suggestClient(),scrolls=[],box={style:{},scrollHeight:396,scrollTop:44,
+    get offsetHeight(){return Math.min(398,parseFloat(this.style.maxHeight)||398);}};
+  const form={getBoundingClientRect:()=>({top:386,bottom:444,left:16,width:288})},input={form};
+  box.offsetParent={clientLeft:1,clientTop:1,getBoundingClientRect:()=>({top:-600,left:16})};
+  c.nodes.set('#todo-suggest',box);c.nodes.set('#todo-text',input);
+  c.nodes.set('.mobile-nav',{getBoundingClientRect:()=>({top:492,height:76})});
+  c.put('page',{clientHeight:568,get scrollHeight(){return 1184+(box.style.display==='none'?0:260);}});
+  c.put('scrolls',scrolls);
+  c.run("touchMode=()=>true;document.scrollingElement=page;Object.assign(window,{innerHeight:568,scrollY:616,scrollBy:to=>scrolls.push(to)});placeTodoSuggest()");
+  assert.equal(c.run('suggestView.up'),true);assert.equal(scrolls.length,0,'its own height never counts as room to scroll');
+  assert.equal(box.style.maxHeight,'198px');assert.equal(box.style.display,'');assert.equal(box.scrollTop,44);
+  assert.equal(parseFloat(box.style.top)-600+1+198,380,'six pixels above the box, clear of the bar');
+});
+
+test('a list opened above the day keeps its rows still while added items push the box down',()=>{
+  const c=suggestClient(),scrolls=[];let top=386;
+  c.put('scrolls',scrolls);c.put('input',{form:{getBoundingClientRect:()=>({top})}});
+  c.run('Object.assign(window,{scrollY:616,scrollBy:to=>scrolls.push(to.top)});Object.assign(suggestView,{room:true,at:1002});steadySuggest(input)');
+  assert.deepEqual(scrolls,[]);top=455;c.run('steadySuggest(input)');assert.deepEqual(scrolls,[69]);
+  c.run('steadySuggest(input)');assert.deepEqual(scrolls,[69]);
+});
+
+test('picking an item found by typing brings the whole list back once the words are cleared',async()=>{
+  const c=suggestClient('placeTodoSuggest=()=>{};steadySuggest=()=>{};let painted="";patchSuggest=(box,html)=>{painted=html};');
+  const box={firstChild:{}},input={value:'咖啡',offsetParent:{},setAttribute(){},removeAttribute(){},form:{nextElementSibling:box}};
+  c.nodes.set('#todo-suggest',box);c.nodes.set('#todo-text',input);c.nodes.set('#todo-suggest-list',{});
+  c.put('input',input);c.run("document.activeElement=input;todoDay().draft='咖啡';openTodoSuggest('咖啡')");
+  const listed=()=>c.run('painted').match(/data-id="[^"]+"/g).join();
+  assert.equal(listed(),'data-id="t1"');
+  c.run("paintTodos=()=>{input.value=todoDay().draft;paintTodoSuggest();runTemplateAdds()};const found=pickTodoSuggest('t1');answers[0].ok()");
+  await c.run('found');
+  assert.equal(c.run('todoDay().draft'),'');assert.equal(listed(),'data-id="t1",data-id="t0",data-id="t2"','the tapped row stays where the finger is');
+  assert.match(c.run('painted'),/id="todo-suggest-t1"[^>]*is-added/);assert.equal(c.run('calls.length'),1,'nothing is read again');
+});
+
+test('turning the phone sideways is not mistaken for a keyboard, and a real keyboard still is',()=>{
+  const c=suggestClient();
+  const at=(width,height,fresh=false)=>c.run(`Object.assign(window,{innerWidth:${width},innerHeight:${height}});suggestScreen(${fresh})`);
+  assert.equal(at(390,740,true),false);assert.equal(at(740,390),false,'sideways');assert.equal(at(740,180),true,'sideways with a keyboard');
+  assert.equal(at(390,470),true,'turned back with the keyboard still up');assert.equal(at(390,740),false,'keyboard closed');
+  assert.equal(at(390,470,true),false);assert.equal(at(390,740),false);assert.equal(at(390,470),true);
+  assert.equal(at(740,170),true,'turned sideways with the keyboard up');assert.equal(at(740,330),false,'closed there: the bar comes back');
+});

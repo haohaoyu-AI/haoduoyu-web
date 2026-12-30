@@ -137,6 +137,28 @@ test('待办的日历、常用和前后几天都只算一层，返回回到今�
   assert.equal(app.arrow.hidden, true);
 });
 
+test('常用待办的提示开着时，浏览器返回和鼠标侧键只收提示，网址和层级不动', async () => {
+  const app = browser();
+  app.run("paintTodos=()=>{};loadTodos=async()=>{};loadUnscheduledTodos=async()=>{};loadDueTodos=async()=>{};loadTodoMonth=async()=>{};" +
+    "todosVisible=()=>true");
+  await app.go("setTodoPanel('history')");
+  const url = app.location.href, renders = app.run('globalThis.renders');
+  const open = () => { app.nodes.set('#todo-suggest', app.node({remove() { app.nodes.delete('#todo-suggest'); }})); app.run('suggestView.open=true'); };
+  for (const press of [() => app.history.back(), () => app.history.back(), () => app.back()]) {
+    open(); await press(); await tick(); await tick();
+    assert.equal(app.nodes.has('#todo-suggest'), false);
+    assert.equal(app.run('suggestView.open'), false);
+    assert.equal(app.location.href, url);
+    assert.equal(app.index, 1);
+    assert.deepEqual([...app.trail()], ['todos','todos*']);
+    assert.equal(app.run('state.todoPanel'), 'history');
+    assert.equal(app.run('globalThis.renders'), renders, '页面不重画');
+  }
+  app.history.back(); await tick(); await tick();
+  assert.equal(app.run('state.todoPanel'), '', '提示没开时照常返回');
+  assert.equal(app.index, 0);
+});
+
 test('复盘：栏目、文章详情各算一层，返回依次是列表、驾驶舱、首页，状态不再被清掉', async () => {
   const app = browser();
   await app.go(bar('review'));
