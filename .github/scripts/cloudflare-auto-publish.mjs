@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {readFile,appendFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
-import {activeProduction,publishExistingWorker} from './cloudflare-publish.mjs';
+import {activeProduction,diagnoseExistingWorker,publishExistingWorker} from './cloudflare-publish.mjs';
 
 export const REPOSITORY='haohaoyu-AI/haoduoyu-web';
 // Paths whose change needs a person: schema migrations and Worker bindings/configuration.
@@ -20,12 +20,41 @@ export function checkContext(env) {
   if(!/^[0-9a-f]{40}$/.test(env.TARGET_COMMIT||''))throw new Error('Invalid target commit');
 }
 
+// 361 版，#604 / Actions 52649441025。上传成功后第一次读新版本返回 404。
+// 这份回执仅供紧随 #604 的恢复 PR 使用，不接受通过环境变量指定其他版本。
+export const receipt361=Object.freeze({
+  base:'fbb8513efea9238b24f7a977c2b7d14a32c764ed',
+  commit:'39b32f3fab8a4a62e497982ad0912255a35778a8',
+  current:'cda135b9-590f-4b63-b252-57352a6b9dc9',
+  uploaded:'9bb60631-8609-4ab6-a0ee-35a7b58035a9',
+  digest:'db8d6dd10bd229012b1ab24da260f0aa9bdaaedbb9a8027aef37792e294221bf',
+  bytes:10454927
+});
+
+export async function confirm361({target,live,parent,files,bytes,digest},inspect=diagnoseExistingWorker) {
+  const pin=receipt361;
+  if(parent!==pin.commit||live.commit!==pin.base||live.versionId!==pin.current||live.latest!==pin.uploaded||
+    files.length!==2||!files.includes('.github/scripts/cloudflare-auto-publish.mjs')||!files.includes('tests/cloudflare-auto-release.test.mjs'))
+    throw new Error('The production state or recovery change does not match the #604 receipt.');
+  if(bytes!==pin.bytes||digest!==pin.digest)
+    throw new Error('Worker bytes do not match the #604 upload.');
+  const report=await inspect({...target,expectedCurrentVersion:pin.current,sourceReferenceVersion:pin.uploaded,expectedSourceCommit:pin.commit});
+  if(report.status!=='diagnosed'||report.code!=='CANDIDATE_VERIFIED'||report.current?.active_version_id!==pin.current||
+    report.current?.latest_version_id!==pin.uploaded||report.candidate?.version_id!==pin.uploaded||report.candidate?.commit!==pin.commit)
+    throw new Error('Could not verify the uploaded #604 version: '+report.code);
+  return {expectedCurrentVersion:pin.current,uploadedVersionId:pin.uploaded,targetCommit:pin.commit,
+    expectedWorkerSha256:pin.digest,expectedWorkerBytes:pin.bytes};
+}
+
 async function main(env=process.env) {
   checkContext(env);
   const target={accountId:env.CLOUDFLARE_ACCOUNT_ID,workerName:env.CLOUDFLARE_WORKER_NAME,token:env.CLOUDFLARE_API_TOKEN};
   const live=await activeProduction(target);
-  if(live.latest!==live.versionId)throw new Error('An uploaded version is waiting outside this run; finish or reconcile it by hand first.');
   const git=(...args)=>execFileSync('git',args,{cwd:'source',encoding:'utf8'}).trim();
+  const parent=git('rev-parse',env.TARGET_COMMIT+'^1');
+  const recovery=parent===receipt361.commit&&git('diff','--name-only',parent,env.TARGET_COMMIT).split('\n');
+  if(live.latest!==live.versionId&&!(recovery&&live.latest===receipt361.uploaded&&live.versionId===receipt361.current))
+    throw new Error('An uploaded version is waiting outside this run; finish or reconcile it by hand first.');
   // Only move forward along main: the live commit must be an ancestor of the target.
   if(live.commit){
     if(live.commit===env.TARGET_COMMIT){console.log(JSON.stringify({status:'skipped',code:'ALREADY_LIVE'}));return;}
@@ -39,6 +68,18 @@ async function main(env=process.env) {
     }
   }else throw new Error('The live version carries no commit annotation; release by hand once to set a baseline.');
   const workerBytes=await readFile('source/dist/server/index.js');
+  if(recovery) {
+    if(live.commit===receipt361.commit&&live.versionId===receipt361.uploaded&&live.latest===live.versionId) {
+      console.log(JSON.stringify({status:'skipped',code:'ALREADY_LIVE'}));return;
+    }
+    const verified=await confirm361({target,live,parent,files:recovery,bytes:workerBytes.length,
+      digest:createHash('sha256').update(workerBytes).digest('hex')});
+    // 只使用发布器原有的已上传版本核对和切换流程。此分支不上传，不设置密钥。
+    const result=await publishExistingWorker({...target,workerBytes,...verified});
+    console.log(JSON.stringify(result));
+    if(result.status!=='deployed')process.exitCode=1;
+    return;
+  }
   let expectedCurrentVersion=live.versionId;
   if(env.AI_KEYS_ENCRYPTION_SECRET&&!live.hasEncryptionSecret) {
     const current=await activeProduction(target);
