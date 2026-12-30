@@ -2,7 +2,7 @@
 // 平时打盹，隔几十秒轻轻动一下；鼠标靠近抬头，问她时坐正，想的时候翻页，答完点头，好久没人动就打个哈欠再睡。
 // 设了「减少动态」、猫不在眼前、页面切到后台，都不动，也不留定时器。
 export const cat=(pose='nap')=>
-  '<span class="book-cat" data-pose="'+pose+'" aria-hidden="true"><img alt="" src="/reading/kitten.webp" width="1920" height="240" draggable="false"></span>';
+  '<span class="book-cat" data-pose="'+pose+'" aria-hidden="true"><img alt="" src="/reading/kitten.webp" width="1408" height="176" draggable="false"></span>';
 
 const between=(low,high)=>low+Math.random()*(high-low);
 /**
