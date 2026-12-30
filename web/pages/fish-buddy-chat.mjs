@@ -1,3 +1,4 @@
+import {buddyCitations} from "../buddy-citations.mjs";
 // 顶栏三位是东京的前台：闲聊直接回，边写边出；要办的事由它转进那一位的 Orca 主聊天，进度和结果回到同一屏。
 // 前台没连上时，阿雅和二哈的头像打开主聊天，照旧能用。模型直连和原来的记录在「⋯」里，各有自己的记录与草稿。
 // 语音和转交只放进输入框，点发送才发。
@@ -294,7 +295,7 @@ function buddyChatTheirs(row, who, gate) {
     `<p class="buddy-chat-sub buddy-chat-from">${e(buddyChatName(row.from))}</p>` : "";
   const cls = "buddy-chat-bubble" + (confirm ? " is-confirm" : "") + (refused ? " is-refused" : "") + (row.isLiveProgress ? " is-progress" : "");
   return `<div class="buddy-chat-msg buddy" data-id="${e(row.id)}" data-tag="${e(row.tag || "said")}">${from}` +
-    `<div class="${cls}">${prog}<div class="buddy-chat-txt">${buddyChatRich(row.text)}</div>${row.find ? buddyFindCard(row.find) : ""}${actions}</div></div>`;
+    `<div class="${cls}">${prog}<div class="buddy-chat-txt">${buddyCitations(row, who, buddyChatRich)}</div>${row.find ? buddyFindCard(row.find) : ""}${actions}</div></div>`;
 }
 function buddyChatApplyCard() {
   const view = buddyChatView, code = view.code && Date.parse(view.code.expires_at) > Date.now() ? view.code.code : "";

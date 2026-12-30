@@ -32124,6 +32124,31 @@ var init_ai_reports_controller = __esm({
   }
 });
 
+// web/buddy-citations.mjs
+function buddyCitations(row, who2, rich) {
+  const text = String(row.text || ""), marker = "\n\n出处\n";
+  const at2 = text.lastIndexOf(marker);
+  if (who2 !== "agent-shutong" || row.from || row.fromHome || row.isLiveProgress || at2 <= 0) return rich(text);
+  const body4 = text.slice(0, at2), lines = text.slice(at2 + marker.length).split("\n");
+  const links = /* @__PURE__ */ new Map(), sources = [];
+  for (const line of lines) {
+    const match = /^\[([1-9]\d?)\] 《([^《》\r\n]{1,300})》第 ([1-9]\d{0,5}) 章(?: (.{1,300}))?$/u.exec(line);
+    if (!match || +match[1] !== sources.length + 1) return rich(text);
+    const [, number3, title, chapter, heading3 = ""] = match, label = "[" + number3 + "]";
+    if (!body4.includes(label) || !title.trim()) return rich(text);
+    const hash2 = new URLSearchParams({ cite: title, chapter, heading: heading3 });
+    const anchor2 = (word) => `<a href="/reading/#${e(hash2)}" target="_blank" rel="noopener noreferrer" title="回到原文 · ${e(line)}">${e(word)}</a>`;
+    links.set(label, anchor2(label));
+    sources.push(anchor2(line));
+  }
+  return body4.split(/(\[\d{1,2}\])/).map((part) => links.get(part) || rich(part)).join("") + marker + sources.join("\n");
+}
+var init_buddy_citations = __esm({
+  "web/buddy-citations.mjs"() {
+    init_dom();
+  }
+});
+
 // web/core/named-tab.mjs
 function nameTab(kind) {
   try {
@@ -33123,7 +33148,7 @@ function buddyChatTheirs(row, who2, gate) {
   const actions2 = confirm2 && !row.fromHome && !row.answered ? `<div class="buddy-chat-confirm-bar">${buddyChatConfirmActions(row.text, row.ask).map((act2) => `<button type="button" class="buddy-chat-confirm-pill${act2.primary ? " is-primary" : ""}" data-action="buddy-chat-quick" data-id="${e(row.id)}" data-reply="${e(act2.reply)}"${quickOff ? " disabled" : ""}>${e(act2.label)}</button>`).join("")}</div>` : "";
   const from = row.from && buddyAgent(who2) && row.from !== buddyPerson(who2) ? `<p class="buddy-chat-sub buddy-chat-from">${e(buddyChatName(row.from))}</p>` : "";
   const cls = "buddy-chat-bubble" + (confirm2 ? " is-confirm" : "") + (refused ? " is-refused" : "") + (row.isLiveProgress ? " is-progress" : "");
-  return `<div class="buddy-chat-msg buddy" data-id="${e(row.id)}" data-tag="${e(row.tag || "said")}">${from}<div class="${cls}">${prog}<div class="buddy-chat-txt">${buddyChatRich(row.text)}</div>${row.find ? buddyFindCard(row.find) : ""}${actions2}</div></div>`;
+  return `<div class="buddy-chat-msg buddy" data-id="${e(row.id)}" data-tag="${e(row.tag || "said")}">${from}<div class="${cls}">${prog}<div class="buddy-chat-txt">${buddyCitations(row, who2, buddyChatRich)}</div>${row.find ? buddyFindCard(row.find) : ""}${actions2}</div></div>`;
 }
 function buddyChatApplyCard() {
   const view5 = buddyChatView, code = view5.code && Date.parse(view5.code.expires_at) > Date.now() ? view5.code.code : "";
@@ -34710,6 +34735,7 @@ async function buddyChatTranscribe(voice) {
 var BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, BUDDY_CHAT_AVATAR, buddyTargets, buddyPerson, buddyChoiceKey, buddyOptions, buddyFrontHere, buddyFields, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatAccessTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatClock, buddyChatViewDue, buddyChatAccessAt, buddyChatLastUse, buddyChatSpeaking, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, BUDDY_FIND_FORMAT, BUDDY_FIND_FROM, buddyHomePair, buddyHomeLabel, buddyTabId, buddyChatMicIcon, buddyHomeReading, buddyHomeChange, buddyChatObserver, buddyFlow, buddyFlowEnd, buddyChatSized, buddyChatDraftRow, buddyChatFind, buddyChatMainPost, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, buddyChatRevokedHere, buddyChatMicProblem, buddyChatVoiceCancel;
 var init_fish_buddy_chat2 = __esm({
   "web/pages/fish-buddy-chat.mjs"() {
+    init_buddy_citations();
     init_api();
     init_dom();
     init_focus_controller();

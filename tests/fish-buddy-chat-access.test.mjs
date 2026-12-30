@@ -1188,3 +1188,15 @@ test('前台掉线：草稿留着，能一下改去主聊天；从「⋯」进�
   p.once('agent-aya',p.screen('agent-aya'));await p.chat.loadBuddyChat();await tick();
   assert.equal(p.calls.filter(c=>c.path==='chat').length,count,'再进来直接读这一位，不多读一趟');
 });
+
+test('小书童只给有对应原文出处的编号和章节加书房入口',async t=>{
+  const p=await frontPage(t,{who:'agent-shutong'});
+  const reply={id:'r:answer',role:'buddy',tag:'said',at:new Date().toISOString(),
+    text:'看灯塔 [1]\n\n出处\n[1] 《江畔来信》第 2 章 第二章 灯塔'};
+  p.view.messages=[reply];await p.load();
+  assert.equal(p.log.innerHTML.match(/href="\/reading\/#cite=/g)?.length,2);
+  for(const other of [{from:'aya'},{text:'《江畔来信》第 2 章 [1]'},{text:'看这里 [1]\n\n出处\n[1] 日记 2026-12-30'}]){
+    p.view.messages=[{...reply,...other}];await p.load();
+    assert.doesNotMatch(p.log.innerHTML,/href="\/reading\/#cite=/);
+  }
+});
