@@ -13,12 +13,14 @@ const security=['Content-Security-Policy','X-Content-Type-Options','Referrer-Pol
 
 test('the committed shell reproduces its exact built version, complete stylesheet set and public bytes',async()=>{
   const index=await read('public/index.html'),sw=await read('public/sw.js');
-  const shellAssets=Object.fromEntries(Object.entries(assets).filter(([name])=>name.endsWith('.css')||
+  const shellAssets=Object.fromEntries(Object.entries(assets).filter(([name])=>(name.endsWith('.css')&&name!=='tinyasr-local.css')||
     ['app.js','native-record-pcm.js','skin-init.js','favicon.svg','manifest.webmanifest'].includes(name)).map(([name,asset])=>['/'+name,asset.content]));
   const result=buildServiceWorkerAssets({indexHtml:index,swSource:sw,assets:shellAssets});
   assert.equal(result.indexHtml,index);assert.equal(result.swSource,sw);
   assert.ok(result.config.assets.every(asset=>!asset.url.startsWith('/api/')&&asset.url!=='/sw.js'));
   assert.equal(result.config.assets.filter(asset=>asset.url==='/offline.css').length,1);
+  assert.equal(result.config.assets.some(asset=>asset.url==='/tinyasr-local.css'),false,'dedicated iframe CSS is not part of the main shell');
+  assert.equal((await request('/tinyasr-local.css')).status,200,'dedicated iframe CSS remains served');
   const linked=[...index.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)]
     .map(match=>new URL(match[1].replaceAll('&amp;','&'),'http://localhost').pathname);
   const offline=linked.indexOf('/offline.css');

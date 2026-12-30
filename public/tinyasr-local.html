@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+
+<title>好多鱼 · 本地转写实验室</title><link rel="stylesheet" href="/tinyasr-local.css"></head>
+<body><main><header><span class="eyebrow">好多鱼工作台 · 录音实验室</span><h1>在这台设备上，把声音变成文字。</h1><p>TinyASR 本地优先 · 不调用云端转写 API，不自动覆盖原稿。</p></header>
+<section><div class="row"><h2>1. 准备中文模型</h2><span class="badge">首次约 40 MB</span></div><p id="modelState" role="status">未加载。首次点击后下载固定版本中文模型，随后尽量复用浏览器缓存。</p><button id="load" disabled>加载本地引擎</button><progress id="loadProgress" hidden></progress></section>
+<section><h2>2. 选择一段录音</h2><p>每段最多10分钟、64 MiB。已有多段录音按原声顺序逐段处理，原档和原文字不修改。</p><p id="selectedAudio" hidden></p><label id="fileLabel" for="file">音频文件（WAV、MP3、M4A、WebM 等浏览器可解码格式）</label><input id="file" type="file" accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg,.aac" disabled><label for="lang">文字类型</label><select id="lang" disabled><option value="zh-Hans">简体中文</option><option value="zh-Hant">繁体中文</option></select><div class="actions"><button id="go" disabled>开始本地转写</button><button id="cancel" disabled class="secondary">取消</button></div><progress id="progress" value="0" max="1" hidden></progress><p id="status" role="status">等待加载模型</p></section>
+<section><div class="row"><h2>3. 转写结果</h2><span id="metrics" class="badge">未测试</span></div><textarea id="result" rows="8" spellcheck="false" placeholder="转写结果会显示在这里，可手动修订。"></textarea><div class="actions"><button id="download" disabled>下载 TXT</button><button id="json" disabled class="secondary">下载时间戳 JSON</button></div><p class="small">不自动提交、覆盖录音库或日记。原文件不修改。仅供本地对照测试。</p></section>
+<footer>使用 <a href="https://github.com/dkaraush/tinyasr" target="_blank" rel="noopener noreferrer">TinyASR</a>（<a href="/tinyasr-license.txt" target="_blank" rel="noopener">Apache-2.0</a>）及 Silero VAD。正式接入前需完成真机测试与授权。</footer></main><script src="/tinyasr-local.js" type="module"></script></body></html>

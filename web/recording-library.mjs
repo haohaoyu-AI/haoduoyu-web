@@ -1,3 +1,5 @@
+import {localTranscriptionFirst} from './local-transcription-pref.mjs';
+import {localTranscriptionButton,openLocalTranscription,closeLocalTranscription} from './local-transcription-dialog.mjs';
 import {recordingCopy} from './recording-copy.mjs';
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
 import { showHistory, closeHistory } from './history-recordings.mjs';
@@ -466,6 +468,7 @@ function paintLectureEntry(section) {
   if (slot && slot.dataset.on !== String(Boolean(html))) { slot.dataset.on = String(Boolean(html)); slot.innerHTML = html; }
 }
 function clearHeader() {
+  closeLocalTranscription();
   detailController?.abort();
   transferClose(); // 进度窗口跟着录音库走：离开这一页就收起，上传照常
 
@@ -501,7 +504,7 @@ const historyEntry = () => state.historyRecordings && state.diaryPage ?
 const kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${libraryTabs().map(([mode,label]) =>
   `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join('')}</div>`;
 // 从这台设备选录音文件。仅登录的主人可导入，空闲时隐藏进度。
-const importButton = () => state.me?.login ? `<div class="rl-import-bar">${historyEntry()}${transferButtonHtml()}
+const importButton = () => state.me?.login ? `<div class="rl-import-bar">${historyEntry()}${transferButtonHtml()}${localTranscriptionButton()}
   <button type="button" class="btn primary rl-new" data-rl-action="import">${icon('plus', 16)}导入录音</button>
   <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : '';
 function paintShell(section) {
@@ -651,6 +654,7 @@ function stopPlayer() {
   ui.playing = false;
 }
 function clearSelection() {
+  closeLocalTranscription();
   listPlayback = false;
   detailController?.abort();
   stopPlayer();
@@ -1053,6 +1057,7 @@ function paintPane() {
         ui.tab === 'text' || !tabbed(detail) ? '复制全文' : '复制整理'}</button>` : ''}
       <button class="btn" type="button" data-rl-action="find-todos" hidden>${icon('check', 16)}找出待办${
         todoReadingText(detail.transcript).cut ? `（前 ${TODO_READ_MAX} 字）` : ''}</button>
+      ${audio && state.me?.login && !detail.deleted_at && !failed ? localTranscriptionButton() : ''}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon('down', 16)}下载音频</button>` : ''}
       ${detail.readOnly || detail.pendingKind || detail.phone ? '' :
         `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
@@ -1172,11 +1177,15 @@ function playerHtml(detail) {
       <button type="button" class="rl-speed" data-rl-action="speed">${ui.speed}×</button></div></div>`;
 }
 function failHtml(detail) {
+  const canUseLocal=canPlay(detail)&&state.me?.login,preferred=canUseLocal&&localTranscriptionFirst();
+  const local=canUseLocal?localTranscriptionButton():'';
+  const apiLabel=canUseLocal?(preferred?'API 备选 · ':'API 首选 · '):'';
   const tries = Number(detail.attempts) || 0;
   const hint = !canPlay(detail) ? '' : detail.mode === 'note' ? '可以回听原声。重试出的文字需要你确认后才存进碎碎念。' : '已保留原声，可以回听。';
   return `<div class="rl-fail-box"><b>${icon('alert', 16, 2.4)} 这条没转成文字</b>
     <p>${esc(recordingMessage(detail.error) || '转写没有完成')}。<br>${hint}</p>
-    <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon('retry', 16)}重试转文字</button>
+    <div class="rl-actions">${local}<button class="btn ${preferred?'':'primary'}" type="button"
+      data-rl-action="retry" data-id="${esc(detail.id)}">${icon('retry', 16)}${apiLabel}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除这条</button></div></div>
     <p class="rl-note">${tries > 1 ? '已经试过 ' + tries + ' 次。' : ''}${onDevice(detail) ? '不想要了可以从本机移除，移除后找不回。'
       : '不想要了可以直接删除，30 天内还能在「最近删除」里找回。'}</p>`;
@@ -1448,7 +1457,7 @@ function beginDetailRequest(id) {
   return {current, options:{headers:authHeaders(), signal}};
 }
 function displayDetail(detail) {
-  if (ui.detail && ui.detail !== detail) stopPlayer();
+  if (ui.detail && ui.detail !== detail) { stopPlayer(); closeLocalTranscription(); }
   if (detail.mode === 'long' && detail.transcript && !detail.organized && !detail.markdown) ui.tab = 'text';
   ui.detail = detail;
   paneKey = '';
@@ -1470,6 +1479,7 @@ function displayDetail(detail) {
   paintPane();
 }
 async function openItem(id, indexed, listen = false) {
+  closeLocalTranscription();
   listPlayback = listen;
   if (phoneRow(id)?.active) { paintLecture(); return; }
   const phone = phoneRow(id);
@@ -2758,6 +2768,7 @@ async function discardRecording() {
  *  不传、不收尾、不问种类；已经切下、正在存的几段也等它们落进手机（正在传的不等，传之前已经存好了）。
  *  重新登录同一个人后照「App 被收掉重开」那样补：还没选种类的再问一次，日记、长录音补传完再收尾，随手记整条补登记、补传。 */
 async function loginKeepTake(owner = '') {
+  closeLocalTranscription();
   closeHistory(libraryRoot()?.querySelector?.('.rl-history'),true);
   if (rec && !rec.stopped) void stopRecording(false, true).catch(() => {});
   const closing = [...closingTakes];
@@ -3914,6 +3925,13 @@ function onClick(event) {
   if (action === 'outline') { seekTo(Number(target.dataset.offset)/1000); return; }
   if (action === 'copy') { void copyDetail(); return; }
   if (action === 'find-todos') { findTodos(); return; }
+  if (action === 'local-transcribe') {
+    if (!state.me?.login) return;
+    const detail=target.closest('.rl-detail') ? ui.detail : null;
+    const urls=canPlay(detail) && !detail.deleted_at ? detail.segments.map(seg=>audioSource(detail,seg)) : [];
+    if (detail && (!urls.length||urls.some(url=>!url))) { toast('原声不完整，请先核对录音库。',true); return; }
+    openLocalTranscription({title:detail?itemTitle(detail):'',urls});return;
+  }
   if (action === 'download') { downloadAudio(); return; }
   if (action === 'rename') { void rename(id); return; }
 }
@@ -4078,6 +4096,7 @@ export function install() {
     observePhoneCaptions();
     window.__haoduoyuLecture = receiveLecture;
     window.addEventListener('haoduoyu:lecture-reset', () => {
+      closeLocalTranscription();
       clearTimeout(phoneTimer);
       if (lecture) document.getElementById('rl-rec-layer')?.remove();
       state.lectureActive = false; lecture = null; phoneRows = []; ui.days = []; ui.detail = null;

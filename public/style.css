@@ -807,3 +807,7 @@ progress::-moz-progress-bar { background:var(--ink-2); }
   #diary .dj-acts:has([data-nw-shelf]) { gap:0; }
   #diary .dj-acts:has([data-nw-shelf]) button { max-width:34px; }
 }
+
+/* Isolated on-device transcription window, independent of the recording upload flow. */
+.local-asr-dialog{width:min(860px,calc(100vw - 18px));height:min(820px,calc(100dvh - 24px));padding:0;overflow:hidden;border:1px solid var(--line,#dbe0de);border-radius:14px;background:var(--surface,#fff);color:var(--text,#243030)}
+.local-asr-dialog[open]{display:flex;flex-direction:column}.local-asr-dialog::backdrop{background:#0008}.local-asr-dialog-bar{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:10px 16px}.local-asr-dialog iframe{width:100%;flex:1;min-height:0;border:0}.local-asr-setting{display:block;margin:12px 0;padding:10px;border:1px solid var(--line,#dbe0de);border-radius:8px}.local-asr-setting legend{font-weight:600;padding:0 4px}
