@@ -1,5 +1,4 @@
-// 顶栏三位是东京的前台：闲聊直接回，边写边出；要办的事由它转进那一位的 Orca 主聊天，进度和结果回到同一屏。
-// 前台没连上时，阿雅和二哈的头像打开主聊天，照旧能用。模型直连和原来的记录在「⋯」里，各有自己的记录与草稿。
+// 本人主聊天、固定助手和模型直连各有自己的记录与草稿。网站负责发话和回执，主聊天的同步只补充显示。
 // 语音和转交只放进输入框，点发送才发。
 // 聊天不进碎碎念，也不进离线队列：连不上时话留在输入框或本机，连上后由主人自己再点。
 import { apiNetwork } from "../core/api.mjs";
@@ -11,8 +10,7 @@ import { runtime as buddyRuntime, state as buddyChatSite } from "../core/state.m
 import { insertVoiceText, pickVoiceMimeType } from "../core/voice-input.mjs";
 import { toast } from "../ui/toast.mjs";
 import { readBuddyHome, changeBuddyHome, clearBuddyHome } from "../buddy-home-link.mjs";
-import { BUDDY_AGENTS, BUDDY_EFFORT, BUDDY_FACES, buddyFront, buddyHandLine, BUDDY_HOME_EFFORT, buddyAgent,
-  buddyAgentOptions, buddyChatSelection, buddyDirect, buddyHomeTimeline,
+import { BUDDY_AGENTS, BUDDY_EFFORT, BUDDY_HOME_EFFORT, buddyAgent, buddyAgentOptions, buddyChatSelection, buddyDirect, buddyHomeTimeline,
   BUDDY_CLI, BUDDY_CHAT_PEOPLE, BUDDY_CHAT_TEXT_MAX, BUDDY_CHAT_WHO, buddyChatApply, buddyChatBanner, buddyChatCanReset, buddyChatConfirmActions,
   buddyChatGate, buddyChatGroupMessages, buddyChatMerge, buddyChatPollDelay, buddyChatProgressLabel, buddyChatSame, buddyChatScope,
   buddyChatSend, buddyChatStatus, buddyChatTimeMark, buddyChatTypingState, buddyChatUnread } from "../fish-buddy-chat.mjs";
@@ -23,26 +21,20 @@ const BUDDY_CHAT_VOICE_MS = 55000, BUDDY_CHAT_VOICE_WAIT_MS = 70000;
 // 录音时问一次授权最多等多久；上传前、收字后一时问不到，最多接着问多久。
 const BUDDY_CHAT_ASK_MS = 15000, BUDDY_CHAT_ASK_FOR_MS = 20000;
 const BUDDY_CHAT_UNVERIFIED = "无法核实本次聊天授权，请重新读取。";
-const BUDDY_CHAT_AVATAR = {aya: "/buddy-avatar-aya.webp", erha: "/buddy-avatar-erha.webp",
-  shutong: "/buddy-avatar-shutong.webp"};
+const BUDDY_CHAT_AVATAR = {aya: "/buddy-avatar-aya.webp", erha: "/buddy-avatar-erha.webp"};
 const buddyTargets = [...BUDDY_CHAT_WHO, ...Object.keys(BUDDY_AGENTS), ...Object.keys(BUDDY_CLI)];
 const buddyPerson = who => BUDDY_AGENTS[who] || who;
 function buddyMain(person) {
+  if (buddyChatView.home[person]) return person;
   const agent = "agent-" + person;
-  if (person === "shutong" || buddyFront(buddyChatView.agents)) return agent;
-  if (buddyChatView.home[person] || buddyChatView.mains?.[person]?.can === "") return person;
   return buddyChatView.who === agent || buddyOptions(agent).length ? agent : person;
 }
 const buddyChoiceKey = ({model, effort}) => model + ":" + effort;
 const buddyOptions = who => buddyAgentOptions(buddyChatView.agents, who);
-// 正在看三位里的一位，而且前台在线。
-const buddyFrontHere = (who = buddyChatView.who) => buddyAgent(who) && buddyFront(buddyChatView.agents);
 function buddySyncChoices(view) {
   for (const who of Object.keys(BUDDY_AGENTS)) {
     const options = buddyOptions(who);
-    // 前台用哪个模型由东京定，主人不用选。换了就跟着换。
-    if (options.length && (!view.choices[who] || buddyFront(view.agents) &&
-        !options.some(pair => buddyChoiceKey(pair) === buddyChoiceKey(view.choices[who])))) view.choices[who] = options[0];
+    if (!view.choices[who] && options.length) view.choices[who] = options[0];
     if (who !== view.who || view.can[who]) continue;
     if (!options.length) view.can[who] = "cli-offline";
     else if (!options.some(pair => buddyChoiceKey(pair) === buddyChoiceKey(view.choices[who]))) view.can[who] = "agent-option";
@@ -53,8 +45,7 @@ const buddyChatBlank = () => buddyFields(() => ({epoch: 0, more: false, messages
 const buddyChatView = {owner: null, loaded: false, grant: null, device: "checking", unreachable: false, error: "",
   applied: 0, seq: 0, offset: 0, tag: "", desk: null, paused: false, people: null, pendingTasks: 0, menuOpen: false,
   inspected: null, collapsed: new Set(), openProg: new Set(),
-  who: "aya", selection: 0, pinned: false, main: false, front: false, strangers: new Set(),
-  mains: null, news: {}, agents: {}, choices: {}, home: {}, chats: buddyChatBlank(), can: buddyFields(() => "silent"),
+  who: "aya", selection: 0, pinned: false, agents: {}, choices: {}, home: {}, chats: buddyChatBlank(), can: buddyFields(() => "silent"),
   outbox: buddyFields(() => []), drafts: buddyFields(() => ""), transient: {}, transientSent: new Set(),
   older: buddyFields(() => []), olderMore: buddyFields(() => null), seen: buddyFields(() => ""),
   problem: buddyFields(() => ""), heard: buddyFields(() => false),
@@ -128,9 +119,7 @@ function buddyChatRemember() {
     outbox[who] = view.outbox[who].filter(row => !row.transient);
   }
   try {
-    // at 才是现在看着的。who 是给没有前台的老版网页认的：万一退回去，直接停在主聊天，不会停在一个离线的头像上。
-    const who = !view.front || !buddyAgent(view.who) ? view.who : view.who === "agent-erha" ? "erha" : "aya";
-    localStorage.setItem(buddyChatKey(), JSON.stringify({who, at: view.who, pinned: view.pinned, main: view.main, front: view.front, choices: view.choices,
+    localStorage.setItem(buddyChatKey(), JSON.stringify({who: view.who, pinned: view.pinned, choices: view.choices,
       drafts, seen: view.seen, outbox, heard}));
   } catch { /* 存不下就只留在这一页 */ }
 }
@@ -158,7 +147,7 @@ function buddyChatRecall() {
   if (buddyChatView.owner === owner) return;
   // 换了登录的人：上一位的东西一点不留在页面上。
   Object.assign(buddyChatView, {owner, loaded: false, grant: null, device: "checking", applied: 0, tag: "", desk: null, paused: false,
-    who: "aya", pinned: false, main: false, front: false, strangers: new Set(), mains: null, news: {}, agents: {}, choices: {}, chats: buddyChatBlank(),
+    who: "aya", pinned: false, agents: {}, choices: {}, chats: buddyChatBlank(),
     can: buddyFields(() => "silent"), outbox: buddyFields(() => []), drafts: buddyFields(() => ""), older: buddyFields(() => []),
     olderMore: buddyFields(() => null), seen: buddyFields(() => ""),
   problem: buddyFields(() => ""), heard: buddyFields(() => false), code: null, devices: []});
@@ -167,11 +156,9 @@ function buddyChatRecall() {
   let kept = null;
   try { kept = JSON.parse(localStorage.getItem(buddyChatKey()) || "null"); } catch { kept = null; }
   if (!kept || typeof kept !== "object") return;
-  if (buddyTargets.includes(kept.at || kept.who)) {
-    buddyChatView.who = kept.at || kept.who;
+  if (buddyTargets.includes(kept.who)) {
+    buddyChatView.who = kept.who;
     buddyChatView.pinned = kept.pinned === true;
-    buddyChatView.main = kept.main === true;
-    buddyChatView.front = kept.front === true;
   }
   for (const who of buddyTargets) {
     if (buddyAgent(who)) {
@@ -179,9 +166,7 @@ function buddyChatRecall() {
       if (choice) buddyChatView.choices[who] = choice;
     }
     if (typeof kept.drafts?.[who] === "string") buddyChatView.drafts[who] = kept.drafts[who];
-    // 三位的聊天里带着原来主聊天的话，看到哪了接着原来的算。
-    const seen = kept.seen?.[who] || kept.seen?.[buddyPerson(who)];
-    if (typeof seen === "string") buddyChatView.seen[who] = seen;
+    if (typeof kept.seen?.[who] === "string") buddyChatView.seen[who] = kept.seen[who];
     buddyChatView.heard[who] = kept.heard?.[who] === true && Boolean(buddyChatView.drafts[who]);
     // 上次关页面时还在发的：不知道存没存上，等读回网站那份再对；对不上的留着让主人点重试（还是原来的编号）。
     buddyChatView.outbox[who] = (Array.isArray(kept.outbox?.[who]) ? kept.outbox[who] : []).filter(row => typeof row?.id === "string" &&
@@ -211,8 +196,7 @@ function buddyChatStopRow(row, list, status, acts) {
   return `<p class="buddy-chat-note" data-id="${e(row.id)}">${e(said)}${acts ? " " + acts : ""}</p>`;
 }
 function buddyChatMine(row, who, list, now) {
-  const view = buddyChatView, front = buddyAgent(who) && !row.via;
-  const status = buddyChatStatus(front ? {...row, front} : row, buddyChatName(row.via || who), now);
+  const view = buddyChatView, status = buddyChatStatus(row, buddyChatName(who), now);
   const stopping = list.some(other => other.kind === "stop" && other.target === row.id && !other.stopRetry && other.state !== "cancelled");
   if (row.kind === "stop") {
     const acts = status.check ? buddyChatButton("buddy-chat-retry", row.id, "核对这句") : "";
@@ -221,61 +205,27 @@ function buddyChatMine(row, who, list, now) {
   const staleQueued = row.state === "queued" && now - Date.parse(row.at) > 30 * 60000;
   const trouble = row.state === "unsent" || row.state === "draft" || staleQueued || (row.state === "failed" && row.why !== "stopped");
   if (trouble) {
-    const autoOpen = row.cli || row.via || row.state === "unsent" || row.state === "draft" || staleQueued;
+    const autoOpen = row.cli || row.state === "unsent" || row.state === "draft" || staleQueued;
     const open = autoOpen ? !view.collapsed.has(row.id) : view.inspected === row.id;
     const act = status.check ? buddyChatButton("buddy-chat-retry", row.id, "核对这句") :
       status.drop ? buddyChatButton("buddy-chat-drop", row.id, "放回输入框") :
-      staleQueued ? buddyChatButton("buddy-chat-reload", row.id, "刷新核对") :
-      status.hand && front ? buddyHandButtons(row, who, status.hand) : "";
+      staleQueued ? buddyChatButton("buddy-chat-reload", row.id, "刷新核对") : "";
     const detail = open ? `<p class="buddy-chat-detail" data-tone="${e(status.tone)}">${e(status.text)}${act}</p>` : "";
     return `<div class="buddy-chat-msg me is-trouble" data-id="${e(row.id)}" data-state="${e(row.state)}">` +
       `<div class="buddy-chat-me-line"><button type="button" class="buddy-chat-bang" data-action="buddy-chat-inspect" ` +
       `data-id="${e(row.id)}" aria-label="查看状态" aria-expanded="${open}">!</button>` +
       `<div class="buddy-chat-bubble">${e(row.text)}</div></div>${detail}</div>`;
   }
-  // 前台答过、没转的那句，点一下还能自己转给主聊天：没听出是要办事时用。
-  const hand = front && row.hand === true;
-  const tappable = (row.state === "queued" && status.cancel) || (row.state === "taken" && status.stop) || hand;
+  const tappable = (row.state === "queued" && status.cancel) || (row.state === "taken" && status.stop);
   const open = tappable && view.inspected === row.id;
-  const inline = open ? `<div class="buddy-chat-inline-acts">${hand ? buddyHandButtons(row, who, true) :
-    status.cancel ? buddyChatButton("buddy-chat-cancel", row.id, "撤回这句") :
+  const inline = open ? `<div class="buddy-chat-inline-acts">${status.cancel ? buddyChatButton("buddy-chat-cancel", row.id, "撤回这句") :
     stopping ? '<span class="buddy-chat-sub">已请求停下</span>' : buddyChatButton("buddy-chat-stop", row.id, "请求停止")}</div>` : "";
   const sub = row.state === "cancelled" ? '<p class="buddy-chat-sub">已撤回</p>' :
     row.state === "failed" && row.why === "stopped" ? '<p class="buddy-chat-sub">已停下</p>' : "";
-  const hint = hand ? "点一下可转给主聊天去办" : status.cancel ? "点一下可撤回" : "点一下可请求停止";
-  const where = buddyAgent(who) ? buddyHandLine(row, who) : "";
-  const line = (where ? `<p class="buddy-chat-sub buddy-chat-hand">${e(where)}</p>` : "") +
-    (row.book ? `<p class="buddy-chat-sub">在书房问的 ·《${e(row.book)}》</p>` : "");
+  const hint = status.cancel ? "点一下可撤回" : "点一下可请求停止";
   const tap = tappable ? ` role="button" tabindex="0" aria-expanded="${open}" data-action="buddy-chat-inspect" data-id="${e(row.id)}" title="${hint}"` : "";
   return `<div class="buddy-chat-msg me" data-id="${e(row.id)}" data-state="${e(row.state)}">` +
-    `<div class="buddy-chat-bubble${tappable ? " is-tappable" : ""}"${tap}>${e(row.text)}</div>${inline}${sub}${line}</div>`;
-}
-/** 转给谁的按钮。阿雅和二哈的聊天只转进自己的主聊天，小书童两位都能转。 */
-function buddyHandButtons(row, who, to) {
-  const homes = Array.isArray(to) ? to : BUDDY_CHAT_WHO.includes(buddyPerson(who)) ? [buddyPerson(who)] : BUDDY_CHAT_WHO;
-  const word = Array.isArray(to) ? "再转一次" : "";
-  const say = home => word || (home === buddyPerson(who) ? "转给主聊天去办" : "转给" + buddyChatName(home) + "去办");
-  return homes.map(home => `<button type="button" class="buddy-chat-act" data-action="buddy-chat-hand" data-id="${e(row.id)}" data-to="${home}"${
-    buddyChatView.acting.has(row.id) ? " disabled" : ""}>${say(home)}</button>`).join("");
-}
-const BUDDY_FIND_FORMAT = {epub: "EPUB", pdf: "PDF", txt: "TXT", other: "打不开的格式"};
-const BUDDY_FIND_FROM = {drive: "云盘", wikisource: "维基文库", gutenberg: "古登堡计划"};
-/** 小书童找到的书。书名、作者来自外面的书目，只当文字显示。「存」由主人自己点，直接走网站，不经过模型。 */
-function buddyFindCard(find) {
-  if (find.gone) return '<div class="buddy-chat-find"><p>这次找到的单子已经过期清掉了。</p></div>';
-  if (find.waiting) return '<div class="buddy-chat-find"><p class="hdy-wait">正在找…</p></div>';
-  const down = (find.down || []).map(name => BUDDY_FIND_FROM[name] || name).join("、");
-  const rows = (find.books || []).map((book, i) => {
-    const save = book.save, key = "save:" + find.id + ":" + book.ref;
-    const done = book.have || save && !save.waiting && save.done !== "failed";
-    const state = done ? "在书架上了" : save?.waiting ? "正在存…" : book.format === "other" ? "" :
-      `<button type="button" class="buddy-chat-confirm-pill" data-action="buddy-chat-save" data-find="${e(find.id)}" data-ref="${e(book.ref)}"${
-        buddyChatView.acting.has(key) ? " disabled" : ""}>${save ? "没存成，再试" : "存"}</button>`;
-    return `<li><span><b>${i + 1}. ${e(book.title)}</b><small>${e([book.author, book.edition, BUDDY_FIND_FORMAT[book.format], BUDDY_FIND_FROM[book.source]]
-      .filter(Boolean).join(" · "))}</small></span>${done || save?.waiting ? `<small>${state}</small>` : state}</li>`;
-  }).join("");
-  return `<div class="buddy-chat-find">${rows ? `<ol>${rows}</ol>` : "<p>没找到。换个书名或加上作者再说一遍。</p>"}` +
-    `${down ? `<p>这次没连上：${e(down)}。</p>` : ""}</div>`;
+    `<div class="buddy-chat-bubble${tappable ? " is-tappable" : ""}"${tap}>${e(row.text)}</div>${inline}${sub}</div>`;
 }
 function buddyChatTheirs(row, who, gate) {
   const view = buddyChatView, confirm = row.tag === "need", refused = row.tag === "refused";
@@ -285,19 +235,16 @@ function buddyChatTheirs(row, who, gate) {
     `<span class="buddy-chat-prog-arrow" aria-hidden="true">▸</span></summary><div class="buddy-chat-prog-body">` +
     `${row.foldedProgress.map(item => `<p>${buddyChatRich(item.text)}</p>`).join("")}</div></details>` : "";
   const quickOff = !buddyChatReady() || gate.blocked || Boolean(buddyChatVoice) || view.acting.has("quick:" + row.id);
-  const actions = confirm && !row.fromHome && !row.answered ? `<div class="buddy-chat-confirm-bar">${buddyChatConfirmActions(row.text, row.ask).map(act =>
+  const actions = confirm && !row.fromHome && !row.answered ? `<div class="buddy-chat-confirm-bar">${buddyChatConfirmActions(row.text).map(act =>
     `<button type="button" class="buddy-chat-confirm-pill${act.primary ? " is-primary" : ""}" data-action="buddy-chat-quick" ` +
     `data-id="${e(row.id)}" data-reply="${e(act.reply)}"${quickOff ? " disabled" : ""}>${e(act.label)}</button>`).join("")}</div>` : "";
-  // 别处回来的话写明是谁说的：小书童这里会收到阿雅、二哈办完的结果。
-  const from = row.from && buddyAgent(who) && row.from !== buddyPerson(who) ?
-    `<p class="buddy-chat-sub buddy-chat-from">${e(buddyChatName(row.from))}</p>` : "";
   const cls = "buddy-chat-bubble" + (confirm ? " is-confirm" : "") + (refused ? " is-refused" : "") + (row.isLiveProgress ? " is-progress" : "");
-  return `<div class="buddy-chat-msg buddy" data-id="${e(row.id)}" data-tag="${e(row.tag || "said")}">${from}` +
-    `<div class="${cls}">${prog}<div class="buddy-chat-txt">${buddyChatRich(row.text)}</div>${row.find ? buddyFindCard(row.find) : ""}${actions}</div></div>`;
+  return `<div class="buddy-chat-msg buddy" data-id="${e(row.id)}" data-tag="${e(row.tag || "said")}">` +
+    `<div class="${cls}">${prog}<div class="buddy-chat-txt">${buddyChatRich(row.text)}</div>${actions}</div></div>`;
 }
 function buddyChatApplyCard() {
   const view = buddyChatView, code = view.code && Date.parse(view.code.expires_at) > Date.now() ? view.code.code : "";
-  const about = "<p>开通以后，这台设备可以在这里给阿雅、二哈、小书童发话，也能看到这里的聊天记录。只管这一件事：" +
+  const about = "<p>开通以后，这台设备可以在这里给阿雅、二哈发话，也能看到这里的聊天记录。只管这一件事：" +
     "它和「交办给阿雅」是分开的两个开通，那边的码在这里不能用，也不会让这台设备多出别的权限。随时可以撤销。</p>";
   if (view.device === "checking") return '<p class="buddy-chat-empty hdy-wait">正在核对这台设备…</p>';
   if (view.device === "idle") return '<div class="buddy-chat-card"><p>已暂停刷新，草稿仍保留。</p>' +
@@ -323,22 +270,18 @@ function buddyChatLog() {
     view.acting.has("older") ? " disabled" : ""}>看更早的</button>` : "", last = "";
   if (home?.recent?.more) html += '<p class="buddy-chat-note">这里只同步最近的主聊天记录，更早的请到 Orca 查看。</p>';
   if (!list.some(row => row.role !== "mark")) html += `<p class="buddy-chat-empty">${view.chats[who].epoch ? "新对话，从空白开始。" : ""}` +
-    `${who === "agent-shutong" ? "我是小书童。读过的书、以前的日记和摘抄都可以问我。<br>也能帮你记待办、记碎碎念、找书存书。" :
-      Object.hasOwn(BUDDY_CLI, who) ? e(name) + " · 独立对话<br>只聊天，最多参考这里最近 6 轮。" : "想跟" + e(name) + "说什么，直接说。"}</p>`;
+    `${Object.hasOwn(BUDDY_CLI, who) ? e(name) + " · 独立对话<br>只聊天，最多参考这里最近 6 轮。" : "想跟" + e(name) + "说什么，直接说。"}</p>`;
   for (const row of list) {
     if (row.role === "mark") { html += '<p class="buddy-chat-mark"><span>以下是新对话</span></p>'; last = ""; continue; }
     const mark = buddyChatTimeMark(last, row.at, now);
     if (mark) html += `<p class="buddy-chat-when">${e(mark)}</p>`;
-    if (buddyAgent(who) && !buddyFront(view.agents) && row.role === "me" && buddyChatSelection(row.model, row.effort))
+    if (buddyAgent(who) && row.role === "me" && buddyChatSelection(row.model, row.effort))
       html += `<p class="buddy-chat-engine">${e(BUDDY_CLI[row.model])} · ${BUDDY_EFFORT[row.effort]}强度</p>`;
     last = row.at;
     if (row.role === "buddy") html += buddyChatTheirs(row, who, gate);
     else html += buddyChatMine(row, who, raw, now);
   }
-  const typing = buddyChatTypingState(raw, now), live = buddyFlow?.text && typing?.targetId === buddyFlow.id ? buddyFlow.text : "";
-  // 写到一半的字先显示出来。读屏软件等写完再念，免得一截一截地念。
-  if (live) html += '<div class="buddy-chat-msg buddy is-live" aria-live="off">' +
-    `<div class="buddy-chat-bubble"><div class="buddy-chat-txt">${e(live)}</div></div></div>`;
+  const typing = buddyChatTypingState(raw, now);
   if (typing) {
     const busy = typing.targetId && view.acting.has(typing.targetId);
     const tail = typing.canStop ? `<button type="button" class="buddy-chat-stop-quiet" data-action="buddy-chat-stop" data-id="${e(typing.targetId)}"` +
@@ -363,9 +306,8 @@ export function currentBuddyAgent(person) {
   if (!enabled || (selected && view.desk?.on?.[who] !== "all")) return {...base, state: "off", label: "未连接"};
   const pending = selected && view.chats[who].messages.find(row => row.role === "me" && ["taken", "queued"].includes(row.state));
   const activity = pending?.state || view.agentActivity?.[who] || (selected ? "idle" : "");
-  if (activity === "home") return {...base, busy: true, state: "busy", label: "在办"};
   if (activity === "taken" || activity === "queued") return {...base, busy: true, state: "busy", label: activity === "taken" ? "回复中" : "排队中"};
-  if (activity === "idle") return {...base, state: "idle", label: buddyFront(view.agents) ? "在线" : "休息中"};
+  if (activity === "idle") return {...base, state: "idle", label: "休息中"};
   return {...base, state: "nosignal", label: "未读取"};
 }
 function buddyTabStatus(person, who) {
@@ -375,7 +317,7 @@ function buddyTabStatus(person, who) {
     if (current) return current;
     // Orca 或模型直连的回包没有固定助手的工作进度，不能猜成「休息中」。
     if (view.unreachable || view.error) return {state: "off", label: "无信号"};
-    if (buddyChatReady() && buddyOptions(who).length) return {state: "available", label: buddyFront(view.agents) ? "在线" : "可切换"};
+    if (buddyChatReady() && buddyOptions(who).length) return {state: "available", label: "可切换"};
     return {state: "off", label: "未读取"};
   }
   if (buddyChatReady() && view.home[person] && !view.unreachable && !view.error) {
@@ -390,14 +332,13 @@ function buddyTabStatus(person, who) {
 }
 function buddyChatTabs() {
   const view = buddyChatView;
-  return BUDDY_FACES.map(person => {
+  return BUDDY_CHAT_WHO.map(person => {
     const who = buddyMain(person);
     // 能力恢复时，原对话仍然选中本人，点切换才会打开另一个对话。
     const on = person === buddyPerson(view.who);
-    const unread = who !== view.who && view.device === "allowed" && (buddyChatUnread(view.chats[who].messages, view.seen[who]) ||
-      buddyAgent(who) && view.news[who] > view.seen[who]);
+    const unread = who !== view.who && view.device === "allowed" && buddyChatUnread(view.chats[who].messages, view.seen[who]);
     const {state, label} = buddyTabStatus(person, on ? view.who : who);
-    const title = buddyChatName(who) + " · " + label + (view.home[person] && !buddyAgent(who) ? " · 打开 Orca 主聊天" :
+    const title = buddyChatName(who) + " · " + label + (view.home[person] ? " · 打开 Orca 主聊天" :
       on && who !== view.who ? " · 打开模型对话" : "");
     return `<button type="button" role="tab" id="buddy-chat-tab-${person}" class="buddy-chat-tab" aria-selected="${on}" aria-controls="buddy-chat-log" ` +
       `title="${e(title)}" data-action="buddy-chat-who" data-who="${who}" data-state="${state}"><span class="buddy-chat-ava">` +
@@ -421,7 +362,7 @@ function buddyHomeDescription(who, info) {
   const setting = [info.provider, buddyHomeLabel(info)].filter(Boolean).join(" · ");
   const hint = !info.options.length ? "请到 Orca 打开" + buddyChatName(who) + "的主聊天，调整模型和推理强度。" :
     buddyHomeChange ? "正在核对设置。" : buddyHomeBusy(who) ? "正在办事，办完后可调整。" :
-    info.busy === null ? "暂时无法确认是否空闲。" : "可在上面调整模型和强度。";
+    info.busy === null ? "暂时无法确认是否空闲。" : "可在顶部的对话方式里调整模型和强度。";
   return buddyChatName(who) + "的 Orca 主聊天 · " + setting + "。" + hint;
 }
 function buddyHomeSelect(who, info) {
@@ -431,7 +372,7 @@ function buddyHomeSelect(who, info) {
   if (!info.options.length) return `<details class="buddy-home-info"><summary class="buddy-model-pick" data-active="true" ` +
     `aria-label="${title}" title="${title}">${label}</summary><div class="buddy-home-card">` +
     `<strong>${buddyChatName(who)} · Orca 主聊天</strong><p>${e([info.provider, info.model || "模型未报告"].filter(Boolean).join(" · "))}` +
-    `<br>推理强度 · ${effort || "未报告"}</p>请到 Orca 打开${buddyChatName(who)}的主聊天调整。</div></details>`;
+    `<br>推理强度 · ${effort || "未报告"}</p>请到 Orca 打开${buddyChatName(who)}的主聊天调整。「模型直连」只打开独立对话。</div></details>`;
   const current = info.options.findIndex(pair => buddyHomePair(pair, info));
   const locked = buddyHomeLocked(who);
   const options = info.options.map((pair, i) =>
@@ -443,7 +384,6 @@ function buddyHomeSelect(who, info) {
 function buddyModelSelect() {
   const view = buddyChatView, who = view.who;
   if (!buddyChatReady()) return "";
-  if (buddyFrontHere() || who === "agent-shutong") return "";
   if (view.home[who]) return buddyHomeSelect(who, view.home[who]);
   if (!buddyAgent(who)) {
     if (!BUDDY_CLI[who] && buddyMain(who) !== who) {
@@ -466,39 +406,43 @@ function buddyModelSelect() {
     `<select id="buddy-model-select" aria-label="${buddyChatName(who)}下一条消息的模型和强度">` +
     `${valid ? "" : '<option selected disabled value="">重新选择</option>'}${choices}</select></label>`;
 }
-// 六个直连模型和原来的记录都从这里进。各自的草稿、记录都还在，不影响三位的聊天。
+// 独立直聊始终有单独的入口，不改变阿雅或二哈下一条消息的选择。
+function buddyChannelLabel() {
+  const view = buddyChatView, who = view.who;
+  if (!buddyChatReady()) return "";
+  if (Object.hasOwn(BUDDY_CLI, who)) return "直连 · " + e(BUDDY_CLI[who].split(" · ").at(-1));
+  if (view.unreachable) return "未连接 · 重试";
+  if (buddyAgent(who)) return buddyOptions(who).length ? "固定助手" : "未连接 · 重试";
+  return "Orca";
+}
+function buddyDirectSelect() {
+  if (!buddyChatReady()) return "";
+  const who = buddyChatView.who, active = Object.hasOwn(BUDDY_CLI, who);
+  const label = active ? BUDDY_CLI[who].split(" · ").at(-1).replace(/GPT-[\d.]+ |Gemini /g, "") : "模型直连";
+  const options = Object.entries(BUDDY_CLI).map(([key, name]) =>
+    `<option value="${key}"${who === key ? " selected" : ""}>${e(name)}</option>`).join("");
+  return `<label class="buddy-model-pick buddy-direct-pick" data-active="${active}" title="独立模型直聊，各自保留原记录">` +
+    `<span>${active ? '<span class="buddy-direct-prefix">直连 · </span>' : ""}${e(label)}</span>` +
+    `<select id="buddy-direct-select" aria-label="模型直连，打开独立对话">` +
+    `${active ? "" : '<option selected disabled value="">选择直连模型</option>'}${options}</select></label>`;
+}
 function buddyHistorySelect() {
-  const view = buddyChatView, front = buddyFront(view.agents);
-  // 不走前台的旧「固定助手」记录：前台在线时三位的头像就是它们，不另列。
-  const agents = front ? [] : Object.keys(BUDDY_AGENTS).filter(key => BUDDY_CHAT_WHO.includes(buddyPerson(key)) &&
-    (view.home[buddyPerson(key)] || view.choices[key] || view.drafts[key] || view.outbox[key].length || buddyOptions(key).length));
-  const option = (key, name) => `<option value="${key}">${e(name)}</option>`;
-  return `<label class="buddy-chat-popover-item buddy-history">模型直连和原来的记录` +
-    `<select id="buddy-history-select" aria-label="模型直连和原来的记录">` +
-    `<option disabled selected value="">选择对话</option>` +
-    `<optgroup label="模型直连">${Object.entries(BUDDY_CLI).map(([key, name]) => option(key, name)).join("")}</optgroup>` +
-    `<optgroup label="Orca 主聊天">${BUDDY_CHAT_WHO.map(key => option(key, buddyChatName(key) + " · Orca 主聊天")).join("")}` +
-    `${agents.map(key => option(key, buddyChatName(key) + " · 固定助手记录")).join("")}</optgroup></select></label>`;
+  const view = buddyChatView;
+  const agents = Object.keys(BUDDY_AGENTS).filter(key => view.home[buddyPerson(key)] || view.choices[key] ||
+    view.drafts[key] || view.outbox[key].length || buddyOptions(key).length);
+  const history = [...BUDDY_CHAT_WHO, ...agents, ...Object.keys(BUDDY_CLI)].map(key =>
+    `<option value="${key}">${e(BUDDY_CLI[key] || buddyChatName(key) + (buddyAgent(key) ? " · 固定助手记录" :
+      view.home[key] ? " · Orca 主聊天" : " · Orca"))}</option>`).join("");
+  return `<label class="buddy-chat-popover-item buddy-history">Orca 工具与原对话` +
+    `<select id="buddy-history-select" aria-label="Orca 工具与原对话">` +
+    `<option disabled selected value="">选择记录</option>${history}</select></label>`;
 }
 const buddyTabId = who => "buddy-chat-tab-" + (Object.hasOwn(BUDDY_CLI, who) ? who + "-old" : buddyPerson(who));
 function buddyChatBannerHtml() {
   const view = buddyChatView, who = view.who;
   const info = buddyChatBanner({device: view.device, loaded: view.loaded, can: view.can[who], mode: view.desk?.on?.[who],
-    name: buddyChatName(who), unreachable: view.unreachable, error: view.error, list: buddyChatAll(who),
-    main: buddyAgent(who) && view.mains?.[buddyPerson(who)]?.can === ""});
-  const home = buddyPerson(who), go = info?.why === "off" && buddyAgent(who) && view.mains?.[home]?.can === "" ?
-    ` <button type="button" class="buddy-chat-act" data-action="buddy-chat-who" data-who="${home}">改和主聊天说</button>` : "";
-  return buddyChatWhere() + (info ? `<p class="buddy-chat-banner" role="status" data-tone="${e(info.tone)}" ` +
-    `data-why="${e(info.why)}">${e(info.text)}${go}</p>` : "");
-}
-/** 从「⋯」进了直连或主聊天时，写明现在在和谁说，并能一下回到三位。 */
-function buddyChatWhere() {
-  const view = buddyChatView, who = view.who, direct = Object.hasOwn(BUDDY_CLI, who);
-  if (!buddyChatReady() || !(direct || buddyFront(view.agents) && BUDDY_CHAT_WHO.includes(who))) return "";
-  const back = direct ? BUDDY_FACES.includes(buddyPerson(view.previous)) ? buddyMain(buddyPerson(view.previous)) : buddyMain("aya") : "agent-" + who;
-  return `<p class="buddy-chat-banner buddy-chat-where" data-tone="info">` +
-    `<span>${e(direct ? "模型直连 · " + BUDDY_CLI[who] : buddyChatName(who) + "的 Orca 主聊天")}</span>` +
-    `<button type="button" class="buddy-chat-act" data-action="buddy-chat-who" data-who="${back}">回到${e(buddyChatName(back))}</button></p>`;
+    name: buddyChatName(who), unreachable: view.unreachable, error: view.error, list: buddyChatAll(who)});
+  return info ? `<p class="buddy-chat-banner" role="status" data-tone="${e(info.tone)}" data-why="${e(info.why)}">${e(info.text)}</p>` : "";
 }
 function buddyLastQuestion() {
   const view = buddyChatView, previous = view.previous;
@@ -517,9 +461,8 @@ export function buddyCompareQuestion() {
   buddyChatRemember(); buddyChatPaint({draft: true});
   buddyChatRoot()?.querySelector(".buddy-chat-text")?.focus?.({preventScroll: true});
 }
-// Uses only the explicitly selected person: the avatar's chat when the front is online,
-// otherwise that person's main chat. Never post, queue, approve a device, replace a draft
-// or fall back to another person or a CLI conversation.
+// Uses only the explicitly selected person's existing chat. Never post, queue, approve
+// a device, replace a draft or fall back to an agent or a CLI conversation.
 export async function draftBuddyExcerpt(who,text,stillHere){
   const view=buddyChatView;
   if(!BUDDY_CHAT_WHO.includes(who)||!text?.trim()||text.length>BUDDY_CHAT_TEXT_MAX)throw Error("请核对所选原话。");
@@ -533,7 +476,6 @@ export async function draftBuddyExcerpt(who,text,stillHere){
     await new Promise(done=>setTimeout(done,40));
   if(same()&&view.reading)await view.reading;
   if(!same()||!buddyChatHere()||!buddyChatReady()||grant&&grant!==view.grant)throw Error("这台设备暂时无法使用聊天，未放入草稿。");
-  who=buddyMain(who);
   const bound=buddyChatBound(who);
   buddyChatKeepDraft();
   if(view.drafts[who])throw Error("这位助手还有未发的草稿，请先处理，原稿已保留。");
@@ -564,11 +506,11 @@ function buddyChatMenuHtml() {
   const newItem = canNew ? `<button type="button" class="buddy-chat-popover-item" role="menuitem" id="buddy-chat-new" ` +
     `data-action="buddy-chat-new"${Boolean(buddyChatVoice) || view.acting.has("new") || !view.loaded ? " disabled" : ""}>` +
     `<span>开新对话</span><span class="buddy-chat-menu-arrow" aria-hidden="true">›</span></button>` : "";
-  const scope = usable && view.loaded ? buddyChatScope(who, view.desk?.on?.[who], buddyFrontHere() || who === "agent-shutong") :
-    "开通后可直接和阿雅、二哈、小书童聊天和交办。发布、删除、付款、对外发送、改权限仍先在聊天里问你。";
+  const scope = usable && view.loaded ? buddyChatScope(who, view.desk?.on?.[who]) :
+    "开通后可直接和阿雅、二哈聊天和交办。发布、删除、付款、对外发送、改权限仍先在聊天里问你。";
   const note = !buddyAgent(who) && view.people?.note ? `<p class="buddy-chat-popover-meta">${e(view.people.note)}</p>` : "";
-  const separate = home ? buddyHomeDescription(who, home) :
-    usable && !buddyDirect(who) ? "Orca 原对话不能在这里换模型。" : "";
+  const separate = home ? buddyHomeDescription(who, home) + "固定助手和模型直连各自保留记录。" :
+    usable && !buddyDirect(who) ? "Orca 原对话不能在这里换模型。模型对话和模型直连各自保留记录。" : "";
   return `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-chat-tasks"><span>碎碎念交办记录</span>${pending}</button>` +
     `<button type="button" class="buddy-chat-popover-item" role="menuitem" data-action="buddy-security" data-tab="security">` +
     `<span>聊天设备管理</span><span class="buddy-chat-menu-sub">${e(count)}</span></button>${compare}${newItem}${usable ? buddyHistorySelect() : ""}` +
@@ -609,14 +551,20 @@ export function renderBuddyChat({enter = false} = {}) {
   if (enter) buddyChatEnter();
   const view = buddyChatView, who = view.who, usable = buddyChatReady();
   const dot = view.pendingTasks > 0 ? '<span class="buddy-chat-more-dot" aria-hidden="true"></span>' : "";
-  return `<section class="buddy-chat" id="buddy-chat" data-who="${who}" aria-label="和阿雅、二哈、小书童聊天">
+  return `<section class="buddy-chat" id="buddy-chat" data-who="${who}" aria-label="和阿雅、二哈聊天">
 <div class="buddy-chat-head">
 <button class="icon-button site-back" type="button" aria-label="返回" title="返回">${icon("arrow", 20)}</button>
 <div class="buddy-chat-tabs" id="buddy-chat-tabs" role="tablist" aria-label="和谁聊">${buddyChatTabs()}</div>
+<details id="buddy-direct" class="buddy-channels">
+<summary id="buddy-channel-name" class="buddy-model-pick" title="对话方式与模型">${buddyChannelLabel()}</summary>
+<div class="buddy-channel-panel">
+<div id="buddy-model">${buddyModelSelect()}</div>
+<p>直连模型使用独立对话，不沿用搭子的聊天记录和记忆。</p>
+<div id="buddy-direct-options">${buddyDirectSelect()}</div></div></details>
 <button type="button" class="buddy-chat-more-btn" id="buddy-chat-more" data-action="buddy-chat-menu" aria-label="更多" aria-haspopup="menu" ` +
     `aria-expanded="${view.menuOpen}" aria-controls="buddy-chat-menu">⋯${dot}</button>
 <div class="buddy-chat-popover" id="buddy-chat-menu" role="menu" aria-label="聊天选项"${view.menuOpen ? "" : " hidden"}>
-${buddyChatTools()}<div id="buddy-model">${buddyModelSelect()}</div><div id="buddy-chat-options">${buddyChatMenuHtml()}</div></div></div>
+${buddyChatTools()}<div id="buddy-chat-options">${buddyChatMenuHtml()}</div></div></div>
 <div class="buddy-chat-banner-wrap" id="buddy-chat-banner">${buddyChatBannerHtml()}</div>
 <div class="buddy-chat-log" id="buddy-chat-log" role="log" aria-live="polite" aria-relevant="additions" aria-labelledby="${buddyTabId(who)}" tabindex="0">${
     buddyChatLog()}</div>
@@ -639,6 +587,8 @@ function buddyChatSet(root, id, html) {
 function buddyChatPaintTop(root) {
   const view = buddyChatView;
   buddyChatSet(root, "buddy-chat-tabs", buddyChatTabs());
+  buddyChatSet(root, "buddy-channel-name", buddyChannelLabel());
+  buddyChatSet(root, "buddy-direct-options", buddyDirectSelect());
   buddyChatSet(root, "buddy-model", buddyModelSelect());
   const more = root.querySelector("#buddy-chat-more");
   if (more) {
@@ -668,7 +618,7 @@ function buddyChatPaint({bottom = false, draft = false} = {}) {
   const usable = buddyChatReady(), gate = buddyChatGateNow(who), voice = buddyChatVoice;
   const stuck = log ? log.scrollHeight - log.scrollTop - log.clientHeight < 80 : true, below = log ? log.scrollHeight - log.scrollTop : 0;
   if (usable && view.loaded && !document.hidden) {
-    const lastSeen = [view.chats[who].messages.filter(row => row.role === "buddy").at(-1)?.at, buddyAgent(who) && view.news[who]].filter(Boolean).sort().at(-1);
+    const lastSeen = view.chats[who].messages.filter(row => row.role === "buddy").at(-1)?.at;
     if (lastSeen && lastSeen > view.seen[who]) { view.seen[who] = lastSeen; buddyChatRemember(); }
   }
   root.dataset.who = who;
@@ -851,7 +801,6 @@ function buddyChatEnter() {
 }
 /** 这台设备不能看了（没开通、撤销了、退出了）：页面上已经读到的聊天记录马上清掉。自己没发出去的草稿是本机的，留着。 */
 function buddyChatForget() {
-  buddyFlowEnd();
   buddyChatViewDue = 0;
   buddyHomeStop();
   clearBuddyHome();
@@ -860,34 +809,21 @@ function buddyChatForget() {
   buddyChatAccess.abort();
   buddyChatAccess = new AbortController();
   Object.assign(buddyChatView, {device: "checking", loaded: false, grant: null, checkingGrant: null, tag: "", desk: null, agents: {},
-    agentActivity: {}, home: {}, mains: null, news: {}, paused: false,
+    agentActivity: {}, home: {}, paused: false,
     acting: new Set(), menuOpen: false, inspected: null, previous: null,
     can: buddyFields(() => "silent"), chats: buddyChatBlank(), older: buddyFields(() => []), olderMore: buddyFields(() => null), devices: []});
   buddyChatVoiceEnd("");
   buddyChatPaint();
 }
-/** 首开时该看哪一屏。已选、在办、未发的会话始终留在原处。 */
-function buddyChatDefault(view) {
-  const who = view.who, person = buddyPerson(who);
-  if (!BUDDY_CHAT_WHO.includes(person) || view.drafts[who] || view.outbox[who].length) return who;
-  // 前台上线以后，原来停在主聊天的改看这一位的聊天：主聊天的话也都在那一屏。自己从「⋯」点进主聊天的不动。
-  if (!view.main && BUDDY_CHAT_WHO.includes(who) && buddyFront(view.agents)) return "agent-" + who;
-  return !view.pinned && !["taken", "queued"].includes(view.agentActivity?.[who]) &&
-    !view.chats[who].messages.some(row => ["queued", "taken"].includes(row.state)) ? buddyMain(person) : who;
-}
-async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(buddyChatView.who) && !(buddyAgent(buddyChatView.who) && buddyChatView.front),
-  chooseDefault = true) {
+async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(buddyChatView.who), chooseDefault = true) {
   const view = buddyChatView, seq = ++view.seq, current = buddyChatBound();
   view.again = false;
   try {
     // 带上手上那份的版本号：没有新内容时网站只回一句「没变」，不重读聊天。旧版网站不认这个头，照样回整份。
     const seen = buddyChatReady() ? view.tag : "";
     // 从直聊或固定助手重新进入时，先核对这次授权下的两个头像。直聊自己的快照没有主聊天能力。
-    // 前台那一屏自己带着三位和两边主聊天的情况，上次见过前台就直接读它，少一趟。
     const target = !discover && buddyDirect(view.who) ? "/" + view.who : "";
-    const data = await buddyChatRequest("/buddy/chat" + target, {headers: {...buddyChatViewing(),
-      // 主人正看着三位里的一位：东京好先备着，第一个字来得快。
-      ...(target && buddyAgent(view.who) && !document.hidden ? {"X-Buddy-Front": "1"} : {}), ...(seen ? {"X-Buddy-Seen": seen} : {})}});
+    const data = await buddyChatRequest("/buddy/chat" + target, {headers: {...buddyChatViewing(), ...(seen ? {"X-Buddy-Seen": seen} : {})}});
     if (!current() || seq !== view.seq) return;
     if (target && data?.model !== view.who) throw new Error("没有收到所选模型的对话");
     if (!target && data?.model) throw new Error("没有收到本人对话");
@@ -911,8 +847,12 @@ async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(bud
     view.transientGrant = data.grant;
     if (!buddyChatApply(view, data, seq)) return;
     buddySyncChoices(view);
-    if (buddyFront(view.agents)) view.front = true;
-    const prefer = chooseDefault && !discover && !view.loaded ? buddyChatDefault(view) : view.who;
+    // 仅首开时选默认入口。已选、在办、未发的会话始终留在原处。
+    const person = buddyPerson(view.who);
+    const prefer = chooseDefault && !discover && !view.loaded && !view.pinned && BUDDY_CHAT_WHO.includes(person) &&
+      !view.drafts[view.who] && !view.outbox[view.who].length &&
+      !["taken", "queued"].includes(view.agentActivity?.[view.who]) &&
+      !view.chats[view.who].messages.some(r => ["queued", "taken"].includes(r.state)) ? buddyMain(person) : view.who;
     if (discover || prefer !== view.who) {
       view.who = prefer;
       view.checkingGrant = data.grant;
@@ -993,7 +933,6 @@ export async function loadBuddyChat() {
     if (buddyChatView.owner !== buddyChatOwner() || buddyChatView.session !== buddyRuntime.sessionEpoch) { buddyChatRecall(); return; }
   } finally { if (buddyChatView.reading === reading) buddyChatView.reading = null; }
   buddyChatPaint({draft: !buddyChatRoot()?.querySelector(".buddy-chat-text")?.matches(":focus")});
-  buddyFlowResume();
   void buddyHomeSync();
   buddyChatWatch();
   buddyChatWatchAccess();
@@ -1005,11 +944,20 @@ function buddyChatListen() {
     document.addEventListener("input", buddyChatTyped);
     document.addEventListener("change", event => {
       const {id, value} = event.target || {};
-      if (!["buddy-model-select", "buddy-home-select", "buddy-history-select"].includes(id) ||
+      if (!["buddy-model-select", "buddy-home-select", "buddy-history-select", "buddy-direct-select"].includes(id) ||
           !buddyChatRoot()?.contains(event.target)) return;
       buddyChatActivity();
       if (!buddyChatReady()) return;
+      const channels = event.target.closest?.(".buddy-channels");
+      if (channels) channels.open = false;
       if (id === "buddy-home-select") { void buddyHomePick(event.target); return; }
+      if (id === "buddy-direct-select") {
+        if (Object.hasOwn(BUDDY_CLI, value)) {
+          buddyChatCloseMenu();
+          buddyChatChoose(value);
+        }
+        return;
+      }
       if (id === "buddy-history-select") {
         event.target.value = "";
         buddyChatCloseMenu();
@@ -1085,65 +1033,10 @@ function buddyChatWatchAccess() {
     if (await check(BUDDY_CHAT_DEVICES, "state")) clearTimeout(fallback);
   }, delay);
 }
-// ---- 边写边出 ----
-// 问网站「这一句写到哪了」，有新字就回，没有就在那次请求里等两三秒。只有发问的这台设备看得到半截。
-let buddyFlow = null;
-const buddyFlowEnd = () => { buddyFlow = null; };
-function buddyFlowResume() {
-  const view = buddyChatView, who = view.who;
-  if (!buddyAgent(who) || !buddyChatReady()) return;
-  const row = view.chats[who].messages.findLast(item => item.cli && item.role === "me" && ["queued", "taken"].includes(item.state));
-  if (row && !view.strangers.has(row.id)) void buddyFlowRun(who, row.id);
-}
-async function buddyFlowRun(who, id) {
-  if (buddyFlow?.id === id) return;
-  const view = buddyChatView, flow = buddyFlow = {who, id, text: ""}, bound = buddyChatBound(who);
-  const here = () => flow === buddyFlow && bound() && view.who === who && buddyChatHere() && !document.hidden && buddyChatReady();
-  const rest = ms => new Promise(done => setTimeout(done, ms));
-  clearTimeout(buddyChatTimer); buddyChatTimer = 0;
-  let lost = 0;
-  while (here()) {
-    const from = buddyChatClock();
-    let data;
-    try {
-      data = await buddyChatRequest("/buddy/chat/" + who + "?id=" + id + "&seen=" + flow.text.length, {headers: {"X-Buddy-Grant": view.grant}}, who);
-      lost = 0;
-    } catch (error) {
-      if (!here()) break;
-      if (buddyChatDenied(error)) { buddyFlowEnd(); buddyChatClose(); return; }
-      if (++lost > 3) break;
-      await rest(700 * lost);
-      continue;
-    }
-    if (!here()) break;
-    // 别的设备问的：看不到半截，照平常的节奏等结果。
-    if (!data?.found) { view.strangers.add(id); break; }
-    const row = view.chats[who].messages.find(item => item.id === id && item.cli);
-    if (!["queued", "taken"].includes(data.state)) break;
-    const moved = row && row.state !== data.state;
-    if (moved) Object.assign(row, {state: data.state, ...(data.state === "taken" ? {stage: "working"} : {})});
-    const more = typeof data.partial === "string" && data.partial.length > flow.text.length;
-    if (more) flow.text = data.partial;
-    if (moved || more) buddyFlowPaint(flow, moved);
-    if (buddyChatClock() - from < 250) await rest(250);
-  }
-  if (flow !== buddyFlow) return;
-  buddyFlowEnd();
-  if (bound() && view.who === who && buddyChatHere() && !document.hidden) await loadBuddyChat().catch(() => buddyChatWatch());
-}
-/** 只换正在写的那一个气泡里的字，不重画整屏，选中的字和滚动位置不动。 */
-function buddyFlowPaint(flow, whole) {
-  const log = buddyChatRoot()?.querySelector("#buddy-chat-log"), node = !whole && log?.querySelector?.(".is-live .buddy-chat-txt");
-  if (!node) { buddyChatPaint(); return; }
-  const stuck = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-  node.textContent = flow.text;
-  if (stuck) log.scrollTop = log.scrollHeight;
-}
 // 有待回消息的第 1 分钟 1.2 秒一次、1–3 分钟 3 秒一次，之后阶梯退避；闲时 20 秒，连续三次没变化后 45 秒；切到后台或离开这一页立刻停。
 function buddyChatWatch() {
   clearTimeout(buddyChatTimer); buddyChatTimer = 0;
-  // 正在一边写一边收时，不另外读整屏。收完自己会读一次。
-  if (!buddyChatHere() || document.hidden || buddyFlow) return;
+  if (!buddyChatHere() || document.hidden) return;
   const view = buddyChatView, now = buddyChatNow();
   const messages = (buddyDirect(view.who) ? [view.who] : BUDDY_CHAT_WHO).flatMap(who => [...view.chats[who].messages, ...view.outbox[who]]);
   view.tries = view.again ? view.tries + 1 : 0;
@@ -1183,6 +1076,8 @@ function buddyChatOutsideClick(event) {
   buddyChatActivity();
   const info = buddyChatRoot()?.querySelector(".buddy-home-info[open]");
   if (info && !info.contains(event.target)) info.open = false;
+  const channels = buddyChatRoot()?.querySelector(".buddy-channels[open]");
+  if (channels && !channels.contains(event.target)) channels.open = false;
   if (!buddyChatView.menuOpen) return;
   if (event.target?.closest?.(".buddy-chat-tools button,.buddy-chat-tools a")) { buddyChatCloseMenu(); return; }
   if (event.target?.closest?.("#buddy-chat-menu,#buddy-chat-more")) return;
@@ -1257,6 +1152,8 @@ function buddyChatKeydown(event) {
   if (event.key === "Escape") {
     const info = buddyChatRoot()?.querySelector(".buddy-home-info[open]");
     if (info) { info.open = false; return; }
+    const channels = buddyChatRoot()?.querySelector(".buddy-channels[open]");
+    if (channels) { channels.open = false; channels.querySelector("summary")?.focus(); return; }
   }
   if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229 && buddyChatView.menuOpen) {
     buddyChatCloseMenu();
@@ -1304,51 +1201,24 @@ export function buddyChatQuickReply(id, reply) {
   if (!text || !buddyChatReady() || buddyChatVoice || buddyHomeChange) return;
   const need = buddyChatGroupMessages(buddyHomeTimeline(buddyChatAll(who), view.home[who]?.recent))
     .find(row => row.id === id && row.role === "buddy" && row.tag === "need" && !row.fromHome && !row.answered);
-  if (!need || !buddyChatConfirmActions(need.text, need.ask).some(action => action.reply === text)) return;
+  if (!need || !buddyChatConfirmActions(need.text).some(action => action.reply === text)) return;
   const gate = buddyChatGateNow(who);
   if (gate.blocked) { view.problem[who] = gate.text; buddyChatPaint(); return; }
   const key = "quick:" + id;
   if (view.acting.has(key)) return;
-  // 主聊天在问的，直接回给它，不过前台。网站只认问完以后的第一次回话，连点或两台设备同时点也只有一次。
-  if (buddyAgent(who) && need.from) {
-    return buddyChatActing(key, async () => {
-      try { await buddyChatPost(who, {id: crypto.randomUUID(), to: need.from, text, epoch: view.chats[who].epoch, reply: id}, "/tell"); }
-      finally { await loadBuddyChat(); }
-    });
-  }
   view.acting.add(key);
   const row = buddyChatDraftRow(who, {text, kind: "say", heard: false});
   view.outbox[who].push(row);
   view.problem[who] = "";
   void buddyChatDeliver(who, row).finally(() => { view.acting.delete(key); buddyChatPaint(); });
 }
-/** 主人自己点的转交：把这句原话送进主聊天。编号还是这句的，点几次都只有一条。 */
-export function buddyChatHand(id, to) {
-  const found = buddyChatFind(id), view = buddyChatView;
-  if (!found || !buddyAgent(found.who) || found.row.role !== "me" || found.row.via || !BUDDY_CHAT_WHO.includes(to)) return;
-  return buddyChatActing(id, async () => {
-    try { await buddyChatPost(found.who, {id, to}, "/tell"); view.inspected = null; }
-    finally { await loadBuddyChat(); }
-  });
-}
-/** 找到的书后面那个「存」。 */
-export function buddyChatSave(find, ref) {
-  const view = buddyChatView, who = "agent-shutong";
-  if (view.who !== who || !buddyChatReady()) return;
-  return buddyChatActing("save:" + find + ":" + ref, async () => {
-    try { await buddyChatPost(who, {find, ref}, "/tell"); }
-    finally { await loadBuddyChat(); }
-  });
-}
 export function buddyChatChoose(who) {
   const view = buddyChatView;
   if (!buddyTargets.includes(who) || view.owner !== buddyChatOwner()) return;
   view.pinned = true;
-  view.main = BUDDY_CHAT_WHO.includes(who) && buddyFront(view.agents);
   if (who === view.who) { buddyChatRemember(); return; }
   view.selection++;
   buddyHomeStop();
-  buddyFlowEnd();
   buddyChatVoiceEnd("");
   buddyChatKeepDraft();
   const refresh = buddyDirect(who) || buddyDirect(view.who);
@@ -1416,8 +1286,7 @@ async function buddyChatDeliver(who, row) {
   }
   buddyChatRemember();
   buddyChatPaint({bottom: who === view.who && done.sent, draft: who === view.who && !done.sent && !done.keep});
-  if (done.sent && buddyAgent(who) && who === view.who) void buddyFlowRun(who, row.id);
-  else if (done.sent || !done.keep) void loadBuddyChat().catch(() => {}); else buddyChatWatch();
+  if (done.sent || !done.keep) void loadBuddyChat().catch(() => {}); else buddyChatWatch();
 }
 /** 新的一句：编号在这里定下，之后不管重试几次都用它。 */
 const buddyChatDraftRow = (who, more) => ({id: crypto.randomUUID(), role: "me", grant: buddyChatView.grant, epoch: buddyChatView.chats[who].epoch,
@@ -1430,8 +1299,8 @@ export async function submitBuddyChat({form}) {
   const text = field.value.replace(/\r\n?/g, "\n").trim(), gate = buddyChatGateNow(who);
   if (!text) { field.focus(); return; }
   if (gate.blocked) { view.problem[who] = gate.text; buddyChatPaint(); return; }
-  if (buddyDirect(who) && buddyChatAll(who).some(r => r.role === "me" && !r.via && ["queued", "taken", "sending"].includes(r.state))) {
-    toast(buddyChatName(who) + "还在回上一句，等它说完，或者先点「停下」。"); return;
+  if (buddyDirect(who) && buddyChatAll(who).some(r => r.role === "me" && ["queued", "taken", "sending"].includes(r.state))) {
+    toast("这个模型还在回复，请稍候或先停止。"); return;
   }
   const row = buddyChatDraftRow(who, {text, kind: "say", heard: view.heard[who], transient: view.transient[who]});
   view.outbox[who].push(row);
@@ -1496,15 +1365,12 @@ export function buddyChatDrop(id) {
   buddyChatRestore(found.who, found.row, true);
   buddyChatRemember(); buddyChatPaint({draft: true});
 }
-const buddyChatMainPost = ({who, row}, body, more = "") => buddyChatRequest("/buddy/chat/" + row.via + more, {method: "POST", body,
-  headers: {...BUDDY_CHAT_HEADERS, "X-Buddy-Grant": buddyChatView.grant || "",
-    ...(buddyChatView.mains?.[row.via]?.route ? {"X-Buddy-Route": buddyChatView.mains[row.via].route} : {})}}, who);
 export const buddyChatCancel = id => buddyChatActing(id, async () => {
   const found = buddyChatFind(id), view = buddyChatView;
   if (!found || found.row.state !== "queued" || found.who !== view.who) return;
   const current = buddyChatBound(found.who);
   try {
-    await (found.row.via ? buddyChatMainPost(found, {id}, "/cancel") : buddyChatPost(found.who, {id}, "/cancel"));
+    await buddyChatPost(found.who, {id}, "/cancel");
     if (!current()) return;
     if (found.row.kind !== "stop") {
       const row = buddyChatDraftRow(found.who, {text: found.row.text, kind: "say", heard: true,
@@ -1525,14 +1391,6 @@ export function buddyChatStop(id) {
   const found = buddyChatFind(id), view = buddyChatView;
   if (!found || found.who !== view.who || found.row.state !== "taken") return;
   const {who} = found;
-  // 已经转进主聊天的：请那边停。
-  if (found.row.via && buddyAgent(who)) {
-    if (buddyChatAll(who).some(row => row.kind === "stop" && row.target === id && !row.stopRetry && row.state !== "cancelled")) return;
-    return buddyChatActing(id, async () => {
-      try { await buddyChatMainPost(found, {id: crypto.randomUUID(), stop: id, epoch: view.mains?.[found.row.via]?.epoch || 0}); }
-      finally { await loadBuddyChat(); }
-    });
-  }
   if (buddyDirect(who)) return buddyChatActing(id, async () => {
     try { await buddyChatPost(who, {id, stop: true}, "/cancel"); }
     finally { await loadBuddyChat(); }
@@ -1608,7 +1466,7 @@ export async function reloadBuddyChat(target) {
   try {
     await loadBuddyChat();
     if (target.isConnected && buddyChatReady() && !buddyChatView.error)
-      toast("暂时没有可切换的模型。右上角「⋯」里可打开模型直连。", false, true);
+      toast("暂时没有可切换的模型。「模型直连」可打开独立对话。", false, true);
   } finally { target.disabled = false; }
 }
 // 在账号安全里撤销本机后，返回鱼搭子时也不能先画上一次读到的记录。

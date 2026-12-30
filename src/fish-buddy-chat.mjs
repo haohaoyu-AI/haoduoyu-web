@@ -11,14 +11,13 @@ import {buddyBatch} from './read-meter.mjs';
 import {chatGeneration,chatDeviceState,chatDevicesAllowed,chatGrantGuard as grantGuard,chatGrantArgs as grantArgs,
   viewingId,markChatViewing} from './ayah-devices.mjs';
 import {homeReport,homeSnapshot,homeView,homeRequests,pendingHome,homeReply} from './buddy-home.mjs';
-import {cliChat,cliDeskOps,agentDesks,agentCapabilities} from './buddy-cli.mjs';
-import {frontPage,frontContext,frontTell,agentHand,agentAct,isFront} from './buddy-front.mjs';
+import {cliChat,cliDeskOps,agentDeskId,agentCapabilities} from './buddy-cli.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {bodyFor,fail,requireOrigin} from './security.mjs';
 import {storeFor} from './storage.mjs';
 
 const BASE='/buddy/chat',DESK=BASE+'/desk',SIGNAL_ROW='fish-buddy:signal';
-const ROUTE=/^\/buddy\/chat(?:\/(desk|(reader|aya|erha|agent-(?:aya|erha|shutong)|cli-(?:astra|sol|opus|sonnet|neon|carbon))(?:\/(cancel|reset|home|ready|tell))?))?$/;
+const ROUTE=/^\/buddy\/chat(?:\/(desk|(reader|aya|erha|agent-(?:aya|erha)|cli-(?:astra|sol|opus|sonnet|neon|carbon))(?:\/(cancel|reset|home|ready))?))?$/;
 const WHO=['aya','erha'],UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const CHAT_LIMITS=Object.freeze({
   text:2000,        // 主人一句话最长
@@ -141,14 +140,13 @@ function glanceSql(db,owner) {
   return [one(stateId(owner,'aya')),one(stateId(owner,'erha')),one(deskId(owner)),db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(SIGNAL_ROW),
     db.prepare('SELECT MAX(rowid) AS top FROM matrix_buddy_chat'),
     db.prepare(`SELECT id,who,epoch,role,state,'' AS text,meta_json,created_at,updated_at FROM matrix_buddy_chat
-      WHERE state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT ?`).bind(owner,GLANCE_OPEN),
-    db.prepare(`SELECT ${COLUMNS} FROM matrix_buddy_chat WHERE id IN (?,?)`).bind(...agentDesks(owner))];
+      WHERE state IN ('queued','taken') AND user_id=? ORDER BY created_at,rowid LIMIT ?`).bind(owner,GLANCE_OPEN),one(agentDeskId(owner))];
 }
 async function glance([aya,erha,deskRow,signal,top,open,agentDesk],owner,device,now) {
   const epoch={aya:aya.results[0]?.epoch||0,erha:erha.results[0]?.epoch||0},link=reach(deskRow.results[0],signal.results[0],now,device.generation);
   const can={aya:available(link,'aya',now,epoch.aya),erha:available(link,'erha',now,epoch.erha)};
   // 没办完的多到一次看不全（正常不会）：不给版本号，每次都整份读。
-  const agents=agentCapabilities(agentDesk.results,device,now);
+  const agents=agentCapabilities(agentDesk.results[0],device,now);
   const home=homeSnapshot(deskRow.results[0],can,now);
   if(home)for(const who of Object.keys(home))
     home[who].route=await routeTag(device.tag,who,meta(deskRow.results[0]).home[who].destination);
@@ -208,7 +206,7 @@ const UNAVAILABLE={paused:'接单台现在是暂停的，这句没有发出。�
 async function say(db,request,owner,who,device) {
   const input=sayInput(await bodyFor(request)),now=Date.now(),at=new Date(now).toISOString(),hour=new Date(now-3600000).toISOString();
   const one=id=>db.prepare(`SELECT ${COLUMNS},user_id FROM matrix_buddy_chat WHERE id=?`).bind(id);
-  const openSql="SELECT COUNT(*) AS n FROM matrix_buddy_chat INDEXED BY matrix_buddy_chat_open WHERE state IN ('queued','taken') AND user_id=? AND who=? AND updated_at>?";
+  const openSql="SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE state IN ('queued','taken') AND user_id=? AND who=? AND updated_at>?";
   const hourSql="SELECT COUNT(*) AS n FROM matrix_buddy_chat WHERE user_id=? AND who=? AND created_at>? AND role='me'";
   const [had,desk,signal,state,target]=await buddyBatch(db,[one(input.id),one(deskId(owner)),
     db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind(SIGNAL_ROW),
@@ -520,10 +518,7 @@ async function deskHistory(db,owner,input) {
     ORDER BY created_at DESC,rowid DESC LIMIT 12`).bind(owner,input.who,input.epoch,at).all()).results;
   return reply({messages:rows.reverse().filter(row=>row.role==='buddy'||row.state==='done').map(row=>({role:row.role,text:row.text.slice(0,1200)}))});
 }
-// 前台要用到主聊天这边的几样算法，由这里交过去，两边算的是同一套。
-const FRONT={CHAT_LIMITS,SIGNAL_ROW,alive,available,deskId,meta,reach,routeArgs,routeGuard,routeTag,shown,stateId};
-const DESK_OPS={...cliDeskOps,agentTake:(db,owner,input,env,stamp)=>cliDeskOps.agentTake(db,owner,input,env,stamp,frontContext),
-  agentHand:(db,owner,input,env)=>agentHand(db,owner,input,env,FRONT),agentAct,homeReply,pull:deskPull,claim:deskClaim,permit:deskPermit,commit:deskCommit,verify:deskVerify,stage:deskStage,reply:deskReply,fail:deskFail,settle:deskSettle,history:deskHistory};
+const DESK_OPS={...cliDeskOps,homeReply,pull:deskPull,claim:deskClaim,permit:deskPermit,commit:deskCommit,verify:deskVerify,stage:deskStage,reply:deskReply,fail:deskFail,settle:deskSettle,history:deskHistory};
 
 export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   if(!chatEnabled(env))throw fail(404,'BUDDY_CHAT_CLOSED','鱼搭子的聊天还没有打开');
@@ -538,7 +533,7 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   const session=admitted?.session;
   if(!session||String(session.userId).toLowerCase()!==owner)throw fail(403,'FORBIDDEN','请由主人在网站上登录后使用');
   if(admitted.state?.initialized!==1)throw fail(503,'SETUP_REQUIRED','请先完成管理员初始化');
-  if(who==='reader'?env.READING_ENABLED==='0'||action&&!['ready','cancel'].includes(action):action==='ready'||action==='tell'&&!isFront(who))throw fail(404,'NOT_FOUND','书房对话未开启');
+  if(who==='reader'?env.READING_ENABLED==='0'||action&&!['ready','cancel'].includes(action):action==='ready')throw fail(404,'NOT_FOUND','书房对话未开启');
   const url=new URL(request.url),read=request.method==='GET',direct=who==='reader'||who?.startsWith('cli-')||who?.startsWith('agent-');
   if(!read) {
     if(request.method!=='POST'||!who)throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
@@ -554,11 +549,6 @@ export async function handleBuddyChat(db,request,route,env,origin,admitted) {
   await ensureSchema(db);
   if(read&&!url.search&&who!=='reader')await markChatViewing(db,request,origin,env,session.userId,device);
   if(direct&&action==='home')throw fail(404,'NOT_FOUND','所选对话没有主聊天记录');
-  if(isFront(who)&&read)return frontPage(db,session.userId,who,request,device,env,FRONT);
-  if(isFront(who)&&action==='tell') {
-    if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','授权已变化，请核对后重新操作');
-    return frontTell(db,request,session.userId,who,device,env,FRONT);
-  }
   if(direct)return cliChat(db,request,session.userId,who,action,device,sayInput);
   if(read)return url.search?older(db,session.userId,url):
     await unchanged(db,session.userId,device,request.headers.get('X-Buddy-Seen'))||snapshot(db,session.userId,device);
