@@ -21,7 +21,7 @@ import { touchMode } from "../core/touch-feedback.mjs";
 import { runtime, state } from "../core/state.mjs";
 import { mergeTodo, syncTodoDay, todoDate, todoDay, todoOwner, todoSessionActive, todoTemplateAdded, validTodoDate } from "../core/todos-state.mjs";
 import { todosState } from "../core/todos-state.mjs";
-import { loadTodoTemplates, paintTodoTemplates, refreshOpenTodoTemplates, renderInlineTodoTemplates, renderTodoTemplates } from "./todo-templates.mjs";
+import { loadTodoTemplates, paintTodoTemplates, refreshOpenTodoTemplates, renderTodoTemplates } from "./todo-templates.mjs";
 import { noteKeptForLater, renderTodoUndo, saveDailyTodoNote, todoBusy } from "./todo-actions.mjs";
 import { keptTextButton, todoNoteDraft } from "./todo-kept-words.mjs";
 import { confirmSmartTodo, paintSmartTodo, smartTodoReady, smartTodoWanted, startSmartTodo } from "./todo-smart.mjs";
@@ -132,15 +132,16 @@ function todoCalendar(date) {
   const totals = planStats(currentSnapshot ? windowDays.flatMap(calendarRows) : [], history?.month === month ? history.habits : [], windowDays, bjtDate());
   const { total, done, activeDays, goals, met } = totals;
   const unit = weekly ? "周" : "月";
-  const summary = `<p class="tp-summary">${total ? `本${unit}完成 ${done}/${total} 件` : "暂无记录"}` +
-    `${goals ? `<span>习惯达标 ${met}/${goals} · ${Math.round(100 * met / goals)}%</span>` : ""}</p>`;
+  const summary = `<span class="tp-summary">${total ? `本${unit}完成 ${done}/${total} 件` : "暂无记录"}` +
+    `${goals ? `<span>习惯达标 ${met}/${goals} · ${Math.round(100 * met / goals)}%</span>` : ""}</span>`;
   const loadingLine = `<p class="todo-calendar-loading" role="status"><span class="hdy-wait" aria-hidden="true"></span>` +
     `<span class="sr-only">正在读取本月待办</span></p>`;
   const stats = !currentSnapshot || monthSnapshot.loading ? loadingLine : monthSnapshot.error ? `<p ` +
-    `role="alert">部分日期未加载：${e(monthSnapshot.error)} <button class="btn text small" type="button" data-todo-calendar-retry>重试缺失日期</button></p>` : summary +
-      (total ? `<div class="todo-calendar-stats">${[["总任务", total], ["已完成", done], ["未完成", total - done], ["活跃天数", activeDays],
+    `role="alert">部分日期未加载：${e(monthSnapshot.error)} <button class="btn text small" type="button" data-todo-calendar-retry>重试缺失日期</button></p>` :
+      (total ? `<details class="todo-stat-details"><summary>${summary}</summary>
+        <div class="todo-calendar-stats">${[["总任务", total], ["已完成", done], ["未完成", total - done], ["活跃天数", activeDays],
         ["完成率", `${Math.round(done / total * 100)}%`]].map(([label, value]) =>
-          `<span><small>${label}</small><strong>${value}</strong></span>`).join("")}</div>` : "");
+          `<span><small>${label}</small><strong>${value}</strong></span>`).join("")}</div></details>` : summary);
   return `<div class="todo-cal-head"><div class="ui-day-head todo-cal-nav"><div role="group" aria-label="切换${unit}">` +
     `<button class="btn" type="button" data-action="todo-calendar-prev" aria-label="上一${unit}" ${month === "0001-01" ? "disabled" : ""}>‹</button>` +
     `<label class="ui-day-label" for="todo-calendar-month-input"><span id="todo-calendar-month" class="ui-day-title" aria-live="polite">` +
@@ -210,7 +211,9 @@ function paintTodoCalendar(date) {
   if (calendar.dataset.month === month && calendar.dataset.today === today && calendar.dataset.selected === date) return;
   calendar.dataset.selected = date;
   const focusedDate = document.activeElement?.dataset?.date;
+  const expanded = calendar.querySelector?.(".todo-stat-details")?.open;
   calendar.innerHTML = todoCalendar(date);
+  if (expanded) calendar.querySelector(".todo-stat-details")?.setAttribute("open", "");
   calendar.dataset.month = month;
   calendar.dataset.today = today;
   if (focusedDate) $(`[data-date="${CSS.escape(focusedDate)}"]`, calendar)?.focus();
@@ -331,7 +334,7 @@ async function setTodoPanel(panel) {
   // 手机上不抢着弹键盘盖住清单，只把焦点留在刚点的标签上。
   if (touchMode()) { $('[data-action="todo-panel"][aria-current="page"]')?.focus({ preventScroll: true }); return; }
   const selector = state.todoPanel === 'future' ? '#todo-future-text' : state.todoPanel ?
-    state.todoPanel === 'history' ? '#todo-calendar-month-input' : '#todo-template-text' : '#todo-text';
+    state.todoPanel === 'history' ? '#todo-calendar-month-input' : '#todo-templates .todo-template-manage > summary' : '#todo-text';
   $(selector)?.focus();
 }
 function todoPending(day) {
@@ -391,7 +394,7 @@ function renderTodos() {
 <div id="todo-heading" class="daily-todo-toolbar">${todoHeading(day)}</div>
 ${renderTodoHistory(day)}<div id="todo-main" ${["templates", "future"].includes(state.todoPanel) ? "hidden" : ""}>` +
   `<div class="ui-card todo-daycard">${todoDateControls(day.date)}<div ` +
-  `id="todo-form-top"></div>${state.todoPanel === "history" ? "" : todoForm(day)}${renderInlineTodoTemplates()}</div>
+  `id="todo-form-top"></div>${state.todoPanel === "history" ? "" : todoForm(day)}</div>
 <div id="tp-bar">${todayPanel(day) ? plannerBar() : ""}</div>
 <div id="todo-feedback" class="form-message" role="alert">${todoFeedback(day)}</div>
 <p id="todo-status" class="daily-todo-status" role="status">${todoStatus(day)}</p>

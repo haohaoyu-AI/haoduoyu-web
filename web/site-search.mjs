@@ -43,6 +43,20 @@ function showPanel() {
   $('.modal-head > div', modal).insertAdjacentHTML('beforeend', searchField);
   const field = huntInput(), scroller = $('.modal-body', modal);
   scroller.addEventListener('click', event => {
+    if (event.target.closest('[data-search-submit]') && hunt?.example && sameHunt(hunt)) {
+      huntPressed = false;
+      huntTyped();
+      askNow();
+      return;
+    }
+    const example = event.target.closest('[data-search-example]');
+    if (example && hunt && sameHunt(hunt)) {
+      field.value = example.textContent;
+      hunt.example = true;
+      paintHunt();
+      field.focus({preventScroll:true});
+      return;
+    }
     const remove = event.target.closest('[data-note-search-remove]');
     if (!remove || !hunt?.noteQuery || !sameHunt(hunt)) return;
     const changed = withoutNoteFilter(hunt.noteQuery, remove.dataset.noteSearchRemove);
@@ -104,7 +118,8 @@ const huntItems = search => search.noteQuery ? noteSearchResults(search, noteSea
   edges: search.edges, terms: search.terms}) : [];
 function huntTyped(composing = false, changed = null) {
   const search = hunt, q = tidySearch(huntInput()?.value);
-  if (!search || !sameHunt(search) || !huntInput() || !changed && q === search.q) return;
+  if (!search || !sameHunt(search) || !huntInput() || !changed && !search.example && q === search.q) return;
+  search.example = false;
   huntPressed = false; // 已经在打字了，手指不在列表上
   stopAsking();
   const noteQuery = state.me.login && (changed ? changed.query : noteSearchQuery(q, undefined, noteSearchLabels()));
@@ -170,8 +185,7 @@ async function ask(search, before) {
   }
 }
 function noteSearchContext(search, more) {
-  if (!search.noteQuery) return search.phase === 'empty' && state.me.login ?
-    '<p class="gs-hint">找碎碎念可以试试「上个月 #工作 开会」或「第一次提到青团」。</p>' : '';
+  if (!search.noteQuery) return '';
   const {start,end,label,first} = search.noteQuery;
   const chip = (key, value) => `<button type="button" class="btn text" data-note-search-remove="${key}"
     aria-label="取消筛选：${e(value)}">${e(value)}<span aria-hidden="true">×</span></button>`;

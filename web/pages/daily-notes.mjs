@@ -190,9 +190,9 @@ function createEntryElement(item, editing) {
     '<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p>' +
     '<span class="note-entry-send-feedback" role="status" aria-live="polite"></span>' +
     '<button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button>' +
-    '<button class="btn text note-entry-more" type="button" data-note-more aria-label="更多：编辑、放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button>' +
+    '<button class="btn text note-entry-more" type="button" data-note-more aria-label="更多操作" aria-haspopup="menu" hidden>⋯</button>' +
     '<button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button>' +
-    // 「编辑」旁边直接放一个小垃圾桶（2026-12-24 主人）：点了先问一句，确认才删；删完照旧能「撤销」，也进「最近删除」。
+    // 菜单复用卡片删除控件及其确认、撤销流程。
     '<button class="icon-btn plain note-entry-bin" type="button" data-note-entry-action="delete" aria-label="删除这条碎碎念" title="删除" hidden>' +
     `${icon('trash', 19)}</button>` +
     '<div class="note-entry-confirm note-entry-bin-confirm notes-confirm" role="group" aria-label="确认删除这条碎碎念" hidden><p>删除这条碎碎念？</p>' +
@@ -226,14 +226,16 @@ function paintSavedEntry(node, item, confirmId = '') {
   const inPool = (item.labels || []).includes(IDEA_LABEL);
   const ready = item.canEdit && !item.deleted && !draft && item.labelKnown && item.labelComplete && item.version > 0;
   idea.hidden = !inPool || item.deleted;
-  more.hidden = !ready;
-  more.disabled = Boolean(item.pending) || item.dirty;
+  more.dataset.ready = ready ? "1" : "";
+
   more.dataset.inPool = inPool ? '1' : '';
   // 垃圾桶：能改、已经存上、没有待处理草稿的才有；正在存、有冲突时先不让点（和编辑框里那个删除一个规矩）。
   const bin = node.querySelector('.note-entry-bin'), ask = node.querySelector('.note-entry-bin-confirm');
   const busy = Boolean(item.pending) || ['conflict', 'unknown'].includes(item.phase);
   bin.hidden = !item.canEdit || item.deleted || draft || !(item.version > 0 || item.localVersion > 0);
   bin.disabled = busy || item.dirty;
+  more.hidden = !ready && bin.hidden;
+  more.disabled = busy || item.dirty;
   bin.setAttribute('aria-expanded', String(confirmId === item.id && !bin.hidden));
   ask.hidden = confirmId !== item.id || bin.hidden;
   for (const button of ask.querySelectorAll('button')) button.disabled = busy;

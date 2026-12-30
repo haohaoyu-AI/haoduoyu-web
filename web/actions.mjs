@@ -55,7 +55,12 @@ async function actionSettingsTab({ target }) {
     const tab = target.dataset.tab;
     const rendered = navigate("settings", tab);
     if (rendered) await rendered;
-    if (state.page === "settings" && state.settingsTab === tab) $("[data-action=settings-tab][data-tab=" + tab + "]")?.focus();
+    if (state.page !== "settings" || state.settingsTab !== tab) return;
+    const picker = $(".settings-picker");
+    if (picker?.offsetWidth) {
+      picker.setAttribute("aria-expanded", "false");
+      picker.focus({preventScroll:true});
+    } else $("[data-action=settings-tab][data-tab=" + tab + "]")?.focus();
   }
 }
 function actionDetailInfo({ target }) {
@@ -184,6 +189,8 @@ const actions = {
   "close-modal": actionCloseModal,
   "keep-modal": () => keepModal(),
   "menu": actionMenu,
+  "sync-time": ({target}) => toast(target.title),
+  "settings-picker": ({target}) => target.setAttribute("aria-expanded", String(target.getAttribute("aria-expanded") !== "true")),
   "settings-tab": actionSettingsTab,
   "detail-info": actionDetailInfo,
   "page-menu": actionPageMenu,

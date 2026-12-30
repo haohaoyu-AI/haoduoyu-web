@@ -9100,39 +9100,11 @@ var init_phone_read = __esm({
 function templateUnavailable(store, day11, id2) {
   return !store.loaded || !day11.loaded || day11.loading || day11.adding || store.pending.has(id2) || todoTemplateAdded(day11, id2) || [...day11.removals.values()].some((ticket3) => ticket3.phase === "restoring" && ticket3.item.template_id === id2);
 }
-function inlineTodoTemplateContent(store) {
-  const day11 = todoDay(), label = day11.date === bjtDate() ? "今日已添加" : "当日已添加";
-  const status = "";
-  const error2 = store.error ? `<p class="form-message" role="alert">${e(store.error)}
-<button class="btn text small" data-action="todo-reload">重新读取</button></p>` : "";
-  return status + error2 + store.items.map((item) => {
-    const added = todoTemplateAdded(day11, item.id);
-    return `<button type="button" class="todo-template-chip${added ? " is-added" : ""}" data-action="todo-template-use" data-id="${e(item.id)}"
-aria-label="${e(added ? item.text + "，" + label : "添加：" + item.text)}" ${templateUnavailable(store, day11, item.id) ? "disabled" : ""}>
-<span class="todo-template-chip-text">${e(item.text)}</span>${added ? `<span class="todo-template-chip-status">${label}</span>` : ""}</button>`;
-  }).join("");
-}
-function inlineTodoTemplatesEmpty(store) {
-  return store.loaded && !store.items.length && !store.loading && !store.error;
-}
-function renderInlineTodoTemplates() {
-  const store = templateState();
-  return `<div id="todo-inline-templates" class="todo-inline-templates" role="group" aria-label="常用待办"
-aria-busy="${store.loading}" ${inlineTodoTemplatesEmpty(store) ? "hidden" : ""}>${inlineTodoTemplateContent(store)}</div>`;
-}
-function paintInlineTodoTemplates(store) {
-  const root2 = $("#todo-inline-templates");
-  if (!root2) return;
-  const html = inlineTodoTemplateContent(store);
-  if (root2.innerHTML !== html) root2.innerHTML = html;
-  root2.hidden = inlineTodoTemplatesEmpty(store);
-  root2.setAttribute("aria-busy", String(store.loading));
-}
 function todoTemplateRows(store) {
   const day11 = todoDay();
   const added = (id2) => todoTemplateAdded(day11, id2);
   const addedLabel = day11.date === bjtDate() ? "今日已添加" : "当日已添加";
-  return store.items.map((item) => `<li class="todo-template-row" data-template-id="${e(item.id)}">
+  return store.items.map((item) => `<li class="todo-template-row${added(item.id) ? " already-added" : ""}" data-template-id="${e(item.id)}">
 <div class="todo-template-line"><button class="todo-template-use" data-action="todo-template-use" data-id="${e(item.id)}"
 aria-label="添加：${e(item.text)}" ${templateUnavailable(store, day11, item.id) ? "disabled" : ""}>${e(item.text)}</button>
 <button class="btn text small" data-action="todo-template-edit" data-id="${e(item.id)}" ${store.pending.has(item.id) ? "disabled" : ""}>改名</button>
@@ -9160,6 +9132,7 @@ function renderTodoTemplates(floatingControl = "") {
 <div id="todo-template-editor">${todoTemplateEditor(store)}</div>
 <p id="todo-template-feedback" class="form-message" role="alert">${e(store.error)}</p>
 <p id="todo-template-status" class="daily-todo-status" role="status"></p>
+<details class="todo-template-manage"><summary>管理常用</summary></details>
 <ul id="todo-template-items" class="todo-template-items">${todoTemplateRows(store)}</ul>
 <details><summary>已归档</summary><div id="todo-template-archived">${archivedRows(store)}</div></details></div></section>`;
 }
@@ -9181,10 +9154,16 @@ function syncTemplateForm(root2, id2, value, pending) {
     button3.setAttribute("aria-busy", String(pending));
   }
 }
+function templateStatus(store) {
+  const day11 = todoDay();
+  if (!day11.loaded || !store.loaded || store.error || day11.error) return "";
+  const available = store.items.filter((item) => !todoTemplateAdded(day11, item.id)).length;
+  const date2 = day11.date === bjtDate() ? "今日" : e(day11.date);
+  return !store.items.length ? "还没有常用事项" : available ? "点事项加入" + date2 + " · 可添加 " + available + " 项" : date2 + "已全部添加";
+}
 function paintTodoTemplates() {
   if (state.page !== "todos" || !state.me) return;
   const store = templateState();
-  paintInlineTodoTemplates(store);
   const root2 = $("#todo-templates");
   if (!root2) return;
   const editor = $("#todo-template-editor", root2), form = $("#todo-template-edit-form", root2);
@@ -9196,8 +9175,8 @@ function paintTodoTemplates() {
   syncTemplateForm(root2, "#todo-template-edit-text", store.editDraft, store.pending.has(store.editing?.id));
   for (const [id2, html] of Object.entries({
     "todo-template-items": todoTemplateRows(store),
-    "todo-template-feedback": e(store.error),
-    "todo-template-status": "",
+    "todo-template-feedback": e(store.error || todoDay().error),
+    "todo-template-status": templateStatus(store),
     "todo-template-archived": archivedRows(store)
   })) {
     const node3 = $("#" + id2, root2);
@@ -12542,15 +12521,16 @@ function todoCalendar(date2) {
   const totals = planStats(currentSnapshot ? windowDays.flatMap(calendarRows) : [], history2?.month === month ? history2.habits : [], windowDays, bjtDate());
   const { total, done: done3, activeDays, goals, met } = totals;
   const unit = weekly ? "周" : "月";
-  const summary3 = `<p class="tp-summary">${total ? `本${unit}完成 ${done3}/${total} 件` : "暂无记录"}${goals ? `<span>习惯达标 ${met}/${goals} · ${Math.round(100 * met / goals)}%</span>` : ""}</p>`;
+  const summary3 = `<span class="tp-summary">${total ? `本${unit}完成 ${done3}/${total} 件` : "暂无记录"}${goals ? `<span>习惯达标 ${met}/${goals} · ${Math.round(100 * met / goals)}%</span>` : ""}</span>`;
   const loadingLine = `<p class="todo-calendar-loading" role="status"><span class="hdy-wait" aria-hidden="true"></span><span class="sr-only">正在读取本月待办</span></p>`;
-  const stats2 = !currentSnapshot || monthSnapshot.loading ? loadingLine : monthSnapshot.error ? `<p role="alert">部分日期未加载：${e(monthSnapshot.error)} <button class="btn text small" type="button" data-todo-calendar-retry>重试缺失日期</button></p>` : summary3 + (total ? `<div class="todo-calendar-stats">${[
+  const stats2 = !currentSnapshot || monthSnapshot.loading ? loadingLine : monthSnapshot.error ? `<p role="alert">部分日期未加载：${e(monthSnapshot.error)} <button class="btn text small" type="button" data-todo-calendar-retry>重试缺失日期</button></p>` : total ? `<details class="todo-stat-details"><summary>${summary3}</summary>
+        <div class="todo-calendar-stats">${[
     ["总任务", total],
     ["已完成", done3],
     ["未完成", total - done3],
     ["活跃天数", activeDays],
     ["完成率", `${Math.round(done3 / total * 100)}%`]
-  ].map(([label, value]) => `<span><small>${label}</small><strong>${value}</strong></span>`).join("")}</div>` : "");
+  ].map(([label, value]) => `<span><small>${label}</small><strong>${value}</strong></span>`).join("")}</div></details>` : summary3;
   return `<div class="todo-cal-head"><div class="ui-day-head todo-cal-nav"><div role="group" aria-label="切换${unit}"><button class="btn" type="button" data-action="todo-calendar-prev" aria-label="上一${unit}" ${month === "0001-01" ? "disabled" : ""}>‹</button><label class="ui-day-label" for="todo-calendar-month-input"><span id="todo-calendar-month" class="ui-day-title" aria-live="polite">${Number(month.slice(0, 4))}年${Number(month.slice(5))}月</span><input id="todo-calendar-month-input" type="month" class="input" data-todo-calendar-month value="${e(month)}" aria-label="月份"></label><button class="btn" type="button" data-action="todo-calendar-next" aria-label="下一${unit}" ${month === "9999-12" ? "disabled" : ""}>›</button><button class="btn text ui-today-link" type="button" data-action="todo-today" ${date2 === bjtDate() ? "hidden" : ""}>回到今天</button></div></div>
 <div class="todo-cal-tools"><div class="todo-calendar-views" role="group" aria-label="按周或按月看"><button type="button" class="btn" data-todo-calendar-view="week" aria-pressed="${todosState.calendarView === "week"}">周</button><button type="button" class="btn" data-todo-calendar-view="month" aria-pressed="${todosState.calendarView !== "week"}">月</button></div>
 <label for="todo-calendar-status" class="sr-only">任务状态</label><select id="todo-calendar-status" class="input todo-cal-status" data-todo-calendar-status><option value="all" ${calendarStatus === "all" ? "selected" : ""}>全部任务</option><option value="open" ${calendarStatus === "open" ? "selected" : ""}>未完成</option><option value="done" ${calendarStatus === "done" ? "selected" : ""}>已完成</option></select>
@@ -12624,7 +12604,9 @@ function paintTodoCalendar(date2) {
   if (calendar.dataset.month === month && calendar.dataset.today === today2 && calendar.dataset.selected === date2) return;
   calendar.dataset.selected = date2;
   const focusedDate = document.activeElement?.dataset?.date;
+  const expanded = calendar.querySelector?.(".todo-stat-details")?.open;
   calendar.innerHTML = todoCalendar(date2);
+  if (expanded) calendar.querySelector(".todo-stat-details")?.setAttribute("open", "");
   calendar.dataset.month = month;
   calendar.dataset.today = today2;
   if (focusedDate) $(`[data-date="${CSS.escape(focusedDate)}"]`, calendar)?.focus();
@@ -12750,7 +12732,7 @@ async function setTodoPanel(panel2) {
     $('[data-action="todo-panel"][aria-current="page"]')?.focus({ preventScroll: true });
     return;
   }
-  const selector = state.todoPanel === "future" ? "#todo-future-text" : state.todoPanel ? state.todoPanel === "history" ? "#todo-calendar-month-input" : "#todo-template-text" : "#todo-text";
+  const selector = state.todoPanel === "future" ? "#todo-future-text" : state.todoPanel ? state.todoPanel === "history" ? "#todo-calendar-month-input" : "#todo-templates .todo-template-manage > summary" : "#todo-text";
   $(selector)?.focus();
 }
 function todoPending(day11) {
@@ -12810,7 +12792,7 @@ function renderTodos() {
   const day11 = todoDay();
   return `<section id="daily-todos" class="daily-todos daily-todos-primary" data-date="${e(day11.date)}" aria-label="每日计划">
 <div id="todo-heading" class="daily-todo-toolbar">${todoHeading(day11)}</div>
-${renderTodoHistory(day11)}<div id="todo-main" ${["templates", "future"].includes(state.todoPanel) ? "hidden" : ""}><div class="ui-card todo-daycard">${todoDateControls(day11.date)}<div id="todo-form-top"></div>${state.todoPanel === "history" ? "" : todoForm(day11)}${renderInlineTodoTemplates()}</div>
+${renderTodoHistory(day11)}<div id="todo-main" ${["templates", "future"].includes(state.todoPanel) ? "hidden" : ""}><div class="ui-card todo-daycard">${todoDateControls(day11.date)}<div id="todo-form-top"></div>${state.todoPanel === "history" ? "" : todoForm(day11)}</div>
 <div id="tp-bar">${todayPanel(day11) ? plannerBar() : ""}</div>
 <div id="todo-feedback" class="form-message" role="alert">${todoFeedback(day11)}</div>
 <p id="todo-status" class="daily-todo-status" role="status">${todoStatus(day11)}</p>
@@ -15347,7 +15329,7 @@ function createEntryElement(item, editing) {
   node3.className = "note-entry " + (editing ? "note-entry-editing" : "note-entry-saved");
   node3.dataset.noteEntry = item.id;
   node3.dataset.category = item.category;
-  node3.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend class="sr-only">标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() : `<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多：编辑、放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button><button class="icon-btn plain note-entry-bin" type="button" data-note-entry-action="delete" aria-label="删除这条碎碎念" title="删除" hidden>${icon("trash", 19)}</button><div class="note-entry-confirm note-entry-bin-confirm notes-confirm" role="group" aria-label="确认删除这条碎碎念" hidden><p>删除这条碎碎念？</p><span class="note-entry-bin-buttons"><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn note-entry-bin-ok" type="button" data-note-entry-action="confirm-delete">确认删除</button></span></div>`);
+  node3.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend class="sr-only">标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() : `<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多操作" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button><button class="icon-btn plain note-entry-bin" type="button" data-note-entry-action="delete" aria-label="删除这条碎碎念" title="删除" hidden>${icon("trash", 19)}</button><div class="note-entry-confirm note-entry-bin-confirm notes-confirm" role="group" aria-label="确认删除这条碎碎念" hidden><p>删除这条碎碎念？</p><span class="note-entry-bin-buttons"><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn note-entry-bin-ok" type="button" data-note-entry-action="confirm-delete">确认删除</button></span></div>`);
   return node3;
 }
 function paintEntrySummary(node3, item) {
@@ -15379,13 +15361,14 @@ function paintSavedEntry(node3, item, confirmId = "") {
   const inPool = (item.labels || []).includes(IDEA_LABEL2);
   const ready = item.canEdit && !item.deleted && !draft3 && item.labelKnown && item.labelComplete && item.version > 0;
   idea2.hidden = !inPool || item.deleted;
-  more2.hidden = !ready;
-  more2.disabled = Boolean(item.pending) || item.dirty;
+  more2.dataset.ready = ready ? "1" : "";
   more2.dataset.inPool = inPool ? "1" : "";
   const bin = node3.querySelector(".note-entry-bin"), ask2 = node3.querySelector(".note-entry-bin-confirm");
   const busy3 = Boolean(item.pending) || ["conflict", "unknown"].includes(item.phase);
   bin.hidden = !item.canEdit || item.deleted || draft3 || !(item.version > 0 || item.localVersion > 0);
   bin.disabled = busy3 || item.dirty;
+  more2.hidden = !ready && bin.hidden;
+  more2.disabled = busy3 || item.dirty;
   bin.setAttribute("aria-expanded", String(confirmId === item.id && !bin.hidden));
   ask2.hidden = confirmId !== item.id || bin.hidden;
   for (const button3 of ask2.querySelectorAll("button")) button3.disabled = busy3;
@@ -17910,7 +17893,8 @@ function libraryLink(mobile) {
   return `<button type="button" class="${mobile ? "mobile-nav-item" : "nav-item"} library-link"
     data-rl-action="open-library"${state.recordingLibrary ? "" : " disabled"}>
     <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true">
-      <path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
+      <path d="M2 6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" fill="none" stroke-linejoin="round"/>
+      <path d="M10 10.5v6l5-3Z" fill="currentColor" stroke="none"/></svg>
     <span class="nav-label">录音库</span><i class="rl-new-dot" aria-hidden="true"></i></button>`;
 }
 function sidebarNavigation() {
@@ -17924,8 +17908,10 @@ function settingsNavigation() {
 }
 function mobileModuleMenu() {
   return `<details class="mobile-media-nav module-menu">
-    <summary aria-label="复盘和日报" aria-expanded="false">${icon("menu", 18)}更多</summary>
-    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find((item) => item.id === "ai-reports"))}</nav>
+    <summary aria-label="更多模块" aria-expanded="false">${icon("menu", 18)}更多</summary>
+    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find((item) => item.id === "ai-reports"))}
+      <button class="nav-item menu-focus" type="button" data-action="focus-open" aria-haspopup="dialog">${icon("timer", 18)}专注</button>
+      ${settingsNavigation()}</nav>
   </details>`;
 }
 function mobileItems() {
@@ -17937,8 +17923,7 @@ function mobileItems() {
     const label = clock5 ? `${clock5.status} ${clock5.time}，点按返回录音` : "开始录音";
     items.splice(2, 0, `<button type="button" class="mobile-nav-item nav-record${clock5 ? " is-recording" : ""}"
       data-rl-action="nav-record" aria-label="${e(label)}">${clock5 ? `<span class="nav-record-status">${e(clock5.status)}</span>` : ""}
-      <svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2.6" aria-hidden="true">
-        <path d="M2 10v4m5-9v14m5-17v20m5-16v12m5-9v6"/></svg><span class="nav-label">${clock5 ? e(clock5.time) : "录音"}</span></button>`);
+      ${icon("mic", 24)}<span class="nav-label">${clock5 ? e(clock5.time) : "录音"}</span></button>`);
   }
   return items.join("");
 }
@@ -18456,7 +18441,7 @@ function setDot(on2) {
 function applyDetailChrome() {
   const header = document.querySelector("#page-header");
   const root2 = libraryRoot();
-  const open = Boolean(root2 && !root2.hidden && !wide() && ui.selected && ui.detail);
+  const open = Boolean(root2 && !root2.hidden && !wide() && !listPlayback && ui.selected && ui.detail);
   root2?.classList.toggle("is-detail", open);
   root2?.classList.toggle("is-wide", wide());
   if (open) header?.setAttribute("data-rl-detail", "");
@@ -18585,8 +18570,10 @@ function sourceOptions() {
 function archiveTools() {
   return `<div class="dj-tools"><label class="dj-search">${icon2("search")}
     <input type="search" class="rl-search" maxlength="40" placeholder="搜标题和录音里说的话" aria-label="搜标题和录音里说的话" value="${esc(ui.query)}">
-    </label><select class="dj-btn rl-source${ui.source === "all" ? "" : " is-on"}" aria-label="录音来源">${sourceOptions()}</select></div>
-    <div class="rl-toolbar">${kindFilters()}${importButton()}</div>`;
+    </label><button type="button" class="dj-btn rl-filter-toggle" data-rl-action="filters"
+      aria-expanded="${ui.source !== "all" || ui.filter !== "all"}">筛选</button></div>
+    <div class="rl-toolbar"><select class="dj-btn rl-source${ui.source === "all" ? "" : " is-on"}" aria-label="录音来源">${sourceOptions()}</select>
+      ${kindFilters()}${importButton()}</div>`;
 }
 function paintShell(section) {
   closeHistory(section.querySelector?.(".rl-history"), true);
@@ -18658,6 +18645,7 @@ function releaseLocalPlayer() {
   const player = localPlayer;
   localPlayer = null;
   if (!player) return;
+  syncListPlayback();
   player.button.textContent = "回听本机原声";
   player.button.disabled = false;
   void player.context.close().catch(() => {
@@ -18688,6 +18676,7 @@ async function playLocalPart(player, index) {
       void playLocalPart(player, index + 1);
     };
     source.start();
+    syncListPlayback();
     button3.textContent = "暂停回听" + (parts2.length > 1 ? " · 第 " + (index + 1) + " 段" : "");
     button3.disabled = false;
   } catch {
@@ -18704,6 +18693,7 @@ async function listenLocal(button3) {
       const { context: context2 } = localPlayer;
       const pause2 = context2.state === "running";
       await (pause2 ? context2.suspend() : context2.resume());
+      syncListPlayback();
       button3.textContent = pause2 ? "继续回听" : "暂停回听";
       return;
     }
@@ -18741,6 +18731,7 @@ function stopPlayer() {
   ui.playing = false;
 }
 function clearSelection() {
+  listPlayback = false;
   detailController?.abort();
   stopPlayer();
   ui.selected = "";
@@ -18793,6 +18784,8 @@ function paintList(withDetail = true) {
   root2.querySelectorAll(".rl-kind-tabs [data-mode]").forEach((button3) => {
     button3.setAttribute("aria-pressed", String(button3.dataset.mode === ui.filter));
   });
+  const toggle2 = root2.querySelector(".rl-filter-toggle");
+  if (toggle2) toggle2.textContent = ui.source === "all" && ui.filter === "all" ? "筛选" : "已筛选";
   const desktop = wide();
   paintLabelFilter(root2);
   const groups = visibleGroups();
@@ -18820,6 +18813,7 @@ function paintList(withDetail = true) {
     applyRecordingMetrics(list2);
   }
   recordingListHtml = html;
+  syncListPlayback();
   const foot = root2.querySelector(".rl-foot");
   if (foot) {
     if (state.diaryPage) foot.innerHTML = ui.more && ui.source !== "dedao" && !ui.deleted ? '<button type="button" class="btn text" data-rl-action="more">更早的网站录音</button>' : "";
@@ -19002,8 +18996,47 @@ function classification(item) {
 }
 function statusRow(item) {
   const tags = tagsFor(item).filter(([kind]) => kind !== "ok" || item.deleted_at);
+  if (!item.deleted_at && item.status === "failed" && !item.localOnly && !item.phone) {
+    const reason = recordingMessage(item.error);
+    if (reason && reason !== recordingMessage(item.status_label)) tags.push(["bad", "alert", reason]);
+    else if (!item.status_label) tags.push(["bad", "alert", "转写未完成，点标题查看详情"]);
+  }
   if (!item.deleted_at && item.readOnly && item.status_label === "暂无原声") tags.push(["wait", "alert", "暂无原声"]);
   return tags.length ? `<div class="rl-status">${tagHtml(tags)}</div>` : "";
+}
+function playFromList() {
+  const local = libraryRoot()?.querySelector('[data-rl-action="listen-local"]');
+  if (ui.detail?.pendingKind && local) void listenLocal(local);
+  else if (canPlay(ui.detail)) togglePlay();
+  else toast2(audioHint(ui.detail), true);
+}
+function audioHint(item) {
+  if (item.sending || item.status === "recording") return "原声正在上传，请稍后再听";
+  if (item.audio_store === "none" && item.transcript && !item.localOnly && item.drive_state === "none") return "仅有文字";
+  return "暂无原声可播，请稍后重试";
+}
+function listControl(item) {
+  if (item.deleted_at || item.phone && !phoneRow(item.id)?.site || item.localOnly && !item.pendingKind) return "";
+  if (item.readOnly && item.audio_count === 0) return "";
+  return `<button type="button" class="rl-list-play" ${ui.selected === item.id ? "data-current" : ""} data-rl-action="list-play" data-id="${esc(item.id)}"
+    aria-label="播放：${esc(itemTitle(item))}">${icon2("play", 18)}</button>`;
+}
+function syncListPlayback() {
+  const button3 = libraryRoot()?.querySelector(".rl-list-play[data-current]");
+  if (!button3 || !ui.detail || button3.dataset.id !== ui.detail.id) return;
+  const active6 = Boolean(ui.playing || localPlayer?.context.state === "running");
+  const audio = audioNode();
+  const duration3 = button3.closest?.(".rl-item")?.querySelector(".rl-dur");
+  if (duration3 && audio?.dataset?.seq && !ui.detail.unknownTiming && ui.detail.duration_ms) {
+    const current4 = playerClock(placedMs(audio, ui.detail));
+    const state2 = audio.ended ? "已播完" : active6 ? "播放中" : "已暂停";
+    const text = state2 + " " + current4 + " / " + playerClock(ui.detail.duration_ms);
+    if (duration3.textContent !== text) duration3.textContent = text;
+  }
+  if (button3.dataset.playing === String(active6)) return;
+  button3.dataset.playing = String(active6);
+  button3.setAttribute("aria-label", (active6 ? "暂停：" : "播放：") + itemTitle(ui.detail));
+  button3.innerHTML = icon2(active6 ? "pause" : "play", 18);
 }
 function cardHtml(item, desktop) {
   if (protectedDelete(item)) return `<article class="rl-item">
@@ -19015,7 +19048,8 @@ function cardHtml(item, desktop) {
   const progress = item.pendingKind ? null : item.uploadPct != null ? Math.min(96, Math.max(4, item.uploadPct)) : item.mode !== "long" && (item.status === "transcribing" || item.status === "recording") ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
   return `<article class="rl-item${failed ? " is-failed" : ""}${selected ? " is-selected" : ""}"
     data-rl-action="open" data-id="${esc(item.id)}">
-    <div class="rl-item-top">${modeChip(item.pendingKind ? "pending" : item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span></div>
+    <div class="rl-item-top">${modeChip(item.pendingKind ? "pending" : item.mode)}
+      <span class="rl-title">${esc(itemTitle(item))}</span>${listControl(item)}</div>
     <div class="rl-meta"><span>${esc(listMeta(item))}${savedNoteCopy(item) ? " · 有助理稿" : ""}</span>
       ${item.duration_ms > 0 ? '<span class="rl-dur">时长 ' + esc(playerClock(item.duration_ms)) + "</span>" : ""}
     </div>${recordingCardLabels(item)}
@@ -19064,7 +19098,7 @@ function paintPane() {
       ${detail.category ? "" : " · " + esc(recordingOrigin(detail) === "import" ? "从" + sourceLabel(detail.source) + "导入的" : sourceLabel(detail.source, true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
     <div class="rl-labels">${labelEditor(detail)}</div>
-    ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>' : audio ? playerHtml(detail) : draft3 ? "" : '<p class="rl-note">暂无原声</p>'}
+    ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>' : audio ? playerHtml(detail) : draft3 ? "" : '<p class="rl-note">' + audioHint(detail) + "</p>"}
     ${recordingCopy(detail.recording_copy)}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail)}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
@@ -19283,6 +19317,7 @@ function wirePlayer(node3) {
   node3.defaultPlaybackRate = ui.speed;
   node3.playbackRate = ui.speed;
   const bump = () => {
+    if (node3.isConnected === false || detail !== ui.detail || node3 !== audioNode()) return;
     ui.playing = !node3.paused;
     paintPlayerTime();
   };
@@ -19309,13 +19344,17 @@ function wirePlayer(node3) {
   bump();
 }
 function paintPlayerTime() {
+  syncListPlayback();
   const audio = document.getElementById("rl-audio");
   const read3 = document.querySelector("#notes-recordings .rl-time-read");
   const bar = document.querySelector("#notes-recordings .rl-bar");
   const speed = document.querySelector("#notes-recordings .rl-speed");
   const play = document.querySelector("#notes-recordings .rl-play");
   if (speed) speed.textContent = ui.speed + "×";
-  if (play) play.innerHTML = icon2(ui.playing ? "pause" : "play", 22);
+  if (play) {
+    play.innerHTML = icon2(ui.playing ? "pause" : "play", 22);
+    play.setAttribute("aria-label", ui.playing ? "暂停" : "播放");
+  }
   if (!read3 || !bar) return;
   const current4 = previewMs(bar) ?? (audio ? placedMs(audio, ui.detail) : 0);
   const duration3 = ui.detail?.duration_ms || 0;
@@ -19331,6 +19370,7 @@ function paintPlayerTime() {
   if (fill) fill.style.setProperty("--w", width);
   if (knob) knob.style.setProperty("--w", width);
   bar.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+  bar.setAttribute("aria-valuetext", read3.textContent);
 }
 function sentNow(detail, item) {
   const root2 = libraryRoot(), note = root2?.querySelector(".rl-pane .rl-sending"), dest = root2?.querySelector(".rl-pane .rl-dest");
@@ -19482,7 +19522,8 @@ function displayDetail(detail) {
   }
   paintPane();
 }
-async function openItem(id2, indexed) {
+async function openItem(id2, indexed, listen = false) {
+  listPlayback = listen;
   if (phoneRow(id2)?.active) {
     paintLecture();
     return;
@@ -19509,6 +19550,7 @@ async function openItem(id2, indexed) {
   if (local?.localOnly) {
     ui.detail = local;
     paintPane();
+    if (listen) playFromList();
     return;
   }
   try {
@@ -19518,6 +19560,7 @@ async function openItem(id2, indexed) {
     if (detail.readOnly && !detail.markdown) ui.tab = "text";
     forgetOrganizing(id2);
     displayDetail(detail);
+    if (listen) playFromList();
     if (detail.sending) sentNow(detail, findItem(id2));
   } catch (error2) {
     if (current4() && !isRequestAbort(error2)) {
@@ -22053,6 +22096,45 @@ async function viewImported(id2) {
 function recordingSettings(event) {
   if (event.isTrusted && window.__haoduoyuRecordingSettings === true) window.chrome?.webview?.postMessage("recording-settings");
 }
+function returnToRecordingList() {
+  const audio = audioNode();
+  const row = libraryRoot()?.querySelector(".rl-list-play[data-current]");
+  if (!wide() && audio?.dataset?.seq && !audio.error && row && row.dataset.id === ui.detail?.id) {
+    audio.pause();
+    listPlayback = true;
+    applyDetailChrome();
+    row.focus({ preventScroll: true });
+  } else {
+    clearSelection();
+    paintList();
+  }
+}
+function openListRow(action2, id2) {
+  if (action2 === "list-play") {
+    if (ui.detail?.id === id2 && ui.selected === id2 && (canPlay(ui.detail) || ui.detail.pendingKind)) playFromList();
+    else void openItem(id2, void 0, true);
+    return;
+  }
+  if (action2 === "open") {
+    if (listPlayback && ui.detail?.id === id2 && ui.selected === id2) {
+      listPlayback = false;
+      applyDetailChrome();
+    } else void openItem(id2);
+    return;
+  }
+}
+function filterList(action2, target) {
+  if (action2 === "filters") {
+    target.setAttribute("aria-expanded", String(target.getAttribute("aria-expanded") !== "true"));
+    return;
+  }
+  if (action2 === "filter") {
+    clearSelection();
+    ui.filter = target.dataset.mode;
+    paintList();
+    return;
+  }
+}
 function onClick(event) {
   const target = event.target.closest?.("[data-rl-action]");
   if (!target) return;
@@ -22072,12 +22154,7 @@ function onClick(event) {
     void refresh(false);
     return;
   }
-  if (action2 === "filter") {
-    clearSelection();
-    ui.filter = target.dataset.mode;
-    paintList();
-    return;
-  }
+  if (action2 === "filters" || action2 === "filter") return filterList(action2, target);
   if (action2 === "import") {
     pickImportFiles();
     return;
@@ -22129,13 +22206,9 @@ function onClick(event) {
     collapseTakePanel(target);
     return;
   }
-  if (action2 === "open") {
-    void openItem(target.dataset.id);
-    return;
-  }
+  if (action2 === "list-play" || action2 === "open") return openListRow(action2, id2);
   if (action2 === "back") {
-    clearSelection();
-    paintList();
+    returnToRecordingList();
     return;
   }
   if (action2 === "tab") {
@@ -22248,7 +22321,7 @@ function togglePlay() {
 function seekBy(seconds) {
   const audio = audioNode();
   if (!audio || !ui.detail) return;
-  seekTo(Math.max(0, placedMs(audio, ui.detail) / 1e3 + seconds));
+  seekTo(Math.max(0, placedMs(audio, ui.detail) / 1e3 + seconds), audio.paused);
 }
 function seekTo(seconds, paused = false) {
   const audio = audioNode();
@@ -22591,7 +22664,7 @@ async function openRecording({ id: id2 } = {}) {
   await openItem(id2, row);
   return { opened: ui.detail?.id === id2 && scope3 === catalogScope() };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, KIND_TABS, libraryTabs, kindFilters, importButton, localPlayer, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, listPlayback, KIND_TABS, libraryTabs, kindFilters, importButton, localPlayer, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_copy();
@@ -22692,6 +22765,7 @@ var init_recording_library = __esm({
     organizes = () => !state.me?.login;
     endLabel = () => organizes() ? "结束并整理" : "结束";
     fishSince = /* @__PURE__ */ new Map();
+    listPlayback = false;
     KIND_TABS = [["all", "全部"], ["long", "长录音"], ["diary", "日记"]];
     libraryTabs = () => state.historyRecordings ? [...KIND_TABS, ["history", "历史录音"]] : KIND_TABS;
     kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${libraryTabs().map(([mode, label]) => `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join("")}</div>`;
@@ -25819,7 +25893,8 @@ async function handleEntryAction(target, entries) {
 }
 function focusNoteCard(id2, action2) {
   const card4 = [...document.querySelectorAll("#daily-notes .note-entry-saved")].find((node3) => node3.dataset.noteEntry === id2);
-  card4?.querySelector('[data-note-entry-action="' + action2 + '"]')?.focus?.({ preventScroll: false });
+  const selector = action2 === "delete" ? "[data-note-more]" : '[data-note-entry-action="' + action2 + '"]';
+  card4?.querySelector(selector)?.focus?.({ preventScroll: false });
 }
 function historyViewClick(root2, target) {
   const { historyOpen, historyBack, historyOrder } = target.dataset;
@@ -26060,12 +26135,14 @@ function registerDailyNotesSurfaceEvents() {
       openNoteMenu(more2);
       return;
     }
-    const edit = event.target.closest("[data-note-menu-edit]");
+    const edit = event.target.closest("[data-note-menu-edit],[data-note-menu-delete]");
     if (edit) {
       event.preventDefault();
       closePopover({ restoreFocus: false });
       const id2 = edit.dataset.noteId;
-      document.querySelector('#notes-entry-list [data-note-entry="' + id2 + '"] [data-note-entry-action="edit"]')?.click();
+      const card4 = document.querySelector('#notes-entry-list [data-note-entry="' + id2 + '"]');
+      const button3 = card4?.querySelector(edit.hasAttribute("data-note-menu-delete") ? ".note-entry-bin" : '[data-note-entry-action="edit"]');
+      if (button3 && !button3.hidden && !button3.disabled) button3.click();
       return;
     }
     const todo = event.target.closest("[data-note-todo]");
@@ -26189,8 +26266,12 @@ function openNoteMenu(trigger) {
     if (noteScope()) popover(trigger, action2("todo", "转成待办") + action2("idea", "放进想法池") + extra, menu2);
     return;
   }
-  const edit = isMobileLayout() ? `<button type="button" role="menuitem" data-note-menu-edit ${attr}>✎ 编辑</button>` : "";
-  popover(trigger, edit + (trigger.dataset.inPool ? "" : `<button type="button" role="menuitem" data-note-idea="add" ${attr}>💡 放进想法池</button>`) + `<button type="button" role="menuitem" data-note-todo ${attr}>✓ 转成待办</button>` + extra, menu2);
+  const edit = isMobileLayout() ? `<button type="button" role="menuitem" data-note-menu-edit ${attr}>编辑</button>` : "";
+  const bin = trigger.closest("[data-note-entry]")?.querySelector(".note-entry-bin");
+  const remove = bin && !bin.hidden && !bin.disabled ? `<button type="button" role="menuitem" data-note-menu-delete ${attr}>删除</button>` : "";
+  const idea2 = trigger.dataset.inPool ? "" : `<button type="button" role="menuitem" data-note-idea="add" ${attr}>放进想法池</button>`;
+  const tools2 = trigger.dataset.ready ? idea2 + `<button type="button" role="menuitem" data-note-todo ${attr}>转成待办</button>` + extra : "";
+  popover(trigger, edit + tools2 + remove, menu2);
 }
 function noteToTodo(id2) {
   const [, item] = findNote(id2);
@@ -27791,6 +27872,13 @@ function paintSyncStatus(status = last) {
   for (const node3 of document.querySelectorAll(".sync-status")) {
     if (node3.textContent !== text) node3.textContent = text;
     node3.classList.toggle("is-offline", Boolean(status.failed));
+    if (node3.dataset?.action === "sync-time") {
+      const ok = status.syncedAt && !status.failed && !status.checking && !status.waiting;
+      node3.classList.toggle("is-synced", Boolean(ok));
+      const at2 = status.syncedAt && new Date(status.syncedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+      node3.title = at2 ? text + " · 上次同步 " + at2 + "（北京时间）" : text;
+      node3.setAttribute("aria-label", node3.title);
+    }
   }
 }
 var last;
@@ -30288,8 +30376,23 @@ function paintDataCenterAlert() {
     if (level) node3.setAttribute("data-dc-alert", level);
     else node3.removeAttribute("data-dc-alert");
     const tab = node3.getAttribute("data-tab") === "data", base = tab ? "数据管理中心" : "设置";
+    let hint2 = "";
+    if (tab && level) {
+      const reason = dcView.data && dcAssessed().alerts.find((item) => item.state === level);
+      hint2 = reason ? reason.label + " · " + reason.text : level === "bad" ? "有异常，点开查看" : "有事项需要留意，点开查看";
+    }
+    if (tab && node3.querySelector) {
+      const note = node3.querySelector(".dc-menu-note");
+      if (!hint2) note?.remove();
+      else {
+        const line = note || doc.createElement("small");
+        line.className = "dc-menu-note";
+        line.textContent = hint2;
+        if (!note) node3.append(line);
+      }
+    }
     const label = level === "bad" ? base + "，数据管理中心有异常" : level === "warn" ? base + "，数据管理中心有要留意的" : "";
-    if (label) node3.setAttribute("aria-label", label);
+    if (label) node3.setAttribute("aria-label", hint2 ? base + "，" + hint2 : label);
     else if (tab) node3.removeAttribute("aria-label");
     else if (node3.hasAttribute("aria-label")) node3.setAttribute("aria-label", "设置");
   }
@@ -31243,6 +31346,7 @@ function reportDays(items, { axis = "work", author = "", query = "" } = {}) {
 }
 function reportAvatar(author) {
   const name = author.trim();
+  if (name === "小书童") return '<span class="ai-read-face" aria-hidden="true">童<img class="ai-reader-cat" src="/reading/schoolcat.webp" alt="" loading="lazy" width="72" height="36"></span>';
   const who2 = name === "阿雅" ? "aya" : ["二哈", "二哈写作"].includes(name) ? "erha" : "";
   const image = who2 ? `<img src="/buddy-avatar-${who2}.webp" alt="" loading="lazy" width="36" height="36">` : "";
   return `<span class="ai-read-face" aria-hidden="true">${e(String.fromCodePoint(name.codePointAt(0) || 63))}${image}</span>`;
@@ -32515,14 +32619,14 @@ function buddyHomeBusy(who2) {
 }
 function buddyHomeDescription(who2, info) {
   const setting = [info.provider, buddyHomeLabel(info)].filter(Boolean).join(" · ");
-  const hint2 = !info.options.length ? "请到 Orca 打开" + buddyChatName(who2) + "的主聊天，调整模型和推理强度。" : buddyHomeChange ? "正在核对设置。" : buddyHomeBusy(who2) ? "正在办事，办完后可调整。" : info.busy === null ? "暂时无法确认是否空闲。" : "可在发送旁调整模型和强度。";
+  const hint2 = !info.options.length ? "请到 Orca 打开" + buddyChatName(who2) + "的主聊天，调整模型和推理强度。" : buddyHomeChange ? "正在核对设置。" : buddyHomeBusy(who2) ? "正在办事，办完后可调整。" : info.busy === null ? "暂时无法确认是否空闲。" : "可在顶部的对话方式里调整模型和强度。";
   return buddyChatName(who2) + "的 Orca 主聊天 · " + setting + "。" + hint2;
 }
 function buddyHomeSelect(who2, info) {
   const title = e(buddyHomeDescription(who2, info));
   const effort = BUDDY_HOME_EFFORT[info.effort];
   const label = `<span>${e(info.model || "模型未报告")}</span>${effort ? `<small>· ${effort}</small>` : ""}`;
-  if (!info.options.length) return `<details class="buddy-home-info"><summary class="buddy-model-pick" data-active="true" aria-label="${title}" title="${title}">${label}</summary><div class="buddy-home-card"><strong>${buddyChatName(who2)} · Orca 主聊天</strong><p>${e([info.provider, info.model || "模型未报告"].filter(Boolean).join(" · "))}<br>推理强度 · ${effort || "未报告"}</p>请到 Orca 打开${buddyChatName(who2)}的主聊天调整。上方「模型直连」只打开独立对话。</div></details>`;
+  if (!info.options.length) return `<details class="buddy-home-info"><summary class="buddy-model-pick" data-active="true" aria-label="${title}" title="${title}">${label}</summary><div class="buddy-home-card"><strong>${buddyChatName(who2)} · Orca 主聊天</strong><p>${e([info.provider, info.model || "模型未报告"].filter(Boolean).join(" · "))}<br>推理强度 · ${effort || "未报告"}</p>请到 Orca 打开${buddyChatName(who2)}的主聊天调整。「模型直连」只打开独立对话。</div></details>`;
   const current4 = info.options.findIndex((pair) => buddyHomePair(pair, info));
   const locked = buddyHomeLocked(who2);
   const options3 = info.options.map((pair, i) => `<option value="${i}"${current4 === i ? " selected" : ""}>${e(buddyHomeLabel(pair))}</option>`).join("");
@@ -32548,6 +32652,14 @@ function buddyModelSelect() {
     return `<option value="${value}"${key === value ? " selected" : ""}>${e(BUDDY_CLI[pair.model])} · ${BUDDY_EFFORT[pair.effort]}强度</option>`;
   }).join("");
   return `<label class="buddy-model-pick" data-active="true" title="切换${buddyChatName(who2)}的模型和强度，下一条生效"><span>${view5.home[buddyPerson(who2)] ? "固定 · " : ""}${e(label)}</span><select id="buddy-model-select" aria-label="${buddyChatName(who2)}下一条消息的模型和强度">${valid3 ? "" : '<option selected disabled value="">重新选择</option>'}${choices}</select></label>`;
+}
+function buddyChannelLabel() {
+  const view5 = buddyChatView, who2 = view5.who;
+  if (!buddyChatReady()) return "";
+  if (Object.hasOwn(BUDDY_CLI, who2)) return "直连 · " + e(BUDDY_CLI[who2].split(" · ").at(-1));
+  if (view5.unreachable) return "未连接 · 重试";
+  if (buddyAgent(who2)) return buddyOptions(who2).length ? "固定助手" : "未连接 · 重试";
+  return "Orca";
 }
 function buddyDirectSelect() {
   if (!buddyChatReady()) return "";
@@ -32670,7 +32782,12 @@ function renderBuddyChat({ enter = false } = {}) {
 <div class="buddy-chat-head">
 <button class="icon-button site-back" type="button" aria-label="返回" title="返回">${icon("arrow", 20)}</button>
 <div class="buddy-chat-tabs" id="buddy-chat-tabs" role="tablist" aria-label="和谁聊">${buddyChatTabs()}</div>
-<div id="buddy-direct">${buddyDirectSelect()}</div>
+<details id="buddy-direct" class="buddy-channels">
+<summary id="buddy-channel-name" class="buddy-model-pick" title="对话方式与模型">${buddyChannelLabel()}</summary>
+<div class="buddy-channel-panel">
+<div id="buddy-model">${buddyModelSelect()}</div>
+<p>直连模型使用独立对话，不沿用搭子的聊天记录和记忆。</p>
+<div id="buddy-direct-options">${buddyDirectSelect()}</div></div></details>
 <button type="button" class="buddy-chat-more-btn" id="buddy-chat-more" data-action="buddy-chat-menu" aria-label="更多" aria-haspopup="menu" aria-expanded="${view5.menuOpen}" aria-controls="buddy-chat-menu">⋯${dot}</button>
 <div class="buddy-chat-popover" id="buddy-chat-menu" role="menu" aria-label="聊天选项"${view5.menuOpen ? "" : " hidden"}>
 ${buddyChatTools()}<div id="buddy-chat-options">${buddyChatMenuHtml()}</div></div></div>
@@ -32682,7 +32799,6 @@ ${buddyChatTools()}<div id="buddy-chat-options">${buddyChatMenuHtml()}</div></di
 <div class="buddy-chat-row"><textarea class="buddy-chat-text" name="text" rows="1" maxlength="${BUDDY_CHAT_TEXT_MAX}"${usable2 ? "" : " readonly"} autocomplete="off" aria-label="跟${e(buddyChatName(who2))}说的话" placeholder="跟${e(buddyChatName(who2))}说…">${e(usable2 ? view5.drafts[who2] : "")}</textarea>
 <button type="button" class="buddy-chat-mic" data-action="buddy-chat-mic"${usable2 ? "" : " disabled"}
  aria-label="语音输入：先转成字，核对后再发" title="语音输入：先转成字，核对后再发">${buddyChatMicIcon}</button>
-<div id="buddy-model">${buddyModelSelect()}</div>
 <button type="submit" class="buddy-chat-send"${usable2 ? "" : " disabled"}>发送</button></div>
 <p class="form-message" id="buddy-chat-problem" role="alert">${e(buddyChatProblem(who2))}</p></form></section>`;
 }
@@ -32696,7 +32812,8 @@ function buddyChatSet(root2, id2, html) {
 function buddyChatPaintTop(root2) {
   const view5 = buddyChatView;
   buddyChatSet(root2, "buddy-chat-tabs", buddyChatTabs());
-  buddyChatSet(root2, "buddy-direct", buddyDirectSelect());
+  buddyChatSet(root2, "buddy-channel-name", buddyChannelLabel());
+  buddyChatSet(root2, "buddy-direct-options", buddyDirectSelect());
   buddyChatSet(root2, "buddy-model", buddyModelSelect());
   const more2 = root2.querySelector("#buddy-chat-more");
   if (more2) {
@@ -33095,6 +33212,8 @@ function buddyChatListen() {
       if (!["buddy-model-select", "buddy-home-select", "buddy-history-select", "buddy-direct-select"].includes(id2) || !buddyChatRoot()?.contains(event.target)) return;
       buddyChatActivity();
       if (!buddyChatReady()) return;
+      const channels = event.target.closest?.(".buddy-channels");
+      if (channels) channels.open = false;
       if (id2 === "buddy-home-select") {
         void buddyHomePick(event.target);
         return;
@@ -33231,6 +33350,8 @@ function buddyChatOutsideClick(event) {
   buddyChatActivity();
   const info = buddyChatRoot()?.querySelector(".buddy-home-info[open]");
   if (info && !info.contains(event.target)) info.open = false;
+  const channels = buddyChatRoot()?.querySelector(".buddy-channels[open]");
+  if (channels && !channels.contains(event.target)) channels.open = false;
   if (!buddyChatView.menuOpen) return;
   if (event.target?.closest?.(".buddy-chat-tools button,.buddy-chat-tools a")) {
     buddyChatCloseMenu();
@@ -33306,6 +33427,12 @@ function buddyChatKeydown(event) {
     const info = buddyChatRoot()?.querySelector(".buddy-home-info[open]");
     if (info) {
       info.open = false;
+      return;
+    }
+    const channels = buddyChatRoot()?.querySelector(".buddy-channels[open]");
+    if (channels) {
+      channels.open = false;
+      channels.querySelector("summary")?.focus();
       return;
     }
   }
@@ -33571,7 +33698,7 @@ async function reloadBuddyChat(target) {
   try {
     await loadBuddyChat();
     if (target.isConnected && buddyChatReady() && !buddyChatView.error)
-      toast("暂时没有可切换的模型。上方「模型直连」可打开独立对话。", false, true);
+      toast("暂时没有可切换的模型。「模型直连」可打开独立对话。", false, true);
   } finally {
     target.disabled = false;
   }
@@ -36330,8 +36457,12 @@ function archives(data2, vm2, rows2, override, archive = "", lead = "") {
   const selected = activeSection(vm2);
   const body4 = override ?? sectionBody(selected, data2, vm2, rows2);
   const labelById = new Map(REVIEW_SECTIONS);
-  const tabHtml = (id2) => `<button type="button" id="review-secondary-${id2}" role="tab" data-review-secondary="${id2}" aria-controls="review-secondary-panel" aria-selected="${selected === id2}" tabindex="${selected === id2 ? "0" : "-1"}">${e(labelById.get(id2) || id2)}</button>`;
-  const groupsHtml = REVIEW_SECTION_GROUPS.flatMap(([, , ids]) => ids).map(tabHtml).join("");
+  const short3 = { cockpit: "概览", articles: "文章", writers: "写手榜" };
+  const tabbable = (id2) => selected === id2 || id2 === "cockpit" && more2.includes(selected);
+  const tabHtml = (id2) => `<button type="button" id="review-secondary-${id2}" role="tab" data-review-secondary="${id2}" aria-controls="review-secondary-panel" aria-selected="${selected === id2}" tabindex="${tabbable(id2) ? "0" : "-1"}"><span>${e(labelById.get(id2) || id2)}</span>${short3[id2] ? '<span class="review-short">' + short3[id2] + "</span>" : ""}</button>`;
+  const ids = REVIEW_SECTION_GROUPS.flatMap(([, , group]) => group);
+  const more2 = ids.slice(3);
+  const groupsHtml = ids.map(tabHtml).join("") + `<select class="review-more" aria-label="其他栏目"><option value="" disabled ${more2.includes(selected) ? "" : "selected"}>其他栏目</option>` + more2.map((id2) => `<option value="${id2}" ${selected === id2 ? "selected" : ""}>${e(labelById.get(id2))}</option>`).join("") + "</select>";
   return `<section class="review-secondary"><div class="review-secondary-bar">${lead}<div class="review-secondary-tabs" role="tablist" aria-label="内容复盘">${groupsHtml}</div>${archive}</div>${updatedLine(data2, selected)}<div class="review-secondary-panel" id="review-secondary-panel" role="tabpanel" aria-labelledby="review-secondary-${selected}">${body4}</div></section>`;
 }
 function metricChange(label, current4, previous, prefix = "") {
@@ -37026,11 +37157,13 @@ function writerBoard(model, links) {
   const header = labels5.map((name, i) => `<th scope="col"${i === 3 ? ' aria-sort="descending"' : ""}>${name}</th>`).join("");
   const rows2 = model.groups.map((g2) => {
     const rank = writerEligible(g2) && g2.rank || null;
+    const reason = rank ? "" : g2.writer === unknown ? "主笔待核实" : g2.m.有效.value < 10 ? "有效稿不足 10 篇" : "当前排序不排名";
     const id2 = links.push({ scope: "main", writer: g2.writer, category: g2.category, key: "全部稿件" }) - 1;
     const metrics3 = writerLead.map((key, i) => `<td data-title="${labels5[i + 3]}">${writerMetric(key, g2.m[key])}</td>`).join("");
     return `<tr${rank === 1 ? ' class="is-first"' : rank ? "" : ' class="is-unranked"'}>
       <td>${rank || '<span aria-label="未参评">—</span>'}</td>
-      <th scope="row"><button type="button" data-cell="${id2}" aria-haspopup="dialog" title="查看稿件">${e(g2.writer)}</button></th>
+      <th scope="row"><button type="button" data-cell="${id2}" aria-haspopup="dialog" title="查看稿件">${e(g2.writer)}</button>
+        ${reason ? `<small class="writer-exclusion">${reason}</small>` : ""}</th>
       <td data-title="有效">${writerFmt(g2.m.有效.value)}</td>${metrics3}</tr>`;
   }).join("");
   return head + `<section class="writer-rank" aria-label="${e(model.account)} 写手排行">
@@ -37114,6 +37247,7 @@ function writerDetailHtml(model, detail, now = Date.now(), notice2 = "") {
     <div class="writer-detail-head"><button class="btn" type="button" data-writer-close>← 返回榜单</button>
     <span class="review-note">${e(model.account)} · ${e(f.start)} 至 ${e(f.end)}</span>${notice2}</div>
     <h2 id="writer-detail-title">${e(who2)} · ${list2.length} 篇稿件</h2>
+    <p class="writer-rates">${writerLead.slice(1).map((k) => k.slice(0, -1) + " " + writerMetric(k, writerCell(model, { ...detail, key: k }))).join(" · ")}</p>
     <ol class="writer-detail-list">${list2.map(item).join("")}</ol></div>`;
   const fact = (k, v) => `<div><dt>${e(k)}</dt><dd>${v}</dd></div>`;
   return `<div class="writer-detail-body"><div class="writer-detail-head"><button class="btn" type="button" data-writer-close>← 返回榜单</button>
@@ -38149,7 +38283,7 @@ function onReviewKeydown(event) {
   }
   if (event.target.matches("[data-review-secondary]") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
     event.preventDefault();
-    const ids = REVIEW_SECTION_GROUPS.flatMap(([, , groupIds]) => groupIds);
+    const ids = REVIEW_SECTION_GROUPS.flatMap(([, , groupIds]) => groupIds).filter((id2) => root()?.querySelector(`#review-secondary-${id2}`)?.offsetWidth);
     const current4 = vm.secondary === "review" ? "rules" : vm.secondary, index = Math.max(0, ids.indexOf(current4));
     vm.secondary = event.key === "Home" ? ids[0] : event.key === "End" ? ids.at(-1) : ids[(index + (event.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length];
     vm.benchmark = "";
@@ -38190,6 +38324,11 @@ function registerEvents() {
     const target = event.target;
     const node3 = root();
     if (!node3?.contains(target) || vm.loading || vm.error) return;
+    if (target.matches(".review-more")) {
+      node3.querySelector(`#review-secondary-${target.value}`)?.click();
+      root()?.querySelector(".review-more")?.focus({ preventScroll: true });
+      return;
+    }
     if (reviewAiInput(target)) return;
     if (target.dataset.reviewTrend) {
       changeTrend(target);
@@ -38373,7 +38512,9 @@ function availableSettingsTabs() {
 }
 function mainContent() {
   const tab = state.page === "settings" ? state.settingsTab : "";
-  const tabs = tab ? segmented("settings-tab", Object.entries(availableSettingsTabs()), tab, "设置分类", "tab", "page-tabs") : "";
+  const picker = tab ? `<button type="button" class="settings-picker" data-action="settings-picker" aria-expanded="${tab === "todo"}">
+    <span>${e(availableSettingsTabs()[tab] || "设置")}</span><span>切换分类</span></button>` : "";
+  const tabs = tab ? picker + segmented("settings-tab", Object.entries(availableSettingsTabs()), tab, "设置分类", "tab", "page-tabs") : "";
   return `<div id="page-header" class="page-head"${tab ? ` data-settings-tab="${e(tab)}"` : ""}>${renderPageHeader()}</div>${tabs}<div id="page-content"></div>` + // 断网时 #page-content 会藏起来，待处理的内容和 App 放进来的卡片在它外面，照样能看，页面重画也不会冲掉。
   (tab === "about" ? settingsAbout() + '<section class="card panel settings-offline-card" aria-label="本地待处理"><h2>本地待处理</h2><div id="offline-settings-entry"></div></section>' : settingsSlot(tab));
 }
@@ -38412,7 +38553,7 @@ function renderShell() {
   }
   $("#app").innerHTML = `<div class="shell" data-session="${runtime.sessionEpoch}" data-user="${e(state.me.id)}"><aside id="site-nav" class="sidebar" aria-label="主要导航"><div class="sidebar-brand"><a href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}" class="brand" data-nav="review"><span class="brand-mark" aria-hidden="true"></span><span class="brand-title">好多鱼工作台</span></a><button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
     "close"
-  )}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}${readingEntry()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
+  )}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><button type="button" class="sync-status" data-action="sync-time"></button>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}${readingEntry()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
   paintSyncStatus();
   paintDataCenterAlert();
@@ -44536,9 +44677,11 @@ function pageAnnotation(document2, state2) {
 function paintConflictChips(document2, state2, open) {
   const label = state2.identity && state2.conflicts ? `${state2.conflicts} 处冲突` : "";
   for (const line of document2.querySelectorAll?.(".sync-status") || []) {
+    const pending = state2.identity && state2.pending && line.dataset?.action === "sync-time" ? state2.pending + " 条待同步" : "";
+    const message2 = label || pending;
     const next = line.nextElementSibling;
     let chip = next?.classList.contains("sync-conflicts") ? next : null;
-    if (!label) {
+    if (!message2) {
       chip?.remove();
       continue;
     }
@@ -44549,9 +44692,9 @@ function paintConflictChips(document2, state2, open) {
       chip.addEventListener("click", open);
       line.after(chip);
     }
-    if (chip.textContent !== label) {
-      chip.textContent = label;
-      chip.setAttribute("aria-label", label + "，点开处理");
+    if (chip.textContent !== message2) {
+      chip.textContent = message2;
+      chip.setAttribute("aria-label", message2 + "，点开处理");
     }
   }
 }
@@ -45339,7 +45482,7 @@ function searchStatus(view5, count3) {
   return count3 ? `${view5.more ? "先找到" : "共"} ${count3} 条` : "";
 }
 function searchBody(view5, items) {
-  if (view5.phase === "empty") return '<p class="gs-hint">搜待办、碎碎念和想法。几个词用空格隔开。</p>';
+  if (view5.phase === "empty") return view5.example ? '<p class="gs-hint"><button type="button" class="btn" data-search-submit>搜索这组词</button></p>' : '<p class="gs-hint">试试 <button type="button" class="btn text" data-search-example>读书 笔记</button></p>';
   const failed = ["offline", "error"].includes(view5.phase), busy3 = view5.phase === "wait";
   const none = !items.length && !busy3 && !(view5.phase === "short" && !view5.oneWord) ? `<p class="gs-hint">没有找到「${e(view5.q)}」${view5.more || failed ? "，更早的还没搜" : ""}</p>` : "";
   const older = view5.more && !failed ? `<button type="button" class="btn gs-older" data-action="search-older" data-key="older" aria-disabled="${busy3}">${busy3 ? "正在找…" : "再找更早的"}</button>` : "";
@@ -45386,6 +45529,20 @@ function showPanel() {
   $(".modal-head > div", modal).insertAdjacentHTML("beforeend", searchField);
   const field2 = huntInput(), scroller = $(".modal-body", modal);
   scroller.addEventListener("click", (event) => {
+    if (event.target.closest("[data-search-submit]") && hunt?.example && sameHunt(hunt)) {
+      huntPressed = false;
+      huntTyped();
+      askNow();
+      return;
+    }
+    const example = event.target.closest("[data-search-example]");
+    if (example && hunt && sameHunt(hunt)) {
+      field2.value = example.textContent;
+      hunt.example = true;
+      paintHunt();
+      field2.focus({ preventScroll: true });
+      return;
+    }
     const remove = event.target.closest("[data-note-search-remove]");
     if (!remove || !hunt?.noteQuery || !sameHunt(hunt)) return;
     const changed4 = withoutNoteFilter(hunt.noteQuery, remove.dataset.noteSearchRemove);
@@ -45466,7 +45623,8 @@ var huntItems = (search) => search.noteQuery ? noteSearchResults(search, noteSea
 }) : [];
 function huntTyped(composing = false, changed4 = null) {
   const search = hunt, q = tidySearch(huntInput()?.value);
-  if (!search || !sameHunt(search) || !huntInput() || !changed4 && q === search.q) return;
+  if (!search || !sameHunt(search) || !huntInput() || !changed4 && !search.example && q === search.q) return;
+  search.example = false;
   huntPressed = false;
   stopAsking();
   const noteQuery = state.me.login && (changed4 ? changed4.query : noteSearchQuery(q, void 0, noteSearchLabels()));
@@ -45548,7 +45706,7 @@ async function ask(search, before) {
   }
 }
 function noteSearchContext(search, more2) {
-  if (!search.noteQuery) return search.phase === "empty" && state.me.login ? '<p class="gs-hint">找碎碎念可以试试「上个月 #工作 开会」或「第一次提到青团」。</p>' : "";
+  if (!search.noteQuery) return "";
   const { start, end, label, first } = search.noteQuery;
   const chip = (key, value) => `<button type="button" class="btn text" data-note-search-remove="${key}"
     aria-label="取消筛选：${e(value)}">${e(value)}<span aria-hidden="true">×</span></button>`;
@@ -45816,7 +45974,12 @@ async function actionSettingsTab({ target }) {
     const tab = target.dataset.tab;
     const rendered = navigate("settings", tab);
     if (rendered) await rendered;
-    if (state.page === "settings" && state.settingsTab === tab) $("[data-action=settings-tab][data-tab=" + tab + "]")?.focus();
+    if (state.page !== "settings" || state.settingsTab !== tab) return;
+    const picker = $(".settings-picker");
+    if (picker?.offsetWidth) {
+      picker.setAttribute("aria-expanded", "false");
+      picker.focus({ preventScroll: true });
+    } else $("[data-action=settings-tab][data-tab=" + tab + "]")?.focus();
   }
 }
 function actionDetailInfo({ target }) {
@@ -45944,6 +46107,8 @@ var actions = {
   "close-modal": actionCloseModal,
   "keep-modal": () => keepModal(),
   "menu": actionMenu,
+  "sync-time": ({ target }) => toast(target.title),
+  "settings-picker": ({ target }) => target.setAttribute("aria-expanded", String(target.getAttribute("aria-expanded") !== "true")),
   "settings-tab": actionSettingsTab,
   "detail-info": actionDetailInfo,
   "page-menu": actionPageMenu,
@@ -50108,9 +50273,12 @@ async function handleClick(event) {
       if (target.dataset.notesCategory) setDailyNotesRouteCategory(target.dataset.notesCategory);
       if (target.dataset.notesDate) setDailyNotesRouteDate(target.dataset.notesDate);
       navigate("notes", void 0, link);
-    } else navigateLink(target.dataset.nav, link);
+    } else if (target.dataset.nav === "settings" && target.matches(".sync-conflicts")) navigate("settings", "about", true);
+    else if (target.dataset.nav === "settings" && target.dataset.dcAlert) navigate("settings", "data", link);
+    else navigateLink(target.dataset.nav, link);
     return;
   }
+  if (target.matches(".menu-focus")) target.closest("details").open = false;
   const action2 = target.dataset.action, id2 = target.dataset.id;
   try {
     const handler = Object.hasOwn(actions, action2) ? actions[action2] : null;

@@ -87,7 +87,8 @@ function libraryLink(mobile) {
   return `<button type="button" class="${mobile ? 'mobile-nav-item' : 'nav-item'} library-link"
     data-rl-action="open-library"${state.recordingLibrary ? '' : ' disabled'}>
     <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true">
-      <path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
+      <path d="M2 6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" fill="none" stroke-linejoin="round"/>
+      <path d="M10 10.5v6l5-3Z" fill="currentColor" stroke="none"/></svg>
     <span class="nav-label">录音库</span><i class="rl-new-dot" aria-hidden="true"></i></button>`;
 }
 export function sidebarNavigation() {
@@ -101,8 +102,10 @@ export function sidebarNavigation() {
 export function settingsNavigation() { return navigationLink(nav.find(item => item.id === 'settings')); }
 export function mobileModuleMenu() {
   return `<details class="mobile-media-nav module-menu">
-    <summary aria-label="复盘和日报" aria-expanded="false">${icon('menu',18)}更多</summary>
-    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find(item => item.id === 'ai-reports'))}</nav>
+    <summary aria-label="更多模块" aria-expanded="false">${icon('menu',18)}更多</summary>
+    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find(item => item.id === 'ai-reports'))}
+      <button class="nav-item menu-focus" type="button" data-action="focus-open" aria-haspopup="dialog">${icon('timer',18)}专注</button>
+      ${settingsNavigation()}</nav>
   </details>`;
 }
 export function mobileItems() {
@@ -116,8 +119,7 @@ export function mobileItems() {
     const label = clock ? `${clock.status} ${clock.time}，点按返回录音` : '开始录音';
     items.splice(2, 0, `<button type="button" class="mobile-nav-item nav-record${clock ? ' is-recording' : ''}"
       data-rl-action="nav-record" aria-label="${e(label)}">${clock ? `<span class="nav-record-status">${e(clock.status)}</span>` : ''}
-      <svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2.6" aria-hidden="true">
-        <path d="M2 10v4m5-9v14m5-17v20m5-16v12m5-9v6"/></svg><span class="nav-label">${clock ? e(clock.time) : '录音'}</span></button>`);
+      ${icon('mic',24)}<span class="nav-label">${clock ? e(clock.time) : '录音'}</span></button>`);
   }
   return items.join('');
 }

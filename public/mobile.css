@@ -1510,3 +1510,19 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
 @media (max-height:360px) and (pointer:coarse) {
   .shell:has(#buddy-chat-form:focus-within) .mobile-nav:not(:has(.is-recording)) { display:none; }
 }
+
+.shell .mobile-nav .nav-record:not(.is-recording) svg { width:21px; height:21px; }
+.shell .mobile-nav .nav-record:not(.is-recording) .nav-label { display:block; font-size:11px; line-height:14px; }
+@media (max-width:767px) {
+  .shell .mobile-bar .mobile-build-info, .mobile-bar > .focus-chip.is-idle,
+  .mobile-bar:has(> .focus-chip:not(.is-idle)) .module-menu .menu-focus,
+  .mobile-bar .mobile-brand { display:none; }
+  .shell .mobile-bar .module-menu { display:block; }
+  .mobile-bar .menu-focus { display:flex; border:0; background:none; font:inherit; cursor:pointer; }
+  .mobile-bar .module-menu summary { position:relative; }
+  .mobile-bar .module-menu:has([data-dc-alert]) summary::after {
+    content:""; position:absolute; right:-2px; top:6px; width:8px; height:8px; border-radius:50%; background:var(--color-danger);
+  }
+  .mobile-bar .module-menu:has([data-dc-alert=warn]) summary::after { background:#c98a1b; }
+  .shell .mobile-bar .mobile-settings-trigger { display:none; }
+}

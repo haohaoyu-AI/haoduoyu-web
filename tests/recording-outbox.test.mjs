@@ -409,6 +409,27 @@ async function playback(source) {
   return {run,shared};
 }
 
+test('录音列表播放、暂停和续播共用详情播放器，已删除的录音不显示播放键', async () => {
+  const {run, shared} = await playback('haoduoyu');
+  run(`const sample = withAudio(archiveCard(row),row);
+    show(sample);
+    const listClick = () => onClick({target:{closest:()=>({dataset:{rlAction:'list-play',id:sample.id}})},
+      preventDefault(){},stopPropagation(){}});`);
+  assert.match(run('cardHtml(sample,false)'), /data-rl-action="list-play"/);
+  assert.doesNotMatch(run("cardHtml({...sample,started_at:1,deleted_at:'2026-12-12'},false)"), /data-rl-action="list-play"/);
+  run('listClick();fire("loadedmetadata");media.currentTime=2;listClick()');
+  assert.equal(run('media.paused'),true);
+  run('listClick()');
+  assert.equal(run('media.paused'),false);
+  assert.equal(run('media.currentTime'),2);
+  assert.deepEqual([...shared.calls],[run('files[0].url'),run('files[0].url')]);
+  assert.equal(run(`let openedId;
+    openItem = id => { openedId = id; };
+    onClick({target:{closest:()=>({dataset:{rlAction:'open',id:'another'}})},preventDefault(){},stopPropagation(){}});
+    openedId`),'another');
+  assert.equal(shared.calls.length,2,'点其他标题只打开详情');
+});
+
 test('录音库没链接时只有文字，重开按新范围显示，缺失处无链接，旧时间换算后跳到正确原声',async()=>{
   const {run,shared}=await playback('haoduoyu');
   const empty=run(`const liveMock={...archiveCard(row),id:'site',readOnly:false,archive_id:row.id,source:'app',category:null,mode:'long',started_at:1,drive_path:'合成路径',

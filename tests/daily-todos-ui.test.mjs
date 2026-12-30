@@ -91,29 +91,29 @@ test('common templates use the selected calendar day and only show acknowledged 
   }
 });
 
-test('inline common templates sit directly below the plan input and use the actual selected-day membership',()=>{
+test('common templates stay in the common panel and use the actual selected-day membership',()=>{
   const c=client();
   c.run("templateState().loaded=true;templateState().items=[{id:'common',text:'<常用事项>'}];todoDay().loaded=true");
   const html=c.run('renderTodos()');
-  assert.match(html,/<\/form><div id="todo-inline-templates" class="todo-inline-templates"/);
-  assert.ok(html.indexOf('id="todo-inline-templates"')<html.indexOf('id="todo-feedback"'));
+  assert.doesNotMatch(html,/todo-inline-templates/);
+  assert.match(html,/id="todo-templates"[^>]*hidden[\s\S]*todo-template-manage[\s\S]*todo-template-items/);
   assert.match(html,/管理常用/);
-  let chips=c.run('renderInlineTodoTemplates()');
-  assert.match(chips,/class="todo-template-chip"[^>]*data-action="todo-template-use"[^>]*data-id="common"/);
+  let chips=c.run('todoTemplateRows(templateState())');
+  assert.match(chips,/class="todo-template-use"[^>]*data-action="todo-template-use"[^>]*data-id="common"/);
   assert.match(chips,/&lt;常用事项&gt;/);
-  assert.doesNotMatch(chips,/<button[^>]*disabled|今日已添加/);
+  assert.doesNotMatch(chips,/<button[^>]*disabled|data-template-added >/);
   c.put('linked',item('hidden-completed-template','2026-10-23',{template_id:'common',completed:true}));
   c.run("todoDay().items=[linked];todoPreferences().mode='hide'");
-  chips=c.run('renderInlineTodoTemplates()');
-  assert.match(chips,/class="todo-template-chip is-added"[^>]*disabled/);
-  assert.match(chips,/>今日已添加</);
+  chips=c.run('todoTemplateRows(templateState())');
+  assert.match(chips,/class="todo-template-row already-added"[\s\S]*?disabled/);
+  assert.match(chips,/data-template-added >今日已添加</);
   c.run("state.todoDate='2026-10-24';todoDay().loaded=true;todoDay().items=[linked]");
-  assert.doesNotMatch(c.run('renderInlineTodoTemplates()'),/is-added|已添加/,
+  assert.doesNotMatch(c.run('todoTemplateRows(templateState())'),/already-added|data-template-added >/,
     'another date cannot mark the selected future day as added');
   c.run("todoDay().items=[{...linked,date:'2026-10-24'}]");
-  assert.match(c.run('renderInlineTodoTemplates()'),/>当日已添加</);
+  assert.match(c.run('todoTemplateRows(templateState())'),/data-template-added >当日已添加</);
   c.run("todoDay().items[0].deleted_at='2026-10-23T09:00:00Z'");
-  assert.doesNotMatch(c.run('renderInlineTodoTemplates()'),/is-added|已添加/);
+  assert.doesNotMatch(c.run('todoTemplateRows(templateState())'),/already-added|data-template-added >/);
 });
 
 test('the daily page loads common templates immediately and waits for the day before permitting a single click add',async()=>{
@@ -129,24 +129,24 @@ test('the daily page loads common templates immediately and waits for the day be
   await Promise.resolve();
   await c.run("useTodoTemplate('common')");
   assert.equal(c.run('writes.length'),0,'membership must be read before a template can be added');
-  assert.match(c.run('renderInlineTodoTemplates()'),/<button[^>]*disabled/);
+  assert.match(c.run('todoTemplateRows(templateState())'),/<button[^>]*disabled/);
   c.run('finishDay({items:[]})');
   await c.run('reading');
   c.run("todoDay().draft='正在输入的中文草稿';let adding=useTodoTemplate('common')");
   await c.run("useTodoTemplate('common')");
   assert.equal(c.run('writes.length'),1);
   assert.equal(c.run('writes[0].date'),'2026-10-23');
-  assert.match(c.run('renderInlineTodoTemplates()'),/<button[^>]*disabled/);
-  assert.doesNotMatch(c.run('renderInlineTodoTemplates()'),/今日已添加/,'pending optimistic rows are not acknowledged membership');
+  assert.match(c.run('todoTemplateRows(templateState())'),/<button[^>]*disabled/);
+  assert.doesNotMatch(c.run('todoTemplateRows(templateState())'),/data-template-added >/,'pending optimistic rows are not acknowledged membership');
   c.run('finishAdd({...writes[0],completed:false,version:1})');
   await c.run('adding');
   await c.run("useTodoTemplate('common')");
   assert.equal(c.run('writes.length'),1,'an acknowledged template cannot be added again to the same day');
-  assert.match(c.run('renderInlineTodoTemplates()'),/is-added[^>]*disabled/);
+  assert.match(c.run('todoTemplateRows(templateState())'),/already-added[\s\S]*?disabled/);
   assert.equal(c.run('todoDay().draft'),'正在输入的中文草稿');
 });
 
-test('failed inline template adds keep one request identity and retries on the selected future date',async()=>{
+test('failed common template adds keep one request identity and retries on the selected future date',async()=>{
   const c=client();
   c.run(`paintTodos=()=>{};state.todoDate='2026-10-24';todoDay().loaded=true;templateState().loaded=true;
     templateState().items=[{id:'common',text:'未来日常用事项'}];let requests=[],rejectAdd;
@@ -154,18 +154,18 @@ test('failed inline template adds keep one request identity and retries on the s
     let adding=useTodoTemplate('common')`);
   c.run("rejectAdd(new Error('离线暂未添加'))");
   await c.run('adding');
-  assert.doesNotMatch(c.run('renderInlineTodoTemplates()'),/is-added|当日已添加|<button[^>]*disabled/);
+  assert.doesNotMatch(c.run('todoTemplateRows(templateState())'),/already-added|data-template-added >|<button[^>]*disabled/);
   const first=c.run('JSON.stringify(requests[0])');
   c.run("api=async(_path,options)=>{requests.push(options.body);return {...options.body,completed:false,version:1}}");
   await c.run("useTodoTemplate('common')");
   assert.equal(c.run('JSON.stringify(requests[1])'),first);
   assert.equal(c.run('requests[1].date'),'2026-10-24');
-  assert.match(c.run('renderInlineTodoTemplates()'),/>当日已添加</);
+  assert.match(c.run('todoTemplateRows(templateState())'),/data-template-added >当日已添加</);
   c.run("state.todoDate='';todoDay().loaded=true");
-  assert.doesNotMatch(c.run('renderInlineTodoTemplates()'),/is-added|已添加/);
+  assert.doesNotMatch(c.run('todoTemplateRows(templateState())'),/already-added|data-template-added >/);
 });
 
-test('template reads from an earlier selected date cannot replace the current inline list',async()=>{
+test('template reads from an earlier selected date cannot replace the current common list',async()=>{
   const c=client();
   c.run(`paintTodos=()=>{};let templateReads=[];
     api=path=>path==='/todo-templates'?new Promise(resolve=>templateReads.push(resolve)):Promise.resolve({items:[]});
@@ -177,8 +177,8 @@ test('template reads from an earlier selected date cannot replace the current in
   c.run("templateReads[0]({items:[{id:'obsolete',text:'旧请求不得覆盖'}]})");
   await c.run('firstRead');
   await Promise.resolve();
-  assert.match(c.run('renderInlineTodoTemplates()'),/当前选定日期可用/);
-  assert.doesNotMatch(c.run('renderInlineTodoTemplates()'),/旧请求不得覆盖/);
+  assert.match(c.run('todoTemplateRows(templateState())'),/当前选定日期可用/);
+  assert.doesNotMatch(c.run('todoTemplateRows(templateState())'),/旧请求不得覆盖/);
   assert.equal(c.run('templateState().loading'),false);
 });
 
@@ -304,16 +304,16 @@ test('a selected calendar date stays pinned across Beijing midnight and template
   c.put('linked',item('selected-today-linked','2026-10-23',{template_id:'common'}));
   c.run('todoDay().items=[linked]');
   assert.match(c.run('todoTemplateRows(templateState())'),/data-template-added >今日已添加/);
-  assert.match(c.run('renderInlineTodoTemplates()'),/>今日已添加</);
+  assert.match(c.run('todoTemplateRows(templateState())'),/data-template-added >今日已添加</);
   c.setNow('2026-10-23T16:00:00Z');
   c.run('syncTodoDay()');
   assert.equal(c.run('todoDate()'),'2026-10-23');
   assert.match(c.run('todoTemplateRows(templateState())'),/data-template-added >当日已添加/);
-  assert.match(c.run('renderInlineTodoTemplates()'),/>当日已添加</);
+  assert.match(c.run('todoTemplateRows(templateState())'),/data-template-added >当日已添加</);
   await c.run("setTodoPanel('')");
   assert.equal(c.run('todoDate()'),'2026-10-24');
   assert.match(c.run('todoTemplateRows(templateState())'),/data-template-added hidden>今日已添加/);
-  assert.doesNotMatch(c.run('renderInlineTodoTemplates()'),/is-added|已添加/);
+  assert.doesNotMatch(c.run('todoTemplateRows(templateState())'),/already-added|data-template-added >/);
   assert.equal(c.run("todoDay('2026-10-23').items[0].date"),'2026-10-23');
 });
 
@@ -385,6 +385,15 @@ test('calendar browsing handles leap months and year boundaries without changing
   c.run("resetSessionIndexes();state.me={id:'another-user'};todoDay()");
   assert.equal(c.run('todosState.calendarMonth'), '');
   assert.equal(c.run('todosState.calendarDate'), '');
+});
+
+test('calendar starts with one completion summary and keeps full statistics inside details',()=>{
+  const c=client();
+  c.put('doneTask',item('done','2026-10-23',{completed:true}));
+  c.run("monthSnapshot={month:'2026-10',owner:monthOwner(),days:new Map([['2026-10-23',[doneTask]]])}");
+  const html=c.run("todoCalendar('2026-10-23')");
+  assert.match(html,/<details class="todo-stat-details"><summary>.*本月完成 1\/1 件.*<\/summary>/);
+  assert.match(html,/todo-calendar-stats[\s\S]*活跃天数[\s\S]*完成率[\s\S]*100%[\s\S]*<\/details>/);
 });
 
 test('daily list escapes text and renders checked items without inline styles', () => {

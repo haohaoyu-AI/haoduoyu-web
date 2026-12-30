@@ -362,7 +362,7 @@ function buddyHomeDescription(who, info) {
   const setting = [info.provider, buddyHomeLabel(info)].filter(Boolean).join(" · ");
   const hint = !info.options.length ? "请到 Orca 打开" + buddyChatName(who) + "的主聊天，调整模型和推理强度。" :
     buddyHomeChange ? "正在核对设置。" : buddyHomeBusy(who) ? "正在办事，办完后可调整。" :
-    info.busy === null ? "暂时无法确认是否空闲。" : "可在发送旁调整模型和强度。";
+    info.busy === null ? "暂时无法确认是否空闲。" : "可在顶部的对话方式里调整模型和强度。";
   return buddyChatName(who) + "的 Orca 主聊天 · " + setting + "。" + hint;
 }
 function buddyHomeSelect(who, info) {
@@ -372,7 +372,7 @@ function buddyHomeSelect(who, info) {
   if (!info.options.length) return `<details class="buddy-home-info"><summary class="buddy-model-pick" data-active="true" ` +
     `aria-label="${title}" title="${title}">${label}</summary><div class="buddy-home-card">` +
     `<strong>${buddyChatName(who)} · Orca 主聊天</strong><p>${e([info.provider, info.model || "模型未报告"].filter(Boolean).join(" · "))}` +
-    `<br>推理强度 · ${effort || "未报告"}</p>请到 Orca 打开${buddyChatName(who)}的主聊天调整。上方「模型直连」只打开独立对话。</div></details>`;
+    `<br>推理强度 · ${effort || "未报告"}</p>请到 Orca 打开${buddyChatName(who)}的主聊天调整。「模型直连」只打开独立对话。</div></details>`;
   const current = info.options.findIndex(pair => buddyHomePair(pair, info));
   const locked = buddyHomeLocked(who);
   const options = info.options.map((pair, i) =>
@@ -407,6 +407,14 @@ function buddyModelSelect() {
     `${valid ? "" : '<option selected disabled value="">重新选择</option>'}${choices}</select></label>`;
 }
 // 独立直聊始终有单独的入口，不改变阿雅或二哈下一条消息的选择。
+function buddyChannelLabel() {
+  const view = buddyChatView, who = view.who;
+  if (!buddyChatReady()) return "";
+  if (Object.hasOwn(BUDDY_CLI, who)) return "直连 · " + e(BUDDY_CLI[who].split(" · ").at(-1));
+  if (view.unreachable) return "未连接 · 重试";
+  if (buddyAgent(who)) return buddyOptions(who).length ? "固定助手" : "未连接 · 重试";
+  return "Orca";
+}
 function buddyDirectSelect() {
   if (!buddyChatReady()) return "";
   const who = buddyChatView.who, active = Object.hasOwn(BUDDY_CLI, who);
@@ -547,7 +555,12 @@ export function renderBuddyChat({enter = false} = {}) {
 <div class="buddy-chat-head">
 <button class="icon-button site-back" type="button" aria-label="返回" title="返回">${icon("arrow", 20)}</button>
 <div class="buddy-chat-tabs" id="buddy-chat-tabs" role="tablist" aria-label="和谁聊">${buddyChatTabs()}</div>
-<div id="buddy-direct">${buddyDirectSelect()}</div>
+<details id="buddy-direct" class="buddy-channels">
+<summary id="buddy-channel-name" class="buddy-model-pick" title="对话方式与模型">${buddyChannelLabel()}</summary>
+<div class="buddy-channel-panel">
+<div id="buddy-model">${buddyModelSelect()}</div>
+<p>直连模型使用独立对话，不沿用搭子的聊天记录和记忆。</p>
+<div id="buddy-direct-options">${buddyDirectSelect()}</div></div></details>
 <button type="button" class="buddy-chat-more-btn" id="buddy-chat-more" data-action="buddy-chat-menu" aria-label="更多" aria-haspopup="menu" ` +
     `aria-expanded="${view.menuOpen}" aria-controls="buddy-chat-menu">⋯${dot}</button>
 <div class="buddy-chat-popover" id="buddy-chat-menu" role="menu" aria-label="聊天选项"${view.menuOpen ? "" : " hidden"}>
@@ -562,7 +575,6 @@ ${buddyChatTools()}<div id="buddy-chat-options">${buddyChatMenuHtml()}</div></di
     `autocomplete="off" aria-label="跟${e(buddyChatName(who))}说的话" placeholder="跟${e(buddyChatName(who))}说…">${e(usable ? view.drafts[who] : "")}</textarea>
 <button type="button" class="buddy-chat-mic" data-action="buddy-chat-mic"${usable ? "" : " disabled"}
  aria-label="语音输入：先转成字，核对后再发" title="语音输入：先转成字，核对后再发">${buddyChatMicIcon}</button>
-<div id="buddy-model">${buddyModelSelect()}</div>
 <button type="submit" class="buddy-chat-send"${usable ? "" : " disabled"}>发送</button></div>
 <p class="form-message" id="buddy-chat-problem" role="alert">${e(buddyChatProblem(who))}</p></form></section>`;
 }
@@ -575,7 +587,8 @@ function buddyChatSet(root, id, html) {
 function buddyChatPaintTop(root) {
   const view = buddyChatView;
   buddyChatSet(root, "buddy-chat-tabs", buddyChatTabs());
-  buddyChatSet(root, "buddy-direct", buddyDirectSelect());
+  buddyChatSet(root, "buddy-channel-name", buddyChannelLabel());
+  buddyChatSet(root, "buddy-direct-options", buddyDirectSelect());
   buddyChatSet(root, "buddy-model", buddyModelSelect());
   const more = root.querySelector("#buddy-chat-more");
   if (more) {
@@ -935,6 +948,8 @@ function buddyChatListen() {
           !buddyChatRoot()?.contains(event.target)) return;
       buddyChatActivity();
       if (!buddyChatReady()) return;
+      const channels = event.target.closest?.(".buddy-channels");
+      if (channels) channels.open = false;
       if (id === "buddy-home-select") { void buddyHomePick(event.target); return; }
       if (id === "buddy-direct-select") {
         if (Object.hasOwn(BUDDY_CLI, value)) {
@@ -1061,6 +1076,8 @@ function buddyChatOutsideClick(event) {
   buddyChatActivity();
   const info = buddyChatRoot()?.querySelector(".buddy-home-info[open]");
   if (info && !info.contains(event.target)) info.open = false;
+  const channels = buddyChatRoot()?.querySelector(".buddy-channels[open]");
+  if (channels && !channels.contains(event.target)) channels.open = false;
   if (!buddyChatView.menuOpen) return;
   if (event.target?.closest?.(".buddy-chat-tools button,.buddy-chat-tools a")) { buddyChatCloseMenu(); return; }
   if (event.target?.closest?.("#buddy-chat-menu,#buddy-chat-more")) return;
@@ -1135,6 +1152,8 @@ function buddyChatKeydown(event) {
   if (event.key === "Escape") {
     const info = buddyChatRoot()?.querySelector(".buddy-home-info[open]");
     if (info) { info.open = false; return; }
+    const channels = buddyChatRoot()?.querySelector(".buddy-channels[open]");
+    if (channels) { channels.open = false; channels.querySelector("summary")?.focus(); return; }
   }
   if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229 && buddyChatView.menuOpen) {
     buddyChatCloseMenu();
@@ -1447,7 +1466,7 @@ export async function reloadBuddyChat(target) {
   try {
     await loadBuddyChat();
     if (target.isConnected && buddyChatReady() && !buddyChatView.error)
-      toast("暂时没有可切换的模型。上方「模型直连」可打开独立对话。", false, true);
+      toast("暂时没有可切换的模型。「模型直连」可打开独立对话。", false, true);
   } finally { target.disabled = false; }
 }
 // 在账号安全里撤销本机后，返回鱼搭子时也不能先画上一次读到的记录。

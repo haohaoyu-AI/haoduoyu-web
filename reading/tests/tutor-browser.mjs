@@ -120,7 +120,7 @@ test('打开只问选中的这一句；其余都等本人点；答过的直接�
   assert.equal(s.sent.length,4,'同一句再打开不重新提问');
   assert.equal(await box.locator('.answer').count(),4,'追问和点过的几样也都还在');
   assert.ok(await button('段落大意').isDisabled());
-  await button('更多').first().click();
+  await button('回答操作').first().click();
   await button('重新回答').click();
   await box.getByText('新的',{exact:true}).waitFor();
   assert.equal(s.sent.length,5);
@@ -289,7 +289,7 @@ test('边写边显示：先露核心回答，正在选的字不丢，不自己�
   for(let n=10;n<model.length;n+=5)await grow(model.slice(0,n));
   assert.equal(await box.locator('.answer-text>p').count(),3);
   assert.equal(await box.getByText('这两句写的是').isVisible(),false,'展开说明先收着');
-  assert.equal(await button('存笔记').count()+await button('复制').count()+await button('更多').count(),0,'没写完不能存');
+  assert.equal(await button('存笔记').count()+await button('复制').count()+await button('回答操作').count(),0,'没写完不能存');
   assert.equal(await core.evaluate(n=>n.lastChild===window.kept),true,'没有重画');
   assert.equal(await page.evaluate(()=>String(getSelection())),'潮水涨满');
   await done(model.replace('早晨','清晨'));
@@ -331,14 +331,14 @@ test('停下：写出来的留着、注明没写完，不能存也不进缓存�
   await button('存笔记').nth(1).waitFor();
   assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)).filter(Boolean),[model,'在水面。']);
   // 重新回答时停下，原来那份还能看回来，也没有被盖掉。
-  await button('更多').first().click();
+  await button('回答操作').first().click();
   await button('重新回答').click();
   await grow('换一种',4);
   assert.equal((await asked())[4].fresh,true);
   await halt();
   await button('看原来的回答').click();
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();
-  await button('更多').first().click();
+  await button('回答操作').first().click();
   await button('重新回答').click();
   await nth(5);
   await halt();
@@ -428,7 +428,7 @@ test('书童说说有什么关系：写到一半关掉再开，照样接着取�
   await button('别处划过的').click();
   await button('书童说说有什么关系').click();
   await card.waitFor();
-  await card.getByRole('button',{name:'更多',exact:true}).click();
+  await card.getByRole('button',{name:'回答操作',exact:true}).click();
   await card.getByRole('button',{name:'讲深一点'}).click();
   await sent(3);await page.waitForTimeout(200);
   await shut();await open(other);
@@ -642,7 +642,7 @@ test('讲深一点：用深的一档、更细的问法，带的摘录一样，�
   const {page,box,open,button,done,asked}=await writing(t);
   await open({chapter:'整章'});
   await done(model);
-  await button('更多').click();
+  await button('回答操作').click();
   await button('讲深一点').click();
   await done('关键在一个「悬」字。\n\n先说水，再说风。',1);
   await box.getByText('先说水，再说风。').waitFor();
@@ -652,7 +652,7 @@ test('讲深一点：用深的一档、更细的问法，带的摘录一样，�
   assert.equal(first.question,prompts.ask);
   assert.match(second.question,/讲深一点/);
   assert.match(second.question,/不要提摘录之后/);
-  await button('更多').first().click();
+  await button('回答操作').first().click();
   assert.ok(await button('讲深一点').isDisabled(),'讲过就不重复');
   assert.equal(await button('讲深一点').count(),1);
   await button('本章概括').click();
@@ -661,7 +661,7 @@ test('讲深一点：用深的一档、更细的问法，带的摘录一样，�
   await box.getByLabel('接着问').fill('风从哪来？');
   await box.getByLabel('接着问').press('Enter');
   await done('从海上来。',3);
-  await box.locator('.answer').last().getByRole('button',{name:'更多',exact:true}).click();
+  await box.locator('.answer').last().getByRole('button',{name:'回答操作',exact:true}).click();
   await box.locator('.answer').last().getByRole('button',{name:'讲深一点'}).click();
   await done('海上白天起风。',4);
   await button('更多话题').click();
@@ -736,7 +736,7 @@ test('选中的原文只占一行，点一下看全；话题最多先露三个�
   assert.ok(await line.evaluate(n=>n.offsetHeight>80&&n.getAttribute('aria-expanded')==='true'));
   await line.click();
   assert.match((await asked())[0].question,/完整译文/,'选了一大段，译文放进展开');
-  assert.deepEqual(await box.locator('.tutor-chips button:visible').allInnerTexts(),['段落大意','本章概括','人物典故','更多']);
+  assert.deepEqual(await box.locator('.tutor-chips button:visible').allInnerTexts(),['段落大意','本章概括','人物典故','更多话题']);
   await button('更多话题').click();
   assert.equal(await button('更多话题').count(),0);
   assert.ok(await button('引申').isVisible());

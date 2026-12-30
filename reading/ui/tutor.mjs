@@ -129,7 +129,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
             if(!signal.aborted)keep.replaceChildren(error.message+' ',button('再放一次',()=>void put(),'text-button'));});
         void put();
       }
-      const more=el('div',null,'answer-more'),open=button('更多',()=>{
+      const more=el('div',null,'answer-more'),open=button('回答操作',()=>{
         more.hidden=!more.hidden;
         open.setAttribute('aria-expanded',String(!more.hidden));
         if(deeper)deeper.disabled=here.items.some(i=>i.of===id);
@@ -377,10 +377,10 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
         offer(name,make[name]().label,()=>{const spec=make[name]();card({id:name,kind:name,title:spec.label,...spec},{show:true});});
       if(library)offer('link','别处划过的',chip=>void showLinks(source,chip));
     }
-    // 最多先露三个，其余收在「更多」里。
+    // 最多先露三个，其余收在「更多话题」里。
     const spare=[...chips.children].slice(3);
     if(spare.length){
-      const all=button('更多',()=>{
+      const all=button('更多话题',()=>{
         all.remove();
         for(const chip of spare)chip.hidden=false;
         spare[0].focus({preventScroll:true});

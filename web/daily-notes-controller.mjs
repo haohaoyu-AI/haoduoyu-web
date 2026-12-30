@@ -980,7 +980,8 @@ async function handleEntryAction(target, entries) {
 }
 function focusNoteCard(id, action) {
   const card = [...document.querySelectorAll('#daily-notes .note-entry-saved')].find(node => node.dataset.noteEntry === id);
-  card?.querySelector('[data-note-entry-action="' + action + '"]')?.focus?.({preventScroll:false});
+  const selector = action === 'delete' ? '[data-note-more]' : '[data-note-entry-action="' + action + '"]';
+  card?.querySelector(selector)?.focus?.({preventScroll:false});
 }
 /** Timeline open/back and sort order. Returns whether the click was one of these. */
 // Page state lives in data-history-sort / data-history-open-day so the root never matches the button selectors below.
@@ -1176,11 +1177,13 @@ function registerDailyNotesSurfaceEvents() {
   document.addEventListener('click', event => {
     const more = event.target.closest('[data-note-more]');
     if (more && more.closest('#daily-notes')) { event.preventDefault(); openNoteMenu(more); return; }
-    const edit = event.target.closest('[data-note-menu-edit]');
+    const edit = event.target.closest('[data-note-menu-edit],[data-note-menu-delete]');
     if (edit) {
       event.preventDefault(); closePopover({restoreFocus:false});
       const id = edit.dataset.noteId;
-      document.querySelector('#notes-entry-list [data-note-entry="' + id + '"] [data-note-entry-action="edit"]')?.click();
+      const card = document.querySelector('#notes-entry-list [data-note-entry="' + id + '"]');
+      const button = card?.querySelector(edit.hasAttribute('data-note-menu-delete') ? '.note-entry-bin' : '[data-note-entry-action="edit"]');
+      if (button && !button.hidden && !button.disabled) button.click();
       return;
     }
     const todo = event.target.closest('[data-note-todo]');
@@ -1286,9 +1289,13 @@ function openNoteMenu(trigger) {
     return;
   }
   // 手机上每条的「编辑」收进这里（2026-12-16 清爽版），点那条文字也能改。
-  const edit = isMobileLayout() ? `<button type="button" role="menuitem" data-note-menu-edit ${attr}>✎ 编辑</button>` : '';
-  popover(trigger, edit + (trigger.dataset.inPool ? '' : `<button type="button" role="menuitem" data-note-idea="add" ${attr}>💡 放进想法池</button>`) +
-    `<button type="button" role="menuitem" data-note-todo ${attr}>✓ 转成待办</button>` + extra, menu);
+  const edit = isMobileLayout() ? `<button type="button" role="menuitem" data-note-menu-edit ${attr}>编辑</button>` : '';
+  const bin = trigger.closest('[data-note-entry]')?.querySelector('.note-entry-bin');
+  const remove = bin && !bin.hidden && !bin.disabled ?
+    `<button type="button" role="menuitem" data-note-menu-delete ${attr}>删除</button>` : '';
+  const idea = trigger.dataset.inPool ? '' : `<button type="button" role="menuitem" data-note-idea="add" ${attr}>放进想法池</button>`;
+  const tools = trigger.dataset.ready ? idea + `<button type="button" role="menuitem" data-note-todo ${attr}>转成待办</button>` + extra : '';
+  popover(trigger, edit + tools + remove, menu);
 }
 function noteToTodo(id) {
   const [, item] = findNote(id);

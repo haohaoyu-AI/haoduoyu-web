@@ -702,7 +702,8 @@ function onReviewKeydown(event) {
   }
   if (event.target.matches('[data-review-secondary]') && ['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) {
     event.preventDefault();
-    const ids = REVIEW_SECTION_GROUPS.flatMap(([, , groupIds]) => groupIds);
+    const ids = REVIEW_SECTION_GROUPS.flatMap(([, , groupIds]) => groupIds)
+      .filter(id => root()?.querySelector(`#review-secondary-${id}`)?.offsetWidth);
     const current = vm.secondary === 'review' ? 'rules' : vm.secondary, index = Math.max(0, ids.indexOf(current));
     vm.secondary = event.key === 'Home' ? ids[0] : event.key === 'End' ? ids.at(-1) : ids[(index + (event.key === 'ArrowRight' ? 1 : ids.length-1)) %
       ids.length];
@@ -738,6 +739,11 @@ function registerEvents() {
     const target = event.target;
     const node = root();
     if (!node?.contains(target) || vm.loading || vm.error) return;
+    if (target.matches('.review-more')) {
+      node.querySelector(`#review-secondary-${target.value}`)?.click();
+      root()?.querySelector('.review-more')?.focus({preventScroll:true});
+      return;
+    }
     if (reviewAiInput(target)) return;
     if (target.dataset.reviewTrend) { changeTrend(target); return; }
     if (!target.dataset.reviewFilter) return;
