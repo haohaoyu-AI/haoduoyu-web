@@ -1914,8 +1914,8 @@ async function latestGlobalSnapshot(tx, scope3) {
   return full?.value?.index?.snapshot_format === "haoduoyu-workbench-snapshot-v2" && Array.isArray(full.value.index.entities) && hash(full.value.index.global_content_hash) ? full : null;
 }
 function snapshotExcludesEntity(snapshot, row) {
-  const marker = row?.window_exclusion, value = snapshot?.value;
-  return Boolean(value?.index && marker && row.server && !row.dirty && hash(marker.manifest_hash) && marker.manifest_hash === value.index.manifest_hash && marker.version === row.server.version && marker.updated_at === row.server.updated_at && marker.date === row.server.date && marker.snapshot_hash === (row.snapshot_hash ?? null));
+  const marker2 = row?.window_exclusion, value = snapshot?.value;
+  return Boolean(value?.index && marker2 && row.server && !row.dirty && hash(marker2.manifest_hash) && marker2.manifest_hash === value.index.manifest_hash && marker2.version === row.server.version && marker2.updated_at === row.server.updated_at && marker2.date === row.server.date && marker2.snapshot_hash === (row.snapshot_hash ?? null));
 }
 function matchesSnapshotEntity(expected, row, date2) {
   const server = row?.server, actualDate = server?.entity_type === "unscheduled_todo" ? null : server?.date;
@@ -8826,7 +8826,7 @@ var init_focus_controller = __esm({
     capSeconds = (s) => s?.planned_seconds || 86400;
     refreshSeq = 0, lastFocusRead = 0;
     focusOwner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id, state.me?.recordingScope, canPlan()]);
-    readFocusCurrent = createFocusRead((marker) => api("/focus/current", { headers: { "X-Focus-Check": marker } }), focusOwner);
+    readFocusCurrent = createFocusRead((marker2) => api("/focus/current", { headers: { "X-Focus-Check": marker2 } }), focusOwner);
     draft = { minutes: 25, todo: null };
     WEEK = ["一", "二", "三", "四", "五", "六", "日"];
     statsKey = "";
@@ -9685,14 +9685,14 @@ var init_todo_templates = __esm({
 function todoNoteField(item, { pending = false, editing = null, error: error2 = "", date: date2 = "", future = false, hasDraft = false } = {}) {
   const active6 = editing?.id === item.id;
   const alert = error2 && (active6 || hasDraft) ? `<span class="todo-note-error" role="alert">${e(error2)}</span>` : "";
-  const marker = future ? ` data-future="1"` : "";
+  const marker2 = future ? ` data-future="1"` : "";
   if (active6) {
     const editable = pending ? "false" : "true";
-    return `<span class="todo-note-hit todo-note-text todo-note-input" data-todo-note-input role="textbox" contenteditable="${editable}" enterkeyhint="done" spellcheck="false" aria-multiline="false" aria-label="备注" data-id="${e(item.id)}" data-date="${e(date2)}"${marker}>${e(editing.text ?? "")}</span>${alert}`;
+    return `<span class="todo-note-hit todo-note-text todo-note-input" data-todo-note-input role="textbox" contenteditable="${editable}" enterkeyhint="done" spellcheck="false" aria-multiline="false" aria-label="备注" data-id="${e(item.id)}" data-date="${e(date2)}"${marker2}>${e(editing.text ?? "")}</span>${alert}`;
   }
   const label = hasDraft ? "恢复备注草稿" : item.note ? "编辑备注" : "添加备注";
   const text = hasDraft ? label : item.note ? `<span class="todo-note-text">${e(item.note)}</span>` : "";
-  return `<button class="todo-note-hit${item.note ? "" : " is-empty"}" type="button" data-action="todo-note" data-id="${e(item.id)}" data-date="${e(date2)}"${marker} aria-label="${label}"${pending ? " disabled" : ""}>${text}</button>${alert}`;
+  return `<button class="todo-note-hit${item.note ? "" : " is-empty"}" type="button" data-action="todo-note" data-id="${e(item.id)}" data-date="${e(date2)}"${marker2} aria-label="${label}"${pending ? " disabled" : ""}>${text}</button>${alert}`;
 }
 var init_todo_note_field = __esm({
   "web/pages/todo-note-field.mjs"() {
@@ -32124,28 +32124,44 @@ var init_ai_reports_controller = __esm({
   }
 });
 
-// web/buddy-citations.mjs
-function buddyCitations(row, who2, rich) {
-  const text = String(row.text || ""), marker = "\n\n出处\n";
+// reading/citations.mjs
+function parseCitations(text) {
   const at2 = text.lastIndexOf(marker);
-  if (who2 !== "agent-shutong" || row.from || row.fromHome || row.isLiveProgress || at2 <= 0) return rich(text);
+  if (at2 <= 0) return null;
   const body4 = text.slice(0, at2), lines = text.slice(at2 + marker.length).split("\n");
-  const links = /* @__PURE__ */ new Map(), sources = [];
+  const sources = /* @__PURE__ */ new Map();
   for (const line of lines) {
     const match = /^\[([1-9]\d?)\] 《([^《》\r\n]{1,300})》第 ([1-9]\d{0,5}) 章(?: (.{1,300}))?$/u.exec(line);
-    if (!match || +match[1] !== sources.length + 1) return rich(text);
+    if (!match || +match[1] !== sources.size + 1) return null;
     const [, number3, title, chapter, heading3 = ""] = match, label = "[" + number3 + "]";
-    if (!body4.includes(label) || !title.trim()) return rich(text);
-    const hash2 = new URLSearchParams({ cite: title, chapter, heading: heading3 });
-    const anchor2 = (word) => `<a href="/reading/#${e(hash2)}" target="_blank" rel="noopener noreferrer" title="回到原文 · ${e(line)}">${e(word)}</a>`;
-    links.set(label, anchor2(label));
-    sources.push(anchor2(line));
+    if (!body4.includes(label) || !title.trim()) return null;
+    const href = "/reading/#" + new URLSearchParams({ cite: title, chapter, heading: heading3 });
+    sources.set(label, { line, title, chapter: Number(chapter) - 1, heading: heading3, href });
   }
-  return body4.split(/(\[\d{1,2}\])/).map((part) => links.get(part) || rich(part)).join("") + marker + sources.join("\n");
+  return { body: body4, sources };
+}
+var marker;
+var init_citations = __esm({
+  "reading/citations.mjs"() {
+    marker = "\n\n出处\n";
+  }
+});
+
+// web/buddy-citations.mjs
+function buddyCitations(row, who2, rich) {
+  const text = String(row.text || "");
+  if (who2 !== "agent-shutong" || row.from || row.fromHome || row.isLiveProgress) return rich(text);
+  const found = parseCitations(text);
+  if (!found) return rich(text);
+  const { body: body4, sources } = found;
+  const anchor2 = ({ href, line }, word = line) => `<a href="${e(href)}" target="_blank" rel="noopener noreferrer" title="回到原文 · ${e(line)}">${e(word)}</a>`;
+  const words = body4.split(/(\[\d{1,2}\])/).map((part) => sources.has(part) ? anchor2(sources.get(part), part) : rich(part));
+  return words.join("") + marker + [...sources.values()].map((source) => anchor2(source)).join("\n");
 }
 var init_buddy_citations = __esm({
   "web/buddy-citations.mjs"() {
     init_dom();
+    init_citations();
   }
 });
 
@@ -36218,9 +36234,9 @@ function nextFence(fence, line) {
   if (!fence) {
     const match = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
     if (!match) return null;
-    const marker = match[1];
-    if (marker[0] === "`" && match[2].includes("`")) return null;
-    return { char: marker[0], length: marker.length };
+    const marker2 = match[1];
+    if (marker2[0] === "`" && match[2].includes("`")) return null;
+    return { char: marker2[0], length: marker2.length };
   }
   const close = line.trim().match(/^(`{3,}|~{3,})$/);
   return close && close[1][0] === fence.char && close[1].length >= fence.length ? null : fence;
@@ -36285,8 +36301,8 @@ function charCountLabel(content3) {
   return chars ? `约 ${chars.toLocaleString("zh-CN")} 字` : "";
 }
 function copyButton(action2, id2 = "", block2 = "") {
-  const marker = (id2 ? ` data-prompt-id="${e(id2)}"` : "") + (block2 ? ` data-prompt-block="${e(block2)}"` : "");
-  return `<button type="button" class="btn" data-review-action="${action2}"${marker}>复制完整提示词</button>`;
+  const marker2 = (id2 ? ` data-prompt-id="${e(id2)}"` : "") + (block2 ? ` data-prompt-block="${e(block2)}"` : "");
+  return `<button type="button" class="btn" data-review-action="${action2}"${marker2}>复制完整提示词</button>`;
 }
 function card3(title, note, time3, content3, action2, key = "") {
   const long = String(content3).split("\n").length > 10 || String(content3).length > 600;

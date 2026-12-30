@@ -295,7 +295,8 @@ function buddyChatTheirs(row, who, gate) {
     `<p class="buddy-chat-sub buddy-chat-from">${e(buddyChatName(row.from))}</p>` : "";
   const cls = "buddy-chat-bubble" + (confirm ? " is-confirm" : "") + (refused ? " is-refused" : "") + (row.isLiveProgress ? " is-progress" : "");
   return `<div class="buddy-chat-msg buddy" data-id="${e(row.id)}" data-tag="${e(row.tag || "said")}">${from}` +
-    `<div class="${cls}">${prog}<div class="buddy-chat-txt">${buddyCitations(row, who, buddyChatRich)}</div>${row.find ? buddyFindCard(row.find) : ""}${actions}</div></div>`;
+    `<div class="${cls}">${prog}<div class="buddy-chat-txt">${buddyCitations(row, who, buddyChatRich)}</div>` +
+    `${row.find ? buddyFindCard(row.find) : ""}${actions}</div></div>`;
 }
 function buddyChatApplyCard() {
   const view = buddyChatView, code = view.code && Date.parse(view.code.expires_at) > Date.now() ? view.code.code : "";
