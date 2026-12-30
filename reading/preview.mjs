@@ -10,6 +10,7 @@ import {handleReadingAPI} from './gateway.mjs';
 import {digest} from '../src/security.mjs';
 import {secret,simulatedDrive} from './tests/server-drive-fixture.mjs';
 import {fillShelf,simulatedTutor} from './tests/sample-shelf.mjs';
+import {simulatedFocus} from './tests/sample-focus.mjs';
 
 const types = {webp:'image/webp',jpg:'image/jpeg',png:'image/png',html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',svg:'image/svg+xml',
   css:'text/css',wasm:'application/wasm',txt:'text/plain',ttf:'font/ttf'};
@@ -34,7 +35,7 @@ export function syntheticEnvironment(origin) {
 // 假云盘、假问答都只活在这个进程里。书、划线和回答全是现编的。
 export async function startPreview(port=0,{cloud=true,answer}={}) {
   let origin, test;
-  const drive=simulatedDrive(),tutor=simulatedTutor(answer),speech={heard:[],fail:0,wait:0},entries={saved:new Map(),refs:[],refuse:()=>0};
+  const drive=simulatedDrive(),tutor=simulatedTutor(answer),speech={heard:[],fail:0,wait:0},entries={saved:new Map(),refs:[],refuse:()=>0},focus=simulatedFocus();
   if(cloud){
     await fillShelf(drive);
     const real=globalThis.fetch;
@@ -68,6 +69,12 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
         const row=entries.saved.get(id);
         return path.includes('/operations/')?ok(row?{found:true,...row}:{found:false}):row?ok(row):res.writeHead(404).end();
       }
+      if (path.startsWith('/api/v1/focus/')) {
+        const chunks=[];
+        for await(const chunk of req)chunks.push(chunk);
+        const {status,body}=await focus.reply(req.method,path.slice(14),chunks.length?JSON.parse(Buffer.concat(chunks)):null,req.headers);
+        return res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(body));
+      }
       // 假转写：只记下收到什么，回一句现编的话。
       if (path==='/api/v1/speech/transcribe') {
         let size=0;
@@ -88,6 +95,9 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
         return Readable.fromWeb(result.body).on('error',()=>res.destroy()).pipe(res);
       }
       if (path==='/'||path==='/reading') return res.writeHead(302,{Location:'/reading/'}).end();
+      // 皮肤和颜色用工作台的同一份。
+      if (path==='/skin-init.js'||path==='/tokens.css') return res.writeHead(200,{'Content-Type':types[path.split('.').pop()],'Cache-Control':'no-store'})
+        .end(await readFile(new URL('../public'+path,import.meta.url)));
       if (!/^\/reading\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]*$/.test(path) || path.includes('..')) return res.writeHead(404).end();
       const file = path==='/reading/'?'/reading/index.html':path;
       const content = await readFile(new URL('./dist'+file,import.meta.url));
@@ -102,7 +112,7 @@ export async function startPreview(port=0,{cloud=true,answer}={}) {
   test=syntheticEnvironment(origin);
   if(cloud)Object.assign(test.env,{DRIVE_ARCHIVE_AUDIO:secret,DRIVE_ARCHIVE_SYNC_TOKEN:'synthetic-only-'.repeat(3)});
   delete test.env.READING_DB;
-  return {origin,drive,tutor,speech,entries,env:test.env,cookie:test.cookie,close(){server.closeAllConnections();server.close();test.close();}};
+  return {origin,drive,tutor,speech,entries,focus,env:test.env,cookie:test.cookie,close(){server.closeAllConnections();server.close();test.close();}};
 }
 if (import.meta.url === pathToFileURL(process.argv[1]||'').href) {
   const {origin} = await startPreview(Number(process.env.PORT||8797));

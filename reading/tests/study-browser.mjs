@@ -149,7 +149,7 @@ try{
   assert.ok(Math.abs(await p.locator('#viewport').evaluate(v=>v.scrollTop)-before)<2,'从工作台回来保持原位置');
   await p.locator('#viewport').evaluate(v=>v.scrollTop=0);
   await p.waitForTimeout(1200);
-  await p.locator('#reader-tutor .napping img').evaluate(img=>img.decode());
+  await p.locator('#reader-tutor .book-cat img').evaluate(img=>img.decode());
   await shot(p,'04-reader');
   console.log('✓ 分卷、整理、分开找书、切换工作台');
   await p.click('#reader-tutor');
@@ -177,7 +177,7 @@ try{
   await ask(p,'苏轼是谁？',1);
   await p.locator('.person-page').waitFor();
   await p.locator('.portrait-thumb img').evaluate(image=>image.decode());
-  await p.locator('.awake-cat .listening img').evaluate(img=>img.decode());
+  await p.locator('.awake-cat .book-cat img').evaluate(img=>img.decode());
   assert.equal(await p.locator('#reader-tutor').isVisible(),false);
   await shot(p,'05-person');
   await p.click('.portrait-thumb');await p.locator('#panel .portrait-full').waitFor();await p.click('#close');

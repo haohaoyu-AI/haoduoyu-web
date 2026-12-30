@@ -3,10 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#faf9f5">
+  <meta name="theme-color" content="#f7f6f2" data-warm-color="#e8c3ae">
   <meta name="referrer" content="no-referrer">
   <title>书房 · 好多鱼</title>
   <link rel="icon" type="image/svg+xml" href="./fish.svg">
+  <!-- 颜色和皮肤用工作台的同一份，先认皮肤再画第一屏。 -->
+  <script src="/skin-init.js"></script>
+  <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -25,7 +28,7 @@
     </div></header>
     <main class="wrap library-main">
       <section id="resume" hidden></section>
-      <section id="memory" aria-label="旧划线" hidden></section>
+      <section id="quote" aria-label="今日金句" hidden></section>
       <div class="rail">
         <h2 id="heading">书架</h2>
         <div id="filters" aria-label="筛选"></div>
@@ -41,7 +44,6 @@
       <div class="grid" id="books"></div>
       <button id="find-more" class="text-button" hidden></button>
       <section id="problems" hidden></section>
-      <button id="memory-on" class="text-button" hidden>每天看一条旧划线</button>
     </main>
   </div>
   <section id="record" hidden aria-label="这本书的记录">
@@ -62,6 +64,7 @@
         <button id="mark-spot" class="control" aria-label="书签" aria-pressed="false"><i data-icon="mark"></i></button>
         <button id="reader-notes" class="control" aria-haspopup="dialog" aria-label="这本书的笔记"><i data-icon="note"></i></button>
         <button id="reader-tutor" class="control" aria-label="小书童"><i data-icon="tutor"></i></button>
+        <button id="timer" class="control" aria-label="定时" aria-haspopup="dialog" hidden></button>
         <button id="tune" class="control" aria-label="阅读设置" aria-haspopup="dialog"><b>Aa</b></button>
       </div>
     </header>
@@ -69,6 +72,7 @@
       <button id="return-position">回到刚才读到的地方</button>
       <button id="continue-here">从这里继续读</button>
     </div>
+    <p id="timer-news" class="unseen" role="status"></p>
     <button id="recall" hidden>上次读到哪了？</button>
     <div id="viewport" tabindex="0"><article id="text"></article></div>
     <footer class="reader-bar pager">

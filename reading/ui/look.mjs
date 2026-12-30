@@ -1,13 +1,14 @@
 // 阅读页的样子：纸张、字体、字号、行距。只记本人选过的，没选过的跟着默认走，以后换默认也不用再搬一次。
-export const themes=[['white','白'],['paper','暖白'],['sage','浅绿'],['night','夜间']];
+// 「自动」不记：平时白底黑字，工作台用夜航皮肤时换成夜间。
+export const themes=[[undefined,'自动'],['white','白'],['paper','暖白'],['sage','浅绿'],['night','夜间']];
 export const fonts=[['sans','黑体'],['serif','宋体']];
 export const lines=[[1.6,'紧凑'],[1.95,'标准'],[2.35,'宽松']];
 const sizes=[16,18,20,24,28];
-export const usual=phone=>({theme:'white',font:'sans',size:phone?19:21,line:1.95});
+export const usual=(phone,dark=false)=>({theme:dark?'night':'white',font:'sans',size:phone?19:21,line:1.95});
 // 上一版的默认。它自己存过一次就会把这三个值写进去，所以碰到这三个值不当成本人选的。
 const before={theme:'paper',size:20,line:1.95};
 const valid={
-  theme:v=>themes.some(([k])=>k===v),font:v=>fonts.some(([k])=>k===v),
+  theme:v=>v!==undefined&&themes.some(([k])=>k===v),font:v=>fonts.some(([k])=>k===v),
   size:v=>Number.isFinite(v)&&v>=12&&v<=40,line:v=>Number.isFinite(v)&&v>=1.2&&v<=3
 };
 const same=(k,a,b)=>k==='theme'||k==='font'?a===b:Math.abs(a-b)<.001;
