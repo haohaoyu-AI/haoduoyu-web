@@ -1715,15 +1715,15 @@ function keepTransactionAlive(transaction, name) {
     for (const task of queue.splice(0)) task.reject(new Error("Offline transaction ended"));
   } };
 }
-function idbTransaction(database, names, mode, callback) {
+function idbTransaction(database, names2, mode, callback) {
   return new Promise((resolve, reject) => {
     let tx, result, finished2 = false;
     try {
-      tx = database.transaction(names, mode, { durability: "strict" });
+      tx = database.transaction(names2, mode, { durability: "strict" });
     } catch {
-      tx = database.transaction(names, mode);
+      tx = database.transaction(names2, mode);
     }
-    const keeper = keepTransactionAlive(tx, names[0]);
+    const keeper = keepTransactionAlive(tx, names2[0]);
     const timer = setTimeout(() => {
       keeper.stop();
       try {
@@ -1784,7 +1784,7 @@ function openOfflineDB({ indexedDB: indexedDB2 = globalThis.indexedDB, name = "h
       }
       database.onversionchange = () => database.close();
       resolve({
-        transaction: (names, mode, callback) => idbTransaction(database, names, mode, callback),
+        transaction: (names2, mode, callback) => idbTransaction(database, names2, mode, callback),
         close: () => database.close()
       });
     };
@@ -1793,11 +1793,11 @@ function openOfflineDB({ indexedDB: indexedDB2 = globalThis.indexedDB, name = "h
 function createMemoryDB() {
   let tables = Object.fromEntries(OFFLINE_STORES.map((name) => [name, /* @__PURE__ */ new Map()]));
   let tail = Promise.resolve();
-  function transaction(names, mode, callback) {
+  function transaction(names2, mode, callback) {
     const work = tail.then(async () => {
       const next = structuredClone(tables);
       const table2 = (name) => {
-        if (!names.includes(name) || !next[name]) throw new Error("Store outside transaction");
+        if (!names2.includes(name) || !next[name]) throw new Error("Store outside transaction");
         return next[name];
       };
       const api2 = {
@@ -5782,7 +5782,7 @@ var init_conflict_draft_guards = __esm({
     changed = () => {
       throw Object.assign(new Error("本机输入或身份已变化，请保留原文并重新比较。"), { code: "OFFLINE_CONFLICT_CHANGED" });
     };
-    fields2 = (value, names) => value ? Object.fromEntries(names.filter((name) => value[name] !== void 0).map((name) => [name, value[name]])) : null;
+    fields2 = (value, names2) => value ? Object.fromEntries(names2.filter((name) => value[name] !== void 0).map((name) => [name, value[name]])) : null;
     canonical3 = (value) => Array.isArray(value) ? value.map(canonical3) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical3(value[key])])) : value;
     stable3 = (value) => JSON.stringify(canonical3(value));
   }
@@ -17384,9 +17384,9 @@ function* boxes(view5, from = 0, to = view5.byteLength) {
     at2 += size;
   }
 }
-function dig(view5, box, ...names) {
+function dig(view5, box, ...names2) {
   let found = box;
-  for (const name of names) {
+  for (const name of names2) {
     found = [...boxes(view5, found.body, found.end)].find((item) => item.name === name);
     if (!found) return null;
   }
@@ -17638,7 +17638,7 @@ function noteImportedRecording(id2) {
 }
 function labelChoices() {
   const used = /* @__PURE__ */ new Map();
-  for (const names of labels2.values()) for (const name of names) used.set(name, (used.get(name) || 0) + 1);
+  for (const names2 of labels2.values()) for (const name of names2) used.set(name, (used.get(name) || 0) + 1);
   return [.../* @__PURE__ */ new Set([...[...used].sort((a3, b) => b[1] - a3[1]).map(([name]) => name), ...COMMON])];
 }
 function forgetLabels() {
@@ -17660,14 +17660,14 @@ async function loadLabels(owner3, headers3) {
   }
   labelsFailedFor = "";
   if (before !== saves && loadedFor === owner3) return;
-  const fresh = Object.entries(data2?.items || {}).filter(([, names]) => Array.isArray(names) && names.length);
+  const fresh = Object.entries(data2?.items || {}).filter(([, names2]) => Array.isArray(names2) && names2.length);
   labels2 = new Map(fresh);
   labelOrigins = new Map(Object.entries(data2?.origins || {}));
   loadedFor = owner3;
   labelsReadAt = Date.now();
 }
-async function saveLabels(id2, names, headers3) {
-  const saved = await apiNetwork("/recordings/labels", { method: "PUT", headers: headers3, body: { id: id2, labels: names } });
+async function saveLabels(id2, names2, headers3) {
+  const saved = await apiNetwork("/recordings/labels", { method: "PUT", headers: headers3, body: { id: id2, labels: names2 } });
   if (saved?.id !== id2 || !Array.isArray(saved.labels)) throw new Error("标签没存上，请再试一次");
   saves++;
   if (saved.labels.length) labels2.set(id2, saved.labels);
@@ -17981,8 +17981,8 @@ function transferCard(row) {
 function transferAskHtml() {
   const ask2 = transferView.asking;
   if (!ask2 || ask2.owner !== transferOwner()) return "";
-  const names = ask2.files.map((file) => "「" + transferNameOf(file) + "」").join("、");
-  return `<div class="rl-tf-ask" role="alert"><p>${transferEsc(names)}已经导入过。再导入会再转写、再整理一次，也就再算一次钱。</p>
+  const names2 = ask2.files.map((file) => "「" + transferNameOf(file) + "」").join("、");
+  return `<div class="rl-tf-ask" role="alert"><p>${transferEsc(names2)}已经导入过。再导入会再转写、再整理一次，也就再算一次钱。</p>
     <div class="rl-actions"><button type="button" class="btn" data-rl-action="transfer-dup-skip">不重复导入</button>
     <button type="button" class="btn text" data-rl-action="transfer-dup-again">仍要再导入一次</button></div></div>`;
 }
@@ -19269,9 +19269,9 @@ function paintLabelFilter(root2) {
   if (!row) return;
   if (ui.deleted || ui.filter === "diary" || !labelChoices().includes(ui.label)) ui.label = "";
   const here = new Set(ui.deleted || ui.filter === "diary" ? [] : visibleGroups("").flatMap((day11) => day11.items).flatMap((item) => labelsOf2(item.id)));
-  const names = labelChoices().filter((name) => here.has(name) || name === ui.label);
-  row.hidden = !names.length;
-  row.innerHTML = names.length ? [["", "全部标签"], ...names.map((name) => [name, name])].map(([name, text]) => `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
+  const names2 = labelChoices().filter((name) => here.has(name) || name === ui.label);
+  row.hidden = !names2.length;
+  row.innerHTML = names2.length ? [["", "全部标签"], ...names2.map((name) => [name, name])].map(([name, text]) => `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
     aria-pressed="${name === ui.label}">${esc(text)}</button>`).join("") : "";
   const problem2 = root2.querySelector(".rl-label-problem"), failed = Boolean(state.me?.login) && !ui.deleted && labelsFailed(recordingOwner());
   if (!problem2 || problem2.hidden === !failed && (!failed || problem2.innerHTML)) return;
@@ -24501,8 +24501,8 @@ async function savedNotesOf(scope3, category, date2) {
   ]);
   return Array.isArray(list2?.entries) ? { legacy: legacy2, list: await withKeptLabels(scope3, category, date2, list2) } : { legacy: legacy2 };
 }
-function keepLabelNames(scope3, names, archived) {
-  if (scope3) void localCopies.put(NAMES_KEY, { scope: scope3, names, archived });
+function keepLabelNames(scope3, names2, archived) {
+  if (scope3) void localCopies.put(NAMES_KEY, { scope: scope3, names: names2, archived });
 }
 async function savedLabelNames(scope3) {
   const saved = await localCopies.get(NAMES_KEY);
@@ -25650,11 +25650,11 @@ async function showSavedNotes(date2, expected) {
   ensureDailyNotesStore();
   const categories = ["life", "work"];
   for (const category of categories) ensureDailyNotesStore(category, false);
-  const [names, ...found] = await Promise.all([savedLabelNames(scope3), ...categories.map((category) => savedNotesOf(scope3, category, date2))]);
+  const [names2, ...found] = await Promise.all([savedLabelNames(scope3), ...categories.map((category) => savedNotesOf(scope3, category, date2))]);
   if (!current4()) return;
-  if (names && !notesLabelsVerified && !notesLabels.length) {
-    notesLabels = names.names;
-    notesArchivedLabels = names.archived;
+  if (names2 && !notesLabelsVerified && !notesLabels.length) {
+    notesLabels = names2.names;
+    notesArchivedLabels = names2.archived;
   }
   categories.forEach((category, index) => {
     const { legacy: legacy2, list: list2 } = found[index];
@@ -25735,9 +25735,9 @@ function paintDailyNotesPage() {
   const archivedNames = new Set(notesArchivedLabels.map((row) => row.name));
   const activeLabels = [.../* @__PURE__ */ new Set(["生活", "工作", ...notesLabels])].filter((name) => !archivedNames.has(name));
   if (notesLabelsVerified) prunePins(new Set(activeLabels));
-  const paintLabels2 = (selector, names, action2, buttonText) => {
+  const paintLabels2 = (selector, names2, action2, buttonText) => {
     const list2 = root2.querySelector(selector);
-    list2.replaceChildren(...names.map((name) => {
+    list2.replaceChildren(...names2.map((name) => {
       const item = document.createElement("li"), text = document.createElement("span"), button3 = document.createElement("button");
       text.textContent = name;
       button3.type = "button";
@@ -29555,13 +29555,13 @@ function ruleShortName(text, max = 22) {
   return sentence.length > max ? sentence.slice(0, max) + "…" : sentence;
 }
 function ruleNames(playbooks = []) {
-  const names = /* @__PURE__ */ new Map();
+  const names2 = /* @__PURE__ */ new Map();
   for (const book3 of playbooks) for (const rule of book3.rules || []) {
-    if (!rule || typeof rule.rule_id !== "string" || names.has(rule.rule_id)) continue;
+    if (!rule || typeof rule.rule_id !== "string" || names2.has(rule.rule_id)) continue;
     const name = ruleShortName(rule.text);
-    if (name && name !== rule.rule_id) names.set(rule.rule_id, name);
+    if (name && name !== rule.rule_id) names2.set(rule.rule_id, name);
   }
-  return names;
+  return names2;
 }
 var EXPERIMENT_SAMPLES, RULE_STATUS_LABELS, measured, mid, namedPattern;
 var init_review_experiments = __esm({
@@ -29574,7 +29574,7 @@ var init_review_experiments = __esm({
       const known3 = values.filter((value) => value !== null && value !== void 0);
       return known3.length ? median(known3) : null;
     };
-    namedPattern = (pattern, names) => names?.has(pattern) ? `${names.get(pattern)}（${pattern}）` : pattern;
+    namedPattern = (pattern, names2) => names2?.has(pattern) ? `${names2.get(pattern)}（${pattern}）` : pattern;
   }
 });
 
@@ -29680,8 +29680,8 @@ function namesOf(data2) {
   if (!nameCache.has(books)) nameCache.set(books, ruleNames(books));
   return nameCache.get(books);
 }
-function patternHtml(pattern, names) {
-  return names.has(pattern) ? `${e(names.get(pattern))} <small class="review-pattern-code">${e(pattern)}</small>` : e(pattern);
+function patternHtml(pattern, names2) {
+  return names2.has(pattern) ? `${e(names2.get(pattern))} <small class="review-pattern-code">${e(pattern)}</small>` : e(pattern);
 }
 function onceOptions(ai2, feature) {
   if (ai2?.options !== feature) return "";
@@ -29760,7 +29760,7 @@ function weeklySection(vm2) {
 }
 function patternSection(data2, vm2) {
   const ai2 = vm2.ai, gate = unavailable(ai2), rows2 = enrichArticles(data2, { account: vm2.account });
-  const labels5 = ai2?.data?.titles || {}, stats2 = patternStats(rows2, labels5), pending = ai2?.data?.pending?.titles || 0, names = namesOf(data2);
+  const labels5 = ai2?.data?.titles || {}, stats2 = patternStats(rows2, labels5), pending = ai2?.data?.pending?.titles || 0, names2 = namesOf(data2);
   const article = (item) => `<li><a class="review-title-button" href="?${e(new URLSearchParams({
     page: "review",
     account: vm2.account,
@@ -29770,8 +29770,8 @@ function patternSection(data2, vm2) {
     <span class="review-note">阅读 ${e(reads(item.reads))}${item.verdict ? " · " + e(item.verdict) : ""}</span></li>`;
   const block2 = (item) => {
     const best = item.articles[0], few = item.count < 3;
-    const code = item.code && !names.has(item.pattern);
-    return `<details class="review-pattern-item"><summary><span class="review-pattern-name">${patternHtml(item.pattern, names)}${code ? ` <small class="review-pattern-code">${e(item.code)}</small>` : ""}${few ? ' <small class="review-pattern-code">样本少</small>' : ""}</span>
+    const code = item.code && !names2.has(item.pattern);
+    return `<details class="review-pattern-item"><summary><span class="review-pattern-name">${patternHtml(item.pattern, names2)}${code ? ` <small class="review-pattern-code">${e(item.code)}</small>` : ""}${few ? ' <small class="review-pattern-code">样本少</small>' : ""}</span>
       <span class="review-pattern-figures"><span><b>${item.count}</b> 篇</span><span>阅读中位数 <b>${e(reads(item.reads))}</b></span>
       <span>点击率 <b>${e(rate2(item.ctr))}</b></span><span>爆款 <b>${item.hits}</b></span></span>
       <span class="review-pattern-example">例：${e(best?.title || "未命名文章")}<span class="review-note">（阅读 ${e(reads(best?.reads))}）</span></span></summary>
@@ -29820,8 +29820,8 @@ function benchmarkAiNote(vm2, id2) {
   return `<div class="review-ai-note">${part("套路", note.pattern)}${part("钩子", note.hook)}${part("题材", note.topic)}${part("可套用", note.template)}</div>`;
 }
 function titlePattern(vm2, row, data2) {
-  const own3 = row.title_pattern, label = own3 || vm2.ai?.data?.titles?.[row.id], names = namesOf(data2);
-  const shown2 = names.has(label) ? names.get(label) : label, origin = own3 ? "已登记的标题套路" : "AI 归类";
+  const own3 = row.title_pattern, label = own3 || vm2.ai?.data?.titles?.[row.id], names2 = namesOf(data2);
+  const shown2 = names2.has(label) ? names2.get(label) : label, origin = own3 ? "已登记的标题套路" : "AI 归类";
   return label ? `<span class="review-pattern-tag${own3 ? "" : " is-ai"}" title="${e(origin + (shown2 === label ? "" : "：" + label))}">${e(shown2)}</span>` : "";
 }
 function runRow(run) {
@@ -30432,8 +30432,8 @@ function dcBytes(value) {
 }
 function dcModules(snapshot, now = Date.now()) {
   const found = new Map((snapshot?.modules || []).map((item) => [item.id, item]));
-  return Object.entries(DC_MODULES).map(([id2, [name, unit, names]]) => {
-    const item = found.get(id2), parts2 = Object.entries(names).map(([key, label]) => ({ key, label, ...item?.parts?.[key] || {} })).filter((part) => dcNumber(part.count) != null);
+  return Object.entries(DC_MODULES).map(([id2, [name, unit, names2]]) => {
+    const item = found.get(id2), parts2 = Object.entries(names2).map(([key, label]) => ({ key, label, ...item?.parts?.[key] || {} })).filter((part) => dcNumber(part.count) != null);
     if (!item?.known || !parts2.length) return { id: id2, name, unit, known: false, total: null, latest: "", parts: [] };
     const total = parts2.reduce((sum, part) => sum + part.count, 0);
     const stamps = parts2.filter((part) => part.latest_kind !== "date").map((part) => dcTime(part.latest)).filter((time3) => time3 != null);
@@ -30497,7 +30497,7 @@ function dcUsage(quota, snapshot, now, pageRows, sample) {
   const rows2 = dcNumber(snapshot?.rows_read);
   if (rows2 != null && read3) lines.push(`最近这次检查读了 ${dcCount(rows2)} 行，约占一天额度的 ${dcShare(rows2 / read3)}`);
   if (dcNumber(pageRows) != null) lines.push(`打开这一页读了 ${dcCount(pageRows)} 行`);
-  const names = {
+  const names2 = {
     review: "内容复盘",
     focus: "专注",
     buddy: "鱼搭子",
@@ -30509,7 +30509,7 @@ function dcUsage(quota, snapshot, now, pageRows, sample) {
     recordings: "录音库",
     diary: "日记"
   };
-  const parts2 = Object.entries(names).filter(([key]) => dcNumber(sample?.[key]) > 0).map(([key, name]) => name + " " + dcCount(sample[key]) + " 行");
+  const parts2 = Object.entries(names2).filter(([key]) => dcNumber(sample?.[key]) > 0).map(([key, name]) => name + " " + dcCount(sample[key]) + " 行");
   if (parts2.length) lines.push("本周期部分查询的读取行数（分批记录，未覆盖全部请求）", parts2.join("、"));
   return { ...dcItem("db-usage", "今天已用的读写量", "unknown", "未核实", "网站里拿不到 Cloudflare 的用量统计，要到 Cloudflare 后台看"), lines };
 }
@@ -32125,13 +32125,66 @@ var init_ai_reports_controller = __esm({
   }
 });
 
+// web/core/named-tab.mjs
+function nameTab(kind) {
+  try {
+    window.name = names[kind];
+  } catch {
+  }
+}
+function visitTab(kind) {
+  const tab = window.open("", names[kind]);
+  if (!tab) return false;
+  let there = false;
+  try {
+    there = tab.location.origin === location.origin && inRoom(tab.location.pathname) === (kind === "room");
+  } catch {
+  }
+  if (!there) tab.location.href = kind === "room" ? "/reading/" : "/";
+  tab.focus();
+  return true;
+}
+function windowHost() {
+  const host = globalThis.window?.__haoduoyuWindows;
+  if (!(host?.version >= 1) || typeof window.chrome?.webview?.postMessage !== "function") return null;
+  return { kind: host.kind, post(message2) {
+    try {
+      window.chrome.webview.postMessage(message2);
+      return true;
+    } catch {
+      return false;
+    }
+  } };
+}
+function ownTabs() {
+  return typeof window !== "undefined" && !window.chrome?.webview && !window.HaoduoyuApp && !window.HaoduoyuNative && !window.Android && Boolean(window.matchMedia?.("(hover:hover) and (pointer:fine)").matches);
+}
+var names, inRoom;
+var init_named_tab = __esm({
+  "web/core/named-tab.mjs"() {
+    names = { desk: "haoduoyu-desk", room: "haoduoyu-reading" };
+    inRoom = (path3) => path3 === "/reading" || path3.startsWith("/reading/");
+  }
+});
+
 // web/reading-room.mjs
 function readingEntry() {
   if (state.me?.login !== true) return "";
-  const title = canOpenTab() ? "书房 · 按住 Ctrl 或 ⌘ 点击可在浏览器新标签页打开" : "书房";
-  return `<button type="button" class="reading-entry" data-action="open-reading" aria-haspopup="dialog" aria-label="书房" title="${title}">
+  const apart = ownTabs() || Boolean(windowHost()), book3 = lately.read()?.title;
+  const name = book3 ? `回到《${e(book3)}》` : "书房";
+  const title = book3 ? name : ownTabs() ? "书房 · 单独一个标签页，再点回到那一页" : !apart && canOpenTab() ? "书房 · 按住 Ctrl 或 ⌘ 点击可在浏览器新标签页打开" : "书房";
+  const label = book3 ? `<span class="reading-return"><small>回到</small><b>《${e(book3)}》</b></span>` : "<span>书房</span>";
+  return `<button type="button" class="reading-entry${book3 ? " has-book" : ""}" data-action="open-reading"${apart ? "" : ' aria-haspopup="dialog"'}
+    aria-label="${name}" title="${title}">
     <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
-    <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>书房</span></button>`;
+    <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>${label}</button>`;
+}
+function repaintEntries() {
+  for (const old of document.querySelectorAll(".reading-entry")) {
+    const template = document.createElement("template");
+    template.innerHTML = readingEntry();
+    if (template.content.firstElementChild) old.replaceWith(template.content.firstElementChild);
+  }
 }
 async function readingModule() {
   const path3 = "/reading/app.js" + (moduleAttempt ? "?retry=" + moduleAttempt : "");
@@ -32178,7 +32231,7 @@ async function loadRoom(current4) {
     ]);
     if (room !== current4) return;
     root2.append(app);
-    current4.view = module.mountReading(root2, readingBack, switchToDesk);
+    current4.view = module.mountReading(root2, readingBack, switchToDesk, { book: lately.read()?.id, onBook: lately.write });
     status.parentElement.hidden = true;
     root2.getElementById("return-home").focus({ preventScroll: true });
   } catch {
@@ -32209,15 +32262,24 @@ function switchToDesk() {
     leavingToDesk = true;
     history.back();
   }
+  repaintEntries();
   Array.from(document.querySelectorAll(".reading-entry")).find((el3) => el3.getClientRects().length)?.focus({ preventScroll: true });
 }
 function openReading(input = {}) {
   if (room || state.me?.login !== true) return;
   const event = input.event || input;
-  if ((event.ctrlKey || event.metaKey) && canOpenTab()) {
+  const host = windowHost();
+  if (host?.kind === "desk" && host.post("open-reading-room")) return;
+  if (!parked && ownTabs()) {
+    nameTab("desk");
+    if (visitTab("room")) return;
+  } else if ((event.ctrlKey || event.metaKey) && canOpenTab()) {
     window.open("/reading/", "_blank", "noopener");
     return;
   }
+  openRoom();
+}
+function openRoom() {
   if (parked) {
     room = parked;
     parked = null;
@@ -32233,13 +32295,13 @@ function openReading(input = {}) {
   dialog.setAttribute("aria-label", "书房");
   dialog.innerHTML = '<div class="reading-wait"><p role="status"></p><button class="btn" type="button">返回工作台</button></div>';
   dialog.querySelector("button").onclick = readingBack;
-  dialog.addEventListener("cancel", (event2) => {
-    event2.preventDefault();
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
     readingBack();
   });
-  dialog.addEventListener("keydown", (event2) => {
-    if (event2.key === "BrowserBack" || event2.altKey && event2.key === "ArrowLeft") return;
-    event2.stopPropagation();
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "BrowserBack" || event.altKey && event.key === "ArrowLeft") return;
+    event.stopPropagation();
   });
   document.body.append(dialog);
   dialog.showModal();
@@ -32250,7 +32312,15 @@ function openReading(input = {}) {
 function pushRoom() {
   history.pushState({ ...history.state, readingRoom: true }, "");
 }
+function resumeReading() {
+  if (!inRoom2 || state.me?.login !== true) return;
+  inRoom2 = false;
+  if (room || parked) return;
+  if (!history.state?.readingRoom) history.replaceState({ ...history.state, readingRoom: true }, "");
+  openRoom();
+}
 function dismissReading() {
+  lately.write(null);
   if (!room && !parked) return;
   const { dialog, load: load2, view: view5 } = room || parked;
   room = parked = null;
@@ -32259,6 +32329,7 @@ function dismissReading() {
   view5?.destroy();
   dialog.close();
   dialog.remove();
+  repaintEntries();
 }
 function readingBack() {
   if (!room) return false;
@@ -32277,17 +32348,37 @@ function readingPopstate() {
     return true;
   }
   if (!room) {
-    if (!history.state?.readingRoom) return false;
-    openReading();
+    if (!history.state?.readingRoom || state.me?.login !== true) return false;
+    openRoom();
   } else if (!room.closing && room.view?.back()) pushRoom();
   else dismissReading();
   return true;
 }
-var room, parked, leavingToDesk, moduleAttempt, readingOpen, canOpenTab;
+var room, parked, leavingToDesk, moduleAttempt, inRoom2, lately, readingOpen, canOpenTab;
 var init_reading_room = __esm({
   "web/reading-room.mjs"() {
     init_state();
+    init_dom();
+    init_named_tab();
     room = null, parked = null, leavingToDesk = false, moduleAttempt = 0;
+    inRoom2 = typeof history !== "undefined" && Boolean(history.state?.readingRoom);
+    if (globalThis.document?.documentElement?.dataset) document.documentElement.dataset.readingWindows = "1";
+    lately = {
+      read() {
+        try {
+          return JSON.parse(sessionStorage.getItem("haoduoyu.reading") || "null");
+        } catch {
+          return null;
+        }
+      },
+      write(book3) {
+        try {
+          if (book3) sessionStorage.setItem("haoduoyu.reading", JSON.stringify(book3));
+          else sessionStorage.removeItem("haoduoyu.reading");
+        } catch {
+        }
+      }
+    };
     readingOpen = () => Boolean(room);
     canOpenTab = () => typeof window !== "undefined" && !window.chrome?.webview && !window.HaoduoyuApp && !window.HaoduoyuNative && !window.Android;
   }
@@ -38039,38 +38130,38 @@ function assembleReviewData(results, { partial = false } = {}) {
 async function prefetchContentReview() {
   const [{ apiNetwork: apiNetwork2 }, { runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
   const reads3 = /* @__PURE__ */ new Map(), { account: account2 } = route();
-  for (const [names, options3] of [[REVIEW_MAIN_RESOURCES, {}], [["playbooks"], { priority: "low" }]]) {
-    const path3 = reviewBundlePath(account2, names), asked = apiNetwork2(path3, { beforeSession: true, suppressAuthRedirect: true, ...options3 });
+  for (const [names2, options3] of [[REVIEW_MAIN_RESOURCES, {}], [["playbooks"], { priority: "low" }]]) {
+    const path3 = reviewBundlePath(account2, names2), asked = apiNetwork2(path3, { beforeSession: true, suppressAuthRedirect: true, ...options3 });
     asked.catch(() => {
     });
     reads3.set(path3, asked);
   }
   reviewEarly = { epoch: runtime2.sessionEpoch, reads: reads3 };
 }
-async function readReviewBundle(read3, names, selectedAccount, options3) {
-  const answer = await read3(reviewBundlePath(selectedAccount, names), options3);
+async function readReviewBundle(read3, names2, selectedAccount, options3) {
+  const answer = await read3(reviewBundlePath(selectedAccount, names2), options3);
   const lists = answer?.resources;
   if (!Number.isSafeInteger(answer?.read_revision) || !lists || typeof lists !== "object")
     throw Object.assign(new Error("网站不能一次读完内容复盘。"), { status: 404 });
-  if (names.some((name) => !Array.isArray(lists[name]))) throw new Error("复盘资料不完整，请重新读取。");
-  return Object.fromEntries(names.map((name) => {
+  if (names2.some((name) => !Array.isArray(lists[name]))) throw new Error("复盘资料不完整，请重新读取。");
+  return Object.fromEntries(names2.map((name) => {
     const found = { items: [], seen: /* @__PURE__ */ new Set(), foreignIds: /* @__PURE__ */ new Set() };
     acceptReviewRows(name, lists[name], selectedAccount, found);
     return [name, { items: found.items, read_revision: answer.read_revision, foreignIds: found.foreignIds }];
   }));
 }
-async function readReviewGroup(read3, names, selectedAccount, current4, options3) {
+async function readReviewGroup(read3, names2, selectedAccount, current4, options3) {
   if (!reviewBundleMissing) {
     try {
-      return await readReviewBundle(read3, names, selectedAccount, options3);
+      return await readReviewBundle(read3, names2, selectedAccount, options3);
     } catch (error2) {
       if (!reviewBundleBroken(error2)) throw error2;
       reviewBundleMissing = true;
     }
     if (!current4()) return null;
   }
-  const lists = await Promise.all(names.map((name) => readReviewCollection(read3, name, selectedAccount, current4)));
-  return lists.includes(null) ? null : Object.fromEntries(names.map((name, index) => [name, lists[index]]));
+  const lists = await Promise.all(names2.map((name) => readReviewCollection(read3, name, selectedAccount, current4)));
+  return lists.includes(null) ? null : Object.fromEntries(names2.map((name, index) => [name, lists[index]]));
 }
 async function readReviewBundles(read3, selectedAccount, current4, { playbooks: peer, revisionNow } = {}, first) {
   const main = readReviewGroup(read3, REVIEW_MAIN_RESOURCES, selectedAccount, current4);
@@ -38890,7 +38981,7 @@ var init_review_controller = __esm({
     REVIEW_PAGE_AHEAD = 3;
     REVIEW_MAIN_RESOURCES = resources.filter((name) => name !== "playbooks");
     reviewBundleMissing = false;
-    reviewBundlePath = (account2, names) => `/review/bundle?account=${encodeURIComponent(account2)}&resources=${names.join(",")}`;
+    reviewBundlePath = (account2, names2) => `/review/bundle?account=${encodeURIComponent(account2)}&resources=${names2.join(",")}`;
     reviewEarly = null;
     reviewBundleBroken = (error2) => error2?.status === 404 || error2?.status >= 500 || error2?.notFromSite === true;
     route = () => reviewRoute(location.href);
@@ -38994,6 +39085,7 @@ function renderShell() {
     "close"
   )}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><button type="button" class="sync-status" data-action="sync-time"></button>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}${readingEntry()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
+  resumeReading();
   paintSyncStatus();
   paintDataCenterAlert();
   syncMenu();
@@ -41869,9 +41961,9 @@ function timeHead(line) {
   return { time: tidy(start) + (end ? "–" + tidy(end) : ""), meta };
 }
 function headingNames(raw) {
-  const names = /* @__PURE__ */ new Set();
-  for (const match of (raw || "").matchAll(/^#{2,6}[ \t]+(.+)$/gm)) names.add(match[1].trim().replace(/\*\*([^*\n]+)\*\*/g, "$1"));
-  return names;
+  const names2 = /* @__PURE__ */ new Set();
+  for (const match of (raw || "").matchAll(/^#{2,6}[ \t]+(.+)$/gm)) names2.add(match[1].trim().replace(/\*\*([^*\n]+)\*\*/g, "$1"));
+  return names2;
 }
 function diarySegments(body4, title = "") {
   const text = diaryText(body4, title), headings = headingNames(body4);

@@ -240,6 +240,8 @@ async function run({origin,today},width,height,skin){
     await go('review');
     assert.equal(await page.locator('.nw-writing').count(),0);
     await go('notes');
+    // 电脑上平时另开标签页，见 browser-own-tab.mjs。这里走被浏览器拦下、在这一页里打开的那条路。
+    if(!mobile)await page.evaluate(()=>{window.open=()=>null;});
     await el('button[data-action=open-reading]:visible').click();
     await el('#return-home').waitFor();
     assert.equal(await page.getByRole('button',{name:'读书心得',exact:true}).count(),0);

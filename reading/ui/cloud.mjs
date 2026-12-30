@@ -133,7 +133,7 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
         if(busy(id)){put++;continue;}
         if(!isNote(id)){
           const beside=record.data.other?.stamp,fresh=!!beside&&!row?.past?.includes(beside);   // 选掉过的那一处不再塞回来
-          if(!places.adopt(id.slice(2),{...record.data,updatedAt:record.at,from:record.stamp},fresh)){
+          if(!places.adopt(id.slice(2),{...record.data,updatedAt:record.at,from:record.stamp},fresh,item?.at||0)){
             put++;
             if(fresh){
               const kept=await work(db,'rows','readonly',s=>s.get(id))||{id,stamp:'',at:0,mark:''};

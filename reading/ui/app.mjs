@@ -24,17 +24,23 @@ import {createTutor} from './tutor.mjs';
 import {findInBook} from './reader-selection.mjs';
 import {chaptersOf,recordList,recordPage} from './record.mjs';
 import {canLocate,createReader} from './reader.mjs';
+import {nameTab,ownTabs,visitTab,windowHost} from '../../web/core/named-tab.mjs';
 
-export function mountReading(root,onBack,onDesk){
+// 嵌在工作台里时，book 是上次停在哪本（刷新后接着读），换书、回书架时用 onBook 说一声。
+export function mountReading(root,onBack,onDesk,{book:lately='',onBook}={}){
 const lifetime=new AbortController();
 const ui=createUI(root,lifetime.signal);
 const {$,app,panel,notify}=ui;
 const scroll=onBack?app:window;
-const home=()=>onBack?onBack():location.assign('/');
-const desk=onDesk||onBack||(()=>window.open('/','_blank','noopener'));
+// 电脑上书房自己占一个标签页或窗口，点「工作台」是叫回那一页，书房留着。手机上照旧。
+const host=onBack?null:windowHost(), room=host?.kind==='room', tabs=!onBack&&ownTabs();
+const visit=()=>room&&host.post('open-workbench')||tabs&&visitTab('desk');
+const home=()=>{if(onBack)onBack();else if(!visit())location.assign('/');};
+const desk=onDesk||onBack||(()=>{if(!visit()){if(tabs)location.assign('/');else window.open('/','_blank','noopener');}});
+if(tabs)nameTab('room');
+if(onBack||tabs||room)$('return-home').onclick=e=>{if(e.ctrlKey||e.metaKey||e.shiftKey)return;e.preventDefault();desk();};
 // 单独打开时，皮肤由自己照工作台的设置换；嵌在工作台里就跟着外面。
 if(!onBack)startSkin();
-if(onBack)$('return-home').onclick=e=>{e.preventDefault();desk();};
 for(const button of root.querySelectorAll('.to-desk'))button.onclick=desk;
 for(const mark of root.querySelectorAll('[data-icon]'))mark.innerHTML=icon(mark.dataset.icon);
 const query=$('query');
@@ -44,7 +50,7 @@ hintSearch();
 compactSearch.addEventListener?.('change',hintSearch,{signal:ui.signal});
 const page=$('library');
 // Windows 独立阅读小窗会先按书名寻找单卷。它找完才收起套书，以免续读时跳到另一本。
-const widget=!onBack&&typeof window.chrome?.webview?.postMessage==='function';
+const widget=!onBack&&!room&&typeof window.chrome?.webview?.postMessage==='function';
 if(widget){
   const settle=new MutationObserver(()=>{
     if(!document.documentElement.hasAttribute('data-reading-settled'))return;
@@ -64,6 +70,13 @@ let lastFocus, oldScroll=0, paused=false, wake=()=>{};
 // 从 Obsidian 的摘抄点「回到原文」进来的。
 const wanted=!onBack&&/^#note=([\w-]{8,80})$/.exec(location.hash)?.[1];
 let arriving=!!wanted;
+// 刷新前正在读的那本，书架一出来就接着打开。阅读小窗由程序自己找书，不管。
+let resume=onBack?lately:!wanted&&!widget&&history.state?.reading&&history.state.book||'';
+// 历史里记着是哪本书：fresh 是从书架新进来的一步，其余只改眼前这一步。
+function mark(fresh){
+  if(onBack)return onBook?.(reading&&{id:reading.id,title:reading.short||reading.title});
+  history[fresh?'pushState':'replaceState']({reading:true,book:reading?.id},'',location.pathname+'#read');
+}
 
 function destroy(){
   if(locked)return;
@@ -368,6 +381,7 @@ function comeBack(){
   recordView.replaceChildren();
   page.hidden=false;
   reading=null;
+  onBook?.(null);
   draw();
   reader.undress();
   scroll.scrollTo(0,oldScroll);
@@ -385,8 +399,8 @@ function showRecord(book,quote){
   // 正在读别的书时跳过来：先把那本的位置存好收起，不然会盖在上面。
   if(reader.active())reader.exit();
   if(!inside)remember(book);
-  if(!onBack&&!inside)history.pushState({reading:true},'',location.pathname+'#read');
   reading=book;
+  mark(!inside&&!resume);
   page.hidden=true;
   record.hidden=false;
   if(!onBack)document.title=book.title+' · 好多鱼书房';
@@ -606,6 +620,8 @@ async function open(book,file,source){
       book=shelf.find(b=>b.id===book.id)||book;
     }
     signal.throwIfAborted();
+    await sync.look(book.id).catch(()=>{});
+    signal.throwIfAborted();
     const pending=sync.read(book.id);
     if(pending.recovery&&!source){
       const which=await choosePosition(pending);
@@ -632,8 +648,8 @@ async function open(book,file,source){
     reading=book;
     if(!onBack){
       document.title=book.title+' · 好多鱼书房';
-      if(!switching)history.pushState({reading:true},'',location.pathname+'#read');
     }
+    mark(!switching&&!resume);
     // 原件交给阅读器后，返回键应退出阅读，不能再由加载框中止 PDF。
     finishOpening();
     const ready=reader.open(book,doc,controller,source,exact?.source);
@@ -708,7 +724,7 @@ async function bootstrap(){
   await preferences.init();
   const settings=await store.get('prefs','reader');
   if(locked)return;
-  sync=createSync({store,remote,notify,redraw:draw,cloud:session.sync!==false,moved:()=>cloud?.soon(document.hidden?0:90000)});
+  sync=createSync({store,remote,notify,redraw:draw,cloud:session.sync!==false,scope:session.scope,moved:()=>cloud?.soon(document.hidden?0:90000)});
   let generation=0;
   ui.readingCsrf=()=>locked||document.hidden||app.dataset.checking?null:session.csrf;
   async function check(signal,memory){
@@ -842,7 +858,7 @@ async function bootstrap(){
     if(!locked&&page.hidden){
       const shut=reader.active()&&$('panel').open&&!opening;
       if(shut)$('panel').close();
-      if(shut||companion.back()||tutor.close())history.pushState({reading:true},'',location.pathname+'#read');
+      if(shut||companion.back()||tutor.close())mark(true);
       else if(!record.hidden)leaveRecord();
       else {opening?.abort();reader.exit();}
     }
@@ -931,15 +947,44 @@ async function bootstrap(){
     }
   }
   wake=recheck;
-  function cover(){mind?.reset();cloud?.flush();generation++;app.dataset.checking='true';}
+  // 收起内容，回来核对过登录才放出来。电脑上两个标签页来回看，离开不久的就不遮，核对照做；别处退出登录时那边会马上告诉这里。
+  let left=0;
+  function cover(event){
+    mind?.reset();
+    cloud?.flush();
+    generation++;
+    left=Date.now();
+    if(!(tabs||room)||event?.type==='pagehide')app.dataset.checking='true';
+  }
+  function uncover(){
+    if((tabs||room)&&Date.now()-left>600000)app.dataset.checking='true';
+    void recheck();
+  }
   const options={signal:ui.signal};
-  document.addEventListener('visibilitychange',()=>document.hidden?cover():recheck(),options);
+  document.addEventListener('visibilitychange',()=>document.hidden?cover():uncover(),options);
   window.addEventListener('pagehide',cover,options);
   window.addEventListener('pageshow',e=>{if(e.persisted)recheck();},options);
   window.addEventListener('online',recheck,options);
   draw();
+  const early=pickUp();
   await loadDrive(generation,true);
+  await early;
+  await pickUp(true);
   if(wanted)await openNote(wanted,synced).finally(()=>{arriving=false;});
+}
+// 接着打开刷新前那本。本机书架里有就不等云盘。
+async function pickUp(last){
+  if(!resume)return;
+  const book=!locked&&!page.hidden&&!opening&&shelf.find(b=>bookIds(b).includes(resume));
+  if(book||last){
+    if(book)await choose(book);
+    resume='';
+    // 没打开成，就是停在书架上。
+    if(!locked&&!page.hidden){
+      onBook?.(null);
+      if(!onBack&&location.hash)history.replaceState(null,'',location.pathname);
+    }
+  }
 }
 async function openNote(id,synced){
   const find=async()=>(await notebook.all()).find(note=>note.id===id);
@@ -949,7 +994,7 @@ async function openNote(id,synced){
   if(!note)return notify('没有找到这条摘抄，可能已经在书房里删掉了');
   await locate(note.source);
 }
-if(!onBack&&location.hash)history.replaceState(null,'',location.pathname);
+if(!onBack&&!resume&&location.hash)history.replaceState(null,'',location.pathname);
 if(!onBack&&typeof BroadcastChannel==='function'){
   const login=new BroadcastChannel('haoduoyu-site-login');
   login.onmessage=e=>{if(e.data==='signed-out')lock();};
