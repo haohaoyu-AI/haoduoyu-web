@@ -1,4 +1,4 @@
-// node tests/helpers-browser.mjs [截图目录]  小书童的九样：上次读到哪、人物和地名、旧划线、按住说话、开书导读、章末聊两句、一页总结、别处划过的、送进素材。全是现编的数据。
+// node tests/helpers-browser.mjs [截图目录]  小书童的九样：上次读到哪、人物和地名、按住说话、开书导读、章末聊两句、一页总结、别处划过的、送进素材。全是现编的数据。
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
@@ -20,7 +20,7 @@ async function walk(width,height,mobile){
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'横向溢出 '+name);
     await page.screenshot({path:dir+'/'+width+'-'+String(++n).padStart(2,'0')+'-'+name+'.png'});
   };
-  const box=page.locator('.tutor:not([hidden])'),memory=page.locator('#memory');
+  const box=page.locator('.tutor:not([hidden])');
   const pick=(word,at=0)=>page.evaluate(({word,at})=>{
     const node=[...document.querySelectorAll('#text p')].map(p=>p.firstChild).filter(n=>n?.data?.includes(word))[at],range=document.createRange(),from=node.data.indexOf(word);
     range.setStart(node,from);range.setEnd(node,from+word.length);
@@ -30,34 +30,11 @@ async function walk(width,height,mobile){
   const act=name=>page.locator('.pick-menu:not([hidden]) [data-act='+name+']').click();
   const answered=()=>box.getByRole('button',{name:'存笔记'}).last().waitFor();
 
-  // 旧划线：打开就有一条，不问 AI；能换、能关、能再打开，重开页面还记得。
   await page.goto(origin+'/reading/');
-  await memory.locator('q').waitFor();
-  const seen=new Set([await memory.locator('q').innerText()]);
-  await shot('旧划线');
-  const another=async()=>{
-    const previous=await memory.locator('q').innerText();
-    await memory.getByRole('button',{name:'换一条'}).click();
-    await page.waitForFunction(text=>document.querySelector('#memory q')?.innerText!==text,previous);
-  };
-  for(let i=0;i<4;i++){await another();seen.add(await memory.locator('q').innerText());}
-  assert.equal(seen.size,5,'五条划线都轮到');
-  const kept=await memory.locator('q').innerText();
-  await page.reload();
-  await memory.locator('q').waitFor();
-  assert.equal(await memory.locator('q').innerText(),kept,'同一天不变');
-  await memory.getByRole('button',{name:'关掉'}).click();
-  await memory.waitFor({state:'hidden'});
-  await page.reload();
-  await page.locator('#memory-on').waitFor();
-  assert.ok(!await memory.isVisible());
-  await page.locator('#memory-on').click();
-  await memory.locator('q').waitFor();
-  for(let i=0;i<5&&!/慢一点/.test(await memory.locator('q').innerText());i++)await another();
-  await memory.locator('.memory-line').click();
-  await page.locator('[data-located]').getByText(/慢一点，海不会跑/).waitFor();
-  assert.equal(tutor.asked.length,0,'到这里没有问过 AI');
-  await page.getByRole('button',{name:'从这里继续读'}).click();
+  await page.locator('#books').getByRole('button',{name:'阅读《潮汐笔记》',exact:true}).click();
+  await page.locator('#text p').first().waitFor();
+  await page.getByRole('button',{name:'从头看'}).click({timeout:900}).catch(()=>{});
+  assert.equal(await page.locator('#quote').isVisible(),false,'云盘里没有金句，整张不显示');
 
   // 人物和地名：只列读过的部分，能点回去；读过的部分没有就直说。
   await page.click('#toc');
