@@ -3106,6 +3106,69 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 }
 #buddy-chat .buddy-model-retry:hover { color:var(--buddy-chat-word); }
 
+/* 对话正文与编辑区共用阅读宽度。只有我的发言和需要操作的回复保留底色。 */
+#buddy-chat { box-shadow:none; background:var(--buddy-chat-card); }
+#buddy-chat .buddy-chat-head { border-bottom:0; }
+#buddy-chat .buddy-chat-tabs { background:none; padding:0; gap:4px; }
+#buddy-chat .buddy-chat-tab { height:42px; font-size:14px; }
+#buddy-chat .buddy-chat-tab[aria-selected=true] { box-shadow:none; background:var(--buddy-chat-soft); }
+#buddy-chat .buddy-chat-tab:is([data-state=idle],[data-state=available]) .buddy-chat-name small {
+  position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; white-space:nowrap;
+}
+#buddy-chat .buddy-chat-tab:is([data-state=idle],[data-state=available]) .buddy-chat-ava i { visibility:hidden; }
+#buddy-chat #buddy-channel-name { border-color:transparent; background:transparent; font-size:13px; }
+#buddy-chat #buddy-channel-name:hover, #buddy-chat .buddy-chat-tab:hover { background:var(--buddy-chat-soft); }
+#buddy-chat .buddy-chat-log, #buddy-chat .buddy-chat-compose {
+  padding-inline:max(18px,calc((100cqw - 690px) / 2)); background:var(--buddy-chat-card);
+}
+#buddy-chat .buddy-chat-log { gap:20px; padding-block:16px 24px; }
+#buddy-chat .buddy-chat-when { font-size:12px; color:var(--ink-2); }
+#buddy-chat .buddy-chat-bubble { font-size:16px; line-height:1.72; box-shadow:none; }
+#buddy-chat .buddy-chat-msg.buddy { max-width:100%; }
+#buddy-chat .buddy-chat-msg.buddy .buddy-chat-bubble:not(.is-confirm,.is-refused,.is-progress) {
+  padding:0; border:0; background:transparent;
+}
+#buddy-chat .buddy-chat-msg.me .buddy-chat-bubble {
+  background:color-mix(in srgb,var(--buddy-chat-mine) 66%,white); border-radius:21px; padding:9px 16px; line-height:1.56;
+}
+#buddy-chat .buddy-chat-compose { border:0; padding-block:8px 16px; }
+#buddy-chat .buddy-chat-row {
+  padding:6px 6px 6px 17px; border-color:var(--line); border-radius:27px;
+  background:var(--buddy-chat-card); box-shadow:0 2px 9px #1621190b,0 1px 3px #16211908;
+}
+#buddy-chat .buddy-chat-row:focus-within { border-color:var(--buddy-chat-word); }
+#buddy-chat .buddy-chat-text { margin-block:2px; }
+#buddy-chat .buddy-chat-mic, #buddy-chat .buddy-chat-send { height:40px; width:40px; padding:0; }
+#buddy-chat .buddy-chat-send { color:var(--buddy-chat-card); background:var(--ink,#24211d); }
+/* “发送”保留为按钮的原始文本。空白时弱化箭头，仍可点它重新聚焦。 */
+#buddy-chat .buddy-chat-send { position:relative; font-size:0; }
+#buddy-chat .buddy-chat-send::before, #buddy-chat .buddy-chat-send::after { content:""; position:absolute; }
+#buddy-chat .buddy-chat-send::before {
+  width:12px; height:12px; border:solid currentColor; border-width:2px 2px 0 0; transform:translateY(-1px) rotate(-45deg);
+}
+#buddy-chat .buddy-chat-send::after { height:17px; width:2px; border-radius:1px; background:currentColor; }
+#buddy-chat .buddy-chat-text:placeholder-shown ~ .buddy-chat-send { color:var(--ink-2); background:var(--buddy-chat-soft); }
+#buddy-chat .buddy-chat-send:enabled:hover { color:var(--buddy-chat-card); background:var(--buddy-chat-word); }
+:root[data-skin=night] #buddy-chat .buddy-chat-msg.me .buddy-chat-bubble {
+  background:color-mix(in srgb,var(--buddy-chat-tone) 52%,var(--buddy-chat-card)); color:var(--ink);
+}
+@container (max-width:520px) {
+  #buddy-chat .buddy-chat-compose { padding-inline:12px; padding-bottom:12px; }
+  #buddy-chat .buddy-chat-head { padding-block:7px; }
+  #buddy-chat .buddy-chat-log { gap:17px; }
+}
+@container (max-width:380px) {
+  #buddy-chat .buddy-chat-log { padding-inline:14px; }
+  #buddy-chat .buddy-chat-tabs { gap:0; }
+  #buddy-chat .buddy-chat-tab { font-size:13px; }
+}
+@container (max-height:390px) {
+  #buddy-chat .buddy-chat-compose { padding-block:3px; }
+  #buddy-chat .buddy-chat-head { padding-block:2px; }
+  #buddy-chat .buddy-chat-row { padding-block:3px; }
+  #buddy-chat .buddy-chat-log { padding-block:6px; gap:12px; }
+}
+
 /* 录音助理稿和原件分开阅读。长段文字在手机上也能完整展开。 */
 .recording-copy { min-width:0; margin:14px 0; padding:14px 16px; border:1px solid var(--color-divider); border-radius:14px; overflow-wrap:anywhere; }
 .recording-copy header { display:flex; align-items:baseline; gap:10px; color:var(--site-accent-deep,#a44420); }
