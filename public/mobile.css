@@ -1460,8 +1460,6 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
 }
 @media (max-width:560px) {
   .mobile-bar .reading-entry { min-width:40px; padding:0 5px; }
-  .mobile-bar .reading-entry.has-book { flex:0 1 auto; min-width:64px; padding:0 8px; font-size:12px; }
-  .mobile-bar:has(.has-book) .mobile-build-info { display:none; }
   .mobile-bar .reading-entry svg,.mobile-bar:has(.reading-entry) .module-menu > summary svg { display:none; }
   .mobile-bar:has(.reading-entry) .module-menu > summary { min-width:40px; padding-inline:2px; }
   .shell .mobile-bar:has(.reading-entry) { gap:2px; padding-inline:max(6px,env(safe-area-inset-left)) max(6px,env(safe-area-inset-right)); }

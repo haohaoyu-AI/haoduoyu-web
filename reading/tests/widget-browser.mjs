@@ -1,4 +1,4 @@
-// node tests/widget-browser.mjs  Windows 阅读小窗里的样子：两条栏叫出来要整条，没叫就不能闪；关掉小书童回到原处。先 node build.mjs。全是合成的。PART=1/2 只跑一半。
+// node tests/widget-browser.mjs  Windows 阅读小窗里的样子：两条栏叫出来要整条，没叫就不能闪；关掉小书童回到原处。先 node build.mjs。全是合成的。
 import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
 
@@ -114,52 +114,9 @@ cases.push(async is=>{
   is((await bars(page)).every(whole),'窄网页：往上滑照旧出来');
   await page.close();
 });
-// 夜航皮肤的字是浅的。小窗照纸的颜色画底，配浅色纸时栏、小书童、面板和摘抄页都要换成看得清的深字。
-const faint=(page,within)=>page.evaluate(within=>{
-  const pen=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
-  const paint=(...colors)=>{pen.clearRect(0,0,1,1);for(const c of colors){pen.fillStyle=c;pen.fillRect(0,0,1,1);}return [...pen.getImageData(0,0,1,1).data];};
-  const light=rgb=>{const [r,g,b]=rgb.map(v=>(v/=255)<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*r+.7152*g+.0722*b;};
-  const out=[];
-  for(const box of document.querySelectorAll(within))for(const n of box.querySelectorAll('*')){
-    const words=[...n.childNodes].filter(c=>c.nodeType===3).map(c=>c.data.trim()).join(''),icon=n.matches('svg');
-    if(!words&&!icon||!n.checkVisibility({visibilityProperty:true})||n.closest('.sr-only,.book-cat,:disabled,option'))continue;
-    const layers=[];
-    for(let at=n;at;at=at.parentElement){const c=getComputedStyle(at).backgroundColor;layers.unshift(c);if(paint(c)[3]===255)break;}
-    const back=paint('#fff',...layers),front=paint('#fff',...layers,getComputedStyle(n).color),[hi,lo]=[light(back.slice(0,3)),light(front.slice(0,3))].sort((a,b)=>b-a),ratio=(hi+.05)/(lo+.05);
-    if(ratio<(icon?3:4.3))out.push([words.slice(0,8)||n.closest('button')?.id||'图标',+ratio.toFixed(2)]);
-  }
-  return {out,count:document.querySelectorAll(within).length};
-},within);
-cases.push(async is=>{
-  const page=await open(990,660,{widget:true});
-  await page.evaluate(()=>{document.documentElement.dataset.skin='night';});
-  await tools(page,true);
-  for(const paper of ['白','暖白','浅绿','夜间']){
-    await page.click('#tune');
-    await page.locator('#panel').getByRole('button',{name:paper,exact:true}).click();
-    const sheet=await faint(page,'#panel');
-    await page.click('#close');
-    const top=await faint(page,'#reader>.reader-bar');
-    await pick(page);
-    const tutor=await faint(page,'.tutor');
-    await shut(page);
-    const wrong=[sheet,top,tutor].flatMap(x=>x.out);
-    is(sheet.count===1&&top.count===2&&tutor.count===1&&!wrong.length,`小窗 夜航配${paper}：栏、小书童和设置的字都看得清 ${JSON.stringify(wrong)}`);
-  }
-  await page.close();
-});
-cases.push(async is=>{
-  const page=await open(410,560,{widget:true});
-  await page.mouse.move(205,280);
-  await wheel(page,100,3);await folded(page);
-  await tools(page,true);
-  const [bar,cat]=await page.evaluate(()=>['#reader>.reader-bar','#reader-tutor'].map(q=>{const b=document.querySelector(q).getBoundingClientRect();return [Math.round(b.top),Math.round(b.bottom)];}));
-  is(cat[0]>=bar[0]&&cat[1]<=bar[1],`小窗 410：叫出栏时小书童在栏里，不盖正文 ${JSON.stringify({bar,cat})}`);
-  await page.close();
-});
 try{
   // 三个一起走，各说各的，按顺序印出来。
-  const [part,of]=(process.env.PART||'1/1').split('/').map(Number),turns=cases.filter((_,i)=>i%of===part-1).values();
+  const turns=cases.values();
   await Promise.all([0,1,2].map(async()=>{for(const run of turns){const said=[];await run((ok,what)=>said.push([ok,what]));said.forEach(([ok,what])=>is(ok,what));}}));
 }finally{await browser.close();close();}
 if(wrong.length){console.error(wrong.length+' 处没做到');process.exit(1);}

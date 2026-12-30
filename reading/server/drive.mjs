@@ -18,8 +18,6 @@ const MiB = 1024 * 1024;
 const wereadLimit = 24 * MiB;
 // 东京核对好的封面地址，和微信读书记录放在一起。只有地址，没有图，几十千字节。
 const coversLimit = MiB;
-// 每日金句，也由东京写好放在一起。
-const quotesLimit = MiB;
 // 整本取的上限，和按段取时每一段的上限。图片 EPUB 常在一百兆上下，只按段取，不整本搬。
 const wholeLimit = 128 * MiB, partLimit = 24 * MiB;
 const sizeLimit = {txt: 16 * MiB, pdf: wholeLimit, epub: 512 * MiB};
@@ -78,7 +76,7 @@ async function findFolder(drive) {
 let held = null;
 async function scan(env, drive) {
   const folder = await findFolder(drive);
-  if (!folder) return {folder: null, parents: new Set(), books: [], problems: [], paths: new Map(), weread: null, covers: null, quotes: null, records: null};
+  if (!folder) return {folder: null, parents: new Set(), books: [], problems: [], paths: new Map(), weread: null, covers: null, records: null};
   const top = await listAll(drive, "'" + folder + "' in parents");
   const here = new Set([folder]);
   const folders = top.filter(f => f.mimeType === folderType && fileOf(f, here));
@@ -89,7 +87,7 @@ async function scan(env, drive) {
   const parents = new Set([folder, ...shelves.map(f => f.id)]);
   const [nested, notes, saved] = await Promise.all([
     Promise.all(groups.map(group => listAll(drive, group.map(f => "'" + f.id + "' in parents").join(' or ')))).then(found => found.flat()),
-    special.length === 1 ? listAll(drive, "'" + special[0].id + "' in parents and (name = 'books.json' or name = 'covers.json' or name = 'quotes.json')") : [],
+    special.length === 1 ? listAll(drive, "'" + special[0].id + "' in parents and (name = 'books.json' or name = 'covers.json')") : [],
     kept.length === 1 ? listAll(drive, "'" + kept[0].id + "' in parents and name = 'records.json'") : []
   ]);
   const books = new Map(), problems = all.slice(150).map(f => ({name: clean(f.name), problem: 'folders'})), paths = new Map();
@@ -111,7 +109,7 @@ async function scan(env, drive) {
   const own = saved.filter(f => fileOf(f, new Set([kept[0].id])) && sha(f.sha256Checksum) && f.capabilities?.canDownload === true);
   const found = {folder, parents, books: [...books.values()], problems, paths,
     records: own.length === 1 ? {file: own[0].id, folder: kept[0].id} : null,
-    weread: beside('books.json', wereadLimit), covers: beside('covers.json', coversLimit), quotes: beside('quotes.json', quotesLimit)};
+    weread: beside('books.json', wereadLimit), covers: beside('covers.json', coversLimit)};
   held = {raw: env.DRIVE_ARCHIVE_AUDIO, until: Date.now() + 5 * 60000, found};
   return found;
 }
@@ -199,10 +197,8 @@ async function streamRecords(env, drive) {
   return reply;
 }
 
-// 和微信读书记录放在一起的几份：整份取，只给目录里认得出的那一版。
-const extras = ['weread', 'covers', 'quotes'];
 export async function handleDrive(request, env, area, id) {
-  if (!driveReady(env)) return id || extras.includes(area) ? missing() : json({enabled: false, books: [], problems: [], weread: null, covers: null, quotes: null});
+  if (!driveReady(env)) return id || area === 'weread' || area === 'covers' ? missing() : json({enabled: false, books: [], problems: [], weread: null, covers: null});
   // 查目录和等响应头限 20 秒，正文另计，慢网下大书也能收完。浏览器取消会一起停。
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
   const body = new AbortController(), cancel = () => body.abort();
@@ -212,13 +208,13 @@ export async function handleDrive(request, env, area, id) {
     const drive = await bookDrive(env, body.signal);
     if (area === 'records') return await streamRecords(env, drive);
     if (!id && area === 'drive') {
-      const {folder, books, problems, weread, covers, quotes} = await scan(env, drive), about = f => f && {version: f.version, size: f.size};
-      return json({enabled: Boolean(folder), books, problems, weread: about(weread), covers: about(covers), quotes: about(quotes)});
+      const {folder, books, problems, weread, covers} = await scan(env, drive), about = f => f && {version: f.version, size: f.size};
+      return json({enabled: Boolean(folder), books, problems, weread: about(weread), covers: about(covers)});
     }
     const known = held?.raw === env.DRIVE_ARCHIVE_AUDIO && held.until > Date.now() ? held.found : null;
     for (const found of [known, null]) {
       const list = found || await scan(env, drive);
-      if (extras.includes(area)) {
+      if (area === 'weread' || area === 'covers') {
         const kept = list[area];
         if (kept) {
           const reply = await download(drive, kept.file,

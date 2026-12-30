@@ -4,7 +4,7 @@
 const narrow=860,sided=1063;
 export function createBars({$,root,view,signal,changed}){
   const head=root.querySelector('.reader-bar'),foot=root.querySelector('.pager'),tools=root.querySelector('.controls');
-  const toc=$('toc'),clock=$('timer');
+  const toc=$('toc');
   let safe=0,last=0,travel=0,hand=-1e9,near=false,until=0,timer,flat=true,was;
   const small=()=>root.clientWidth<=narrow;
   const lit=()=>root.dataset.bars!=='off';
@@ -36,12 +36,6 @@ export function createBars({$,root,view,signal,changed}){
       const focused=toc.getRootNode().activeElement===toc;
       home.prepend(toc);
       if(focused)toc.focus({preventScroll:true});
-    }
-    // 定时也一样：手机顶栏已经满了，放在底栏「目录」旁边。
-    if(clock.parentNode!==home){
-      const focused=clock.getRootNode().activeElement===clock;
-      if(home===foot)toc.after(clock);else $('tune').before(clock);
-      if(focused)clock.focus({preventScroll:true});
     }
     for(const item of tools.children)item.title||=item.getAttribute('aria-label')||item.textContent.trim();
     rail();
