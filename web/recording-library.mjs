@@ -495,11 +495,13 @@ function archiveTools() {
       ${kindFilters()}${importButton()}</div>`;
 }
 const KIND_TABS = [['all','全部'],['long','长录音'],['diary','日记']];
-const libraryTabs = () => state.historyRecordings ? [...KIND_TABS, ['history','历史录音']] : KIND_TABS;
+const libraryTabs = () => state.historyRecordings && !state.diaryPage ? [...KIND_TABS, ['history','历史录音']] : KIND_TABS;
+const historyEntry = () => state.historyRecordings && state.diaryPage ?
+  '<button type="button" class="btn rl-history-open" data-rl-action="filter" data-mode="history">历史录音</button>' : '';
 const kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${libraryTabs().map(([mode,label]) =>
   `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join('')}</div>`;
 // 从这台设备选录音文件。仅登录的主人可导入，空闲时隐藏进度。
-const importButton = () => state.me?.login ? `<div class="rl-import-bar">${transferButtonHtml()}
+const importButton = () => state.me?.login ? `<div class="rl-import-bar">${historyEntry()}${transferButtonHtml()}
   <button type="button" class="btn primary rl-new" data-rl-action="import">${icon('plus', 16)}导入录音</button>
   <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : '';
 function paintShell(section) {
@@ -3831,9 +3833,15 @@ function filterList(action,target) {
     return;
   }
   if (action === 'filter') {
+    const root = libraryRoot(), history = root?.querySelector('.rl-history');
+    const mode = target.dataset.mode, back = mode === 'previous';
+    if (mode === 'history' && history) history.dataset.previous = ui.filter;
     clearSelection();
-    ui.filter = target.dataset.mode;
+    ui.filter = back ? history?.dataset.previous || 'all' : mode;
+    if (back && !state.historyRecordings) return render(root?.parentElement);
     paintList();
+    if (mode === 'history') history?.querySelector('.rl-history-back')?.focus({preventScroll:true});
+    if (back) root?.querySelector('.rl-history-open')?.focus({preventScroll:true});
     return;
   }
 }

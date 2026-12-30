@@ -346,6 +346,26 @@ test('历史录音 v1 轻量清单、只读预览、原题搜索、点击才有�
   assert.equal(ready.status,'decode_anomaly');
   assert.equal(first.items.find(x=>x.result_status==='needs_review').group,'clue');
   assert.equal(first.items.find(x=>x.result_status==='missing_audio').play,undefined);
+  // 新网页才请求核对信息。按检索范围统计，不把别名算两次，也不向旧页面加字段。
+  assert.equal(first.totals,undefined);
+  assert.equal(ready.alias_count,undefined);
+  const inspect=kind=>get(page+'&inspect='+kind).then(data);
+  const summary=await inspect('all');
+  assert.deepEqual(summary.totals,{all:3,review:1,warning:1,missing:1,linked:1,unknown:0});
+  assert.equal(summary.items.find(v=>v.status==='decode_anomaly').alias_count,1);
+  assert.doesNotMatch(JSON.stringify(summary),/result0|checksum|source_id|transcript|ai_summary|baseline|source_note_id|drive_file_id/);
+  for(const [kind,state] of [['review','needs_review'],['warning','ready'],['linked','ready'],['missing','missing_audio']]){
+    const selected=await inspect(kind);
+    assert.deepEqual(selected.totals,summary.totals);
+    assert.deepEqual(selected.items.map(item=>item.result_status),[state]);
+    assert.equal(selected.next,null);
+  }
+  assert.equal((await inspect('missing')).items[0].play,undefined);
+  assert.equal((await inspect('review&offset=1')).items.length,0);
+  assert.deepEqual((await inspect('all&q=讲座')).totals,{all:1,review:0,warning:1,missing:0,linked:1,unknown:0});
+  assert.equal((await inspect('review&from=2025-02-24&to=2025-02-24')).totals.all,1);
+  assert.equal((await get(page+'&inspect=all',{},{})).status,401);
+  assert.equal((await get(page+'&inspect=constructor')).status,400);
   for(const term of ['样例11','讲座'])assert.deepEqual((await data(await get('?results=1&q='+term))).items,[{
     ...Object.fromEntries(Object.entries(ready).filter(([key])=>!['group','clue_dates'].includes(key)))
   }]);

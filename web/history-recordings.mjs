@@ -16,8 +16,37 @@ export function historyMonthRange(year, month) {
   return [prefix + '-01', last.toISOString().slice(0,10)];
 }
 
+const checks = [
+  ['all','全部',''], ['review','待回听','尚无可靠的自动转写，可回听原声。'],
+  ['warning','导入异常','导入时发现编码或时长异常，原件已保留。'],
+  ['missing','缺原声','导入时未取得音频，只保留索引和日期线索。'],
+  ['linked','重复关联','同一份原声只显示一张卡片，其他来源已关联到它。'],
+  ['unknown','文字待查','暂时读不到转写清单，原声是否可播放请看每条记录。'],
+];
+function historyChecks() {
+  return '<div class="rl-checks" role="group" aria-label="按历史录音状态筛选" hidden>' + checks.map(([key,label]) =>
+    `<label><input type="radio" name="inspect" value="${key}"${key === 'all' ? ' checked' : ''}>` +
+    `<span>${label} <b></b></span></label>`).join('') + '</div><div class="rl-check-hint rl-note" hidden></div>';
+}
+function updateChecks(form, totals) {
+  const group = form.querySelector('.rl-checks'), hint = form.querySelector('.rl-check-hint');
+  const selected = form.elements.inspect.value;
+  group.hidden = !totals;
+  hint.hidden = true;
+  if (!totals) return;
+  for (const input of group.querySelectorAll('input')) {
+    const count = totals[input.value], label = input.parentElement;
+    label.hidden = !input.checked && (count == null || !count && input.value === 'unknown');
+    label.querySelector('b').textContent = count ?? '—';
+  }
+  hint.textContent = totals[selected] == null ? '转写清单暂不可用，无法核实这一类。' : checks.find(([key]) => key === selected)?.[2] || '';
+  hint.hidden = !hint.textContent;
+}
+
 function paintHistoryForm(root) {
-  root.innerHTML = `<form>
+  root.innerHTML = `<div class="rl-history-top">
+    <button type="button" class="btn text rl-history-back" data-rl-action="filter" data-mode="previous">‹ 返回录音库</button>
+    <strong>历史录音</strong></div><form>
     <input class="input" type="search" placeholder="搜标题或原题" name="q" maxlength="200" aria-label="搜历史录音标题或原题">
     <button type="submit" class="btn">查询</button>
     <button type="button" class="btn rl-month-choice" aria-expanded="false">全部月份</button>
@@ -31,7 +60,7 @@ function paintHistoryForm(root) {
       <label><input type="checkbox" name="conflict" value="1"> 线索冲突</label>
       <button type="submit" class="btn">应用筛选</button>
     </div>
-    <div class="rl-history-conditions rl-note" hidden></div></form>
+    <div class="rl-history-conditions rl-note" hidden></div>${historyChecks()}</form>
     <div class="rl-history-list"></div><span role="status" class="rl-note"></span><button type="button" class="btn" hidden>加载更多</button>`;
 }
 
@@ -115,6 +144,7 @@ function setupHistoryFilters(form, load) {
     void load(true);
   }
   form.onsubmit = event => { event.preventDefault(); apply(); };
+  form.querySelector('.rl-checks').onchange = () => form.requestSubmit();
   form.addEventListener('invalid', () => show(range), true);
   // 浏览器完成默认的清空动作后再读表单。
   form.onreset = () => setTimeout(() => { if (form.isConnected) apply(); });
@@ -221,25 +251,53 @@ export function historyHeading(row) {
   return {title,date,source};
 }
 
-function historyPlayer(card, row, list, active, {toast,wholeAudio}) {
+function historyPlayer(card, row, list, active, {toast,wholeAudio,progress}) {
   const audio = document.createElement('audio'), play = document.createElement('button'), download = document.createElement('button');
   audio.controls = true;
   audio.hidden = true;
   audio.preload = 'none';
-  audio.src = '/api/v1/history-recordings/audio/' + encodeURIComponent(row.play);
+  const src = '/api/v1/history-recordings/audio/' + encodeURIComponent(row.play);
+  const issue = document.createElement('div');
+  issue.className = 'rl-play-issue rl-note';
+  issue.setAttribute('role','status');
+  issue.hidden = true;
+  const here = () => active() && audio.isConnected;
+  const resting = () => audio.error ? '重试回听' : progress.has(row.play) ? '继续回听' : '回听';
+  audio.src = src;
+  audio.onloadedmetadata = () => {
+    const at = progress.get(row.play);
+    if (at && here() && at < audio.duration) audio.currentTime = at;
+  };
+  audio.ontimeupdate = () => {
+    if (!here() || audio.error || audio.ended) return;
+    if (audio.currentTime > 0) progress.set(row.play,audio.currentTime);
+    else if (audio.readyState > 0) progress.delete(row.play);
+  };
+  audio.onended = () => { progress.delete(row.play); play.textContent = '回听'; };
   audio.onplay = () => {
+    if (!here()) { audio.pause(); return; }
+    issue.hidden = true;
     list.querySelectorAll('audio').forEach(other => {
       if (other !== audio) { other.pause(); other.hidden = true; }
     });
     play.textContent = '暂停';
   };
-  audio.onpause = () => { play.textContent = '回听'; };
-  audio.onerror = () => { if (active()) toast('无法播放，可下载原件后尝试其他播放器', true); };
+  audio.onpause = () => { play.textContent = resting(); };
+  audio.onerror = () => {
+    if (!here()) return;
+    play.textContent = '重试回听';
+    issue.textContent = audio.error?.code === 3 ? '播放器没能解码这段音频。可以重试或下载原件。' :
+      '暂时无法播放，请检查网络和登录状态后重试。';
+    issue.hidden = false;
+  };
   play.type = download.type = 'button';
   play.className = 'btn rl-listen';
-  play.textContent = '回听';
+  play.textContent = resting();
   play.onclick = () => {
-    if (!audio.paused) return audio.pause();
+    if (!here()) return;
+    if (audio.error) { audio.src = src; audio.load(); }
+    else if (!audio.paused) return audio.pause();
+    issue.hidden = true;
     audio.hidden = false;
     void audio.play().catch(error => {
       if (active() && audio.isConnected && !audio.error && error.name !== 'AbortError') toast('请点播放器重试',true);
@@ -260,7 +318,7 @@ function historyPlayer(card, row, list, active, {toast,wholeAudio}) {
     finally { download.disabled = false; download.textContent = '下载原件'; }
   };
   card.querySelector('.rl-history-actions').append(play,download);
-  card.append(audio);
+  card.append(audio,issue);
 }
 
 function historyCard(row, options, list, active, read) {
@@ -272,6 +330,7 @@ function historyCard(row, options, list, active, read) {
   const length = row.duration_ms ? '时长 ' + recClock(row.duration_ms) : '时长未知';
   const labels = [historyStatusLabel(row.status)];
   if (row.review && row.status !== 'suspected_duplicate') labels.push('疑似重复待核');
+  if (row.alias_count > 0) labels.push('另有 ' + Number(row.alias_count) + ' 条重复引用');
   if (!row.play && row.status !== 'missing_audio') labels.push('暂不能回听');
   if (row.result_status === 'needs_review') labels.push('待回听');
   if (row.result_status === 'unavailable') labels.push('文字暂不可用');
@@ -311,23 +370,29 @@ export function showHistory(root, options) {
       list.querySelectorAll('audio').forEach(audio => { audio.pause(); audio.removeAttribute('src'); });
       root.replaceChildren();
       readers.delete(root);
+      // 全站收到拒绝时会先收起私有内容，仍停在历史录音页时要能退回去。
+      if (root.isConnected && !root.hidden) {
+        root.innerHTML = `<button type="button" class="btn text rl-history-back" data-rl-action="filter" data-mode="previous">‹ 返回录音库</button>
+          <p class="rl-note" role="status">已停止读取，请重新登录或确认权限。</p>`;
+      }
     }
   }
   readers.set(root,close);
   function denied(error) {
     if (![401,403].includes(error?.status)) return false;
     close(true);
-    root.textContent = '已停止读取，请重新登录或确认权限。';
     return true;
   }
   const reader = historyReader(api,active,close,denied);
+  // 仅在本次历史录音页面里按播放编号记进度，切账户或离开后不保留。
+  const local = {...options,progress:new Map()};
   function append(row) {
     const period = historyPeriod(row);
     if (period !== month) {
       month = period;
       list.insertAdjacentHTML('beforeend', '<div class="rl-month">' + esc(month) + '</div>');
     }
-    historyCard(row,options,list,active,reader.read);
+    historyCard(row,local,list,active,reader.read);
   }
   async function load(reset) {
     listRequest?.abort();
@@ -335,7 +400,7 @@ export function showHistory(root, options) {
     const current = ++request;
     if (reset) {
       close();
-      list.querySelectorAll('audio').forEach(audio => audio.pause());
+      list.querySelectorAll('audio').forEach(audio => { audio.pause(); audio.removeAttribute('src'); });
       list.replaceChildren();
       month = '';
       next = 0;
@@ -347,8 +412,10 @@ export function showHistory(root, options) {
       const page = await api('/history-recordings?group=clue&results=1&' + query + '&offset=' + next,
         {cache:'no-store',signal:listRequest.signal});
       if (!active() || current !== request) return;
+      updateChecks(form,page.totals);
       page.items.forEach(append);
-      info.textContent = list.children.length ? '' : '没有找到这样的历史录音。';
+      const unknown = page.totals && page.totals[form.elements.inspect.value] == null;
+      info.textContent = list.children.length || unknown ? '' : '没有找到这样的历史录音。';
       next = page.next;
       more.hidden = next == null;
       more.textContent = '加载更多';
