@@ -45,6 +45,26 @@ const test=async({origin},width)=>{
     await page.waitForTimeout(420);
     const before=await read.evaluate(el=>el.scrollTop);
     assert.ok(before>10);
+    if(!mobile){
+      // 嵌在工作台里：夜间纸把栏和按钮也带成夜航色；没选过底色的，跟着皮肤换，位置不动。
+      const look=()=>page.locator('#reader').evaluate(n=>{
+        const surface=n.closest('.reading-surface');
+        return {theme:surface.dataset.theme,line:getComputedStyle(surface).getPropertyValue('--skin-page').trim()};
+      });
+      const paper=async name=>{await page.click('#tune');await page.locator('#panel').getByRole('button',{name}).click();await page.click('#close');};
+      await paper(/^夜间$/);
+      assert.deepEqual(await look(),{theme:'night',line:'#142228'});
+      await paper(/^自动/);
+      assert.equal((await look()).theme,'white');
+      assert.notEqual((await look()).line,'#142228');
+      await page.evaluate(()=>{document.documentElement.dataset.skin='night';});
+      await page.waitForTimeout(80);
+      assert.deepEqual(await look(),{theme:'night',line:'#142228'});
+      await page.evaluate(()=>{document.documentElement.dataset.skin='sketch';});
+      await page.waitForTimeout(80);
+      assert.equal((await look()).theme,'white');
+      assert.equal(await read.evaluate(el=>el.scrollTop),before);
+    }
     const wake=async()=>{
       // 手机上的阅读工具栏往下读时会自动收起。
       if(await switcher.evaluate(el=>el.getBoundingClientRect().bottom<1))await read.click({position:{x:90,y:240}});

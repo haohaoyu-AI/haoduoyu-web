@@ -1,5 +1,5 @@
 import {el,button} from './common.mjs';
-import {cat} from './cat.mjs';
+import {kitten} from './cat.mjs';
 import {icon} from './art.mjs';
 import {chapterRange,clearRange,excerpt,joinLines,locateQuote} from './reader-selection.mjs';
 import {clickedLine,onPage} from './focus-text.mjs';
@@ -28,7 +28,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const {rest,look:chosen}=readLook(settings),prefs={zoom:100,script:'original',...rest};
   const phone=matchMedia('(max-width:620px)');
-  const style=key=>chosen[key]??usual(phone.matches)[key];
+  // 皮肤记在最外面的 html 上，嵌在工作台里、单独打开都一样。
+  const dark=()=>document.documentElement.dataset.skin==='night';
+  const style=key=>chosen[key]??usual(phone.matches,dark())[key];
   const keep=()=>saveSettings(writeLook(prefs,chosen));
   let converter;
   async function simplify(){
@@ -75,11 +77,17 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   function dress(){
     app.dataset.theme=style('theme');
     app.dataset.font=style('font');
+    (ui.root.host||app).classList.toggle('reading-night',style('theme')==='night');
   }
   function undress(){
     delete app.dataset.theme;
     delete app.dataset.font;
+    (ui.root.host||app).classList.remove('reading-night');
   }
+  // 书开着时换了皮肤：没自己选过底色的，跟着换。只换颜色，不动排版和位置。
+  const skin=new MutationObserver(()=>{if(app.dataset.theme)dress();});
+  skin.observe(document.documentElement,{attributes:true,attributeFilter:['data-skin']});
+  signal.addEventListener('abort',()=>skin.disconnect(),{once:true});
   function theme(){
     dress();
     text.style.setProperty('--size',style('size')+'px');
@@ -634,7 +642,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   function configure(){
     const pdf=!!current.doc.renderPage;
     const controls=el('div',null,'options');
-    // 纸张、字体、字号、行距选回默认时不记，以后跟着默认走。
+    // 字体、字号、行距选回默认时不记，以后跟着默认走。纸张点了哪张就记哪张，点「自动」才跟着皮肤。
     const styled=['theme','font','size','line'],plain=usual(phone.matches);
     const row=(label,key,options)=>{
       const group=el('div',null,'option-row'),own=styled.includes(key);
@@ -644,7 +652,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
           const {offset}=spotNow();
           const active=current;
           if(!own)prefs[key]=val;
-          else if(val===undefined||val===plain[key])delete chosen[key];
+          else if(val===undefined||key!=='theme'&&val===plain[key])delete chosen[key];
           else chosen[key]=val;
           if(key==='script'){
             try {await prepare(active.controller.signal);}
@@ -665,8 +673,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
           }else restyle(true);
           keep();
         });
-        if(val===undefined)b.setAttribute('aria-label',name+'，'+plain[key]+' 像素');
-        b.setAttribute('aria-pressed',String(own?style(key)===(val??plain[key]):prefs[key]===val));
+        if(val===undefined)b.setAttribute('aria-label',name+(key==='theme'?'，夜航皮肤用夜间，其他用白':'，'+plain[key]+' 像素'));
+        b.setAttribute('aria-pressed',String(key==='theme'?chosen.theme===val:own?style(key)===(val??plain[key]):prefs[key]===val));
         group.append(b);
       }
       controls.append(group);
@@ -884,10 +892,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     arm();
   };
   $('back').onclick=back;
-  const kitten=$('reader-tutor');
-  kitten.innerHTML=cat();
-  kitten.title='问小书童';
-  kitten.onclick=()=>{
+  kitten($('reader-tutor'),{signal});
+  $('reader-tutor').title='问小书童';
+  $('reader-tutor').onclick=()=>{
     if(tutor.close())return;
     const pick=selection();
     if(pick&&!pick.tooLong)return consult(pick,'ask');

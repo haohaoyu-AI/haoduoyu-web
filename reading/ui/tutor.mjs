@@ -6,7 +6,7 @@ import {createAnswerStore} from './answer-store.mjs';
 import {createView,halfway,tidy} from './answer-view.mjs';
 import {pointTo} from './point-to.mjs';
 import {illustrated,pictureHint,drawCards,spoken} from './illustrations.mjs';
-import {cat} from './cat.mjs';
+import {kitten} from './cat.mjs';
 import {nearby} from './known.mjs';
 import {deep,earlier,previous,prompts} from './prompts.mjs';
 
@@ -35,7 +35,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
   box.setAttribute('aria-label','小书童');
   box.hidden=true;
   ui.app.append(box);
-  let now=null,session=null,body,list,picker,cut=()=>{};
+  let now=null,session=null,pet=null,body,list,picker,cut=()=>{};
 
   function close(){
     if(box.hidden)return false;
@@ -163,6 +163,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
       else tools.replaceChildren(...last?[button('看原来的回答',()=>finish(last,false))]:[]);
       live.replaceChildren(state,...again?[again]:[]);
       live.hidden=false;
+      pet?.mood('rest');
       delete live.dataset.on;
       say(message);
       calm();
@@ -210,6 +211,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
           live.hidden=false;
           live.dataset.on='';
           say('正在想…');
+          pet?.mood('think');
           once();
           answer=await chat.ask(fields,{stop:stopped,fresh,pace,only:back,privateAnswer:item.personal,
             consent:item.personal?contextual.consent:null,
@@ -231,6 +233,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
         const {quote,question}=fields;
         finish({text:tidy(answer.text),model:answer.model,at:answer.at,
           sent:{quote:item.personal?'含个人记忆，原文片段不保存在本机对话记录中。':quote.length>600?quote.slice(0,600)+'……（共 '+quote.length+' 字）':quote,question}});
+        pet?.mood('nod');
         once();
       }catch(error){
         if(signal.aborted)return;
@@ -343,7 +346,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
     shut.setAttribute('aria-label','关闭小书童');
     shut.innerHTML=closeIcon;
     const avatar=el('span',null,'awake-cat');
-    avatar.innerHTML=cat(true);
+    pet=kitten(avatar,{signal:session.signal,sits:true});
     head.append(avatar,el('h2','小书童'),shut);
     body=el('div',null,'tutor-body');
     list=el('div',null,'answers');
