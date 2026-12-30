@@ -52,7 +52,7 @@ function wasApplied(item,attempt){
   return attempt && item.revision===attempt.revision+1 &&
     ['chapter','offset','progress','saved'].every(k=>item[k]===attempt[k]);
 }
-export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}}){
+export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},scope=''}){
   const items=new Map(), sending=new Map();
   let active=null, stopped=false;
   const read=id=>items.get(id)||empty(id);
@@ -154,8 +154,25 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     accept(cloud);
     if(local)change(id,{...recovery,revision:cloud.revision,saved:cloud.saved});
   }
+  // 刷新、关页那一刻，本机数据库常常来不及写完，最后翻的那一下会丢。这里当场另记一份，下次打开时合回去。
+  const last='hdy-reading-last:'+scope;
+  function hold(){
+    const row=active&&items.get(active);
+    if(!scope||!row?.updatedAt)return;
+    const {id,chapter,offset,progress,updatedAt,reach}=row;
+    try{localStorage.setItem(last,JSON.stringify({id,chapter,offset,progress,updatedAt,reach}));}catch{/* 记不下就靠数据库那份 */}
+  }
+  function unhold(){
+    if(!scope)return;
+    try{
+      const held=JSON.parse(localStorage.getItem(last)||'null');
+      localStorage.removeItem(last);
+      if(held&&held.updatedAt>read(held.id).updatedAt&&!read(held.id).recovery)accept({...read(held.id),...held,saved:true,pending:true},'turned');
+    }catch{/* 认不出就不用 */}
+  }
   async function init(){
     for(const row of await store.get('progress'))items.set(row.id,row);
+    unhold();
     if(!cloud)return;
     try{await refresh();}catch{notify('暂时无法同步，正在使用本机进度');}
   }
@@ -182,5 +199,5 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     accept({...old,...place,saved:true,pending:false});
     return true;
   }
-  return {all:()=>[...items.values()],latest,adopt,active:()=>active,init,change,keep,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
+  return {all:()=>[...items.values()],latest,adopt,active:()=>active,init,hold,change,keep,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
 }

@@ -1,16 +1,46 @@
 import {state} from "./core/state.mjs";
+import {e} from "./core/dom.mjs";
+import {nameTab, ownTabs, visitTab, windowHost} from "./core/named-tab.mjs";
 
-// Windows 3.11.10 不允许子框架导航。保留整个工作台和录音，只在点开时载入书房。
+// 电脑浏览器：书房自己占一个标签页。新版 Windows 程序：自己占一个窗口，由程序来开。
+// 手机、旧版程序，还有标签页被浏览器拦下时，在这一页里切换：保留整个工作台和录音，只在点开时载入书房。
 let room = null, parked = null, leavingToDesk = false, moduleAttempt = 0;
+// 刷新前这一步历史是不是书房借的。要趁早看：工作台一打开就会改写它。
+let inRoom = typeof history !== "undefined" && Boolean(history.state?.readingRoom);
+// 告诉 Windows 程序：这一版网站会自己说要开哪个窗口，不用替它拦点击。
+if (typeof document !== "undefined" && document.documentElement) document.documentElement.dataset.readingWindows = "1";
+// 正在读哪本，只记在这个标签页里：按钮上写书名，刷新以后还能回到这本。退出登录就忘掉。
+const lately = {
+  read() { try { return JSON.parse(sessionStorage.getItem("haoduoyu.reading") || "null"); } catch { return null; } },
+  write(book) {
+    try {
+      if (book) sessionStorage.setItem("haoduoyu.reading", JSON.stringify(book));
+      else sessionStorage.removeItem("haoduoyu.reading");
+    } catch { /* 记不下时按钮只写「书房」 */ }
+  }
+};
 export const readingOpen = () => Boolean(room);
 const canOpenTab = () => typeof window !== "undefined" && !window.chrome?.webview &&
   !window.HaoduoyuApp && !window.HaoduoyuNative && !window.Android;
 export function readingEntry() {
   if (state.me?.login !== true) return "";
-  const title = canOpenTab() ? "书房 · 按住 Ctrl 或 ⌘ 点击可在浏览器新标签页打开" : "书房";
-  return `<button type="button" class="reading-entry" data-action="open-reading" aria-haspopup="dialog" aria-label="书房" title="${title}">
+  const apart = ownTabs() || Boolean(windowHost()), book = lately.read()?.title;
+  const name = book ? `回到《${e(book)}》` : "书房";
+  const title = book ? name : ownTabs() ? "书房 · 单独一个标签页，再点回到那一页" :
+    !apart && canOpenTab() ? "书房 · 按住 Ctrl 或 ⌘ 点击可在浏览器新标签页打开" : "书房";
+  const label = book ? `<span class="reading-return"><small>回到</small><b>《${e(book)}》</b></span>` : "<span>书房</span>";
+  return `<button type="button" class="reading-entry${book ? " has-book" : ""}" data-action="open-reading"${apart ? "" : ' aria-haspopup="dialog"'}
+    aria-label="${name}" title="${title}">
     <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
-    <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>书房</span></button>`;
+    <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>${label}</button>`;
+}
+// 换了书、回到书架，按钮上的字跟着换，不重画整页。
+function repaintEntries() {
+  for (const old of document.querySelectorAll(".reading-entry")) {
+    const template = document.createElement("template");
+    template.innerHTML = readingEntry();
+    if (template.content.firstElementChild) old.replaceWith(template.content.firstElementChild);
+  }
 }
 
 async function readingModule() {
@@ -55,7 +85,7 @@ async function loadRoom(current) {
     ]);
     if (room !== current) return;
     root.append(app);
-    current.view = module.mountReading(root, readingBack, switchToDesk);
+    current.view = module.mountReading(root, readingBack, switchToDesk, {book:lately.read()?.id, onBook:lately.write});
     status.parentElement.hidden = true;
     root.getElementById("return-home").focus({preventScroll:true});
   } catch {
@@ -83,15 +113,25 @@ function switchToDesk() {
     leavingToDesk = true;
     history.back();
   }
+  repaintEntries();
   Array.from(document.querySelectorAll(".reading-entry")).find(el => el.getClientRects().length)?.focus({preventScroll:true});
 }
 export function openReading(input = {}) {
   if (room || state.me?.login !== true) return;
   const event = input.event || input;
-  if ((event.ctrlKey || event.metaKey) && canOpenTab()) {
+  const host = windowHost();
+  if (host?.kind === "desk" && host.post("open-reading-room")) return;
+  // 页内那份书房已经开着（上次标签页被拦下），就接着用它，不分成两份。
+  if (!parked && ownTabs()) {
+    nameTab("desk");
+    if (visitTab("room")) return;
+  } else if ((event.ctrlKey || event.metaKey) && canOpenTab()) {
     window.open("/reading/", "_blank", "noopener");
     return;
   }
+  openRoom();
+}
+function openRoom() {
   if (parked) {
     room = parked;
     parked = null;
@@ -122,7 +162,17 @@ export function openReading(input = {}) {
 function pushRoom() {
   history.pushState({...history.state, readingRoom:true}, "");
 }
+/** 刷新前在这一页的书房里，就接着打开。登录确认、工作台画好以后叫一次。 */
+export function resumeReading() {
+  if (!inRoom || state.me?.login !== true) return;
+  inRoom = false;
+  if (room || parked) return;
+  // 还站在原来借的那一步上，补回记号就行，不多加一步。
+  if (!history.state?.readingRoom) history.replaceState({...history.state, readingRoom:true}, "");
+  openRoom();
+}
 export function dismissReading() {
+  lately.write(null);
   if (!room && !parked) return;
   const {dialog, load, view} = room || parked;
   room = parked = null;
@@ -131,6 +181,7 @@ export function dismissReading() {
   view?.destroy();
   dialog.close();
   dialog.remove();
+  repaintEntries();
 }
 // 只借一条同地址历史。浏览器、安卓返回键和 Windows 侧键都按面板 → 阅读 → 书房 → 原页返回。
 export function readingBack() {
@@ -151,8 +202,8 @@ export function readingPopstate() {
     return true;
   }
   if (!room) {
-    if (!history.state?.readingRoom) return false;
-    openReading();
+    if (!history.state?.readingRoom || state.me?.login !== true) return false;
+    openRoom();
   } else if (!room.closing && room.view?.back()) pushRoom();
   else dismissReading();
   return true;

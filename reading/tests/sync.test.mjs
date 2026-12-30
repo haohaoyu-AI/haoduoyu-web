@@ -142,3 +142,27 @@ test('两个窗口：旧窗口又翻一页，另一台的位置记在旁边，�
   await 0;
   assert.deepEqual([records.get(id).chapter,records.get(id).other],[3,null],'选过就不再问');
 });
+
+test('离开那一刻数据库没写完：另记的那份下次合回去；数据库里更新的不动',async()=>{
+  const kept=new Map();
+  globalThis.localStorage={getItem:k=>kept.get(k)??null,setItem:(k,v)=>kept.set(k,v),removeItem:k=>kept.delete(k)};
+  try{
+    const records=new Map(),start=(store=disk(records))=>createSync({cloud:false,scope:'甲',store,remote:assert.fail,notify:()=>{},redraw:()=>{}});
+    // 数据库一直没写进去。
+    const lost=start({get:async()=>[],put:async()=>{},swap:async()=>{}});
+    await lost.init();lost.reading('书');lost.change('书',{chapter:2,offset:.4,progress:30});lost.hold();
+    const next=start();
+    await next.init();
+    assert.deepEqual([next.read('书').chapter,next.read('书').offset,next.read('书').saved],[2,.4,true]);
+    assert.equal(kept.size,0,'合完就清掉');
+    // 换个人登录看不到；数据库里更新的不被盖。
+    next.reading('书');next.hold();
+    const other=createSync({cloud:false,scope:'乙',store:disk(new Map()),remote:assert.fail,notify:()=>{},redraw:()=>{}});
+    await other.init();
+    assert.equal(other.read('书').updatedAt,0);
+    records.set('书',{...next.read('书'),chapter:5,updatedAt:next.read('书').updatedAt+1000});
+    const last=start();
+    await last.init();
+    assert.equal(last.read('书').chapter,5);
+  }finally{delete globalThis.localStorage;}
+});

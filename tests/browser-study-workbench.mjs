@@ -29,12 +29,8 @@ const test=async({origin},width)=>{
     await page.locator('.shell[data-user]').waitFor();
     await page.goto(origin+'/?page=notes');
     await page.locator('.shell[data-user]').waitFor();
-    if(!mobile){
-      const [tab]=await Promise.all([context.waitForEvent('page'),entry.click({modifiers:['Control']})]);
-      await tab.locator('#organize:enabled').waitFor();
-      assert.ok(tab.url().endsWith('/reading/'));
-      await tab.close();
-    }
+    // 电脑上平时另开一个标签页，见 browser-own-tab.mjs。这里走被浏览器拦下、只能在这一页里打开的那条路。
+    if(!mobile)await page.evaluate(()=>{window.open=()=>null;});
     await entry.click();
     await page.locator('#organize:enabled').waitFor();
     assert.equal(await page.getByRole('button',{name:'读书心得',exact:true}).count(),0);

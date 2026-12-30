@@ -953,7 +953,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     }
   },{signal});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();else arm();},{signal});
-  window.addEventListener('pagehide',remember,{signal});
+  window.addEventListener('pagehide',()=>{remember();sync.hold();},{signal});
   phone.addEventListener('change',()=>{if(current)restyle(false);},{signal});
   window.addEventListener('resize',()=>{
     clearTimeout(reflow);
