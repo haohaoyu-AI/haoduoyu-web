@@ -207,9 +207,34 @@ dialog input{width:100%;border-radius:var(--nook);padding:11px 13px;background:v
 @media(any-pointer:coarse){#reader[data-bars=off] .pager:not(:has(:focus-visible)){pointer-events:none}}
 /* 右边那列圆按钮。 */
 #reader[data-rail] .controls{position:fixed;bottom:max(20px,min(63px,7vh));left:calc((100cqw - var(--shift) + 1000px)/2 + clamp(7px,(100cqw - 1120px)/2,48px));
- flex-direction:column;gap:clamp(6px,(100vh - 440px)/7,24px)}
+ flex-direction:column;gap:clamp(4px,(100vh - 490px)/8,24px)}
 #reader[data-rail] .controls>*{flex:none;width:48px;height:48px;min-width:0;min-height:0;padding:0;border-radius:50%;background:var(--fill);border:1px solid var(--line);box-shadow:var(--float)}
 #reader .controls #toc{font-size:0;gap:0}
+/* 定时：没开时是一块表；开着时一圈细线慢慢走完，中间是还剩几分钟。 */
+#timer{padding:0}
+.timer-ring{position:relative;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;font:500 14px/1 var(--sans);font-variant-numeric:tabular-nums;color:var(--ink)}
+.timer-ring::before{content:'';position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--accent) var(--done,0%),var(--line) 0);
+ -webkit-mask:radial-gradient(closest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));mask:radial-gradient(closest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px))}
+#timer[data-state=paused] .timer-ring{color:var(--muted);opacity:.75}
+#timer[data-state=paused] .timer-ring::after{content:'';position:absolute;bottom:5px;width:5px;height:5px;border:solid var(--muted);border-width:0 1.5px}
+#timer[data-state=over] .timer-ring{font-size:12px;color:var(--on);background:var(--accent)}
+#timer[data-state=over] .timer-ring::before{display:none}
+#reader[data-rail] #timer .timer-ring{width:40px;height:40px;font-size:15px}
+#reader[data-rail] #timer[data-state=over] .timer-ring{font-size:13px}
+@media(prefers-reduced-motion:no-preference){#timer[data-state=over] .timer-ring{animation:timer-over 1.6s ease-in-out 3}}
+@keyframes timer-over{50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--accent) 24%,transparent)}}
+.timer-lengths{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.timer-lengths button{min-height:48px;border:1px solid var(--line);border-radius:var(--nook)}
+.timer-lengths [data-last]{border-color:var(--accent);color:var(--accent);background:var(--pale)}
+.timer-sheet p{margin:0;text-align:center}
+.timer-clock{font:300 46px/1.2 var(--sans);font-variant-numeric:tabular-nums}
+.timer-clock[data-paused]{color:var(--muted)}
+.timer-more,.timer-todo,.timer-said{color:var(--muted);font-size:14px}
+.timer-todo{padding-top:4px;overflow-wrap:anywhere}
+.timer-said:not(:empty){padding-top:14px}
+.timer-acts{display:flex;gap:10px;margin-top:18px}
+.timer-acts button{flex:1;width:auto;margin:0;min-height:46px}
+.unseen{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 [data-tutor] #reader-tutor.control,[data-tutor] #record-tutor.control{color:var(--accent)}
 @media(hover:hover) and (pointer:fine){
  #viewport,#record-view{scrollbar-gutter:stable both-edges}

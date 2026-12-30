@@ -976,7 +976,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     },150);
     else if(current?.ready){meter();arm();}
   },{signal});
-  return {open,exit,prepare,locate,go,dress,undress,active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
+  return {open,exit,prepare,locate,go,dress,undress,showBars:()=>bars.top(),active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
     // 小书童关上时排版宽度会变。盯住屏幕最上面那个字，变完停回原处，再去掉临时标出的那句。
     pause(){
       remember();
