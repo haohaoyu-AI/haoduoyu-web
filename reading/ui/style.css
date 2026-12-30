@@ -484,8 +484,8 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
 .answer[data-writing]:has(>.asked,>h3){min-height:184px}
 .answer-text>p{margin:0 0 7px;white-space:pre-wrap;overflow-wrap:anywhere}
 .answer-text[data-stale]{opacity:.45}
-.answer-text .answer-core{font-size:19px;line-height:1.65;font-weight:600}
-.answer-text .answer-core.long{font-size:17px;font-weight:500}
+.answer-text :is(.answer-core,.answer-said){font-size:19px;line-height:1.65;font-weight:600}
+.answer-text :is(.answer-core.long,.answer-said){font-size:17px;font-weight:500}
 .answer-text .answer-line{font-size:16px;line-height:1.8}
 .answer-text .answer-sound{font-size:17px;line-height:1.6;color:var(--green)}
 .answer-text .answer-point{position:relative;padding-left:16px;line-height:1.7}
@@ -710,7 +710,7 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
 .tutor .tutor-ask{padding:11px 16px max(13px,env(safe-area-inset-bottom))}
 .tutor .answer[data-writing]{min-height:0}
 .tutor .answer[data-writing]>.answer-live{margin:0;position:static}
-.tutor .answer .answer-core{font-size:17px;line-height:1.72}
+.tutor .answer :is(.answer-core,.answer-said){font-size:17px;line-height:1.72}
 .tutor .answer .answer-point{margin-top:6px;line-height:1.8}
 .tutor .tutor-quote{font-size:13px;margin:4px 0 12px;line-height:1.6;border-left-width:2px;align-items:center}
 .tutor .tutor-quote::after{margin-top:0}
@@ -725,7 +725,7 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
  .tutor header{padding:0 8px 4px 15px}
  .tutor .tutor-grip{height:13px}
  .tutor .tutor-grip:before{top:6px}
- .tutor .answer .answer-core{font-size:16px}
+ .tutor .answer :is(.answer-core,.answer-said){font-size:16px}
 }
 
 /* 图文回答，文字先显示，图像按需从书房加载。 */

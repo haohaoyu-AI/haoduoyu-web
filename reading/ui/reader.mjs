@@ -66,8 +66,8 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   text.addEventListener('pointerleave',()=>clearTimeout(hoverTimer),{signal});
   text.addEventListener('click',event=>{
     if(!current?.ready||!textual()||event.detail!==1||menu.open||chapterRange(text))return;
+    // 只记下点在哪，给小书童参考。纸面上不变色，书签也不拿它当「选中的句子」，免得存了看不见的一句。
     chosenLine=clickedLine(text,event);
-    if(chosenLine)showRange(chosenLine,false,1100);
   },{signal});
   const dwell=750;
   // 行高取整数像素，一行一行不会越差越多。
@@ -601,7 +601,6 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const active=current,here=spotsHere();
     const selected=selection();
     if(selected&&!selected.tooLong&&Number.isInteger(selected.paragraph))return precise(selected);
-    if(chosenLine&&!chosenLine.restored)return precise(chosenLine);
     // 同一屏可以有多枚逐句书签。没有指定句子时不能一次误删。
     const groups=new Map();
     for(const note of here){
@@ -897,7 +896,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   $('recall').onclick=()=>openBook($('recall').dataset.start);
   $('reader-notes').onclick=()=>current&&openNotes(current.book);
   $('tune').onclick=configure;
-  $('mark-spot').title='书签 · 点正文再点这里，可记住那句话';
+  $('mark-spot').title='书签 · 记住这一屏，选中一句再点就记住那句';
   $('mark-spot').onclick=()=>void toggleSpot();
   $('toc').onclick=toc;
   $('prev').onclick=()=>go(current.index-1);

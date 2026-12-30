@@ -6,7 +6,12 @@ import {el} from './common.mjs';
 export const tidy=text=>text.replace(/\r\n?/g,'\n').replace(/^\s{0,3}#{1,6}\s+/gm,'').replace(/\*\*([^*\n]+)\*\*/g,'$1')
   .replace(/^(\s*)[*-]\s+/gm,'$1· ').replace(/`([^`\n]+)`/g,'$1').replace(/\n{3,}/g,'\n\n').trim();
 // 还没写完时，最后可能停在半个符号上，先不显示。
-export const halfway=text=>tidy(text.replace(/[\ud800-\udbff]$/,'')).replace(/(?:^|\n)[ \t]*[#*·•-]+[ \t]*$|[*`]+$/,'').replace(/\*\*(?=[^*\n]*$)/,'').trimEnd();
+export const halfway=text=>unmarked(tidy(text.replace(/[\ud800-\udbff]$/,'')).replace(/(?:^|\n)[ \t]*[#*·•-]+[ \t]*$|[*`]+$/,'').replace(/\*\*(?=[^*\n]*$)/,'').trimEnd());
+// 译文前后各有一行记号。没写完的半个记号先不露，不然会当成正文闪一下。
+function unmarked(text){
+  if(/^译文?$/u.test(text))return '';
+  return /^译文\s*[：:]/u.test(text)?text.replace(/\n\s*说明?$/u,'').trimEnd():text;
+}
 
 const bullet=/^\s*(?:[·•●▪]|\d{1,2}[.、．)）](?!\d)|[（(]\d{1,2}[)）]|[①-⑩])\s*/u;
 const strip=line=>line.replace(bullet,'').trim();
@@ -27,7 +32,7 @@ const lead=line=>{
 };
 /**
  * 看懂一段回答。blocks 是一眼要看到的，每块写成 [样子, 文字, 词条]；rest 收起来，label 是那一行写什么。
- * shape：core 一句话加要点；word 读音和意思；list 每行一个；asks 都是问题；whole 整段照放。
+ * shape：core 一句话加要点，或逐句的译文；word 读音和意思；list 每行一个；asks 都是问题；whole 整段照放。
  */
 export function readAnswer(text,shape='core'){
   const lines=text.split('\n'),blocks=[];
@@ -50,6 +55,17 @@ export function readAnswer(text,shape='core'){
     skip();
     if(i<lines.length)blocks.push(...lead(lines[i++].trim()));
     return rest('平常的意思');
+  }
+  // 选了文言或外文：译文一句一行，全部露出来，中间空了行也不算完。只有「说明：」后面的才收起。
+  const said=shape==='core'&&/^\s*译文\s*[：:]\s*(.*)$/u.exec(lines[i]);
+  if(said){
+    if(said[1])blocks.push(['said',said[1].trim()]);
+    for(i++;i<lines.length;i++){
+      const note=/^\s*说明\s*[：:]\s*(.*)$/u.exec(lines[i]);
+      if(note){lines[i]=note[1];break;}
+      if(strip(lines[i]))blocks.push(['said',strip(lines[i])]);
+    }
+    return rest();
   }
   if(!bullet.test(lines[i]))blocks.push(...lead(lines[i++].trim()));
   // 要点可以紧跟着，也可以隔着空行。

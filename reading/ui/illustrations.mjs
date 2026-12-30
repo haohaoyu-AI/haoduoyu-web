@@ -26,10 +26,11 @@ export function illustrated(text){
 export const spoken=text=>text.split('\n').filter(line=>!/^\s*[·•-]?\s*(?:人物|事件|关系|行迹|文白|脉络)\s*[|｜]/u.test(line)).join('\n').trimEnd();
 export function pictureHint(kind,label){
   if(['word','words','talk','review'].includes(kind))return '';
+  // 翻译要逐句写全，图卡最多四行、每栏四十字，会漏句。
+  if(/翻译|白话|译文/.test(label))return '';
   const types=kind==='story'||kind==='who'||/是谁|人物|哪位|谁是/.test(label)?'人物｜姓名｜身份｜与本段的关系':
     /关系|亲属|朋友|师承/.test(label)?'关系｜人名｜关系｜另一人名':
     /行踪|地图|去过|路线|辗转|足迹|被贬到/.test(label)?'行迹｜时间｜地名｜事由':
-    /翻译|白话|译文/.test(label)?'文白｜原句｜白话':
     kind==='chapter'||/脉络|结构|概括/.test(label)?'脉络｜次序｜小标题｜要点':
     /事件|时间线|发生了什么|经过|来龙去脉|哪一年|大事|始末|案是/.test(label)?'事件｜时间｜事件名｜发生了什么':'';
   return types?'\n若资料充分，先用一句话解答，再按此格式另起行给图卡资料（只输出内容，竖线分栏，每行一项，最多四行，每栏四十字以内）：'+types+'。只讲当前读到的内容，不确定的时间写“时间未详”，不编造，不重复叙述。':'';
