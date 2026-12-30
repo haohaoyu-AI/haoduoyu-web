@@ -7,23 +7,29 @@ import {storeFor} from './storage.mjs';
 
 const models=['cli-astra','cli-sol','cli-opus','cli-sonnet','cli-neon','cli-carbon'];
 // agent-* 固定对话身份，engine 才是每次提交时选中的模型。两种接单台互不认领。
-const identities=['agent-aya','agent-erha'];
+export const identities=['agent-aya','agent-erha','agent-shutong'];
 export const agentDeskId=owner=>'agent:desk:'+owner;
-export function agentCapabilities(row,device,now){
-  const meta=live(row,now)&&rowMeta(row);
-  return meta&&meta.generation===device.generation?meta.agents:{};
-}
+// 三位的前台和直连是东京同一个程序，报到写在同一行里，不另占一行、不多查一次。单独报到的旧写法也认。
+export const agentDesks=owner=>[agentDeskId(owner),deskId(owner)];
+const agentDesk=(rows,device,now)=>rows.filter(row=>live(row,now)).map(rowMeta)
+  .find(meta=>meta.generation===device.generation&&meta.agents&&Object.keys(meta.agents).length);
+export const agentCapabilities=(rows,device,now)=>agentDesk(rows,device,now)?.agents||{};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const iso=ms=>new Date(ms).toISOString(),ttl=240000;
+export const ttl=240000;
+const iso=ms=>new Date(ms).toISOString();
 const reply=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
 const bad=()=>fail(400,'VALIDATION_ERROR','直聊参数不对');
 const gone=()=>fail(409,'CHAT_GONE','这句话已结束、已撤回或授权已变化。');
 const rowMeta=row=>JSON.parse(row.meta_json);
 const deskId=owner=>'cli:desk:'+owner;
 const thread="user_id=? AND who='-' AND json_extract(meta_json,'$.model')=?";
-const epochSql="COALESCE((SELECT epoch FROM matrix_buddy_chat WHERE "+thread+" AND role='mark' ORDER BY created_at DESC,rowid DESC LIMIT 1),0)";
+// 分隔线的编号是按顺序排的，直接按编号找，不翻整段聊天。
+const epochSql="COALESCE((SELECT MAX(epoch) FROM matrix_buddy_chat WHERE id>=? AND id<?),0)";
+export const markRange=(owner,model)=>[':',';'].map(end=>(identities.includes(model)?'agent':'cli')+':mark:'+owner+':'+model+end);
 const openSql="EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE "+thread+" AND created_at>? AND state IN ('cli-queued','cli-taken','agent-queued','agent-taken'))";
-const stampSql="INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)";
+// 要先问一句才办的事，网页据此给出按钮。
+const asks=['forget'];
+export const stampSql="INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)";
 const live=(row,now)=>row&&now-Date.parse(row.updated_at)<95000;
 // 书房边写边出。主人在书房时留一行有时效的标记：看书架只记「有人在」，东京醒着等；开着书还记下选中的模型，东京先备好命令行。
 const paces=['quick','deep'],warmId=owner=>'cli:warm:'+owner;
@@ -33,22 +39,30 @@ export const READER_LIVE=Object.freeze({
   // 免费额度里每次请求只有 10 毫秒计算时间，看一次库连同醒来约花 0.7 毫秒，所以一次请求等着的时候最多看六次，等满了由对方接着来。
   // look 是隔多久看一次，hold 是一次最多等多久。没人在书房时长请求每 2.4 秒查看一次。五秒短请求仍等两轮，进入书房及时唤醒。
   look:450,hold:3000,page:2700,
-  shelf:{look:1000,hold:6000},idle:{look:2400,hold:14000},
+  shelf:{look:1000,hold:6000},front:{look:600,hold:3600},idle:{look:2400,hold:14000},
 });
 const sleep=ms=>new Promise(done=>setTimeout(done,ms));
 // 写到一半的字只在回答途中留着，结束、停下、撤权时一起去掉。
-const settled="json_remove(meta_json,'$.partial','$.seq')";
+export const settled="json_remove(meta_json,'$.partial','$.seq')";
 const hidden=/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/;
 const written=text=>typeof text==='string'&&!!text.trim()&&text.length<=24000&&text.isWellFormed()&&!hidden.test(text);
 // 没给 engine 就是在看书架。另一台设备正开着书时，它的标记不动。
+// 书房和鱼搭子各记各的时间（at、front），写在同一行里，东京看一眼就都知道。
+const readAt="COALESCE(json_extract(matrix_buddy_chat.meta_json,'$.at'),matrix_buddy_chat.updated_at)";
 const markWarm=(db,owner,engine,device,at)=>db.prepare(stampSql+" SELECT ?,?,'-',0,'state','cli-warm','',?,?,? WHERE "+chatGrantGuard+
-  ' ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json'+
-  (engine?'':" WHERE json_extract(meta_json,'$.engine') IS NULL OR updated_at<?"))
-  .bind(warmId(owner),owner,JSON.stringify({engine,generation:device.generation}),at,at,...chatGrantArgs(device,owner),
+  " ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=json_set(excluded.meta_json,'$.front',json_extract(matrix_buddy_chat.meta_json,'$.front'))"+
+  (engine?'':" WHERE json_extract(meta_json,'$.engine') IS NULL OR "+readAt+"<?"))
+  .bind(warmId(owner),owner,JSON.stringify({engine,generation:device.generation,at}),at,at,...chatGrantArgs(device,owner),
     ...(engine?[]:[iso(Date.parse(at)-READER_LIVE.warm)]));
+/** 主人正看着鱼搭子：半分钟内只记一次，东京好先备着。 */
+export const markFront=(db,owner,device,at)=>db.prepare(stampSql+" SELECT ?,?,'-',0,'state','cli-warm','',?,?,? WHERE "+chatGrantGuard+
+  " ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=json_set(matrix_buddy_chat.meta_json,'$.front',excluded.updated_at,'$.at',"+readAt+",'$.generation',?)"+
+  " WHERE COALESCE(json_extract(matrix_buddy_chat.meta_json,'$.front'),'')<? OR json_extract(matrix_buddy_chat.meta_json,'$.generation')<>?")
+  .bind(warmId(owner),owner,JSON.stringify({generation:device.generation,at:'',front:at}),at,at,...chatGrantArgs(device,owner),
+    device.generation,iso(Date.parse(at)-30000),device.generation);
 const recent=(now)=>iso(now-ttl);
 const modelReady=(row,model,device,now)=>live(row,now)&&rowMeta(row).generation===device.generation&&rowMeta(row).models.includes(model);
-function visible(row,now) {
+export function visible(row,now) {
   const meta=rowMeta(row),id=row.id.slice(row.id.indexOf(':')+1),at=row.created_at,epoch=row.epoch;
   if(row.role==='mark')return [{id,at,epoch,role:'mark',text:''}];
   let state=row.state.slice(row.state.indexOf('-')+1),why=meta.why;
@@ -57,37 +71,27 @@ function visible(row,now) {
   const me={...selected,id,at,epoch,text:row.text,role:'me',kind:'say',state,why,cli:true};
   if(state==='taken')me.stage='working';
   if(state!=='done')return [me];
-  return [me,{...selected,id:id+':answer',at:row.updated_at,epoch,text:meta.answer,role:'buddy',tag:'said',to:id}];
+  if(!meta.answer)return [me];
+  const tag=meta.ask?'need':meta.ok===undefined?'said':meta.ok?'done':'refused';
+  return [me,{...selected,id:id+':answer',at:row.updated_at,epoch,text:meta.answer,role:'buddy',tag,to:id,...(meta.ask?{ask:meta.ask}:{})}];
 }
 async function page(db,owner,model,url,device,now) {
   const before=url.searchParams.get('before');
   if(url.search&&([...url.searchParams.keys()].sort().join()!=='before,who'||url.searchParams.get('who')!==model||
     !before||before.length>40||!Number.isFinite(Date.parse(before))))throw bad();
-  const args=[owner,model],size=24;
+  const args=[owner,model],marks=markRange(owner,model),size=24;
   const filter=before?"role IN ('me','mark') AND created_at<?":"role='me' AND epoch="+epochSql;
   const query=db.prepare('SELECT * FROM matrix_buddy_chat WHERE '+thread+' AND '+filter+' ORDER BY created_at DESC,rowid DESC LIMIT ?')
-    .bind(...args,...(before?[before]:args),size+1);
+    .bind(...args,...(before?[before]:marks),size+1);
   const history=rows=>rows.slice(0,size).reverse().flatMap(row=>visible(row,now));
   if(before){
     const {results}=measure(db,'buddy',await query.all());
     return reply({who:model,more:results.length>size,messages:history(results)});
   }
-  const agent=identities.includes(model);
-  // 同一快照里只多读两位固定助手未结束的状态，不带出另一人的正文、编号或模型设置。
-  const [desk,marks,rows,active]=await buddyBatch(db,[
-    db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(agent?agentDeskId(owner):deskId(owner)),
-    db.prepare('SELECT '+epochSql+' AS epoch').bind(...args),query,
-    ...(agent?[db.prepare(`SELECT json_extract(meta_json,'$.model') AS who,state FROM matrix_buddy_chat
-      WHERE user_id=? AND who='-' AND role='me' AND state IN ('agent-queued','agent-taken') AND created_at>?
-      ORDER BY created_at DESC,rowid DESC`).bind(owner,recent(now))]:[])]);
-
-  const agents=agent?agentCapabilities(desk.results[0],device,now):undefined;
-  const agentActivity=agent?Object.fromEntries(Object.keys(agents).map(who=>{
-    const pending=active.results.find(row=>row.who===who);
-    return [who,pending?pending.state.slice(6):'idle'];
-  })):undefined;
-  const epoch=marks.results[0].epoch,ready=agent?agents[model]:modelReady(desk.results[0],model,device,now);
-  return reply({now:iso(now),agents,agentActivity,model,device:'allowed',grant:device.tag,desk:{on:{[model]:ready?'all':'off'}},
+  const [desk,marked,rows]=await buddyBatch(db,[db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)),
+    db.prepare('SELECT '+epochSql+' AS epoch').bind(...marks),query]);
+  const epoch=marked.results[0].epoch,ready=modelReady(desk.results[0],model,device,now);
+  return reply({now:iso(now),model,device:'allowed',grant:device.tag,desk:{on:{[model]:ready?'all':'off'}},
     can:{[model]:ready?'':'cli-offline'},chats:{[model]:{epoch,more:rows.results.length>size||epoch>0,messages:history(rows.results)}}});
 }
 // 书房只列可用模型或按本次设备的编号查一条回执，不提供跨设备聊天历史。stream 告诉页面这里认得边写边出的那几样。
@@ -98,15 +102,19 @@ async function readerPage(db,owner,request,device){
     const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)).first();
     return reply(readerDesk(desk,device,Date.now()));
   }
-  const id=query.get('id'),seen=query.get('seen');
+  return receipt(db,owner,'reader',request,query,device);
+}
+/** 按编号看一句现在写到哪了。带 seen 就在这次请求里等，有新字马上回。 */
+export async function receipt(db,owner,model,request,query,device){
+  const id=query.get('id'),seen=query.get('seen'),prefix=identities.includes(model)?'agent':'cli';
   if(!['id','id,seen'].includes([...query.keys()].sort().join())||!uuid.test(id)||(seen!==null&&!/^\d{1,5}$/.test(seen)))throw bad();
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw gone();
-  const key='cli:'+id;
+  const key=prefix+':'+id;
   // 每次交出内容前都按发问的设备和授权核一遍，等的途中撤权也读不到。
   const read=()=>db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=? AND '+thread+
     " AND json_extract(meta_json,'$.device')=? AND json_extract(meta_json,'$.grant')=? AND "+chatGrantGuard)
-    .bind(key,owner,'reader',device.id,device.grant,...chatGrantArgs(device,owner)).first();
-  const writing=row=>['cli-queued','cli-taken'].includes(row.state)&&row.created_at>recent(Date.now());
+    .bind(key,owner,model,device.id,device.grant,...chatGrantArgs(device,owner)).first();
+  const writing=row=>[prefix+'-queued',prefix+'-taken'].includes(row.state)&&row.created_at>recent(Date.now());
   let row=await read();
   if(row&&seen!==null&&writing(row)&&(rowMeta(row).partial||'').length<=Number(seen)){
     // 等的时候只看状态和序号，有变化才整行重读。
@@ -123,7 +131,7 @@ async function readerPage(db,owner,request,device){
   const [message,answer]=visible(row,Date.now()),{partial}=rowMeta(row);
   if(partial&&message.state==='failed')await db.prepare('UPDATE matrix_buddy_chat SET meta_json='+settled+' WHERE id=?').bind(key).run();
   return reply({id,found:true,model:message.model,state:message.state,why:message.why,
-    ...(partial&&writing(row)?{partial}:{}),...(answer?{answer:answer.text,at:answer.at}:{})});
+    ...(partial&&writing(row)?{partial}:{}),...(rowMeta(row).to?{to:rowMeta(row).to}:{}),...(answer?{answer:answer.text,at:answer.at}:{})});
 }
 // 主人在书房：shelf 是看着书架，model 是开着书、可能要问。只留一行标记，顺便带回现在能用的模型。
 async function readerReady(db,owner,body,device,at){
@@ -147,7 +155,7 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
   const agent=identities.includes(model),prefix=agent?'agent':'cli';
   const reader=model==='reader';
   if(!agent&&!reader&&!models.includes(model))throw bad();
-  const now=Date.now(),at=iso(now),args=[owner,model],grant=chatGrantArgs(device,owner);
+  const now=Date.now(),at=iso(now),args=[owner,model],marks=markRange(owner,model),grant=chatGrantArgs(device,owner);
   if(reader&&request.method==='GET')return readerPage(db,owner,request,device);
   if(request.method==='GET')return page(db,owner,model,new URL(request.url),device,now);
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','聊天授权已变化');
@@ -170,7 +178,7 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
     const next=body.epoch+1;
     const result=await db.prepare(stampSql+" SELECT ?,?,'-',?,'mark',?,'',?,?,? WHERE "+chatGrantGuard+
       ' AND '+epochSql+'=? AND NOT '+openSql+' ON CONFLICT(id) DO NOTHING')
-      .bind(prefix+':mark:'+owner+':'+model+':'+next,owner,next,prefix+'-reset',JSON.stringify({model}),at,at,...grant,...args,body.epoch,...args,recent(now)).run();
+      .bind(prefix+':mark:'+owner+':'+model+':'+next,owner,next,prefix+'-reset',JSON.stringify({model}),at,at,...grant,...marks,body.epoch,...args,recent(now)).run();
     if(!result.meta.changes)throw busy();
     return reply({started:true});
   }
@@ -186,18 +194,19 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
   const msg=reader?sayInput({id:body.id,text:readingQuestion(body)},READING_LIMITS.text):sayInput(agent?message:body);
   if(msg.kind!=='say')throw bad();
   const id=prefix+':'+msg.id;
-  const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(agent?agentDeskId(owner):deskId(owner)).first();
+  const desks=(await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id IN (?,?)').bind(...agentDesks(owner)).all()).results;
+  const desk=desks.find(row=>row.id===deskId(owner));
   if(agent){
     if(!models.includes(engine)||typeof effort!=='string')throw bad();
-    if(!agentCapabilities(desk,device,now)[model]?.[engine]?.includes(effort))
+    if(!agentCapabilities(desks,device,now)[model]?.[engine]?.includes(effort))
       throw fail(409,'CHAT_OFFLINE','这位助手的模型或强度暂时不可用，草稿已保留。');
-    Object.assign(details,{engine,effort,instance:rowMeta(desk).instance});
+    Object.assign(details,{engine,effort,instance:agentDesk(desks,device,now).instance});
   }else if(!modelReady(desk,reader?engine:model,device,now))throw fail(409,'CHAT_OFFLINE','这个模型暂时未连接，草稿已保留。');
   const [written,found]=await buddyBatch(db,[
     db.prepare(stampSql+" SELECT ?,?,'-',?,'me',?,?,?,?,? WHERE "+chatGrantGuard+
       ' AND '+epochSql+'=? AND NOT '+openSql+
       " AND (SELECT COUNT(*) FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND role='me' AND created_at>?)<120 ON CONFLICT(id) DO NOTHING")
-      .bind(id,owner,msg.epoch,prefix+'-queued',msg.text,JSON.stringify(details),at,at,...grant,...args,msg.epoch,...args,recent(now),owner,iso(now-3600000)),
+      .bind(id,owner,msg.epoch,prefix+'-queued',msg.text,JSON.stringify(details),at,at,...grant,...marks,msg.epoch,...args,recent(now),owner,iso(now-3600000)),
     db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=? AND '+thread).bind(id,...args),
     // 刚问过一句，多半还要接着问。顺手续上标记，并清掉一天内已经不在写的那几行里的半截文字：超时的，和写到一半网站退回老版、由老版收尾的。
     ...(reader?[markWarm(db,owner,engine,device,at),
@@ -213,23 +222,35 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
 // 带 wait 的是新东京程序：在这一次请求里等，有新问题马上回。know 是它上次听到的情形：空的是没人在书房，shelf 是在看书架，其余是开着书选中的模型。
 // 和现在的情形对不上也马上回，两次取话之间变的不会漏。没带 know 的，只在开着书时才等。
 async function cliPull(db,owner,input,env,stamp) {
-  const waits='wait' in input,{know}=input;
-  if(Object.keys(input).sort().join()!==(waits?know===undefined?'models,op,wait':'know,models,op,wait':'models,op')||!Array.isArray(input.models)||input.models.length>models.length||
+  const {agents,instance,...plain}=input,waits='wait' in input,front=agents!==undefined;
+  // 主人在看鱼搭子时，know 后面多一个 +front。只有会当前台的东京程序才收到，老的照旧。
+  const near=front&&input.know?.endsWith('+front'),know=near?input.know.slice(0,-6):input.know;
+  if(front){
+    if(!waits||know===undefined||typeof instance!=='string'||!uuid.test(instance))throw bad();
+    validateAgents(agents);
+  }else if('instance' in input)throw bad();
+  if(Object.keys(plain).sort().join()!==(waits?know===undefined?'models,op,wait':'know,models,op,wait':'models,op')||!Array.isArray(input.models)||input.models.length>models.length||
     input.models.some(m=>!models.includes(m))||(waits&&(!Number.isInteger(input.wait)||input.wait<1||input.wait>READER_LIVE.desk))||
     (know!==undefined&&!['','shelf',...models].includes(know)))throw bad();
-  const at=iso(stamp),generation=chatGeneration(env),info=JSON.stringify({models:input.models,generation}),from=Date.now();
+  const at=iso(stamp),generation=chatGeneration(env),info=JSON.stringify({models:input.models,generation,...(front?{agents,instance}:{})}),from=Date.now();
   const look=()=>db.prepare(`SELECT * FROM (SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND created_at>?
-    AND state='cli-queued' ORDER BY created_at LIMIT 8) UNION ALL SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE id=?`)
+    AND state ${front?"IN ('cli-queued','agent-queued')":"='cli-queued'"} ORDER BY created_at LIMIT 8) UNION ALL SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE id=?`)
     .bind(owner,recent(Date.now()),warmId(owner));
   const sort=({results})=>{
     const items=[],now=Date.now();
-    let warm=null;
+    let warm=null,here=false;
     for(const row of results){
       const m=rowMeta(row),reader=m.model==='reader',model=reader?m.engine:m.model;
-      if(row.state==='cli-warm'){if(m.generation===generation&&now-Date.parse(row.updated_at)<READER_LIVE.warm)warm={model:m.engine||null};}
+      if(row.state==='cli-warm'){
+        if(m.generation!==generation)continue;
+        if(now-Math.min(Date.parse(m.at??row.updated_at),Date.parse(row.updated_at))<READER_LIVE.warm)warm={model:m.engine||null};
+        here=front&&now-Date.parse(m.front)<READER_LIVE.warm;
+      }else if(row.state==='agent-queued'){
+        if(m.instance===instance&&agents[m.model]?.[m.engine]?.includes(m.effort))items.push({id:row.id.slice(6),model:m.engine,agent:m.model,effort:m.effort});
+      }
       else if(input.models.includes(model))items.push({id:row.id.slice(4),model,...(waits&&reader?{reader,...(m.pace?{pace:m.pace}:{})}:{})});
     }
-    return {items,warm};
+    return {items,warm,...(front?{front:here}:{})};
   };
   const [,first]=await buddyBatch(db,[
     db.prepare(stampSql+" VALUES(?,?,'-',0,'state','cli-live','',?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json "+
@@ -238,8 +259,9 @@ async function cliPull(db,owner,input,env,stamp) {
       .bind(deskId(owner),owner,info,at,at,iso(stamp-(waits?30000:40000))),look()]);
   let found=sort(first);
   if(!waits)return reply({items:found.items});
-  const state=()=>found.warm?found.warm.model||'shelf':'',now=state(),known=know??now;
-  const pace=!now?(input.wait<=5?{look:2200,hold:5000}:READER_LIVE.idle):now==='shelf'?READER_LIVE.shelf:READER_LIVE,end=from+Math.min(input.wait*1000,pace.hold);
+  const at0=(warm,here)=>warm+(here?'+front':''),state=()=>at0(found.warm?found.warm.model||'shelf':'',found.front);
+  const now=state(),known=know===undefined?now:at0(know,near);
+  const pace=now.endsWith('+front')?(found.warm?.model?READER_LIVE:READER_LIVE.front):!now?(input.wait<=5?{look:2200,hold:5000}:READER_LIVE.idle):now==='shelf'?READER_LIVE.shelf:READER_LIVE,end=from+Math.min(input.wait*1000,pace.hold);
   if(know===undefined&&!found.warm?.model)return reply(found);
   // 主人进了书房、打开了书、换了模型，都早点回，好让东京跟着换。
   while(!found.items.length&&state()===known&&Date.now()+pace.look<end){
@@ -272,43 +294,37 @@ async function agentPull(db,owner,input,env,stamp){
       AND json_extract(meta_json,'$.instance')=? ORDER BY created_at LIMIT 8`).bind(owner,recent(Date.now()),instance)]);
   return reply({items:rows.results.filter(r=>agents[r.model]?.[r.engine]?.includes(r.effort)).map(r=>({...r,id:r.id.slice(6)}))});
 }
-// 保留最新完整问答，避免把长回复截在半句或把上一轮对话带进来。
-function agentHistory(rows){
-  let size=0;
-  const result=[];
-  for(const r of rows){
-    size+=r.text.length+r.answer.length;
-    if(size>64000)break;
-    result.push(r);
-  }
-  return result.reverse();
-}
-async function cliWork(db,owner,input,env) {
-  const agent=input.op.startsWith('agent'),prefix=agent?'agent':'cli';
-  const {instance,...ref}=input;
-  const {id,model,op,turn}=ref,now=Date.now(),at=iso(now),key=prefix+':'+id;
-  const take=op===prefix+'Take',part=op==='cliPart';
-  if(agent?(typeof instance!=='string'||!uuid.test(instance)):'instance' in input)throw bad();
+// 找到东京说的这一句，核对编号、轮次、接单实例和设备授权。授权没了就当场作废。
+export async function claimed(db,owner,ref,instance,prefix,states,env) {
+  const {id,model,turn}=ref,agent=prefix==='agent',now=Date.now(),key=prefix+':'+id;
+  if(agent?(typeof instance!=='string'||!uuid.test(instance)):instance!==undefined)throw bad();
   if(!(agent?identities:models).includes(model)||typeof id!=='string'||!uuid.test(id)||typeof turn!=='string'||!uuid.test(turn))throw bad();
-  const keys=Object.keys(ref).sort().join();
-  if(op===prefix+'Finish'?!['answer,id,model,op,turn','id,model,op,turn,why'].includes(keys):
-    keys!==(part?'id,model,op,seq,text,turn':'id,model,op,turn'))throw bad();
-  if(part&&(!Number.isInteger(input.seq)||input.seq<1||input.seq>99999||!written(input.text)))throw bad();
   // 授权和这一句同时读，省一个来回。真正写的那一下还会在同一条语句里再核一次授权。
   const [row,allowed]=await Promise.all([db.prepare("SELECT * FROM matrix_buddy_chat WHERE id=? AND user_id=? AND who='-' AND created_at>?")
     .bind(key,owner,recent(now)).first(),chatDevicesAllowed(storeFor(db),owner,env)]);
-  if(!row||row.state!==prefix+(take?'-queued':'-taken'))throw gone();
-  const m=rowMeta(row);
-  const reader=!agent&&m.model==='reader';
+  if(!row||!states.includes(row.state))throw gone();
+  const m=rowMeta(row),reader=!agent&&m.model==='reader';
   if((reader?m.engine:m.model)!==model)throw gone();
-  if((agent&&m.instance!==instance)||(!take&&m.turn!==turn))throw gone();
-  if(part&&!reader)throw bad();
+  if((agent&&m.instance!==instance)||(row.state!==prefix+'-queued'&&m.turn!==turn))throw gone();
   const device=allowed.get(m.device);
   if(!device||device.grant!==m.grant){
-    await db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set("+settled+",'$.why','revoked'),updated_at=? WHERE id=? AND state=?").bind(prefix+'-failed',at,key,row.state).run();
+    await db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set("+settled+",'$.why','revoked'),updated_at=? WHERE id=? AND state=?").bind(prefix+'-failed',iso(now),key,row.state).run();
     throw gone();
   }
-  const guard=chatGrantArgs({...device,id:m.device},owner);
+  return {row,m,reader,key,device:{...device,id:m.device}};
+}
+async function cliWork(db,owner,input,env,stamp,context) {
+  const agent=input.op.startsWith('agent'),prefix=agent?'agent':'cli';
+  const {instance,...ref}=input,{model,op,turn}=ref,now=Date.now(),at=iso(now);
+  const take=op===prefix+'Take',part=op===prefix+'Part';
+  const keys=Object.keys(ref).sort().join();
+  if(op===prefix+'Finish'?!['answer,id,model,op,turn','id,model,op,turn,why',...(agent?['answer,ask,id,model,op,turn','answer,id,model,ok,op,turn']:[])].includes(keys):
+    keys!==(part?'id,model,op,seq,text,turn':'id,model,op,turn'))throw bad();
+  if(part&&(!Number.isInteger(input.seq)||input.seq<1||input.seq>99999||!written(input.text)))throw bad();
+  if('ask' in input&&!asks.includes(input.ask)||'ok' in input&&typeof input.ok!=='boolean')throw bad();
+  const {row,m,reader,key,device}=await claimed(db,owner,ref,instance,prefix,[prefix+(take?'-queued':'-taken')],env);
+  if(part&&!reader&&!agent)throw bad();
+  const guard=chatGrantArgs(device,owner);
   if(take){
     const claimSql=
       db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.turn',?),updated_at=? WHERE id=? AND state=? AND "+chatGrantGuard)
@@ -318,32 +334,38 @@ async function cliWork(db,owner,input,env) {
       if(!claimed.meta.changes)throw gone();
       return reply({text:row.text,history:[]});
     }
+    if(agent){
+      // 认领和前面聊过的一次读完：读不出来就没认领，不会认领了却没人答。
+      const {list,read}=context(db,owner,model,row),[done,...found]=await buddyBatch(db,[claimSql,...list]);
+      if(!done.meta.changes)throw gone();
+      return reply({epoch:row.epoch,text:row.text,engine:m.engine,effort:m.effort,...read(found.map(result=>result.results))});
+    }
     const [claim,history]=await buddyBatch(db,[claimSql,
       db.prepare("SELECT text,json_extract(meta_json,'$.answer') AS answer FROM matrix_buddy_chat WHERE changes()=1 AND "+thread+
-        " AND state=? AND epoch=? AND created_at<? ORDER BY created_at DESC,rowid DESC LIMIT ?").bind(owner,model,prefix+'-done',row.epoch,row.created_at,agent?48:6)]);
+        " AND state=? AND epoch=? AND created_at<? ORDER BY created_at DESC,rowid DESC LIMIT ?").bind(owner,model,prefix+'-done',row.epoch,row.created_at,6)]);
     if(!claim.meta.changes)throw gone();
-    if(agent)return reply({epoch:row.epoch,text:row.text,engine:m.engine,effort:m.effort,history:agentHistory(history.results)});
     return reply({text:row.text,history:history.results.reverse().map(r=>({text:r.text,answer:r.answer.slice(0,2000)}))});
   }
   if(op===prefix+'Check')return reply({active:true});
   if(part){
     // 序号只能往前走，晚到的旧半截不盖掉新的。
     if((m.seq||0)>=input.seq)return reply({active:true,saved:false});
-    const saved=await db.prepare("UPDATE matrix_buddy_chat SET meta_json=json_set(meta_json,'$.partial',?,'$.seq',?),updated_at=? WHERE id=? AND state='cli-taken'"+
+    const saved=await db.prepare("UPDATE matrix_buddy_chat SET meta_json=json_set(meta_json,'$.partial',?,'$.seq',?),updated_at=? WHERE id=? AND state='"+prefix+"-taken'"+
       " AND json_extract(meta_json,'$.turn')=? AND COALESCE(json_extract(meta_json,'$.seq'),0)<? AND "+chatGrantGuard)
       .bind(input.text,input.seq,at,key,turn,input.seq,...guard).run();
     if(saved.meta.changes)return reply({active:true,saved:true});
     const after=await db.prepare('SELECT state,meta_json FROM matrix_buddy_chat WHERE id=?').bind(key).first();
-    if(after?.state!=='cli-taken'||!(rowMeta(after).seq>=input.seq))throw gone();
+    if(after?.state!==prefix+'-taken'||!(rowMeta(after).seq>=input.seq))throw gone();
     return reply({active:true,saved:false});
   }
-  const {answer,why}=input,{partial,seq,...kept}=m;
+  // ask：这一句在等主人点头，记下在问什么。ok：东京自己办的那几样办没办成。
+  const {answer,why,ask,ok}=input,{partial,seq,...kept}=m;
   if('answer' in input){
     if(!written(answer))throw bad();
   }else if(!['cli-quota','cli-login','cli-unavailable','cli-long','timeout','crashed'].includes(why))throw bad();
   const done=await db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=?,updated_at=? WHERE id=? AND state=? AND json_extract(meta_json,'$.turn')=? AND "+chatGrantGuard)
-    .bind(prefix+(answer?'-done':'-failed'),JSON.stringify({...kept,answer,why}),at,key,prefix+'-taken',turn,...guard).run();
+    .bind(prefix+(answer?'-done':'-failed'),JSON.stringify({...kept,answer,why,ask,...(ok===undefined?{}:{ok})}),at,key,prefix+'-taken',turn,...guard).run();
   if(!done.meta.changes)throw gone();
   return reply({saved:true});
 }
-export const cliDeskOps={cliPull,cliTake:cliWork,cliCheck:cliWork,cliPart:cliWork,cliFinish:cliWork,agentPull,agentTake:cliWork,agentCheck:cliWork,agentFinish:cliWork};
+export const cliDeskOps={cliPull,cliTake:cliWork,cliCheck:cliWork,cliPart:cliWork,cliFinish:cliWork,agentPull,agentTake:cliWork,agentCheck:cliWork,agentPart:cliWork,agentFinish:cliWork};

@@ -21,7 +21,7 @@ import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTem
 import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
 import { buddyChooseWho, buddyToggleRow, buddyUsePreset, openBuddyTasksModal, reloadBuddy } from "./pages/fish-buddy.mjs";
 import { buddyCompareQuestion,
-  buddyChatApplyDevice, buddyChatCancel, buddyChatChoose, buddyChatCloseMenu, buddyChatDrop, buddyChatInspect, buddyChatMenu, buddyChatMic,
+  buddyChatApplyDevice, buddyChatCancel, buddyChatChoose, buddyChatCloseMenu, buddyChatDrop, buddyChatHand, buddyChatInspect, buddyChatSave, buddyChatMenu, buddyChatMic,
   buddyChatNew, buddyChatOlder, buddyChatQuickReply, buddyChatRetry, buddyChatRevoke, buddyChatRevokedHere, buddyChatStop, buddyChatVoiceCancel,
   buddyChatVoiceDone, reloadBuddyChat } from "./pages/fish-buddy-chat.mjs";
 import { dataCenterRecheck, dataCenterReload } from "./pages/data-center.mjs";
@@ -134,6 +134,8 @@ const actions = {
   "buddy-chat-tasks": () => { buddyChatCloseMenu(); openBuddyTasksModal(); },
   "buddy-chat-inspect": ({ target }) => buddyChatInspect(target.dataset.id),
   "buddy-chat-quick": ({ target }) => buddyChatQuickReply(target.dataset.id, target.dataset.reply),
+  "buddy-chat-hand": ({ target }) => buddyChatHand(target.dataset.id, target.dataset.to),
+  "buddy-chat-save": ({ target }) => buddyChatSave(target.dataset.find, target.dataset.ref),
   "buddy-chat-retry": ({ target }) => buddyChatRetry(target.dataset.id),
   "buddy-chat-drop": ({ target }) => buddyChatDrop(target.dataset.id),
   "buddy-chat-cancel": ({ target }) => buddyChatCancel(target.dataset.id),
