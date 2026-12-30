@@ -144,8 +144,18 @@ async function checkReview(browser,origin) {
     const gestures=await checkGestures(page);
     await page.goto(origin+'/?page=settings&tab=appearance');
     await page.locator('#touch-vibration').waitFor();
-    await page.locator('[data-action=settings-tab][data-tab=ai]:visible').tap();
-    await page.waitForFunction(()=>document.activeElement?.dataset.tab==='ai');
+    const picker=page.locator('[data-action=settings-picker]');
+    const ai=page.locator('[data-action=settings-tab][data-tab=ai]');
+    assert.equal(await picker.getAttribute('aria-expanded'),'false');
+    await picker.tap();
+    assert.equal(await picker.getAttribute('aria-expanded'),'true');
+    await ai.tap();
+    await page.waitForFunction(()=>document.activeElement?.dataset.action==='settings-picker' &&
+      document.activeElement.getAttribute('aria-expanded')==='false');
+    assert.equal(await ai.getAttribute('aria-pressed'),'true');
+    assert.equal(await ai.isVisible(),false);
+    assert.match(await picker.innerText(),/API 管理/);
+    assert.equal(new URL(page.url()).searchParams.get('tab'),'ai');
     await page.goto(origin+'/?page=ideas');
     await page.locator('#page-content[aria-busy=false]').waitFor();
     const first=ideas;assert.ok(first>=1);
