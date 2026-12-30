@@ -8,13 +8,16 @@ import {pointTo} from './point-to.mjs';
 import {illustrated,pictureHint,drawCards,spoken} from './illustrations.mjs';
 import {cat} from './cat.mjs';
 import {nearby} from './known.mjs';
-import {deep,earlier,prompts} from './prompts.mjs';
+import {deep,earlier,previous,prompts} from './prompts.mjs';
 
 const stamp=at=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）';
 const brief=at=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 const fill=(words,args)=>typeof words==='function'?words(...args):words;
-// 一样问法的三种说法：现在的、上一版的（只用来认本机答过的）、讲深一点的。
+// 一样问法的三种说法：现在的、以前的（只用来认本机答过的）、讲深一点的。
 const wording=(name,...args)=>({question:fill(prompts[name],args),was:fill(earlier[name==='passage'?'ask':name],args),deep:fill(deep[name],args)});
+// 以前的问法只译得全一句。选了几句或一长段的，那时的回答可能缺句，不再当成答案，要重新译。
+const partly=text=>Array.from(text).length>60||text.split(/[。！？；!?;…\n]+|\.(?=\s|$)/u).filter(s=>/[\p{L}\p{N}]/u.test(s)).length>1;
+const outdated=[previous.ask,previous.passage,earlier.ask];
 // 一路顺利时不用报每一步，只说在想、在写。断线、排队、核对这些照原话说。
 const routine=/^(?:正在连接|已交给)|正在[读写]…$/u;
 // 列得多时先露前几个，其余收起来。
@@ -69,7 +72,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
    * spec：id、kind、label（存笔记和追问时叫什么）、title（卡上的标题，可以没有）、mine（本人写的问题）、shape、pace、build、below、keep、after；loose 是不记进这一处的问答。
    * held 是以前答过的，直接放出来，不提问。near 是紧跟在哪张卡后面。
    */
-  function card(spec,{held,near,into=list,show=false}={}){
+  function card(spec,{held,near,into=list,show=false,mend=''}={}){
     const {signal}=session,here=now,{id,kind,label,title='',mine='',shape='core',pace='quick',below,keep:instead,after}=spec;
     // 再打开时有的已经没法重新备料（别处划过的那条），就照当时发出去的原样。
     const build=spec.build||(held?.sending&&(()=>held.sending));
@@ -111,6 +114,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
       Object.assign(item,answer);
       delete item.sending;
       delete item.part;
+      delete item.mended;
       if(save){item.old=false;if(!item.personal)store.keep(thread,item);}
       const wrote=chat.name(answer.model)+' · '+stamp(answer.at);
       let keep=button('存笔记',async()=>{
@@ -177,20 +181,24 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
       stop=()=>{quit();if(sent)void Promise.resolve(chat.halt?.()).catch(()=>{});};
       node.setAttribute('aria-busy','true');
       try{
-        const {was,deep:finer,...made}=await build();
+        const {was,before,deep:finer,...made}=await build();
         // 接着取时照当时发出去的原样去认，中间多问过几句也对得上。
         fields=back&&item.sending||{title:here.source.title.slice(0,300),chapterTitle:here.source.chapterTitle.slice(0,300),...made};
         if(!back&&!spec.of){
           const hint=pictureHint(kind,label);
           if(hint&&fields.question.length+hint.length<=1000)fields={...fields,question:fields.question+hint};
         }
-        const contextual=!back&&!spec.of&&mind?.enrich(fields,item.about||here.source,kind,label);
+        // 补译以前缺句的，不带个人资料：译文用不上，答完也才能存下，不会每次打开都再译。
+        const contextual=!back&&!spec.of&&!mend&&mind?.enrich(fields,item.about||here.source,kind,label);
         if(contextual)fields=contextual.fields;
         item.personal=!!contextual?.personal;
         extra=finer||'';
         if(!item.personal&&!item.text&&!back)store.keep(thread,Object.assign(item,{sending:fields}));
+        // 先记下已经自己补过一次。没成的，以后由本人点「译全」。
+        if(mend&&!back)store.keep(thread,{...item,...last,mended:true,sending:fields});
         stopped.throwIfAborted();
-        let answer=fresh||item.personal?null:await store.recall(was?[fields,{...fields,question:was}]:[fields]);
+        let answer=fresh||item.personal?null:await store.recall([fields,...(was?[{...fields,question:was}]:[]),
+          ...(before?[{...fields,question:fields.question.replace(made.question,()=>before)}]:[])]);
         stopped.throwIfAborted();
         if(!answer&&back&&!await store.pending(fields))return rest('上次没有等到回答',button('再试一次',()=>void run()));
         stopped.throwIfAborted();
@@ -238,7 +246,13 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
       }
     }
     here.cards.set(id,{node,spec});
-    if(held?.text)finish(held,false);
+    if(held?.text){
+      finish(held,false);
+      // 旧的先摆着，新的写出来再换上；没答成就还是旧的。上次补到一半关掉的，接着取，不多问。
+      if(mend==='offer')tools.prepend(button('译全',()=>void run()));
+      else if(mend==='back'){item.sending=held.sending;void run(false,true);}
+      else if(mend)void run();
+    }
     else if(held)void run(false,true);
     else{
       // 本人写的问题先记下，答到一半关掉，再打开还在。
@@ -251,7 +265,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
   const deepOf=(spec,fields)=>({id:'deep:'+spec.id,of:spec.id,kind:spec.kind,label:spec.label+'（讲深一点）',title:'讲深一点',pace:'deep',loose:spec.loose,
     build:async()=>{
       if(fields)return fields;
-      const {was,deep:question,...made}=await spec.build();
+      const {was,before,deep:question,...made}=await spec.build();
       return {...made,question};
     }});
   // 人物和地名：前面在哪出现过由本机查，能点回原文；是谁、什么关系再请书童说。
@@ -301,7 +315,11 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
   }
   // 一打开就讲的那一样。
   function firstOf(kind,word,sentence,context){
-    if(kind!=='word')return {id:'first',kind:'ask',label:'这句的意思',build:()=>({quote:passage(),...wording(Array.from(word).length>60?'passage':'ask')})};
+    if(kind!=='word'){
+      const name=Array.from(word).length>60?'passage':'ask',part=partly(word);
+      return {id:'first',kind:'ask',label:'这句的意思',lacks:held=>part&&outdated.some(old=>held.sent?.question.startsWith(old)),
+        build:()=>({quote:passage(),...wording(name),...(part?{was:''}:{before:previous[name]})})};
+    }
     return Array.from(word).length<=12&&!/[，。！？；：、,.;:!?\n]/u.test(word)?
       {id:'first',kind:'word',label:'查词',shape:'word',build:()=>({quote:sentence||(context.length<=1000?context:'')||word,...wording('word',word)})}:
       {id:'first',kind:'words',label:'这段里的字词',shape:'list',build:()=>({quote:word,...wording('words')})};
@@ -484,17 +502,21 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
         if(item.text||item.mine||alive)held.push(item);
       }
       if(signal.aborted)return;
-      const back=(item,into)=>{
+      const back=(item,into,mend)=>{
         const base=item.of&&now.cards.get(item.of),name=item.id==='first'?'first':item.kind;
         const spec=item.of?base?.spec.build&&deepOf(base.spec):name==='follow'?make.follow(item.label,item.id,item.about):(make[name]||(()=>null))();
         offered.get(name)?.toggleAttribute('disabled',true);
-        card({...spec,id:item.id,kind:item.kind,of:item.of,label:item.label,title:item.title,mine:item.mine,shape:item.shape},{held:item,near:base?.node,into});
+        card({...spec,id:item.id,kind:item.kind,of:item.of,label:item.label,title:item.title,mine:item.mine,shape:item.shape},{held:item,near:base?.node,into,mend});
       };
       if(!whole){
         const first=all.find(i=>i.id==='first');
         // 别的还在写，就先不问没答成的第一句：一问会把正在写的停掉。
         if(!held.some(i=>i.id==='first')){if(!live.size)card(make.first());else if(first)held.unshift(first);}
-        for(const item of held)back(item);
+        for(const item of held){
+          const lacks=item.text&&item.id==='first'&&make.first().lacks?.(item);
+          back(item,undefined,!lacks?'':!item.mended?live.size?'offer':'ask':item.sending&&await store.pending(item.sending)?'back':'offer');
+          if(signal.aborted)return;
+        }
         return;
       }
       // 刚问出去就关掉的、还在写的，直接摆出来接着取，其余收在下面。
