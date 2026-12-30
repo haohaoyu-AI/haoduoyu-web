@@ -87,10 +87,10 @@ export async function handleReading(request, env, context) {
   if (typeof owner !== 'string' || !owner.trim() || owner.includes('\0'))
     return json({error: 'OWNER_REQUIRED'}, 403);
   const {pathname, search} = new URL(request.url);
-  const route = /^\/api\/reading\/(state|drive|weread|covers|quotes|records|sync|wishes|preferences|catalog|nearby|cover)(?:\/([A-Za-z0-9_-]{1,300}))?$/.exec(pathname);
+  const route = /^\/api\/reading\/(state|drive|weread|covers|records|sync|wishes|preferences|catalog|nearby|cover)(?:\/([A-Za-z0-9_-]{1,300}))?$/.exec(pathname);
   if (!route || search) return missing();
   const [, area, id] = route;
-  if (area === 'cover' ? !id : ['weread', 'covers', 'quotes', 'records', 'sync', 'wishes', 'preferences', 'catalog', 'nearby'].includes(area) ? id : area === 'drive' && id && !/^local-[0-9a-f]{64}$/.test(id)) return missing();
+  if (area === 'cover' ? !id : ['weread', 'covers', 'records', 'sync', 'wishes', 'preferences', 'catalog', 'nearby'].includes(area) ? id : area === 'drive' && id && !/^local-[0-9a-f]{64}$/.test(id)) return missing();
   if (area === 'nearby') return lifeContext(request,env,owner);
   if (area === 'catalog') return catalog(request);
   if (area === 'preferences') return preferences(request, env, owner);

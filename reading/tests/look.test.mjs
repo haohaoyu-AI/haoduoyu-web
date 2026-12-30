@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
 import {readLook,sizeChoices,usual,writeLook} from '../ui/look.mjs';
 import {splitTitle} from '../ui/heading.mjs';
 
@@ -11,9 +10,6 @@ const now=(saved,phone=false)=>{const {rest,look}=readLook(saved);return {rest,s
 test('老设置：三项都是老默认的换成新默认，改过的那几项留着',()=>{
   assert.deepEqual(now(undefined).shown,{theme:'white',font:'sans',size:21,line:1.95});
   assert.deepEqual(now({},true).shown,{theme:'white',font:'sans',size:19,line:1.95});
-  // 夜航皮肤下默认夜间纸；本人选过的，哪张都算数，白纸也是。
-  assert.equal(usual(false,true).theme,'night');
-  for(const theme of ['white','paper','sage'])assert.equal({...usual(false,true),...readLook(writeLook({},{theme})).look}.theme,theme);
   // 老版本翻一次书就会把整份设置写回去，里面这三个值不是本人选的。
   const untouched={theme:'paper',size:20,line:1.95,zoom:100,script:'original',selectionHints:3,local:{'甲':'7'}};
   assert.deepEqual(now(untouched).look,{});
@@ -61,12 +57,4 @@ test('没有号、只有号、说的是数量的，都照原样显示',()=>{
   // 前后真有挨着的号，才当成章号。
   assert.equal(splitTitle('3 个人',['2 海上','3 个人','4 回家'])?.no,'3');
   assert.equal(splitTitle('24 小时',['23 海上','24 小时'])?.no,'24');
-});
-
-test('夜间纸外面借的颜色和工作台夜航皮肤一模一样',async()=>{
-  const lines=s=>s.trim().split(/;\s*/).filter(Boolean).map(l=>l.trim());
-  const night=(await readFile(new URL('../../public/tokens.css',import.meta.url),'utf8')).match(/:root\[data-skin="night"\] \{([^}]*)\}/)[1];
-  const ours=(await readFile(new URL('../ui/style.css',import.meta.url),'utf8')).match(/:host\(\.reading-night\),\.reading-night\{([^}]*)\}/)[1];
-  assert.ok(lines(night).length>30);
-  assert.deepEqual(lines(ours),lines(night));
 });

@@ -9,8 +9,6 @@ async function parts(){
   script??=(await build({stdin:{contents:`import {openReading,readingBack,readingPopstate} from './web/reading-room.mjs';
     import {state} from './web/core/state.mjs';
     state.me={login:true};
-    // 电脑上平时另开标签页（根目录 tests/browser-own-tab.mjs 测）。这里装成被浏览器拦下，走页内那一层。
-    window.open=()=>null;
     window.__haoduoyuBack=()=>readingBack();
     window.addEventListener('popstate',()=>readingPopstate());
     document.querySelector('#go').onclick=openReading;

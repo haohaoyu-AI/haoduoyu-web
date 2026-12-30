@@ -23,13 +23,12 @@ function fixture(t){
 
 test('没有只读账号或文件夹还没共享时，书架照常打开，只是没有云盘的书',async t=>{
   const drive=fixture(t);
-  assert.deepEqual(await (await drive.call('drive',{})).json(),{enabled:false,books:[],problems:[],weread:null,covers:null,quotes:null});
+  assert.deepEqual(await (await drive.call('drive',{})).json(),{enabled:false,books:[],problems:[],weread:null,covers:null});
   assert.equal((await drive.call('weread',{})).status,404);
   assert.equal((await drive.call('covers',{})).status,404);
-  assert.equal((await drive.call('quotes',{})).status,404);
   assert.equal(drive.calls.length,0);
   drive.nodes.delete('shelf');
-  assert.deepEqual(await drive.list(),{enabled:false,books:[],problems:[],weread:null,covers:null,quotes:null});
+  assert.deepEqual(await drive.list(),{enabled:false,books:[],problems:[],weread:null,covers:null});
   assert.equal((await drive.call('drive/local-'+'0'.repeat(64))).status,404);
   assert.equal((await drive.call('weread')).status,404);
 });
@@ -263,29 +262,4 @@ test('自己传进微信读书的书：封面跟着跳一次到临时地址；�
     last=reply;
     assert.equal((await drive.call('cover/'+key(from))).status,status);
   }
-});
-
-test('每日金句和封面表并排放：列目录时顺带列出，不多查一次；内容原样给，太大、有两份就当没有',async t=>{
-  const drive=fixture(t);
-  drive.folder('away','微信读书','shelf');
-  assert.equal((await drive.list()).quotes,null);
-  const before=drive.calls.length;
-  await drive.list();
-  const usual=drive.calls.length-before,text='{"kind":"haoduoyu-reading-quotes","version":1,"books":{},"quotes":[]}';
-  drive.file('q','quotes.json',text,'away');
-  const from=drive.calls.length,{quotes}=await drive.list();
-  assert.equal(drive.calls.length-from,usual,'一次也不多问');
-  assert.equal(quotes.size,Buffer.byteLength(text));
-  const reply=await drive.call('quotes');
-  assert.equal(await reply.text(),text);
-  assert.equal(reply.headers.get('x-reading-version'),quotes.version);
-  assert.equal((await drive.call('quotes/x')).status,404);
-  drive.file('q2','quotes.json','{}','away');
-  assert.equal((await drive.list()).quotes,null);
-  drive.nodes.delete('q2');
-  drive.file('q','quotes.json','{}','away',{size:String(2*1024*1024)});
-  assert.equal((await drive.list()).quotes,null);
-  drive.nodes.delete('q');
-  drive.file('stray','quotes.json','{}','shelf');
-  assert.equal((await drive.list()).quotes,null,'放错地方的不认');
 });

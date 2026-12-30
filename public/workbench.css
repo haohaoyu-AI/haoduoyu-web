@@ -2532,10 +2532,6 @@ body.dj-picking { overflow:hidden; }
   line-height:1.3; font-family:inherit; font-size:14px; font-weight:500; white-space:nowrap;
 }
 .reading-entry:hover { background:var(--accent-weak); }
-/* 书还开着：写清回到哪本，长书名截断。 */
-.reading-entry .reading-return { display:grid; min-width:0; text-align:left; }
-.reading-return small { font-size:11px; line-height:1.2; color:var(--ink-3); }
-.reading-return b { overflow:hidden; max-width:9em; font-weight:500; line-height:1.3; text-overflow:ellipsis; }
 .reading-entry:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 html:has(dialog.reading-room[open]) { overflow:hidden; }
 dialog.reading-room {

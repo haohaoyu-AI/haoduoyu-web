@@ -46,7 +46,7 @@ import {loadContentReview, paintContentReviewPage, prefetchContentReview, syncRe
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
 import {loginKeepRecordings, recordingLibraryHooks, voiceOwner} from "./recording-hooks.mjs";
 import {closeHistory} from "./history-recordings.mjs";
-import {readingEntry, readingOpen, dismissReading, resumeReading} from "./reading-room.mjs";
+import {readingEntry, readingOpen, dismissReading} from "./reading-room.mjs";
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
@@ -153,7 +153,6 @@ aria-label="设置">${icon("settings", 20)}</a></header>\
 <main id="main" class="content" \
 tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
-  resumeReading();
   paintSyncStatus();
   paintDataCenterAlert();
   syncMenu();

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {contextOf,gather,nearby,lastPart,mentions,readSoFar,sentenceEnd,sentenceStart} from '../ui/known.mjs';
+import {contextOf,gather,nearby,lastPart,mentions,pickOld,readSoFar,sentenceEnd,sentenceStart} from '../ui/known.mjs';
 import {findInBook,quoteFinder} from '../ui/reader-selection.mjs';
 
 const book=[
@@ -82,6 +82,13 @@ test('名字在哪出现过：给总数、最早和最近几处，能指回原�
   assert.deepEqual(mentions(english,'Ann').spots.map(s=>s.paragraph),[1]);
   assert.ok(mentions([{chapter:0,title:'一',lines:['前'.repeat(500)+'。阿海来了。'+'后'.repeat(500)]}],'阿海').spots[0].text.length<240);
 });
+test('一天一条不变，换一条不重复，全看过才回头',()=>{
+  const lines=Array.from({length:17},(_,i)=>i);
+  assert.equal(pickOld(lines,'2026-12-28'),pickOld(lines,'2026-12-28'));
+  assert.equal(new Set(lines.map((_,i)=>pickOld(lines,'2026-12-28',i))).size,17);
+  assert.equal(pickOld([],'2026-12-28'),null);assert.equal(pickOld([5],'2026-12-28',9),5);
+});
+
 test('别处划过的：够像才给，按少见的词排，不拿套话凑数',()=>{
   const lines=['赶海的日子要看月亮，上山的日子要看云。','我们都是这样的人，没有什么可以说的。','月亮升起来的时候，他还在路上。','The patient reader finds the harbour lights.'].map(text=>({text}));
   assert.deepEqual(nearby(lines,'镇上的人都说，赶海要看月亮').map(l=>l.text),[lines[0].text]);
