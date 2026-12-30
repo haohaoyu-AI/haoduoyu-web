@@ -19,6 +19,7 @@ import {createPickMenu} from './pick-menu.mjs';
 import {gather} from './known.mjs';
 import {deal,people,readQuotes} from './quotes.mjs';
 import {guideTool,pageTool,reviewTool} from './book-tools.mjs';
+import {createTimer} from './timer.mjs';
 import {createTutor} from './tutor.mjs';
 import {findInBook} from './reader-selection.mjs';
 import {chaptersOf,recordList,recordPage} from './record.mjs';
@@ -58,6 +59,7 @@ let organizer,preferences,mind,session, store, sync, reader, companion, tutor, c
 // 在书房里就向网站报到。登录、开通和多久说一次，都由下面 bootstrap 里那一段和 chat.warm 管。
 let report=()=>{};
 let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, checked=new Map(), shelf=[], reading=null, own=new Map(), ownNotes=[], quotes={books:new Map(),quotes:[]}, quoteState=null;
+let clock;
 let lastFocus, oldScroll=0, paused=false, wake=()=>{};
 // 从 Obsidian 的摘抄点「回到原文」进来的。
 const wanted=!onBack&&/^#note=([\w-]{8,80})$/.exec(location.hash)?.[1];
@@ -635,6 +637,7 @@ async function open(book,file,source){
     // 原件交给阅读器后，返回键应退出阅读，不能再由加载框中止 PDF。
     finishOpening();
     const ready=reader.open(book,doc,controller,source,exact?.source);
+    clock?.look();
     if(source){
       const found=await ready;
       if(!found)notify('暂时无法显示这条笔记的原文');
@@ -735,6 +738,13 @@ async function bootstrap(){
   organizer=createOrganizer({ui,preferences,draw,all:()=>shelf,render:card,choose,cover:covers,read:choice});
   reader=createReader({ui,sync,settings,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),gathered,leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
+  if(!widget)clock=createTimer({ui,scope:session.scope,csrf:()=>session.csrf,embedded:!!onBack,shown:()=>!paused&&!!reader.active(),
+    // 正文上不弹东西：手机上把收着的栏露出来，按钮自己写着「到点」。在书架上才用一行小字。
+    due:time=>{
+      if(reader.active()&&!paused){reader.showBars();$('timer-news').textContent='定时到了，读了 '+time;}
+      else if(!paused)notify('定时到了，读了 '+time);
+      try{navigator.vibrate?.([120,80,120]);}catch{/* 不让震就算了 */}
+    }});
   // 划线页里也能自己选几个字，用的是同一条菜单。
   recordMenu=createPickMenu({ui,text:recordView,scroller:recordView,act:actOnRecord,enabled:()=>!record.hidden&&!companion.active,
     pick:range=>{
@@ -975,6 +985,7 @@ return {back,destroy,
     paused=false;
     delete ui.app.dataset.paused;
     reader?.resume();
+    clock?.look();
     void wake();
   }
 };
