@@ -7,10 +7,9 @@ import { runtime, state } from "../core/state.mjs";
 import { mergeTodoTemplate, templateSessionActive, templateState } from "../core/todo-templates-state.mjs";
 import { todoDate, todoDay, todoTemplateAdded } from "../core/todos-state.mjs";
 import { loadTodos, submitTodoTemplate } from "./todos.mjs";
-import { paintTodoSuggest } from "./todo-suggest.mjs";
 function templateUnavailable(store, day, id) {
   return !store.loaded || !day.loaded || day.loading || day.adding || store.pending.has(id) || todoTemplateAdded(day, id) ||
-    day.templateAdds.get(id)?.phase === "saving" || [...day.removals.values()].some(ticket => ticket.phase === "restoring" && ticket.item.template_id === id);
+    [...day.removals.values()].some(ticket => ticket.phase === "restoring" && ticket.item.template_id === id);
 }
 function todoTemplateRows(store) {
   const day = todoDay();
@@ -77,7 +76,7 @@ function templateStatus(store) {
 function paintTodoTemplates() {
   if (state.page !== "todos" || !state.me) return;
   const store = templateState();
-  paintTodoSuggest();
+
   const root = $("#todo-templates");
   if (!root) return;
   const editor = $("#todo-template-editor", root), form = $("#todo-template-edit-form", root);

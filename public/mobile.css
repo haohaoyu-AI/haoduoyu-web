@@ -1526,38 +1526,3 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
   .mobile-bar .module-menu:has([data-dc-alert=warn]) summary::after { background:#c98a1b; }
   .shell .mobile-bar .mobile-settings-trigger { display:none; }
 }
-
-/* 每日待办：点输入框弹出的常用待办。盖在清单上面，不挤动页面；位置和高度由 todo-suggest.mjs 按键盘和屏幕算。 */
-#daily-todos .todo-daycard { position:relative; }
-#daily-todos .todo-suggest {
-  position:absolute; z-index:8; box-sizing:border-box; overflow-y:auto; overscroll-behavior:contain;
-  background:var(--skin-card,#fffdfb); color:var(--ink); border:1px solid var(--color-divider); border-radius:var(--skin-radius-card,16px);
-  box-shadow:0 12px 32px -8px rgba(60,40,30,.4);
-}
-/* 素描皮肤的卡片和底下的清单同色，换成纸色才分得出上下两层。 */
-:root[data-skin="sketch"] #daily-todos .todo-suggest { background:var(--skin-canvas); border-color:var(--skin-line); }
-/* 手机上正在打字：底部导航先让开，多露一两条常用。录音中不藏。 */
-@media (max-width:767px) { .shell:has(#todo-form[data-keyboard]) .mobile-nav:not(:has(.is-recording)) { display:none; } }
-/* 列表里已经打了勾，底下那句「已添加」只留给读屏，不让清单跟着跳。 */
-#todo-main:has(.todo-suggest) > #todo-status { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-/* 日期识别那一条独占一行，不挤窄输入框，提示接在它下面。 */
-#daily-todos .todo-daycard > .todo-smart { grid-column:1 / -1; margin:0; }
-#daily-todos .todo-suggest ul { list-style:none; margin:0; padding:0; }
-#daily-todos .todo-suggest-row {
-  display:flex; align-items:center; gap:4px 10px; min-height:44px; box-sizing:border-box; padding:8px 14px; font-size:15px; line-height:1.4;
-  cursor:pointer; user-select:none; -webkit-user-select:none; touch-action:manipulation; -webkit-tap-highlight-color:transparent;
-}
-#daily-todos .todo-suggest-row + .todo-suggest-row { border-top:1px solid var(--color-divider); }
-#daily-todos .todo-suggest-mark { flex:none; width:18px; text-align:center; color:var(--site-accent,var(--accent)); }
-#daily-todos .todo-suggest-text { flex:1 1 0; min-width:0; overflow-wrap:anywhere; }
-#daily-todos .todo-suggest-state:empty { display:none; }
-#daily-todos .todo-suggest-state { flex:none; font-size:12px; color:var(--ink-2); }
-#daily-todos .todo-suggest-row.is-active { background:var(--accent-weak,#f7e2d7); outline:2px solid var(--color-focus); outline-offset:-2px; }
-#daily-todos .todo-suggest-row:active { background:var(--accent-weak,#f7e2d7); }
-#daily-todos .todo-suggest-row[aria-disabled="true"] { cursor:default; background:none; }
-#daily-todos .todo-suggest-row.is-added .todo-suggest-text { color:var(--ink-2); }
-#daily-todos .todo-suggest-row.is-failed { flex-wrap:wrap; }
-#daily-todos .todo-suggest-row.is-failed .todo-suggest-state { flex-basis:100%; padding-left:28px; color:var(--danger,#a7322e); }
-#daily-todos #todo-feedback p { margin:0; }
-#daily-todos .todo-suggest-error { margin:0; padding:10px 14px; font-size:14px; color:var(--ink-2); }
-@media (hover:hover) { #daily-todos .todo-suggest-row:not([aria-disabled="true"]):not(.is-active):hover { background:var(--color-divider); } }
