@@ -48,7 +48,7 @@ const hidden=/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/;
 const written=text=>typeof text==='string'&&!!text.trim()&&text.length<=24000&&text.isWellFormed()&&!hidden.test(text);
 // 没给 engine 就是在看书架。另一台设备正开着书时，它的标记不动。
 // 书房和鱼搭子各记各的时间（at、front），写在同一行里，东京看一眼就都知道。
-const readAt="COALESCE(json_extract(matrix_buddy_chat.meta_json,'$.at'),matrix_buddy_chat.updated_at)";
+const readAt="MIN(COALESCE(json_extract(matrix_buddy_chat.meta_json,'$.at'),matrix_buddy_chat.updated_at),matrix_buddy_chat.updated_at)";
 const markWarm=(db,owner,engine,device,at)=>db.prepare(stampSql+" SELECT ?,?,'-',0,'state','cli-warm','',?,?,? WHERE "+chatGrantGuard+
   " ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=json_set(excluded.meta_json,'$.front',json_extract(matrix_buddy_chat.meta_json,'$.front'))"+
   (engine?'':" WHERE json_extract(meta_json,'$.engine') IS NULL OR "+readAt+"<?"))
@@ -164,10 +164,10 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
   if(reader&&action==='cancel')return readerStop(db,owner,body,device,at);
   if(action==='cancel'){
     if(!['id','id,stop'].includes(Object.keys(body).sort().join())||!uuid.test(body.id)||('stop' in body&&body.stop!==true))throw bad();
-    // 已经取走只能停止，不能对用户声称没有投递。
-    const result=await db.prepare("UPDATE matrix_buddy_chat SET state=?,updated_at=?,meta_json=json_set("+settled+",'$.why','stopped') WHERE "+
-      thread+" AND id=? AND state=? AND "+chatGrantGuard)
-      .bind(prefix+(body.stop?'-failed':'-cancelled'),at,...args,prefix+':'+body.id,prefix+(body.stop?'-taken':'-queued'),...grant).run();
+    // 已经取走只能停止，不能对用户声称没有投递。点停下时还没取走的，直接算撤回。
+    const result=await db.prepare("UPDATE matrix_buddy_chat SET state=CASE state WHEN '"+prefix+"-queued' THEN '"+prefix+"-cancelled' ELSE '"+prefix+"-failed' END,updated_at=?,"+
+      "meta_json=json_set("+settled+",'$.why','stopped') WHERE "+thread+" AND id=? AND state IN (?,?) AND "+chatGrantGuard)
+      .bind(at,...args,prefix+':'+body.id,prefix+'-queued',prefix+(body.stop?'-taken':'-queued'),...grant).run();
     if(!result.meta.changes)throw gone();
     return reply({cancelled:true});
   }
@@ -234,9 +234,9 @@ async function cliPull(db,owner,input,env,stamp) {
     (know!==undefined&&!['','shelf',...models].includes(know)))throw bad();
   const at=iso(stamp),generation=chatGeneration(env),info=JSON.stringify({models:input.models,generation,...(front?{agents,instance}:{})}),from=Date.now();
   const look=()=>db.prepare(`SELECT * FROM (SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND created_at>?
-    AND state ${front?"IN ('cli-queued','agent-queued')":"='cli-queued'"} ORDER BY created_at LIMIT 8) UNION ALL SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE id=?`)
+    AND state ${front?"IN ('cli-queued','agent-queued','agent-taken')":"='cli-queued'"} ORDER BY created_at LIMIT 8) UNION ALL SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE id=?`)
     .bind(owner,recent(Date.now()),warmId(owner));
-  const sort=({results})=>{
+  const lost=[],sort=({results})=>{
     const items=[],now=Date.now();
     let warm=null,here=false;
     for(const row of results){
@@ -245,8 +245,11 @@ async function cliPull(db,owner,input,env,stamp) {
         if(m.generation!==generation)continue;
         if(now-Math.min(Date.parse(m.at??row.updated_at),Date.parse(row.updated_at))<READER_LIVE.warm)warm={model:m.engine||null};
         here=front&&now-Date.parse(m.front)<READER_LIVE.warm;
+      }else if(row.state==='agent-taken'){
+        if(m.instance!==instance)lost.push(row.id);
       }else if(row.state==='agent-queued'){
-        if(m.instance===instance&&agents[m.model]?.[m.engine]?.includes(m.effort))items.push({id:row.id.slice(6),model:m.engine,agent:m.model,effort:m.effort});
+        // 东京刚重启过，发给上一个程序又没被取走的，也由现在这个接。
+        if(agents[m.model]?.[m.engine]?.includes(m.effort))items.push({id:row.id.slice(6),model:m.engine,agent:m.model,effort:m.effort});
       }
       else if(input.models.includes(model))items.push({id:row.id.slice(4),model,...(waits&&reader?{reader,...(m.pace?{pace:m.pace}:{})}:{})});
     }
@@ -258,6 +261,9 @@ async function cliPull(db,owner,input,env,stamp) {
       // 长等待的来得稀，早一点续，免得漏一次就被当成不在线。
       .bind(deskId(owner),owner,info,at,at,iso(stamp-(waits?30000:40000))),look()]);
   let found=sort(first);
+  // 上一个东京程序写到一半没了：那几句不会再有下文，马上算没答完，主人好接着说。
+  if(lost.length)await buddyBatch(db,lost.map(id=>db.prepare("UPDATE matrix_buddy_chat SET state='agent-failed',updated_at=?,meta_json=json_set("+settled+
+    ",'$.why','crashed') WHERE id=? AND state='agent-taken' AND json_extract(meta_json,'$.instance')<>?").bind(at,id,instance)));
   if(!waits)return reply({items:found.items});
   const at0=(warm,here)=>warm+(here?'+front':''),state=()=>at0(found.warm?found.warm.model||'shelf':'',found.front);
   const now=state(),known=know===undefined?now:at0(know,near);
@@ -305,7 +311,9 @@ export async function claimed(db,owner,ref,instance,prefix,states,env) {
   if(!row||!states.includes(row.state))throw gone();
   const m=rowMeta(row),reader=!agent&&m.model==='reader';
   if((reader?m.engine:m.model)!==model)throw gone();
-  if((agent&&m.instance!==instance)||(row.state!==prefix+'-queued'&&m.turn!==turn))throw gone();
+  if(row.state!==prefix+'-queued'&&(m.turn!==turn||agent&&m.instance!==instance))throw gone();
+  // 没被取走的只给发问时那个程序，或者它重启后现在报到的这个。
+  if(agent&&m.instance!==instance&&!(await db.prepare("SELECT 1 FROM matrix_buddy_chat WHERE id=? AND json_extract(meta_json,'$.instance')=?").bind(deskId(owner),instance).first()))throw gone();
   const device=allowed.get(m.device);
   if(!device||device.grant!==m.grant){
     await db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set("+settled+",'$.why','revoked'),updated_at=? WHERE id=? AND state=?").bind(prefix+'-failed',iso(now),key,row.state).run();
@@ -327,8 +335,8 @@ async function cliWork(db,owner,input,env,stamp,context) {
   const guard=chatGrantArgs(device,owner);
   if(take){
     const claimSql=
-      db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.turn',?),updated_at=? WHERE id=? AND state=? AND "+chatGrantGuard)
-        .bind(prefix+'-taken',turn,at,key,prefix+'-queued',...guard);
+      db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.turn',?"+(agent?",'$.instance',?":'')+"),updated_at=? WHERE id=? AND state=? AND "+chatGrantGuard)
+        .bind(prefix+'-taken',turn,...(agent?[instance]:[]),at,key,prefix+'-queued',...guard);
     if(reader){
       const claimed=await claimSql.run();
       if(!claimed.meta.changes)throw gone();

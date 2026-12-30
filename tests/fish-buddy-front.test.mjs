@@ -20,7 +20,7 @@ async function frontSite(t,more) {
   const start=async(who,text,options={})=>{
     const id=randomUUID(),ref={id,model:who,turn:randomUUID()},sent=await send(who,text,{id,...options});
     assert.equal(sent.status,200,sent.text);
-    const taken=await op('Take',ref);
+    const taken=await op('Take',ref,options.instance?{instance:options.instance}:{});
     assert.equal(taken.status,200,taken.text);
     return {id,ref,data:taken.data};
   };
@@ -54,7 +54,18 @@ test('前台报到和直连同一次请求：主人看着鱼搭子就叫醒东�
   assert.equal((await s.send('agent-shutong','在吗',{id})).status,200);
   assert.deepEqual((await waiting).data.items,[{id,model:'cli-sonnet',agent:'agent-shutong',effort:'low'}]);
   assert.ok(Date.now()-from<2500);
-  assert.deepEqual((await s.poll({instance:randomUUID(),know:'cli-sol+front'})).data.items,[],'不是同一个东京程序的取不走');
+  // 东京重启了：没报到的程序取不走，报到过的新程序接着取；取走以后别的程序写不进来。
+  const ref={id,model:'agent-shutong',turn:randomUUID()},next=randomUUID();
+  assert.equal((await s.op('Take',ref,{instance:next})).status,409);
+  assert.deepEqual((await s.poll({instance:next,know:'cli-sol+front'})).data.items.map(item=>item.id),[id]);
+  assert.equal((await s.op('Take',ref,{instance:next})).status,200);
+  assert.equal((await s.op('Finish',ref,{answer:'旧程序来晚了'})).status,409);
+  assert.equal((await s.op('Finish',ref,{answer:'在',instance:next})).status,200);
+  // 写到一半重启：新程序一报到，那句就算没答完，能接着说，不用等超时。
+  const cut=await s.start('agent-shutong','讲长一点',{instance:next});
+  await s.poll({instance:randomUUID()});
+  assert.deepEqual((await s.list('agent-shutong')).at(-1).why,'crashed');
+  assert.equal((await s.op('Finish',cut.ref,{answer:'旧程序来晚了',instance:next})).status,409);
 });
 
 test('边写边出：只给发问的设备看半截，写完是一条普通回答；停下、撤权后都交不进来',async t=>{
