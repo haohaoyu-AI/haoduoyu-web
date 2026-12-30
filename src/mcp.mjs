@@ -19,8 +19,7 @@ export const MCP_PATHS=['/mcp','/oauth/register','/oauth/authorize','/oauth/toke
 // Muse（Meta 的助理）的回调只认这一整串，一个字符都不能多不能少：不按域名、不按前缀放行。
 const MUSE_REDIRECT='https://agent.meta.ai/api/hatch/oauth/callback';
 // https://docs.grok.com/build/agents-window/mcp#static-redirect-url
-// The other registered address is the existing localhost callback. The form
-// already includes its selected redirect origin, so don't add this origin to unrelated forms.
+// The other registered address uses the existing localhost callback.
 const GROK_REDIRECT='https://www.cursor.com/agents/mcp/oauth/callback';
 const REDIRECTS=['https://claude.ai/api/mcp/auth_callback','https://claude.com/api/mcp/auth_callback',MUSE_REDIRECT];
 // Also ChatGPT's connectors and Codex on the owner's own computer (a loopback callback, RFC 8252); PKCE is required either way.
@@ -103,19 +102,17 @@ function authorizeParams(params) {
     !out.client_id||out.client_id.length>100||out.state.length>500)throw fail(400,'VALIDATION_ERROR','授权参数不完整');
   return out;
 }
-function formActionOrigins(redirect) {
+function formActionSources(redirect) {
+  if(redirect===GROK_REDIRECT)return "'self'";
   const origins=new Set(REDIRECTS.map(uri=>new URL(uri).origin));
   if(redirect)origins.add(new URL(redirect).origin);
-  // Grok's registered www callback returns a 308. Chromium checks the next hop
-  // against form-action too. Keep this origin out of the OAuth redirect rules.
-  if(redirect===GROK_REDIRECT)origins.add('https://cursor.com');
-  return [...origins].join(' ');
+  return ["'self'",...origins].join(' ');
 }
 const page=(origin,body,redirect='')=>new Response(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="same-origin"><title>连接 AI · 好多鱼工作台</title><style>body{font-family:system-ui,sans-serif;max-width:420px;margin:12vh auto;padding:0 20px;line-height:1.6;color:#2a2a2a}
 h1{font-size:20px}ul{padding-left:20px}button{font-size:16px;padding:10px 22px;border-radius:999px;border:0;background:#a34a34;color:#fff}
 .muted{color:#777;font-size:13px}a{color:#a34a34}</style></head><body>${body}</body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8',
-  'Content-Security-Policy':`default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${formActionOrigins(redirect)}; frame-ancestors 'none'; base-uri 'none'`}});
+  'Content-Security-Policy':`default-src 'none'; style-src 'unsafe-inline'; form-action ${formActionSources(redirect)}; frame-ancestors 'none'; base-uri 'none'`}});
 function consent(params,origin,signIn=false) {
   const input=authorizeParams(params);
   const hidden=Object.entries(input).map(([name,value])=>`<input type="hidden" name="${name}" value="${esc(value)}">`).join('');
@@ -177,6 +174,18 @@ async function approve(request,db,origin,env={}) {
       .bind(randomUUID(),`${clientName(input.redirect_uri)} 连接器（等待确认）`,digest(code),'[]',JSON.stringify([PENDING,input.code_challenge,input.redirect_uri,expires,actor.id,...(signIn?['life:'+driveBinding(env,actor.id),label]:[])]),stamp),
   ]);
   const target=new URL(input.redirect_uri);target.searchParams.set('code',code);if(input.state)target.searchParams.set('state',input.state);
+  // Chromium checks every redirect after a form POST against form-action.
+  // Finish the POST here so Grok's subsequent redirects are a new navigation.
+  if(input.redirect_uri===GROK_REDIRECT){
+    const url=esc(target.toString());
+    return new Response(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="0;url=${url}"><title>正在返回 Grok Bot</title></head>
+<body><p>正在返回 Grok Bot…</p><p>如果未自动跳转，<a href="${url}">请点击继续</a>。</p></body></html>`,{headers:{
+      'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+      'Content-Security-Policy':"default-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+    }});
+  }
   return new Response(null,{status:302,headers:{Location:target.toString()}});
 }
 async function token(request,db) {
