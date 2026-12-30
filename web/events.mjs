@@ -11,6 +11,7 @@ import {atHome, homePage, insidePage, landRoute, readRoute, settleRoute, stepBac
 import {restoreReviewStep, reviewUp} from "./review-controller.mjs";
 import { runtime, state } from "./core/state.mjs";
 import { inputTodo, registerTodosClock, selectTodoDate, setTodoPanel, toggleTodo } from "./pages/todos.mjs";
+import { closeTodoSuggest, registerTodoSuggest } from "./pages/todo-suggest.mjs";
 import { inputTodoTemplate, loadTodoTemplates } from "./pages/todo-templates.mjs";
 import { canOpenTodoMenu, openTodoMenu } from "./pages/todo-actions.mjs";
 import { changeTodoCompletedMode } from "./pages/todo-preferences.mjs";
@@ -51,6 +52,7 @@ function workbenchBack() {
   else if ($(".shell.menu-open")) setMenu(false);
   else if ($(".module-menu[open]")) $(".module-menu[open]").open = false;
   else if (buddyMenuOpen()) buddyChatCloseMenu();
+  else if (closeTodoSuggest()) return true;
   else if (!state.me) return false; // 登录页下面没有可回的
   else if (backToResults()) return true;
   else if (diaryBack()) return true;
@@ -276,6 +278,7 @@ function registerEvents() {
   registerAppVoiceButton();
   registerCloudCaptions();
   registerTodosClock();
+  registerTodoSuggest();
   registerTouchPress();
   startAutoSync();
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);

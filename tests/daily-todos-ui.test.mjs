@@ -1469,3 +1469,67 @@ test('计划未读到或 503 时未来事项只读，重试确认后才显示对
   assert.match(list.innerHTML,/习惯[\s\S]*data-tp="log"/);
   assert.doesNotMatch(list.innerHTML,/data-future-todo-id|todo-future-menu/);
 });
+
+const suggestClient = (setup = '') => {
+  const c = client();
+  c.run(`paintTodoCalendar=()=>{};templateState().loaded=true;todoDay().loaded=true;let calls=[],answers=[];
+    templateState().items=['晨跑 5 公里','买咖啡豆','AI 日报'].map((text,i)=>({id:'t'+i,text}));
+    api=(path,options={})=>{calls.push([options.method||'GET',path,options.body]);
+      return new Promise((resolve,reject)=>answers.push({ok:()=>resolve({...options.body,completed:false,version:1}),fail:error=>reject(error)}))};
+    let settle=()=>new Promise(resolve=>setImmediate(resolve));${setup}`);
+  return c;
+};
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+
+test('the 常用 suggestions filter by the typed words and put today-added items last without moving rows while open',()=>{
+  const c=suggestClient();
+  const found=query=>c.run(`suggestMatches(templateState().items,${JSON.stringify(query)}).map(item=>item.id).join()`);
+  assert.equal(found(''),'t0,t1,t2');assert.equal(found(' 咖啡 '),'t1');assert.equal(found('ai 日'),'t2');
+  assert.equal(found('晨 公里'),'t0');assert.equal(found('没有这种事'),'');
+  c.put('linked',item('added','2026-10-23',{template_id:'t0'}));
+  c.run('todoDay().items=[linked];Object.assign(suggestView,{open:true,query:"",ids:[],ready:false})');
+  const order=()=>c.run('suggestRows(templateState(),todoDay()).map(row=>row.id).join()');
+  assert.equal(order(),'t1,t2,t0','an item already on the day starts at the end');
+  c.put('second',item('added-2','2026-10-23',{template_id:'t1'}));c.run('todoDay().items.push(second)');
+  assert.equal(order(),'t1,t2,t0','ticking a row while the list is open never moves another row under the finger');
+  assert.match(c.run('suggestContent(templateState(),todoDay())'),/is-added"[^>]*role="option"[\s\S]*?aria-disabled="true"[\s\S]*?✓[\s\S]*?已加/);
+  c.run('suggestView.ids=[]');assert.equal(order(),'t2,t0,t1');
+  c.run("suggestView.query='没有这种事'");assert.equal(c.run('suggestContent(templateState(),todoDay())'),'','no match shows no empty box');
+  c.run("suggestView.query='';templateState().items=[]");assert.equal(c.run('suggestContent(templateState(),todoDay())'),'','no 常用 shows no empty box');
+  assert.equal(c.run('calls.length'),0,'opening and filtering read nothing');
+});
+
+test('quick picks are saved one at a time on the day they were tapped, once each',async()=>{
+  const c=suggestClient();
+  c.run("const first=pickTodoSuggest('t0'),again=pickTodoSuggest('t0'),second=pickTodoSuggest('t1')");
+  assert.equal(c.run('calls.length'),1);
+  assert.match(c.run('todoTemplateRows(templateState())'),/data-id="t1"[^>]*\n?[^>]*disabled/,'常用 cannot add the same item while it is on its way');
+  c.run("state.todoDate='2026-10-24';answers[0].ok()");await c.run('first');await nextTurn();
+  assert.equal(c.run('calls.length'),2);c.run('answers[1].ok()');await c.run('second');
+  assert.deepEqual(JSON.parse(c.run('JSON.stringify(calls.map(call=>[call[0],call[1],call[2].date,call[2].template_id]))')),
+    [['POST','/todos','2026-10-23','t0'],['POST','/todos','2026-10-23','t1']]);
+  assert.equal(c.run("todoDay('2026-10-23').items.length"),2);assert.equal(c.run("todoDay('2026-10-24').items.length"),0);
+  assert.equal(c.run("todoDay('2026-10-23').templateAdds.size"),0);
+});
+
+test('a pick that fails stays visible, keeps the typed words and retries under the same id',async()=>{
+  const c=suggestClient("let toasts=[];toast=message=>toasts.push(message);");
+  c.run("todoDay().draft='咖啡';const failing=addDayTemplate(todoDay(),templateState().items[1]);answers[0].fail(new Error('<断网>'))");
+  assert.equal(await c.run('failing'),false);
+  assert.equal(c.run('todoDay().draft'),'咖啡');
+  assert.match(c.run('todoFeedback(todoDay())'),/「买咖啡豆」没加上：&lt;断网&gt;[\s\S]*data-action="todo-suggest-pick" data-id="t1">重试/);
+  assert.match(c.run('suggestRow(templateState().items[1],todoDay())'),/is-failed[\s\S]*aria-disabled="false"[\s\S]*没加上，点这里重试/);
+  assert.equal(c.run('toasts.length'),0);
+  c.run("const retry=pickTodoSuggest('t1');answers[1].ok()");await c.run('retry');
+  assert.equal(c.run('calls[0][2].id===calls[1][2].id'),true);
+  assert.doesNotMatch(c.run('todoFeedback(todoDay())'),/没加上/);assert.equal(c.run('todoDay().items.length'),1);
+  c.run("const away=addDayTemplate(todoDay(),templateState().items[2]);state.todoDate='2026-10-24';answers[2].fail(new Error('断网'))");
+  await c.run('away');assert.match(c.run('toasts[0]'),/AI 日报」没加到 2026-10-23：断网/,'a failure on a day no longer shown still says so');
+});
+
+test('words typed to find an item are cleared only while unchanged',()=>{
+  const c=suggestClient();
+  c.run("todoDay().draft='咖啡';dropTodoDraft(todoDay(),'咖')");assert.equal(c.run('todoDay().draft'),'咖啡');
+  c.run("dropTodoDraft(todoDay(),'咖啡')");assert.equal(c.run('todoDay().draft'),'');
+  assert.match(c.run('todoForm(todoDay())'),/id="todo-text"[\s\S]*role="combobox"[^>]*aria-expanded="false" aria-controls="todo-suggest-list"/);
+});
