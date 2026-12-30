@@ -714,7 +714,6 @@ function todoDay(date2 = todoDate()) {
       sequence: 0,
       updates: /* @__PURE__ */ new Map(),
       templateCreates: /* @__PURE__ */ new Map(),
-      templateAdds: /* @__PURE__ */ new Map(),
       removals: /* @__PURE__ */ new Map(),
       templateLinks: /* @__PURE__ */ new Map(),
       templateWrites: /* @__PURE__ */ new Set(),
@@ -9097,300 +9096,9 @@ var init_phone_read = __esm({
   }
 });
 
-// web/pages/todo-suggest.mjs
-function suggestMatches(items, query) {
-  const words = suggestPlain(query).split(/\s+/).filter(Boolean);
-  return items.filter((item) => {
-    const text = suggestPlain(item.text);
-    return words.every((word) => text.includes(word));
-  });
-}
-function suggestPhase(day11, id2) {
-  if (todoTemplateAdded(day11, id2)) return "added";
-  return day11.templateAdds.get(id2)?.phase || (day11.submitting?.template_id === id2 ? "saving" : "");
-}
-function suggestRows(store, day11) {
-  const matched = new Map(suggestMatches(store.items, suggestView.query).map((item) => [item.id, item]));
-  if (suggestView.ready !== day11.loaded) {
-    suggestView.ready = day11.loaded;
-    suggestView.ids = [];
-  }
-  const kept = suggestView.ids.filter((id2) => matched.has(id2)), known3 = new Set(kept);
-  const fresh = [...matched.keys()].filter((id2) => !known3.has(id2)), done3 = (id2) => todoTemplateAdded(day11, id2);
-  suggestView.ids = [...kept, ...fresh.filter((id2) => !done3(id2)), ...fresh.filter(done3)];
-  return suggestView.ids.map((id2) => matched.get(id2));
-}
-function suggestRow(item, day11) {
-  const phase = suggestPhase(day11, item.id), active6 = suggestView.active === item.id;
-  const off = !day11.loaded || phase === "added" || phase === "saving";
-  return `<li id="todo-suggest-${e(item.id)}" class="todo-suggest-row${phase ? " is-" + phase : ""}${active6 ? " is-active" : ""}" role="option"
-data-action="todo-suggest-pick" data-id="${e(item.id)}" aria-selected="${active6}" aria-disabled="${off}">
-<span class="todo-suggest-mark" aria-hidden="true">${phase === "added" ? "✓" : "＋"}</span>
-<span class="todo-suggest-text">${e(item.text)}</span><span class="todo-suggest-state">${SUGGEST_STATE[phase] || ""}</span></li>`;
-}
-function patchSuggest(box, html) {
-  const next = document.createElement("template");
-  next.innerHTML = html;
-  const old = [...box.querySelectorAll("li")], rows2 = [...next.content.querySelectorAll("li")];
-  if (!rows2.length || old.length !== rows2.length || rows2.some((row, at2) => row.id !== old[at2].id)) {
-    const top = box.scrollTop;
-    box.replaceChildren(next.content);
-    box.scrollTop = top;
-    return;
-  }
-  rows2.forEach((row, at2) => {
-    for (const { name, value } of row.attributes) if (old[at2].getAttribute(name) !== value) old[at2].setAttribute(name, value);
-    [...row.children].forEach((cell, i) => {
-      if (old[at2].children[i].textContent !== cell.textContent) old[at2].children[i].textContent = cell.textContent;
-    });
-  });
-}
-function suggestContent(store, day11) {
-  const rows2 = suggestRows(store, day11);
-  if (rows2.length) return `<ul id="todo-suggest-list" role="listbox" aria-label="常用待办">${rows2.map((item) => suggestRow(item, day11)).join("")}</ul>`;
-  if (!store.items.length && store.error && !store.loading) return `<p class="todo-suggest-error">常用待办没读到。
-<button class="btn text small" type="button" data-action="todo-reload">重新读取</button></p>`;
-  return "";
-}
-function closeTodoSuggest() {
-  const was = Boolean($("#todo-suggest")), input = suggestInput();
-  Object.assign(suggestView, { open: false, ids: [], active: "", ready: false, room: false, want: 0 });
-  $("#todo-suggest")?.remove();
-  input?.setAttribute("aria-expanded", "false");
-  input?.removeAttribute("aria-activedescendant");
-  return was;
-}
-function openTodoSuggest(query) {
-  Object.assign(suggestView, { room: suggestView.room && suggestView.open, open: true, date: todoDay().date, query, ids: [], active: "" });
-  paintTodoSuggest();
-}
-function paintTodoSuggest() {
-  if (!suggestView.open) return;
-  const input = suggestInput(), day11 = todoDay();
-  if (state.page !== "todos" || !input || document.activeElement !== input || suggestView.date !== day11.date || !input.offsetParent) {
-    closeTodoSuggest();
-    return;
-  }
-  if (!input.value) suggestView.query = "";
-  const html = suggestContent(templateState(), day11);
-  let box = $("#todo-suggest");
-  if (!html) {
-    box?.remove();
-    input.setAttribute("aria-expanded", "false");
-    input.removeAttribute("aria-activedescendant");
-    return;
-  }
-  if (!box) {
-    box = document.createElement("div");
-    box.id = "todo-suggest";
-    box.className = "todo-suggest";
-  }
-  const smart2 = $("#todo-smart"), anchor2 = smart2 || input.form;
-  if (anchor2.nextElementSibling !== box) anchor2.after(box);
-  if (suggestView.html !== html || !box.firstChild) {
-    patchSuggest(box, html);
-    suggestView.html = html;
-  }
-  const listed = Boolean($("#todo-suggest-list")), active6 = suggestView.ids.includes(suggestView.active) ? suggestView.active : "";
-  suggestView.active = active6;
-  input.setAttribute("aria-expanded", String(listed));
-  if (active6) input.setAttribute("aria-activedescendant", "todo-suggest-" + active6);
-  else input.removeAttribute("aria-activedescendant");
-  steadySuggest(input);
-  placeTodoSuggest();
-}
-function steadySuggest(input) {
-  const at2 = input.form.getBoundingClientRect().top + window.scrollY, moved2 = at2 - suggestView.at;
-  if (suggestView.room && moved2) window.scrollBy({ top: moved2, behavior: "instant" });
-  suggestView.at = at2;
-}
-function suggestFloor() {
-  const viewport = window.visualViewport, nav2 = $(".mobile-nav")?.getBoundingClientRect();
-  const floor = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
-  return (nav2?.height && nav2.top > floor / 2 ? Math.min(floor, nav2.top) : floor) - 8;
-}
-function suggestCeiling() {
-  const top = window.visualViewport?.offsetTop || 0;
-  return Math.max(top, $(".mobile-bar")?.getBoundingClientRect().bottom || 0) + 8;
-}
-function suggestSide({ want, top, foot, ceiling, floor, spare }) {
-  const below = floor - foot - 6, above = top - ceiling - 6;
-  const lift = Math.max(0, Math.min(want - below, top - ceiling, spare));
-  if (below + lift >= want || below + lift >= above) return { up: false, lift };
-  return { up: true, lift: Math.max(0, Math.min(foot - floor, above - want, spare)) };
-}
-function suggestSpare(box) {
-  const page = document.scrollingElement, scrolled = box.scrollTop;
-  box.style.display = "none";
-  const spare = Math.max(0, page.scrollHeight - page.clientHeight - window.scrollY);
-  box.style.display = "";
-  box.scrollTop = scrolled;
-  return spare;
-}
-function placeTodoSuggest() {
-  const box = $("#todo-suggest"), input = suggestInput(), host = box?.offsetParent;
-  if (!host || !input) return;
-  const measure2 = () => ({
-    top: input.form.getBoundingClientRect().top,
-    foot: ($("#todo-smart") || input.form).getBoundingClientRect().bottom,
-    ceiling: suggestCeiling(),
-    floor: suggestFloor()
-  });
-  const want = Math.min(box.scrollHeight + 2, SUGGEST_ROW * (touchMode() ? 4.5 : 7.5));
-  const room2 = (at3) => suggestView.up ? at3.top - at3.ceiling - 6 : at3.floor - at3.foot - 6;
-  let at2 = measure2();
-  if (!suggestView.room || want > suggestView.want && room2(at2) < want || room2(at2) < SUGGEST_ROW) {
-    const side = suggestSide({ want, ...at2, spare: suggestSpare(box) });
-    Object.assign(suggestView, { room: true, up: side.up });
-    if (side.lift > 1) {
-      window.scrollBy({ top: side.lift, behavior: "instant" });
-      at2 = measure2();
-    }
-  }
-  Object.assign(suggestView, { floor: at2.floor, want, at: at2.top + window.scrollY });
-  box.style.maxHeight = Math.max(SUGGEST_ROW, Math.min(want, room2(at2))) + "px";
-  const form = input.form.getBoundingClientRect(), edge = host.getBoundingClientRect();
-  box.style.left = form.left - edge.left - host.clientLeft + "px";
-  box.style.width = form.width + "px";
-  box.style.top = (suggestView.up ? at2.top - 6 - box.offsetHeight : at2.foot + 6) - edge.top - host.clientTop + "px";
-}
-async function pickTodoSuggest(id2) {
-  const day11 = todoDay(), item = templateState().items.find((row) => row.id === id2) || day11.templateAdds.get(id2)?.item, phase = suggestPhase(day11, id2);
-  if (!item || !day11.loaded || phase === "added" || phase === "saving") return;
-  haptic();
-  const typed = $("#todo-suggest") ? day11.draft : "", found = typed.trim() && suggestMatches([item], typed).length;
-  if (await addDayTemplate(day11, item) && found) dropTodoDraft(day11, typed);
-}
-function moveTodoSuggest(step) {
-  const day11 = todoDay(), ids = suggestView.ids, free = (id2) => !["added", "saving"].includes(suggestPhase(day11, id2));
-  let at2 = ids.indexOf(suggestView.active);
-  if (at2 < 0 && step < 0) at2 = ids.length;
-  do
-    at2 += step;
-  while (ids[at2] && !free(ids[at2]));
-  suggestView.active = ids[at2] || "";
-  paintTodoSuggest();
-  const row = $("#todo-suggest .is-active"), box = $("#todo-suggest");
-  if (!row) return;
-  if (row.offsetTop < box.scrollTop) box.scrollTop = row.offsetTop;
-  else if (row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = row.offsetTop + row.offsetHeight - box.clientHeight;
-}
-function suggestKeydown(event) {
-  if (event.target.id !== "todo-text" || event.isComposing || event.keyCode === 229) return;
-  const shown2 = Boolean($("#todo-suggest-list")), take = () => {
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    if (event.shiftKey || event.ctrlKey || event.metaKey) return;
-    if (!shown2 && event.key === "ArrowDown") openTodoSuggest(event.target.value);
-    if (!$("#todo-suggest-list")) return;
-    take();
-    moveTodoSuggest(event.key === "ArrowDown" ? 1 : -1);
-  } else if (event.key === "Enter" && shown2 && suggestView.active) {
-    take();
-    if (!event.repeat) void pickTodoSuggest(suggestView.active);
-  } else if (event.key === "Escape" && $("#todo-suggest")) {
-    take();
-    closeTodoSuggest();
-  }
-}
-function suggestTyped(event) {
-  if (event.target.id !== "todo-text" || document.activeElement !== event.target) return;
-  const query = event.target.value;
-  if (event.isComposing && suggestView.open && !suggestMatches(templateState().items, query).length) return;
-  openTodoSuggest(query);
-}
-function suggestScreen(fresh = false) {
-  const width = window.innerWidth, height = window.visualViewport?.height || window.innerHeight;
-  if (fresh) suggestTall.clear();
-  if (!suggestTall.has(width) && suggestView.keyboard) suggestTall.set(width, suggestView.wide);
-  suggestTall.set(width, Math.max(height, suggestTall.get(width) || 0));
-  Object.assign(suggestView, { wide: width, keyboard: suggestTall.get(width) - height > 120 });
-  return suggestView.keyboard;
-}
-function markSuggestKeyboard() {
-  const input = suggestInput();
-  if (document.activeElement === input) input?.form.toggleAttribute("data-keyboard", suggestScreen() && touchMode());
-}
-function registerTodoSuggest() {
-  document.addEventListener("focusin", (event) => {
-    if (event.target.id === "todo-text") suggestScreen(true);
-  });
-  document.addEventListener("click", (event) => {
-    if (event.target.id === "todo-text") openTodoSuggest(event.target.value);
-    else if (suggestView.open && !event.target.closest?.("#todo-suggest")) closeTodoSuggest();
-  });
-  document.addEventListener("mousedown", (event) => {
-    if (event.target.closest?.("#todo-suggest")) event.preventDefault();
-  });
-  document.addEventListener("keydown", suggestKeydown, true);
-  document.addEventListener("input", suggestTyped);
-  document.addEventListener("compositionend", (event) => {
-    if (event.target.id === "todo-text" && suggestView.query !== event.target.value) suggestTyped(event);
-  });
-  document.addEventListener("submit", (event) => {
-    if (event.target.id === "todo-form") closeTodoSuggest();
-  }, true);
-  document.addEventListener("focusout", (event) => {
-    if (event.target.id !== "todo-text") return;
-    event.target.form?.removeAttribute("data-keyboard");
-    setTimeout(() => {
-      if (document.activeElement !== suggestInput()) closeTodoSuggest();
-    }, 0);
-  });
-  let settled2 = 0;
-  const moved2 = () => {
-    markSuggestKeyboard();
-    if (!suggestView.open) return;
-    if (suggestFloor() < suggestView.floor - 80) suggestView.room = false;
-    placeTodoSuggest();
-    settled2 = Date.now() + 600;
-  };
-  window.addEventListener("resize", moved2);
-  window.visualViewport?.addEventListener("resize", moved2);
-  const followed = () => {
-    if (suggestView.open && Date.now() < settled2) placeTodoSuggest();
-  };
-  window.addEventListener("scroll", followed);
-  window.visualViewport?.addEventListener("scroll", followed);
-}
-var SUGGEST_ROW, suggestView, suggestInput, suggestPlain, SUGGEST_STATE, suggestTall;
-var init_todo_suggest = __esm({
-  "web/pages/todo-suggest.mjs"() {
-    init_dom();
-    init_state();
-    init_touch_feedback();
-    init_todo_templates_state();
-    init_todos_state();
-    init_todos();
-    SUGGEST_ROW = 44;
-    suggestView = {
-      open: false,
-      date: "",
-      query: "",
-      ids: [],
-      ready: false,
-      active: "",
-      html: "",
-      room: false,
-      up: false,
-      floor: 0,
-      want: 0,
-      at: 0,
-      wide: 0,
-      keyboard: false
-    };
-    suggestInput = () => $("#todo-text");
-    suggestPlain = (text) => String(text || "").normalize("NFKC").toLowerCase().trim();
-    SUGGEST_STATE = { added: "已加", saving: "正在加", failed: "没加上，点这里重试" };
-    suggestTall = /* @__PURE__ */ new Map();
-  }
-});
-
 // web/pages/todo-templates.mjs
 function templateUnavailable(store, day11, id2) {
-  return !store.loaded || !day11.loaded || day11.loading || day11.adding || store.pending.has(id2) || todoTemplateAdded(day11, id2) || day11.templateAdds.get(id2)?.phase === "saving" || [...day11.removals.values()].some((ticket3) => ticket3.phase === "restoring" && ticket3.item.template_id === id2);
+  return !store.loaded || !day11.loaded || day11.loading || day11.adding || store.pending.has(id2) || todoTemplateAdded(day11, id2) || [...day11.removals.values()].some((ticket3) => ticket3.phase === "restoring" && ticket3.item.template_id === id2);
 }
 function todoTemplateRows(store) {
   const day11 = todoDay();
@@ -9456,7 +9164,6 @@ function templateStatus(store) {
 function paintTodoTemplates() {
   if (state.page !== "todos" || !state.me) return;
   const store = templateState();
-  paintTodoSuggest();
   const root2 = $("#todo-templates");
   if (!root2) return;
   const editor = $("#todo-template-editor", root2), form = $("#todo-template-edit-form", root2);
@@ -9677,7 +9384,6 @@ var init_todo_templates = __esm({
     init_todo_templates_state();
     init_todos_state();
     init_todos();
-    init_todo_suggest();
   }
 });
 
@@ -12730,10 +12436,8 @@ var init_todo_preferences = __esm({
 // web/pages/todos.mjs
 var todos_exports = {};
 __export(todos_exports, {
-  addDayTemplate: () => addDayTemplate,
   addOtherDayTodo: () => addToOtherDay,
   countNote: () => countNote,
-  dropTodoDraft: () => dropTodoDraft,
   floatingTodoSupported: () => floatingTodoSupported,
   inputTodo: () => inputTodo,
   keepOtherDayTodo: () => keepOtherDayTodo,
@@ -12977,8 +12681,7 @@ function todoForm(day11) {
   const label = day11.date === bjtDate() ? "今天想完成什么？" : "这一天的计划";
   return `<form id="todo-form" class="daily-todo-form" data-date="${e(day11.date)}" aria-label="添加 ${e(day11.date)} 的计划">
 <label for="todo-text" class="sr-only">${label}</label><input id="todo-text" class="input" name="text" maxlength="500" required
-autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="todo-suggest-list"
-placeholder="${label}" value="${e(day11.draft)}" >
+autocomplete="off" placeholder="${label}" value="${e(day11.draft)}" >
 <button class="icon-btn primary todo-add-submit" type="submit" ${tipAttrs("添加")} ${day11.adding ? "disabled" : ""}>${icon("plus", 20)}</button></form>`;
 }
 function todoCaption(day11) {
@@ -13033,7 +12736,7 @@ async function setTodoPanel(panel2) {
   $(selector)?.focus();
 }
 function todoPending(day11) {
-  return Boolean(day11.adding || day11.updates.size || day11.noteCompletions.size || day11.templateWrites.size || [...day11.templateAdds.values()].some((entry) => entry.phase === "saving") || [...day11.removals.values()].some((ticket3) => ticket3.phase !== "ready") || todoPreferences().pending);
+  return Boolean(day11.adding || day11.updates.size || day11.noteCompletions.size || day11.templateWrites.size || [...day11.removals.values()].some((ticket3) => ticket3.phase !== "ready") || todoPreferences().pending);
 }
 function todoStatus(day11) {
   if (todoPending(day11) || day11.error || todoPreferences().error) return "";
@@ -13061,11 +12764,8 @@ function pendingTodo(day11) {
 }
 function todoFeedback(day11) {
   const error2 = [day11.error, todoPreferences().error].filter(Boolean).join(" ");
-  const missed = [...day11.templateAdds].filter(([id2, entry]) => entry.phase === "failed" && !todoTemplateAdded(day11, id2)).map(([id2, entry]) => `<p>「${e(entry.item.text)}」没加上：${e(entry.error)}
-<button class="btn text small" type="button" data-action="todo-suggest-pick" data-id="${e(id2)}">重试</button></p>`).join("");
-  const retry = day11.failedCreate ? `<span>「${e(day11.failedCreate.text)}」</span>
-<button class="btn text small" data-action="todo-retry-add">重试添加</button>` : "";
-  return missed + (error2 ? `${e(error2)} ${retry} <button class="btn text small" data-action="todo-reload">重新读取</button>` : "");
+  return error2 ? `${e(error2)} ${day11.failedCreate ? `<span>「${e(day11.failedCreate.text)}」</span>
+<button class="btn text small" data-action="todo-retry-add">重试添加</button>` : ""} <button class="btn text small" data-action="todo-reload">重新读取</button>` : "";
 }
 function historyHabits(day11) {
   const model = planView();
@@ -13123,7 +12823,6 @@ function paintTodos() {
     repaintingTodos = false;
     loadTodoMeta();
   }
-  runTemplateAdds();
 }
 function paintTodoDom() {
   notifyTodoChanges();
@@ -13200,7 +12899,6 @@ function paintTodoDom() {
   refocusTodoRow(root2, checkbox, menu2, order);
   paintTodoTemplates();
   paintSmartTodo(root2, day11);
-  paintTodoSuggest();
 }
 function refocusTodoRow(root2, checkbox, menu2, order) {
   const id2 = checkbox || menu2;
@@ -13300,13 +12998,6 @@ function setTodoNotice(day11, text) {
   }, 2500);
   timer?.unref?.();
 }
-function keepAddedTodo(day11, item) {
-  mergeTodo(day11, item);
-  if (monthSnapshot.owner !== monthOwner() || monthSnapshot.month !== day11.date.slice(0, 7)) return;
-  monthSnapshot.days.set(day11.date, [...day11.items]);
-  const calendar = $("#todo-calendar");
-  if (calendar) calendar.dataset.month = "";
-}
 async function saveTodo(day11, request2, templateId = "") {
   const owner3 = todoOwner(), submittedDraft = day11.draft;
   day11.adding = true;
@@ -13319,7 +13010,12 @@ async function saveTodo(day11, request2, templateId = "") {
   try {
     const item = await api("/todos", { method: "POST", body: request2 });
     if (!todoSessionActive(owner3)) return;
-    keepAddedTodo(day11, item);
+    mergeTodo(day11, item);
+    if (monthSnapshot.owner === monthOwner() && monthSnapshot.month === day11.date.slice(0, 7)) {
+      monthSnapshot.days.set(day11.date, [...day11.items]);
+      const calendar = $("#todo-calendar");
+      if (calendar) calendar.dataset.month = "";
+    }
     if (templateId) day11.templateCreates.delete(templateId);
     else {
       if (day11.draft === submittedDraft && submittedDraft.trim() === request2.text) day11.draft = "";
@@ -13428,68 +13124,15 @@ async function countNote(item, note, tries = 8) {
     }
   }
 }
-function templateRequest(day11, template) {
+async function submitTodoTemplate(template) {
+  if (!todosVisible()) return;
+  const day11 = todoDay();
+  if (day11.adding || todoTemplateAdded(day11, template.id)) return;
   let request2 = day11.templateCreates.get(template.id);
   if (!request2 || request2.text !== template.text) {
     request2 = { id: crypto.randomUUID(), date: day11.date, text: template.text, template_id: template.id };
     day11.templateCreates.set(template.id, request2);
   }
-  return request2;
-}
-function addDayTemplate(day11, item) {
-  if (todoTemplateAdded(day11, item.id) || day11.templateAdds.get(item.id)?.phase === "saving") return Promise.resolve(false);
-  return new Promise((done3) => {
-    day11.templateAdds.delete(item.id);
-    day11.templateAdds.set(item.id, { item, phase: "saving", error: "", done: done3 });
-    paintTodos();
-  });
-}
-function runTemplateAdds() {
-  if (templateAdding === todosState.owner) return;
-  for (const day11 of todosState.days.values()) {
-    const next = day11.loading ? null : [...day11.templateAdds.values()].find((entry) => entry.phase === "saving");
-    if (next) {
-      void saveDayTemplate(day11, next);
-      return;
-    }
-  }
-}
-async function saveDayTemplate(day11, entry) {
-  const owner3 = todoOwner(), id2 = entry.item.id;
-  let saved = false;
-  templateAdding = owner3;
-  day11.revision++;
-  try {
-    const item = await api("/todos", { method: "POST", body: templateRequest(day11, entry.item) });
-    if (!todoSessionActive(owner3)) return;
-    keepAddedTodo(day11, item);
-    day11.templateCreates.delete(id2);
-    day11.templateAdds.delete(id2);
-    saved = true;
-    setTodoNotice(day11, `已添加「${entry.item.text}」`);
-  } catch (error2) {
-    if (!todoSessionActive(owner3)) return;
-    if (error2.status === 410) day11.templateCreates.delete(id2);
-    entry.phase = "failed";
-    entry.error = error2.message || "请稍后再试";
-    if (!todosVisible() || todoDate() !== day11.date) toast(`「${entry.item.text}」没加到 ${day11.date}：${entry.error}`, true);
-  } finally {
-    if (templateAdding === owner3) templateAdding = "";
-    if (todoSessionActive(owner3)) day11.revision++;
-    entry.done(saved);
-    paintTodos();
-  }
-}
-function dropTodoDraft(day11, typed) {
-  if (day11.draft !== typed) return;
-  day11.draft = "";
-  paintTodos();
-}
-async function submitTodoTemplate(template) {
-  if (!todosVisible()) return;
-  const day11 = todoDay();
-  if (day11.adding || todoTemplateAdded(day11, template.id) || day11.templateAdds.get(template.id)?.phase === "saving") return;
-  const request2 = templateRequest(day11, template);
   await saveTodo(day11, request2, template.id);
 }
 async function toggleTodo(target, { floating = false } = {}) {
@@ -13600,7 +13243,6 @@ function moveTodoDate(offset) {
 function refreshTodos() {
   if (!todosVisible()) return;
   todoDay().error = "";
-  for (const [id2, entry] of todoDay().templateAdds) if (entry.phase === "failed") todoDay().templateAdds.delete(id2);
   todoPreferences().error = "";
   loadTodos();
 }
@@ -13679,7 +13321,7 @@ function registerTodosClock() {
   document.addEventListener("visibilitychange", checkTodoDay);
   scheduleTodoClock();
 }
-var todoClock, monthSnapshot, calendarStatus, savingTimes, savingTimers, todoObservers, monthDayOwners, monthLoader, TODO_WEEKDAYS, TODO_LINGER_MS, lingeringTodos, todoLingers, repaintingTodos, todoRowOrder, carriedDays, smartHooks, templateAdding, refreshVisibleDay;
+var todoClock, monthSnapshot, calendarStatus, savingTimes, savingTimers, todoObservers, monthDayOwners, monthLoader, TODO_WEEKDAYS, TODO_LINGER_MS, lingeringTodos, todoLingers, repaintingTodos, todoRowOrder, carriedDays, smartHooks, refreshVisibleDay;
 var init_todos = __esm({
   "web/pages/todos.mjs"() {
     init_todo_plan_store();
@@ -13705,8 +13347,6 @@ var init_todos = __esm({
     init_todos_state();
     init_todos_state();
     init_todo_templates();
-    init_todo_suggest();
-    init_toast();
     init_todo_actions();
     init_todo_kept_words();
     init_todo_smart();
@@ -13821,7 +13461,6 @@ var init_todos = __esm({
       toDay: (request2, note) => addToOtherDay(request2, note),
       daily: (text, note) => smartHooks.saveDaily(todoDay(bjtDate()), text, note)
     });
-    templateAdding = "";
     refreshVisibleDay = createTodoDayRefresh({
       selection: todoDaySelection,
       read: (date2) => api("/todos?date=" + encodeURIComponent(date2)),
@@ -46383,7 +46022,6 @@ init_ayah_device();
 init_buddy_device();
 init_site_login_account();
 init_todos();
-init_todo_suggest();
 init_todo_templates();
 init_ideas();
 init_fish_buddy();
@@ -46510,7 +46148,6 @@ var actions = {
   "todo-restore": ({ target }) => restoreTodo(target.dataset),
   "todo-make-template": ({ target }) => changeTodoTemplate(target.dataset),
   "todo-remove-template": ({ target }) => changeTodoTemplate(target.dataset, true),
-  "todo-suggest-pick": ({ id: id2 }) => pickTodoSuggest(id2),
   "todo-template-use": ({ id: id2 }) => useTodoTemplate(id2),
   "todo-template-edit": ({ id: id2 }) => editTodoTemplate(id2),
   "todo-template-archive": ({ id: id2 }) => archiveTodoTemplate(id2),
@@ -50610,7 +50247,6 @@ init_router();
 init_review_controller();
 init_state();
 init_todos();
-init_todo_suggest();
 init_todo_templates();
 init_todo_actions();
 init_todo_preferences();
@@ -50628,7 +50264,6 @@ init_fish_buddy_chat2();
 init_touch_feedback();
 var writerDetail = () => $("dialog.writer-detail[open]");
 var buddyMenuOpen = () => state.page === "buddy" && $("#buddy-chat-menu:not([hidden])");
-var todoSuggestOpen = () => state.page === "todos" && $("#todo-suggest");
 function workbenchBack() {
   if (readingBack()) return true;
   const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
@@ -50642,7 +50277,6 @@ function workbenchBack() {
   else if ($(".shell.menu-open")) setMenu(false);
   else if ($(".module-menu[open]")) $(".module-menu[open]").open = false;
   else if (buddyMenuOpen()) buddyChatCloseMenu();
-  else if (closeTodoSuggest()) return true;
   else if (!state.me) return false;
   else if (backToResults()) return true;
   else if (diaryBack()) return true;
@@ -50848,12 +50482,11 @@ function handlePopstate() {
   }
   if (readingPopstate()) return;
   const modal = $("#overlay")?.firstChild;
-  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen() || todoSuggestOpen()) && undoRouteStep()) {
+  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen()) && undoRouteStep()) {
     if (runtime.activePopover) closePopover();
     else if (modal) requestCloseModal();
     else if (writerDetail()) writerDetail().close();
-    else if (buddyMenuOpen()) buddyChatCloseMenu();
-    else closeTodoSuggest();
+    else buddyChatCloseMenu();
     return;
   }
   const results = returningToResults();
@@ -50885,7 +50518,6 @@ function registerEvents2() {
   registerAppVoiceButton();
   registerCloudCaptions();
   registerTodosClock();
-  registerTodoSuggest();
   registerTouchPress();
   startAutoSync();
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);

@@ -22,8 +22,6 @@ import { runtime, state } from "../core/state.mjs";
 import { mergeTodo, syncTodoDay, todoDate, todoDay, todoOwner, todoSessionActive, todoTemplateAdded, validTodoDate } from "../core/todos-state.mjs";
 import { todosState } from "../core/todos-state.mjs";
 import { loadTodoTemplates, paintTodoTemplates, refreshOpenTodoTemplates, renderTodoTemplates } from "./todo-templates.mjs";
-import { paintTodoSuggest } from "./todo-suggest.mjs";
-import { toast } from "../ui/toast.mjs";
 import { noteKeptForLater, renderTodoUndo, saveDailyTodoNote, todoBusy } from "./todo-actions.mjs";
 import { keptTextButton, todoNoteDraft } from "./todo-kept-words.mjs";
 import { confirmSmartTodo, paintSmartTodo, smartTodoReady, smartTodoWanted, startSmartTodo } from "./todo-smart.mjs";
@@ -291,8 +289,7 @@ function todoForm(day) {
   const label = day.date === bjtDate() ? "今天想完成什么？" : "这一天的计划";
   return `<form id="todo-form" class="daily-todo-form" data-date="${e(day.date)}" aria-label="添加 ${e(day.date)} 的计划">
 <label for="todo-text" class="sr-only">${label}</label><input id="todo-text" class="input" name="text" maxlength="500" required
-autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="todo-suggest-list"
-placeholder="${label}" value="${e(day.draft)}" >
+autocomplete="off" placeholder="${label}" value="${e(day.draft)}" >
 <button class="icon-btn primary todo-add-submit" type="submit" ${tipAttrs("添加")} ${day.adding ? "disabled" : ""}>${icon("plus", 20)}</button></form>`;
 }
 function todoCaption(day) {
@@ -342,7 +339,6 @@ async function setTodoPanel(panel) {
 }
 function todoPending(day) {
   return Boolean(day.adding || day.updates.size || day.noteCompletions.size || day.templateWrites.size ||
-    [...day.templateAdds.values()].some(entry => entry.phase === "saving") ||
     [...day.removals.values()].some(ticket => ticket.phase !== "ready") || todoPreferences().pending);
 }
 function todoStatus(day) {
@@ -366,12 +362,8 @@ function pendingTodo(day) {
 }
 function todoFeedback(day) {
   const error = [day.error, todoPreferences().error].filter(Boolean).join(" ");
-  const missed = [...day.templateAdds].filter(([id, entry]) => entry.phase === "failed" && !todoTemplateAdded(day, id)).map(([id, entry]) =>
-    `<p>「${e(entry.item.text)}」没加上：${e(entry.error)}
-<button class="btn text small" type="button" data-action="todo-suggest-pick" data-id="${e(id)}">重试</button></p>`).join("");
-  const retry = day.failedCreate ? `<span>「${e(day.failedCreate.text)}」</span>
-<button class="btn text small" data-action="todo-retry-add">重试添加</button>` : "";
-  return missed + (error ? `${e(error)} ${retry} <button class="btn text small" data-action="todo-reload">重新读取</button>` : "");
+  return error ? `${e(error)} ${day.failedCreate ? `<span>「${e(day.failedCreate.text)}」</span>
+<button class="btn text small" data-action="todo-retry-add">重试添加</button>` : ""} <button class="btn text small" data-action="todo-reload">重新读取</button>` : "";
 }
 function historyHabits(day) {
   const model = planView();
@@ -429,7 +421,6 @@ function paintTodos() {
   repaintingTodos = true;
   try { paintTodoDom(); }
   finally { repaintingTodos = false; loadTodoMeta(); }
-  runTemplateAdds();
 }
 function paintTodoDom() {
   notifyTodoChanges();
@@ -494,7 +485,6 @@ function paintTodoDom() {
   refocusTodoRow(root, checkbox, menu, order);
   paintTodoTemplates();
   paintSmartTodo(root, day);
-  paintTodoSuggest();
 }
 const todoRowOrder = root => [...root.querySelectorAll?.("#todo-items [data-todo-id]") || []].map(node => node.dataset.todoId);
 // 重画后把焦点放回原来那条；那条收起来了，就放到挨着的下一条（没有就上一条）。只挪焦点，不滚动页面，也不弹键盘。
@@ -595,12 +585,6 @@ function setTodoNotice(day, text) {
   }, 2500);
   timer?.unref?.();
 }
-function keepAddedTodo(day, item) {
-  mergeTodo(day, item);
-  if (monthSnapshot.owner !== monthOwner() || monthSnapshot.month !== day.date.slice(0, 7)) return;
-  monthSnapshot.days.set(day.date, [...day.items]);
-  const calendar = $("#todo-calendar"); if (calendar) calendar.dataset.month = "";
-}
 async function saveTodo(day, request, templateId = "") {
   const owner = todoOwner(), submittedDraft = day.draft;
   day.adding = true; day.submitting = request; day.failedCreate = null;
@@ -611,7 +595,11 @@ async function saveTodo(day, request, templateId = "") {
   try {
     const item = await api("/todos", { method: "POST", body: request });
     if (!todoSessionActive(owner)) return;
-    keepAddedTodo(day, item);
+    mergeTodo(day, item);
+    if (monthSnapshot.owner === monthOwner() && monthSnapshot.month === day.date.slice(0, 7)) {
+      monthSnapshot.days.set(day.date, [...day.items]);
+      const calendar = $("#todo-calendar"); if (calendar) calendar.dataset.month = "";
+    }
     if (templateId) day.templateCreates.delete(templateId);
     else {
       if (day.draft === submittedDraft && submittedDraft.trim() === request.text) day.draft = "";
@@ -753,67 +741,15 @@ async function countNote(item, note, tries = 8) {
     }
   }
 }
-// 同一条没加成再点，用的还是原来的编号：上次其实已经存上了也不会多出一条。
-function templateRequest(day, template) {
+async function submitTodoTemplate(template) {
+  if (!todosVisible()) return;
+  const day = todoDay();
+  if (day.adding || todoTemplateAdded(day, template.id)) return;
   let request = day.templateCreates.get(template.id);
   if (!request || request.text !== template.text) {
     request = { id: crypto.randomUUID(), date: day.date, text: template.text, template_id: template.id };
     day.templateCreates.set(template.id, request);
   }
-  return request;
-}
-/** 搜索提示里连着点的常用：按点的先后一条一条存，记在点的那一天名下，中途换日期也不会串。存上了回 true。 */
-function addDayTemplate(day, item) {
-  if (todoTemplateAdded(day, item.id) || day.templateAdds.get(item.id)?.phase === "saving") return Promise.resolve(false);
-  return new Promise(done => {
-    day.templateAdds.delete(item.id); // 重试的排到后面
-    day.templateAdds.set(item.id, { item, phase: "saving", error: "", done });
-    paintTodos();
-  });
-}
-let templateAdding = "";
-function runTemplateAdds() {
-  if (templateAdding === todosState.owner) return;
-  for (const day of todosState.days.values()) {
-    const next = day.loading ? null : [...day.templateAdds.values()].find(entry => entry.phase === "saving");
-    if (next) { void saveDayTemplate(day, next); return; }
-  }
-}
-async function saveDayTemplate(day, entry) {
-  const owner = todoOwner(), id = entry.item.id;
-  let saved = false;
-  templateAdding = owner;
-  day.revision++;
-  try {
-    const item = await api("/todos", { method: "POST", body: templateRequest(day, entry.item) });
-    if (!todoSessionActive(owner)) return;
-    keepAddedTodo(day, item);
-    day.templateCreates.delete(id); day.templateAdds.delete(id);
-    saved = true;
-    setTodoNotice(day, `已添加「${entry.item.text}」`);
-  } catch (error) {
-    if (!todoSessionActive(owner)) return;
-    if (error.status === 410) day.templateCreates.delete(id);
-    entry.phase = "failed"; entry.error = error.message || "请稍后再试";
-    if (!todosVisible() || todoDate() !== day.date) toast(`「${entry.item.text}」没加到 ${day.date}：${entry.error}`, true);
-  } finally {
-    if (templateAdding === owner) templateAdding = "";
-    if (todoSessionActive(owner)) day.revision++;
-    entry.done(saved);
-    paintTodos();
-  }
-}
-/** 只清掉还没改过的那几个字；这期间又打了别的就不动。 */
-function dropTodoDraft(day, typed) {
-  if (day.draft !== typed) return;
-  day.draft = "";
-  paintTodos();
-}
-async function submitTodoTemplate(template) {
-  if (!todosVisible()) return;
-  const day = todoDay();
-  if (day.adding || todoTemplateAdded(day, template.id) || day.templateAdds.get(template.id)?.phase === "saving") return;
-  const request = templateRequest(day, template);
   await saveTodo(day, request, template.id);
 }
 async function toggleTodo(target, {floating = false} = {}) {
@@ -915,7 +851,6 @@ function moveTodoDate(offset) {
 function refreshTodos() {
   if (!todosVisible()) return;
   todoDay().error = "";
-  for (const [id, entry] of todoDay().templateAdds) if (entry.phase === "failed") todoDay().templateAdds.delete(id);
   todoPreferences().error = "";
   loadTodos();
 }
@@ -1006,7 +941,7 @@ function registerTodosClock() {
   scheduleTodoClock();
 }
 export {
-  addDayTemplate, dropTodoDraft, addToOtherDay as addOtherDayTodo, countNote, keepOtherDayTodo,
+  addToOtherDay as addOtherDayTodo, countNote, keepOtherDayTodo,
   floatingTodoSupported, inputTodo, loadFloatingToday, loadTodos, moveTodoDate, moveTodoMonth, paintTodos, refreshTodos, todoRepainting,
   registerTodosClock, renderTodos, retryTodoCreate, syncTodosPage, todosSyncBusy,
   observeTodoChanges, selectTodoDate, setTodoNotice, setTodoPanel, submitTodo, submitTodoTemplate, toggleTodo
