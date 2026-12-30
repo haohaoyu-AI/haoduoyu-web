@@ -24,12 +24,21 @@ test('译文一句一行全部露出来，中间空行也不收走，只有说�
   assert.deepEqual(blocks,[['said','渔人回来时，潮水还没退。'],['said','邻居问他，他说：“我不跟大海抢先。”'],['said','他等月亮出来才走。']]);
   assert.deepEqual([rest,label],['「系」是拴住。\n\n出自现编的故事。','展开看看']);
   assert.equal(whole(text),bare(text));
-  assert.deepEqual(readAnswer('译文: 第一句。\n第二句。\n说明：「系」是拴住。'),{blocks:[['said','第一句。'],['said','第二句。']],rest:'「系」是拴住。',label:'展开看看'});
+  // 「说明：」后面直接接着写的，分不清是不是译文，就露着。
+  assert.deepEqual(readAnswer('译文: 第一句。\n第二句。\n说明：「系」是拴住。'),{blocks:[['said','第一句。'],['said','第二句。'],['line','说明：「系」是拴住。']],rest:'',label:'展开看看'});
   const long='译文：\n'+Array.from({length:30},(_,i)=>'第'+(i+1)+'句译出来的话。').join('\n\n');
   assert.equal(readAnswer(long).blocks.length,30,'再长也一句不收');
   assert.equal(readAnswer(long).rest,'');
   // 只认打头的那一行，正文里提到「译文」的不算。
   assert.deepEqual(kinds('这里的译文：是后人补的。'),['core']);
+});
+test('译文里本来就有「说明：」、行首带编号的：一句不藏，一个字不丢',()=>{
+  const shown=text=>readAnswer(text).blocks.map(b=>b[1]);
+  assert.deepEqual(shown('译文：\n说明：本店今日不开门。\n明日照常。'),['说明：本店今日不开门。','明日照常。']);
+  assert.deepEqual(shown('译文：\n第一句。\n说明：水深三尺。\n第三句。\n说明：\n「尺」是长度。'),['第一句。','说明：水深三尺。','第三句。']);
+  assert.deepEqual(shown('译文：\n第一句。\n说明：\n第三句。\n说明：\n「尺」是长度。'),['第一句。','说明：','第三句。']);
+  assert.deepEqual(shown('译文：\n说明：\n第二句。'),['说明：','第二句。']);
+  assert.deepEqual(shown('译文：\n1. 先退潮。\n① 再点灯。\n2、回家。\n- 完。'),['1. 先退潮。','① 再点灯。','2、回家。','- 完。']);
 });
 test('没按格式写的照常露出来，不丢字：整段、不空行、旧回答、只有要点、带编号',()=>{
   const long='这句写的是江上清晨的开阔，水面和岸齐平，船帆正正地挂着。后半句说风向正好，不用费力就能走。作者写到这里，心里是松快的。';

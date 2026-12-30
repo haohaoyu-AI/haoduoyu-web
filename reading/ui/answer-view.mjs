@@ -56,14 +56,17 @@ export function readAnswer(text,shape='core'){
     if(i<lines.length)blocks.push(...lead(lines[i++].trim()));
     return rest('平常的意思');
   }
-  // 选了文言或外文：译文一句一行，全部露出来，中间空了行也不算完。只有「说明：」后面的才收起。
+  // 选了文言或外文：译文一句一行，全部露出来，中间空了行也不算完。只有末尾「说明：」下面的才收起。
   const said=shape==='core'&&/^\s*译文\s*[：:]\s*(.*)$/u.exec(lines[i]);
   if(said){
     if(said[1])blocks.push(['said',said[1].trim()]);
+    // 只认单独占一行的「说明：」，有几行就认最后一行，而且前面要已经有译文。译文里本来就有「说明：」的，宁可多露，不能藏掉一句。
+    let note=lines.findLastIndex(line=>/^\s*说明\s*[：:]\s*$/u.test(line));
+    if(!said[1]&&!lines.slice(i+1,Math.max(note,0)).some(line=>line.trim()))note=-1;
     for(i++;i<lines.length;i++){
-      const note=/^\s*说明\s*[：:]\s*(.*)$/u.exec(lines[i]);
-      if(note){lines[i]=note[1];break;}
-      if(strip(lines[i]))blocks.push(['said',strip(lines[i])]);
+      if(i===note)return i++,rest();
+      const words=lines[i].replace(/^\s*[·•●▪]\s*/u,'').trim();
+      if(words)blocks.push([/^说明\s*[：:]/u.test(words)?'line':'said',words]);
     }
     return rest();
   }

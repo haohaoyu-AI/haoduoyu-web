@@ -72,7 +72,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
    * spec：id、kind、label（存笔记和追问时叫什么）、title（卡上的标题，可以没有）、mine（本人写的问题）、shape、pace、build、below、keep、after；loose 是不记进这一处的问答。
    * held 是以前答过的，直接放出来，不提问。near 是紧跟在哪张卡后面。
    */
-  function card(spec,{held,near,into=list,show=false,renew=false}={}){
+  function card(spec,{held,near,into=list,show=false,mend=''}={}){
     const {signal}=session,here=now,{id,kind,label,title='',mine='',shape='core',pace='quick',below,keep:instead,after}=spec;
     // 再打开时有的已经没法重新备料（别处划过的那条），就照当时发出去的原样。
     const build=spec.build||(held?.sending&&(()=>held.sending));
@@ -114,6 +114,7 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
       Object.assign(item,answer);
       delete item.sending;
       delete item.part;
+      delete item.mended;
       if(save){item.old=false;if(!item.personal)store.keep(thread,item);}
       const wrote=chat.name(answer.model)+' · '+stamp(answer.at);
       let keep=button('存笔记',async()=>{
@@ -187,11 +188,14 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
           const hint=pictureHint(kind,label);
           if(hint&&fields.question.length+hint.length<=1000)fields={...fields,question:fields.question+hint};
         }
-        const contextual=!back&&!spec.of&&mind?.enrich(fields,item.about||here.source,kind,label);
+        // 补译以前缺句的，不带个人资料：译文用不上，答完也才能存下，不会每次打开都再译。
+        const contextual=!back&&!spec.of&&!mend&&mind?.enrich(fields,item.about||here.source,kind,label);
         if(contextual)fields=contextual.fields;
         item.personal=!!contextual?.personal;
         extra=finer||'';
         if(!item.personal&&!item.text&&!back)store.keep(thread,Object.assign(item,{sending:fields}));
+        // 先记下已经自己补过一次。没成的，以后由本人点「译全」。
+        if(mend&&!back)store.keep(thread,{...item,...last,mended:true,sending:fields});
         stopped.throwIfAborted();
         let answer=fresh||item.personal?null:await store.recall([fields,...(was?[{...fields,question:was}]:[]),
           ...(before?[{...fields,question:fields.question.replace(made.question,()=>before)}]:[])]);
@@ -244,8 +248,10 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
     here.cards.set(id,{node,spec});
     if(held?.text){
       finish(held,false);
-      // 旧的先摆着，新的写出来再换上；没答成就还是旧的。
-      if(renew)void run();
+      // 旧的先摆着，新的写出来再换上；没答成就还是旧的。上次补到一半关掉的，接着取，不多问。
+      if(mend==='offer')tools.prepend(button('译全',()=>void run()));
+      else if(mend==='back'){item.sending=held.sending;void run(false,true);}
+      else if(mend)void run();
     }
     else if(held)void run(false,true);
     else{
@@ -496,17 +502,21 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
         if(item.text||item.mine||alive)held.push(item);
       }
       if(signal.aborted)return;
-      const back=(item,into)=>{
+      const back=(item,into,mend)=>{
         const base=item.of&&now.cards.get(item.of),name=item.id==='first'?'first':item.kind;
         const spec=item.of?base?.spec.build&&deepOf(base.spec):name==='follow'?make.follow(item.label,item.id,item.about):(make[name]||(()=>null))();
         offered.get(name)?.toggleAttribute('disabled',true);
-        card({...spec,id:item.id,kind:item.kind,of:item.of,label:item.label,title:item.title,mine:item.mine,shape:item.shape},{held:item,near:base?.node,into,renew:!live.size&&!!item.text&&!!spec.lacks?.(item)});
+        card({...spec,id:item.id,kind:item.kind,of:item.of,label:item.label,title:item.title,mine:item.mine,shape:item.shape},{held:item,near:base?.node,into,mend});
       };
       if(!whole){
         const first=all.find(i=>i.id==='first');
         // 别的还在写，就先不问没答成的第一句：一问会把正在写的停掉。
         if(!held.some(i=>i.id==='first')){if(!live.size)card(make.first());else if(first)held.unshift(first);}
-        for(const item of held)back(item);
+        for(const item of held){
+          const lacks=item.text&&item.id==='first'&&make.first().lacks?.(item);
+          back(item,undefined,!lacks?'':!item.mended?live.size?'offer':'ask':item.sending&&await store.pending(item.sending)?'back':'offer');
+          if(signal.aborted)return;
+        }
         return;
       }
       // 刚问出去就关掉的、还在写的，直接摆出来接着取，其余收在下面。
