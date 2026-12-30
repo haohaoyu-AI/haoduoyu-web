@@ -569,7 +569,7 @@ var init_toast = __esm({
 });
 
 // web/ai-switch-notices.mjs
-async function tellSwitch(request2, plain2 = "", wait = 800) {
+async function tellSwitch(request2, plain3 = "", wait = 800) {
   if (switchAsking) return;
   switchAsking = true;
   try {
@@ -582,9 +582,9 @@ async function tellSwitch(request2, plain2 = "", wait = 800) {
     }
     if (fresh.length) await request2("/ai-providers/notices/seen", { method: "POST", body: { ids: fresh.map((item) => item.id) }, suppressAuthRedirect: true });
   } catch {
-    if (plain2 && !switchesTold.has(plain2)) {
-      switchesTold.add(plain2);
-      toast(plain2, false, true);
+    if (plain3 && !switchesTold.has(plain3)) {
+      switchesTold.add(plain3);
+      toast(plain3, false, true);
     }
   } finally {
     switchAsking = false;
@@ -5906,14 +5906,14 @@ function checkedInput(raw, kind, createId) {
   const body4 = structuredClone(raw || {});
   if (!body4.save_id) body4.save_id = createId();
   const fields4 = ["title", "position", "version", "save_id", ...kind === "notes" ? ["group_id", "body"] : []];
-  const plain2 = (value) => typeof value === "string" && value.isWellFormed() && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value);
+  const plain3 = (value) => typeof value === "string" && value.isWellFormed() && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value);
   const invalid4 = () => {
     throw Object.assign(fail3("备忘录字段无效，输入仍保留。"), { status: 400 });
   };
-  if (Object.keys(body4).sort().join(",") !== fields4.sort().join(",") || !uuid4.test(body4.save_id) || !Number.isSafeInteger(body4.version) || body4.version < 0 || body4.version >= Number.MAX_SAFE_INTEGER || !Number.isSafeInteger(body4.position) || body4.position < 0 || body4.position > 1e6 || !plain2(body4.title) || !body4.title.trim() || [...body4.title.trim()].length > 120 || /[\r\n\t]/.test(body4.title)) invalid4();
+  if (Object.keys(body4).sort().join(",") !== fields4.sort().join(",") || !uuid4.test(body4.save_id) || !Number.isSafeInteger(body4.version) || body4.version < 0 || body4.version >= Number.MAX_SAFE_INTEGER || !Number.isSafeInteger(body4.position) || body4.position < 0 || body4.position > 1e6 || !plain3(body4.title) || !body4.title.trim() || [...body4.title.trim()].length > 120 || /[\r\n\t]/.test(body4.title)) invalid4();
   body4.title = body4.title.trim();
   if (kind === "notes") {
-    if (!uuid4.test(body4.group_id) || !plain2(body4.body)) invalid4();
+    if (!uuid4.test(body4.group_id) || !plain3(body4.body)) invalid4();
     body4.body = body4.body.replace(/\r\n?/g, "\n");
     if (new TextEncoder().encode(body4.body).length > 65536) invalid4();
   }
@@ -13072,10 +13072,10 @@ function historyHabits(day11) {
   if (state.todoPanel !== "history" || !model.history || day11.date > model.today || !day11.date.startsWith(model.history.month)) return "";
   return model.history.habits.map((row) => {
     const goal = row.history.filter((x) => x.date <= day11.date).at(-1);
-    const logs = row.records.filter((x) => x.date === day11.date && !x.undone);
-    if (!logs.length || !goal) return "";
-    const progress = habitProgress(row, day11.date, goal), times = logs.map((x) => new Date(Date.parse(x.at) + 288e5).toISOString().slice(11, 16)).join("、");
-    return `<li>${e(row.text)} · ${e(progress.label)}<small>当天记录 ${logs.length} 次 · ${e(times)}</small>${noteOrigin(withPlan(row))}</li>`;
+    const logs2 = row.records.filter((x) => x.date === day11.date && !x.undone);
+    if (!logs2.length || !goal) return "";
+    const progress = habitProgress(row, day11.date, goal), times = logs2.map((x) => new Date(Date.parse(x.at) + 288e5).toISOString().slice(11, 16)).join("、");
+    return `<li>${e(row.text)} · ${e(progress.label)}<small>当天记录 ${logs2.length} 次 · ${e(times)}</small>${noteOrigin(withPlan(row))}</li>`;
   }).join("");
 }
 function todoHistoryEmpty(day11) {
@@ -23867,8 +23867,8 @@ function ideaMenu(item) {
   const id2 = e(item.id);
   const mark = (to, label) => `<button type="button" role="menuitem" data-action="idea-mark" data-id="${id2}" data-to="${to}">${label}</button>`;
   if (item.token) return (item.status !== "parked" ? mark("parked", "先放一放") : "") + (item.status !== "landed" ? mark("landed", "确认落地") : "") + (item.status !== "dropped" ? mark("dropped", "不做了") : "");
-  const linked2 = item.status === "landed" && (item.has_todos || item.todos.some((todo) => !todo.deleted));
-  const marks = linked2 ? "" : SINK[item.status] ? mark("idea", "撤回") : mark("landed", "已落地") + mark("dropped", "不做了");
+  const linked3 = item.status === "landed" && (item.has_todos || item.todos.some((todo) => !todo.deleted));
+  const marks = linked3 ? "" : SINK[item.status] ? mark("idea", "撤回") : mark("landed", "已落地") + mark("dropped", "不做了");
   const work = item.category === "work";
   return marks + `<a role="menuitem" href="/?page=notes&date=${e(item.date)}${work ? "&notes_category=work" : ""}" data-nav="notes" data-notes-date="${e(item.date)}" data-notes-category="${work ? "work" : "life"}">在碎碎念里看</a>`;
 }
@@ -24120,17 +24120,17 @@ async function submitIdeaTodo({ form, data: data2 }) {
       return;
     }
     await settleQueuedTodo(date2 === "future" ? "unscheduled_todo" : "todo", todo.id);
-    let linked2 = null;
-    for (let attempt = 0; !linked2; attempt++) {
+    let linked3 = null;
+    for (let attempt = 0; !linked3; attempt++) {
       try {
-        linked2 = await api(`/ideas/${encodeURIComponent(id2)}/todos`, { method: "POST", body: { todo_id: todo.id } });
+        linked3 = await api(`/ideas/${encodeURIComponent(id2)}/todos`, { method: "POST", body: { todo_id: todo.id } });
       } catch (error2) {
         if (error2?.status !== 404 || attempt >= 5) throw error2;
         await new Promise((done3) => setTimeout(done3, 800));
       }
     }
     const index = view2.items.findIndex((row) => row.id === id2);
-    if (index >= 0) view2.items[index] = linked2;
+    if (index >= 0) view2.items[index] = linked3;
     closeModal();
     paint();
     toast(date2 === "future" ? "已转成未来待办" : `已加到${smartDayLabel(date2, bjtDate())}的待办`);
@@ -29003,7 +29003,7 @@ var init_ai_feature_rows = __esm({
     effortName = (value) => EFFORTS.find(([id2]) => id2 === value)?.[1] || "";
     DEFAULT_MODELS = { claude: "claude-opus-5-6" };
     pickedAttr = (on2) => on2 ? " selected" : "";
-    saidProvider = (item, plain2) => `${e(item.name)}${item.provider === "compatible" ? "" : ` · ${e(item.model || item.effective_model || plain2 || "默认模型")}`}`;
+    saidProvider = (item, plain3) => `${e(item.name)}${item.provider === "compatible" ? "" : ` · ${e(item.model || item.effective_model || plain3 || "默认模型")}`}`;
     eligible2 = (card4, feature) => card4?.resources?.filter((row) => row.verified && !row.reason && !row.reported && row.features.includes(feature.name)) || [];
     spoken = (minutes) => {
       const hours = Math.floor(minutes / 60), left = minutes % 60;
@@ -29591,12 +29591,12 @@ function inline2(value, depth = 0) {
   const text = String(value);
   if (depth >= 8) return e(text);
   const last2 = new Map(["[/red]", "[/blue]", "[/green]", "[/amber]", "**", "`"].map((token) => [token, text.lastIndexOf(token)]));
-  let out = "", plain2 = 0, pos = 0;
+  let out = "", plain3 = 0, pos = 0;
   let linkMiddle = text.indexOf("]("), linkEnd = linkMiddle < 0 ? -1 : text.indexOf(")", linkMiddle + 2);
   const emit2 = (end, html) => {
-    out += e(text.slice(plain2, pos)) + html;
+    out += e(text.slice(plain3, pos)) + html;
     pos = end;
-    plain2 = end;
+    plain3 = end;
   };
   while (pos < text.length) {
     const color = text[pos] === "[" ? text.slice(pos, pos + 7).match(/^\[(red|blue|green|amber)\]/) : null;
@@ -29627,7 +29627,7 @@ function inline2(value, depth = 0) {
     }
     pos++;
   }
-  return out + e(text.slice(plain2));
+  return out + e(text.slice(plain3));
 }
 function renderReviewMarkdown(value) {
   const lines = String(value || "").replace(/\r\n?/g, "\n").split("\n");
@@ -31841,8 +31841,8 @@ function weeklyReviews(reports = [], account2) {
 }
 function weeklyPreview(markdown) {
   const line = String(markdown ?? "").split(/\r?\n/).map((text) => text.trim()).find((text) => text && !/^#{1,6}\s/.test(text)) || "";
-  const plain2 = line.replace(/[*_`>#]/g, "").replace(/^[-\d.、\s]+/, "").trim();
-  return plain2.length > 90 ? plain2.slice(0, 90) + "…" : plain2;
+  const plain3 = line.replace(/[*_`>#]/g, "").replace(/^[-\d.、\s]+/, "").trim();
+  return plain3.length > 90 ? plain3.slice(0, 90) + "…" : plain3;
 }
 function weeklyRecord(report) {
   const lines = String(report.summary_md || "").split(/\r?\n/);
@@ -32140,10 +32140,31 @@ function parseCitations(text) {
   }
   return { body: body4, sources };
 }
-var marker;
+function verifiedCitations(text, book3, chapters) {
+  const found = parseCitations(text);
+  if (!found || !book3?.id || !chapters) return null;
+  const passages = /* @__PURE__ */ new Map();
+  for (const [label, source] of found.sources) {
+    const part = chapters[source.chapter];
+    if (!part?.paragraphs?.length || !(source.title === book3.title || book3.titles?.includes(source.title)) || source.heading && source.heading !== part.title) return null;
+    passages.set(label, plain2(part.paragraphs.join("\n")));
+    source.href += "&book=" + encodeURIComponent(book3.id);
+  }
+  let start = 0;
+  for (const hit2 of found.body.matchAll(/\[\d{1,2}\]/g)) {
+    const before = found.body.slice(start, hit2.index).trimEnd();
+    start = hit2.index + hit2[0].length;
+    const quoted = /(?:「([^「」]+)」|“([^“”]+)”|『([^『』]+)』|"([^"]+)")[。.!！?？,，;；:：]*$/u.exec(before);
+    const words = plain2(quoted ? quoted.slice(1).find(Boolean) : before);
+    if (Array.from(words).length < 4 || !passages.get(hit2[0])?.includes(words)) return null;
+  }
+  return found;
+}
+var marker, plain2;
 var init_citations = __esm({
   "reading/citations.mjs"() {
     marker = "\n\n出处\n";
+    plain2 = (text) => text.normalize("NFKC").replace(/[\s\u200b\u00ad]/gu, "").replace(/(\d[.,:/-](?=\d))|\p{P}/gu, "$1");
   }
 });
 
@@ -32153,15 +32174,54 @@ function buddyCitations(row, who2, rich) {
   if (who2 !== "agent-shutong" || row.from || row.fromHome || row.isLiveProgress) return rich(text);
   const found = parseCitations(text);
   if (!found) return rich(text);
+  return `<span data-book-candidate>${rich(text)}</span>`;
+}
+function linked(found, rich) {
   const { body: body4, sources } = found;
   const anchor2 = ({ href, line }, word = line) => `<a href="${e(href)}" target="_blank" rel="noopener noreferrer" title="回到原文 · ${e(line)}">${e(word)}</a>`;
   const words = body4.split(/(\[\d{1,2}\])/).map((part) => sources.has(part) ? anchor2(sources.get(part), part) : rich(part));
   return words.join("") + marker + [...sources.values()].map((source) => anchor2(source)).join("\n");
 }
+function watchBuddyCitations(log, rich) {
+  if (!log || typeof IntersectionObserver !== "function") return;
+  const candidates = log.querySelectorAll("[data-book-candidate]");
+  if (!candidates.length) return;
+  let state2 = logs.get(log);
+  if (!state2) {
+    const cache2 = /* @__PURE__ */ new Map();
+    const observer2 = new IntersectionObserver(async (entries) => {
+      const visible3 = entries.filter((entry) => entry.isIntersecting && entry.target.isConnected).map((entry) => entry.target);
+      if (!visible3.length) return;
+      for (const node3 of visible3) {
+        observer2.unobserve(node3);
+        node3.dataset.bookCandidate = "checking";
+      }
+      const texts = [...new Set(visible3.map((node3) => node3.textContent))].filter((text) => !cache2.has(text));
+      if (texts.length) {
+        const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 3e4);
+        const path3 = "/reading/app.js";
+        const checked3 = import(path3).then((mod) => mod.checkBookCitations(texts, controller.signal)).catch(() => /* @__PURE__ */ new Map()).finally(() => clearTimeout(timer));
+        for (const text of texts) cache2.set(text, checked3.then((result) => result.get(text)));
+        while (cache2.size > 80) cache2.delete(cache2.keys().next().value);
+      }
+      for (const node3 of visible3) {
+        const text = node3.textContent, found = await cache2.get(text);
+        if (!node3.isConnected || !log.contains(node3) || node3.textContent !== text) continue;
+        if (found) node3.innerHTML = linked(found, rich);
+        node3.removeAttribute("data-book-candidate");
+      }
+    }, { root: log });
+    state2 = { observer: observer2 };
+    logs.set(log, state2);
+  }
+  for (const node3 of candidates) if (!node3.dataset.bookCandidate) state2.observer.observe(node3);
+}
+var logs;
 var init_buddy_citations = __esm({
   "web/buddy-citations.mjs"() {
     init_dom();
     init_citations();
+    logs = /* @__PURE__ */ new WeakMap();
   }
 });
 
@@ -32437,8 +32497,8 @@ async function openBox({ keyPair, id: id2, version: version2 }, who2, box) {
   const publicKey = await crypto.subtle.importKey("raw", bytes(box.key), curve, false, []);
   const secret = await crypto.subtle.deriveKey({ name: "ECDH", public: publicKey }, keyPair.privateKey, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
   const additionalData = new TextEncoder().encode(["buddy-home-1", who2, id2, version2].join("\n"));
-  const plain2 = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(box.iv), additionalData }, secret, bytes(box.data));
-  const d = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain2));
+  const plain3 = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(box.iv), additionalData }, secret, bytes(box.data));
+  const d = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain3));
   if (d.who !== who2 || d.version !== version2 || d.id !== id2 || !hex.test(d.revision) || !Array.isArray(d.messages) || d.messages.length > 60) throw bad();
   const seen = /* @__PURE__ */ new Set(), messages = d.messages.map((m) => {
     if (!m || typeof m.id !== "string" || !hex.test(m.id) || seen.has(m.id) || !["me", "buddy"].includes(m.role) || typeof m.text !== "string" || !m.text.trim() || typeof m.at !== "string" || !Number.isFinite(Date.parse(m.at))) throw bad();
@@ -33496,6 +33556,7 @@ function buddyChatPaint({ bottom = false, draft: draft3 = false } = {}) {
   if ((buddyChatSet(root2, "buddy-chat-log", buddyChatLog()) || bannerChanged) && log)
     log.scrollTop = bottom || stuck ? log.scrollHeight : Math.max(0, log.scrollHeight - below);
   else if (bottom && log) log.scrollTop = log.scrollHeight;
+  if (who2 === "agent-shutong") watchBuddyCitations(log, buddyChatRich);
   log?.setAttribute("aria-labelledby", buddyTabId(who2));
   buddyChatSet(root2, "buddy-chat-foot", buddyChatFoot());
   const bar = root2.querySelector("#buddy-chat-voice");
@@ -36943,21 +37004,21 @@ var init_review_imitation = __esm({
 
 // web/pages/review-remarks.mjs
 function articleRemarks(notes2 = [], id2) {
-  return notes2.filter((note) => note && note.kind === ARTICLE_REMARK_KIND && !note.deleted_at && linked(note, id2)).sort((a3, b) => String(b.note_date).localeCompare(String(a3.note_date)) || String(b.created_at).localeCompare(String(a3.created_at)));
+  return notes2.filter((note) => note && note.kind === ARTICLE_REMARK_KIND && !note.deleted_at && linked2(note, id2)).sort((a3, b) => String(b.note_date).localeCompare(String(a3.note_date)) || String(b.created_at).localeCompare(String(a3.created_at)));
 }
 function renderArticleRemarks(row, notes2) {
   const items = articleRemarks(notes2, row.id);
   if (!items.length) return "";
   return `<section class="review-remarks" aria-label="备注"><h3>备注</h3><ul>${items.map((note) => `<li><p class="review-remark-head"><span class="review-note">${e(shortDate(note.note_date))}</span><strong>${e(note.title)}</strong></p>${note.body_md ? `<div class="review-remark-body">${renderReviewMarkdown(note.body_md)}</div>` : ""}</li>`).join("")}</ul></section>`;
 }
-var ARTICLE_REMARK_KIND, linked, shortDate;
+var ARTICLE_REMARK_KIND, linked2, shortDate;
 var init_review_remarks = __esm({
   "web/pages/review-remarks.mjs"() {
     init_review_markdown();
     init_dom();
     init_review_data();
     ARTICLE_REMARK_KIND = "article_note";
-    linked = (note, id2) => {
+    linked2 = (note, id2) => {
       const ids = Array.isArray(note.related_article_ids) ? note.related_article_ids : parseJson(note.related_article_ids, []);
       return Array.isArray(ids) && ids.some((value) => String(value) === String(id2));
     };
@@ -38601,9 +38662,9 @@ function keepReviewPlace(paint4) {
     paint4();
     return;
   }
-  const node3 = root(), top = window.scrollY, left = window.scrollX, plain2 = () => "";
+  const node3 = root(), top = window.scrollY, left = window.scrollX, plain3 = () => "";
   const kept = [
-    ...[...node3.querySelectorAll("*")].filter((el3) => el3.scrollLeft || el3.scrollTop).map((el3) => [placeOf2(node3, el3, plain2), plain2, { x: el3.scrollLeft, y: el3.scrollTop }]),
+    ...[...node3.querySelectorAll("*")].filter((el3) => el3.scrollLeft || el3.scrollTop).map((el3) => [placeOf2(node3, el3, plain3), plain3, { x: el3.scrollLeft, y: el3.scrollTop }]),
     ...[...node3.querySelectorAll("details")].map((el3) => [placeOf2(node3, el3, summaryOf), summaryOf, { open: el3.open }]),
     ...[...node3.querySelectorAll(".review-prompt-source")].map((el3) => [
       placeOf2(node3, el3, promptTitleOf),
@@ -42326,13 +42387,13 @@ function voiceParts(body4, title = "") {
   return [...parts2.values()];
 }
 function voicePlace(source, bare) {
-  const plain2 = bareVoiceText(source);
-  if (plain2.length < VOICE_PIECE) return null;
-  const whole = bare.flatMap((text, i) => text.includes(plain2) ? [i] : []);
+  const plain3 = bareVoiceText(source);
+  if (plain3.length < VOICE_PIECE) return null;
+  const whole = bare.flatMap((text, i) => text.includes(plain3) ? [i] : []);
   if (whole.length) return { at: whole.length === 1 ? whole[0] : -1, full: true, share: 1 };
   const pieces = [];
-  for (let i = 0; i + VOICE_PIECE <= plain2.length; i += VOICE_PIECE) pieces.push(plain2.slice(i, i + VOICE_PIECE));
-  if (plain2.length % VOICE_PIECE) pieces.push(plain2.slice(-VOICE_PIECE));
+  for (let i = 0; i + VOICE_PIECE <= plain3.length; i += VOICE_PIECE) pieces.push(plain3.slice(i, i + VOICE_PIECE));
+  if (plain3.length % VOICE_PIECE) pieces.push(plain3.slice(-VOICE_PIECE));
   const counts = bare.map((text) => pieces.filter((piece) => text.includes(piece)).length), most = Math.max(0, ...counts);
   if (most * 2 <= pieces.length) return null;
   return { at: counts.indexOf(most) === counts.lastIndexOf(most) ? counts.indexOf(most) : -1, full: false, share: most / pieces.length };
@@ -46134,8 +46195,8 @@ function noteSearchQuery(input, today2 = dailyNotesToday(), known3 = []) {
   if (first) text = text.replace(/(?:我(?:是)?(?:什么时候)?)?(?:第一次|首次|最早)提[到及](?:过|了)?的?/, " ").replace(/(?:是?在?什么时候|是?在?哪一?天)?[？?。]*$/, "");
   text = text.replace(
     /(?:[#＃]|标签\s*[:：]\s*)(?:[「“"]([^」”"]+)[」”"]|([^\s#＃,，。！？]+))[#＃]?/u,
-    (_2, quoted, plain2) => {
-      label = quoted || plain2;
+    (_2, quoted, plain3) => {
+      label = quoted || plain3;
       return " ";
     }
   );
@@ -46160,8 +46221,8 @@ function noteSearchQuery(input, today2 = dailyNotesToday(), known3 = []) {
   if (!label) {
     text = text.replace(
       /(?:^|\s)(?:[「“"]([^」”"]+)[」”"]|([^\s，,]+?))的?\s*标签(?:里|下|中)?(?:的)?/u,
-      (_2, quoted, plain2) => {
-        label = quoted || plain2;
+      (_2, quoted, plain3) => {
+        label = quoted || plain3;
         return " ";
       }
     );

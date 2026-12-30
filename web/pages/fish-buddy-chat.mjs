@@ -1,4 +1,4 @@
-import {buddyCitations} from "../buddy-citations.mjs";
+import {buddyCitations, watchBuddyCitations} from "../buddy-citations.mjs";
 // 顶栏三位是东京的前台：闲聊直接回，边写边出；要办的事由它转进那一位的 Orca 主聊天，进度和结果回到同一屏。
 // 前台没连上时，阿雅和二哈的头像打开主聊天，照旧能用。模型直连和原来的记录在「⋯」里，各有自己的记录与草稿。
 // 语音和转交只放进输入框，点发送才发。
@@ -687,6 +687,7 @@ function buddyChatPaint({bottom = false, draft = false} = {}) {
   if ((buddyChatSet(root, "buddy-chat-log", buddyChatLog()) || bannerChanged) && log)
     log.scrollTop = bottom || stuck ? log.scrollHeight : Math.max(0, log.scrollHeight - below);
   else if (bottom && log) log.scrollTop = log.scrollHeight;
+  if (who === "agent-shutong") watchBuddyCitations(log, buddyChatRich);
   log?.setAttribute("aria-labelledby", buddyTabId(who));
   buddyChatSet(root, "buddy-chat-foot", buddyChatFoot());
   const bar = root.querySelector("#buddy-chat-voice");

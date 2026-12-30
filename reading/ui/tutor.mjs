@@ -6,7 +6,7 @@ import {createAnswerStore} from './answer-store.mjs';
 import {createView,halfway,tidy} from './answer-view.mjs';
 import {pointTo} from './point-to.mjs';
 import {illustrated,pictureHint,drawCards,spoken} from './illustrations.mjs';
-import {parseCitations} from '../citations.mjs';
+import {verifiedCitations} from '../citations.mjs';
 import {kitten} from './cat.mjs';
 import {nearby} from './known.mjs';
 import {deep,earlier,previous,prompts} from './prompts.mjs';
@@ -112,12 +112,11 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
       node.querySelector('.book-diagram')?.remove();
       view.paint(content.text);
       // 直问的答案由模型写，不能把它报出的书名、章节直接当成真实位置。
-      const cited=parseCitations(content.text),active=cited&&currentBook?.();
+      const active=currentBook?.();
       if(active?.book&&active.book.id===here.source.bookId){
         const {book,chapters}=active;
-        const valid=({title,chapter,heading})=>title===book.title&&chapters?.[chapter]&&
-          (!heading||heading===chapters[chapter].title);
-        if([...cited.sources.values()].every(valid))view.link(cited.sources,({chapter})=>{
+        const cited=verifiedCitations(content.text,book,chapters);
+        if(cited)view.link(cited.sources,({chapter})=>{
           if(signal.aborted||currentBook().book?.id!==book.id)return;
           close();
           jump({bookId:book.id,chapter,paragraph:null,offset:0});
@@ -201,7 +200,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
         if(!back&&!spec.of){
           // 东京给直问补充的「翻到的原文」带章号，但不像鱼搭子那样自动附出处。
           const cite=kind==='follow'&&here.source.bookId&&/原话|原文|原句|出处|哪一?章|哪里(?:说|写|提)|在哪(?:说|写|提|出现)|怎么写的|前面(?:说|写|提)过/.test(label)?
-            '\n只在「翻到的原文」有确切章号时，逐字引用并在句后标 [1]。末尾空一行写「出处」，下一行按「[1] 《书名》第 N 章 章名」格式填入实际书名、原有章号和章名，多条依次编号。资料不足不加编号和出处。':'';
+            '\n只在「翻到的原文」有确切章号时，用「」括起逐字原文并紧跟 [1]。末尾空一行写「出处」，下一行按「[1] 《书名》第 N 章 章名」格式填入实际书名、原有章号和章名，多条依次编号。资料不足不加编号和出处。':'';
           const hint=cite+pictureHint(kind,label);
           if(hint&&fields.question.length+hint.length<=1000)fields={...fields,question:fields.question+hint};
         }

@@ -1,3 +1,4 @@
+export {checkBookCitations} from './check-citations.mjs';
 import {startSkin} from '../../web/core/skin.mjs';
 import {createSync,fileID,openStore} from './store.mjs';
 import {button,el,createUI} from './common.mjs';
@@ -999,6 +1000,7 @@ async function openCitation(){
   if(!title?.trim()||!(/^[1-9]\d{0,5}$/).test(number)||!matches.length)return notify('书架上找不到这条出处对应的书');
   if(matches.length!==1)return notify('书架上有多本同名书，请手动选择版本');
   const book=matches[0];
+  if(citation.get('book')!==book.id)return notify('这本书的章节和出处对不上，请核对版本');
   await open(book,null,{bookId:book.id,chapter:Number(number)-1,offset:0,paragraph:null,citation:true,heading});
 }
 async function openNote(id,synced){

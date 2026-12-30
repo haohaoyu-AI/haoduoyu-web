@@ -1194,7 +1194,8 @@ test('小书童只给有对应原文出处的编号和章节加书房入口',asy
   const reply={id:'r:answer',role:'buddy',tag:'said',at:new Date().toISOString(),
     text:'看灯塔 [1]\n\n出处\n[1] 《江畔来信》第 2 章 第二章 灯塔'};
   p.view.messages=[reply];await p.load();
-  assert.equal(p.log.innerHTML.match(/href="\/reading\/#cite=/g)?.length,2);
+  assert.match(p.log.innerHTML,/data-book-candidate/);
+  assert.doesNotMatch(p.log.innerHTML,/href="\/reading\/#cite=/);
   for(const other of [{from:'aya'},{text:'《江畔来信》第 2 章 [1]'},{text:'看这里 [1]\n\n出处\n[1] 日记 2026-12-30'}]){
     p.view.messages=[{...reply,...other}];await p.load();
     assert.doesNotMatch(p.log.innerHTML,/href="\/reading\/#cite=/);
