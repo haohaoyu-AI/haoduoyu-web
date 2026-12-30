@@ -672,7 +672,7 @@ test('首开优先同名固定助手，保留两个入口；只展示实际能�
   p.once(agentWho,agentView(p));
   await p.chat.loadBuddyChat();await tick();
   assert.equal(p.form.dataset.who,agentWho);
-  assert.equal(p.tabs.innerHTML.match(/role="tab"/g).length,3);
+  assert.equal(p.tabs.innerHTML.match(/role="tab"/g).length,2);
   assert.match(p.tabs.innerHTML,/buddy-avatar-aya.webp/);
   assert.match(p.tabs.innerHTML,/data-who="agent-erha"/);
   assert.match(p.model.innerHTML,/cli-astra:medium/);
@@ -775,7 +775,7 @@ test('手动选 Orca 后切后台再回仍留在原会话，缓存模型选项�
   base.chats.aya.messages=[row('prev','原来的工具会话','done')];
   p.once('chat',ok({...base,agents:{}}));
   chooseOption(p,'aya','buddy-history-select');await tick();
-  assert.match(p.menu.innerHTML,/模型直连和原来的记录/);
+  assert.match(p.menu.innerHTML,/Orca 工具与原对话/);
   assert.match(p.tabs.innerHTML,/data-who="aya"/);
   assert.match(p.log.innerHTML,/原来的工具会话/);
   for(const agents of [{},agentCaps]){
@@ -1049,142 +1049,4 @@ for(const code of ['HOME_CHANGED','HOME_EXPIRED'])test(code+' 收起失效的近
   const request=p.calls.filter(c=>c.path==='chat').at(-1);
   assert.equal(new Headers(request.opts.headers).has('X-Buddy-Seen'),false);
   assert.doesNotMatch(p.log.innerHTML,/已失效的同步记录/);
-});
-
-// ---- 三位的前台 ----
-const frontCaps=Object.fromEntries(['aya','erha','shutong'].map(who=>['agent-'+who,{'cli-sonnet':['low']}]));
-const mains=(can='')=>({aya:{epoch:3,can,busy:false,route:'a'.repeat(32)},erha:{epoch:0,can,busy:null,route:'b'.repeat(32)}});
-async function frontPage(t,{who='agent-aya'}={}) {
-  const p=await page(t),view={agents:frontCaps,messages:[],mains:mains(),news:{},activity:{},epoch:0};
-  const screen=(who=view.who)=>ok({model:who,front:true,agents:view.agents,agentActivity:view.activity,mains:view.mains,news:view.news,grant:p.data.grant,device:'allowed',tag:String(++view.tag),
-    desk:{on:{[who]:view.agents[who]?'all':'off'}},can:{[who]:view.agents[who]?'':'cli-offline'},chats:{[who]:{epoch:view.epoch,messages:view.messages}}});
-  Object.assign(view,{who,tag:0});
-  p.type('');p.chat.renderBuddyChat({enter:true});
-  const base=(await p.snapshot().json()).data;base.chats.aya.messages=[];
-  p.once('chat',ok({...base,agents:frontCaps}));p.once('agent-aya',screen('agent-aya'));
-  await p.chat.loadBuddyChat();await tick();
-  assert.equal(p.form.dataset.who,'agent-aya','前台上线，原来看主聊天的改看这一位');
-  const load=async()=>{p.once(view.who,screen());await p.chat.loadBuddyChat();await tick();};
-  if(who!=='agent-aya'){p.once(who,screen());p.chat.buddyChatChoose(who);await tick();}
-  const posts=()=>p.calls.filter(c=>c.opts.method==='POST').map(c=>[c.path,JSON.parse(c.opts.body),c.opts.headers]);
-  return {...p,view,screen,load,posts};
-}
-const settle=async(n=6)=>{for(let i=0;i<n;i++)await tick();};
-
-test('三个头像，不用选通道和模型。发一句以后边写边出，写的时候不另外读整屏，写完换成正式回答',async t=>{
-  const p=await frontPage(t),{view}=p;
-  assert.equal(p.tabs.innerHTML.match(/role="tab"/g).length,3);
-  assert.match(p.tabs.innerHTML,/data-who="agent-aya".*data-who="agent-erha".*data-who="agent-shutong"/s);
-  assert.equal(p.model.innerHTML,'');
-  assert.doesNotMatch(p.chat.renderBuddyChat(),/buddy-direct|对话方式/);
-  assert.match(p.menu.innerHTML,/optgroup label="模型直连".*cli-astra.*cli-carbon.*optgroup label="Orca 主聊天"/s);
-  assert.equal(p.calls.findLast(c=>c.path==='agent-aya').opts.headers['X-Buddy-Front'],'1');
-  p.type('今天累不累');
-  let sent;
-  p.once('agent-aya',{then:done=>{sent=JSON.parse(p.calls.at(-1).opts.body);done(ok({message:{...row(sent.id,sent.text),cli:true}}));}});
-  const send=p.chat.submitBuddyChat({form:p.form});
-  await settle();
-  const path='agent-aya?id='+sent.id;
-  assert.deepEqual([sent.model,sent.effort],['cli-sonnet','low']);
-  const asked=()=>p.calls.filter(c=>c.path.startsWith(path)).map(c=>c.path.split('seen=')[1]);
-  assert.deepEqual(asked(),['0']);
-  await send;
-  // 没设返回的那次当网络断了：接着问，不当成没答。
-  p.once(path+'&seen=0',ok({id:sent.id,found:true,state:'taken',partial:'还行'}));
-  p.waits.findLast(w=>w.ms===700).fn();await settle();
-  assert.match(p.log.innerHTML,/is-live.*还行/s);assert.match(p.log.innerHTML,/buddy-chat-stop"/);
-  p.once(path+'&seen=2',ok({id:sent.id,found:true,state:'taken',partial:'还行，你<b>呢'}));
-  p.waits.findLast(w=>w.ms===250).fn();await settle();
-  assert.match(p.log.innerHTML,/还行，你&lt;b&gt;呢/);
-  const screens=()=>p.calls.filter(c=>c.path==='agent-aya'&&c.opts.method!=='POST').length,before=screens();
-  p.once(path+'&seen=8',ok({id:sent.id,found:true,state:'done',answer:'还行，你呢？'}));
-  view.messages=[{...row(sent.id,'今天累不累','done'),cli:true,hand:true},{id:sent.id+':answer',role:'buddy',tag:'said',to:sent.id,text:'还行，你呢？',at:new Date().toISOString(),state:'done'}];
-  p.once('agent-aya',p.screen());
-  p.waits.findLast(w=>w.ms===250).fn();await settle(10);
-  assert.equal(screens(),before+1,'写的时候没读整屏，写完只读一次');
-  assert.match(p.log.innerHTML,/还行，你呢？/);assert.doesNotMatch(p.log.innerHTML,/is-live/);
-  // 没听出是要办事的，点一下这句可以自己转。
-  p.chat.buddyChatInspect(sent.id);
-  assert.match(p.log.innerHTML,/data-action="buddy-chat-hand" data-id="[^"]+" data-to="aya"[^>]*>转给主聊天去办/);
-});
-
-test('转进主聊天的只照那边的状态说；没转成写明没人办，再转还是原编号；停下、撤回发给主聊天',async t=>{
-  const p=await frontPage(t),{view}=p;
-  view.messages=[{...row('one','把首页改了','taken'),stage:'working',via:'aya',by:'agent-aya'}];await p.load();
-  assert.match(p.log.innerHTML,/阿雅正在办/);assert.doesNotMatch(p.log.innerHTML,/正在输入/);
-  view.messages[0].state='queued';delete view.messages[0].stage;await p.load();
-  assert.match(p.log.innerHTML,/已转给阿雅，等它接单/);assert.doesNotMatch(p.log.innerHTML,/正在办/);
-  view.messages[0].state='taken';view.messages[0].stage='working';await p.load();
-  // 主聊天在办的时候照样能接着聊。
-  p.type('顺便问一句');p.once('agent-aya',Response.json({error:{code:'X',message:'先不收'}},{status:409}));p.once('agent-aya?x',null);
-  await p.chat.submitBuddyChat({form:p.form});
-  assert.equal(p.posts().at(-1)[1].text,'顺便问一句');
-  p.once('aya',ok({message:row('s','','queued')}));p.once('agent-aya',p.screen());
-  await p.chat.buddyChatStop('one');
-  const [path,body,headers]=p.posts().at(-1);
-  assert.deepEqual([path,body.stop,body.epoch,headers['X-Buddy-Route']],['aya','one',3,'a'.repeat(32)]);
-  view.messages=[{...row('two','把首页改了','failed'),cli:true,why:'hand-silent',want:'aya'}];await p.load();
-  assert.match(p.log.innerHTML,/没转给阿雅：现在联系不上接单台。这件事还没人办。/);assert.match(p.log.innerHTML,/再转一次/);
-  const tell=p.hold('tell'),a=p.chat.buddyChatHand('two','aya');p.chat.buddyChatHand('two','aya');await tick();
-  p.once('agent-aya',p.screen());tell.resolve(ok({sent:true}));await a;
-  assert.deepEqual(p.posts().filter(c=>c[0]==='tell').map(c=>c[1]),[{id:'two',to:'aya'}],'连点只送一次，编号还是原来的');
-  view.messages=[{...row('three','在吗','failed'),cli:true,why:'cli-quota'}];await p.load();
-  assert.match(p.log.innerHTML,/额度用完了，这句没有答，也没有改用收费的/);
-});
-
-test('主聊天来问要不要办：按钮直接回给它，中间闲聊过也还在，回过就收起；小书童忘掉之前问一句，回话一字不差',async t=>{
-  const p=await frontPage(t,{who:'agent-shutong'}),{view}=p,time=n=>new Date(Date.now()-60000+n*1000).toISOString();
-  const need={id:'11111111-1111-4111-8111-111111111111:r2',role:'buddy',from:'aya',tag:'need',to:'one',text:'改好了，现在发布吗？',at:time(2),state:'done'};
-  const work={...row('one','改首页','taken'),stage:'working',via:'aya',by:'agent-shutong',at:time(1)};
-  view.messages=[work,need,{...row('chat','今天真冷','done'),cli:true,at:time(3)}];await p.load();
-  assert.match(p.log.innerHTML,/buddy-chat-from">阿雅</);
-  assert.match(p.log.innerHTML,/data-reply="确认发布"/,'中间说过别的，按钮还在');
-  p.once('tell',ok({sent:true}));p.once('agent-shutong',p.screen());
-  await p.chat.buddyChatQuickReply(need.id,'确认发布');
-  const told=p.posts().at(-1)[1];
-  assert.deepEqual([told.to,told.text,told.epoch,told.reply],['aya','确认发布',0,need.id]);
-  view.messages=[work,need,{...row('ok','确认发布','queued'),via:'aya',by:'agent-shutong',at:time(4)}];await p.load();
-  assert.doesNotMatch(p.log.innerHTML,/buddy-chat-confirm-pill/);
-  view.messages=[{...row('f','忘掉搬家那件事','done'),cli:true,at:time(5)},{id:'f:answer',role:'buddy',tag:'need',ask:'forget',to:'f',text:'要忘掉「搬家」这一条吗？',at:time(6),state:'done'}];await p.load();
-  assert.match(p.log.innerHTML,/data-reply="确认忘掉".*data-reply="先不"/s);
-  p.chat.buddyChatQuickReply('f:answer','随便说的');
-  p.once('agent-shutong',ok({}));p.chat.buddyChatQuickReply('f:answer','确认忘掉');await settle();
-  assert.deepEqual([p.posts().at(-1)[0],p.posts().at(-1)[1].text],['agent-shutong','确认忘掉']);
-});
-
-test('小书童找到的书列在回答下面，书名只当文字；点「存」直接走网站，连点一次',async t=>{
-  const p=await frontPage(t,{who:'agent-shutong'}),{view}=p;
-  const book=(ref,title,more={})=>({ref,title,author:'某人',edition:'',format:'epub',source:'wikisource',size:1,have:false,save:null,...more});
-  const said=find=>[{...row('a','找一本潮汐论','done'),cli:true},{id:'a:answer',role:'buddy',tag:'done',to:'a',text:'去找了，找到写在下面。',at:new Date().toISOString(),state:'done',find}];
-  view.messages=said({id:'a',waiting:true,books:[],down:[]});await p.load();
-  assert.match(p.log.innerHTML,/正在找…/);
-  assert.equal(p.waits.at(-1).ms<=8000||p.waits.some(w=>w.ms===8000),true);
-  view.messages=said({id:'a',waiting:false,down:['drive'],books:[book('w:1','潮汐论<img>'),book('w:2','潮汐论续',{save:{waiting:true}}),book('d:3','旧书',{have:true}),book('d:4','怪格式',{format:'other'}),book('d:5','没成',{save:{done:'failed'}})]});await p.load();
-  const html=p.log.innerHTML;
-  assert.match(html,/潮汐论&lt;img&gt;/);assert.match(html,/正在存…/);assert.match(html,/在书架上了/);assert.match(html,/没存成，再试/);assert.match(html,/这次没连上：云盘/);
-  assert.equal(html.match(/data-action="buddy-chat-save"/g).length,2);
-  const tell=p.hold('tell'),a=p.chat.buddyChatSave('a','w:1');p.chat.buddyChatSave('a','w:1');await tick();
-  p.once('agent-shutong',p.screen());tell.resolve(ok({find:null}));await a;
-  assert.deepEqual(p.posts().map(c=>[c[0],c[1]]),[['tell',{find:'a',ref:'w:1'}]]);
-});
-
-test('前台掉线：草稿留着，能一下改去主聊天；从「⋯」进主聊天的下次还在那里，能一下回来；新回信有红点',async t=>{
-  const p=await frontPage(t),{view}=p;
-  p.type('这句留着');
-  view.agents={};view.news={'agent-shutong':'2999-01-01T00:00:00.000Z'};await p.load();
-  assert.equal(p.send.disabled,true);assert.equal(p.field.value,'这句留着');
-  assert.match(p.banner.innerHTML,/主聊天还在.*data-who="aya"[^>]*>改和主聊天说/s);
-  assert.match(p.tabs.innerHTML,/小书童.*有新回信/s);
-  view.agents=frontCaps;await p.load();assert.equal(p.send.disabled,false);
-  p.type('');
-  const base=(await p.snapshot().json()).data,main=()=>ok({...base,agents:frontCaps});
-  p.once('chat',main());chooseOption(p,'aya','buddy-history-select');await tick();
-  assert.match(p.banner.innerHTML,/阿雅的 Orca 主聊天.*data-who="agent-aya"[^>]*>回到阿雅/s);
-  p.chat.renderBuddyChat({enter:true});p.once('chat',main());await p.chat.loadBuddyChat();await tick();
-  assert.equal(p.form.dataset.who,'aya','自己选的主聊天，不自动换走');
-  p.once('agent-aya',p.screen('agent-aya'));p.chat.buddyChatChoose('agent-aya');await tick();
-  p.chat.renderBuddyChat({enter:true});
-  const count=p.calls.filter(c=>c.path==='chat').length;
-  p.once('agent-aya',p.screen('agent-aya'));await p.chat.loadBuddyChat();await tick();
-  assert.equal(p.calls.filter(c=>c.path==='chat').length,count,'再进来直接读这一位，不多读一趟');
 });

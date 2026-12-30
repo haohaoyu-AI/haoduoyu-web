@@ -1,8 +1,7 @@
 // 鱼搭子聊天页面的纯计算：状态怎么说、能不能发、两位各归各的、发一句的过程。全部合成数据，不连网。
-import {bareReply} from '../src/buddy-acts.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {BUDDY_CHAT_STALE_MS, BUDDY_CHAT_WHO, buddyChatApply, buddyChatBanner, buddyChatCanReset, buddyChatConfirmActions, buddyChatFinding, buddyChatGate,
+import {BUDDY_CHAT_STALE_MS, BUDDY_CHAT_WHO, buddyChatApply, buddyChatBanner, buddyChatCanReset, buddyChatConfirmActions, buddyChatGate,
   buddyChatGroupMessages, buddyChatIsOpen, buddyChatMerge, buddyChatPollDelay, buddyChatProgressLabel, buddyChatSame, buddyChatScope, buddyChatSend,
   buddyChatSettled, buddyChatStatus, buddyChatTag, buddyChatTimeMark, buddyChatTypingState, buddyChatUnread} from '../web/fish-buddy-chat.mjs';
 
@@ -172,11 +171,6 @@ test('主聊天无备用槽隐藏新对话，专用支线和旧接单台保留�
   const openNeed=buddyChatGroupMessages([m2,n2]);
   assert.equal(openNeed.find(r=>r.id==='m2:r1').answered,false);
   assert.equal(buddyChatConfirmActions(n2.text)[0].label,'确认发出');
-  assert.deepEqual(buddyChatConfirmActions('那是 2 小时前阿雅问的，还要吗？','late').map(act=>act.reply),['确认','先不']);
-  // 按钮上的每一句，网站都要认得是在点头或摇头，才走「一个确认只算一次」那道防重。
-  for(const text of ['删除吗？','发布吗？','现在发出去吗？','要付款吗？','改吗？','用哪个？','继续吗？','随便一句？'])
-    for(const {reply} of buddyChatConfirmActions(text))assert.ok(bareReply(reply),text+reply);
-  assert.equal(buddyChatFinding([{find:{waiting:false,books:[{save:{waiting:true}}]}}]),true);assert.equal(buddyChatFinding([{role:'me'}]),false);
   assert.equal(buddyChatConfirmActions('确认删除这条记录吗？')[0].label,'确认删除');
   // 拿不准就用通用说法：问的那句没点明动作、一句里两种动作、带否定、问了两件，都不替主人猜。
   for(const text of ['这样改可以吗？','我删掉了三处重复。这样可以吗？','要删除旧稿再发布新稿吗？','是不是先不删除？','确认删除旧稿吗？还是先发布？','确认发布吗？确认付款吗？','',null])

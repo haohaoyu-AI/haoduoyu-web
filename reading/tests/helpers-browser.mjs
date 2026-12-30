@@ -236,7 +236,7 @@ async function walk(width,height,mobile){
   // 没有正文的书：只有总结和导读，说明没有正文。
   await page.getByRole('button',{name:'看《山居四季》的划线'}).click();
   await page.click('#record-tutor');
-  await box.getByText(/没有正文，只看过你的划线/).waitFor();
+  await box.getByText(/没有正文，只根据你的划线回答/).waitFor();
   assert.equal(await box.locator('.tutor-chips button').count(),2);
   await box.getByRole('button',{name:'一页总结'}).click();
   await answered();

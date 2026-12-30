@@ -30,10 +30,9 @@ for(const name of ['index.html','app.js','native-record-pcm.js','skin-init.js','
 for (const name of ['icon-192.png', 'icon-512.png']) {
   assets[name] = {type:'image/png', encoding:'base64', content:(await readFile(resolve(publicRoot,name))).toString('base64')};
 }
-// 四态、两个版本的入口和三个独立头像均需嵌入 Worker，旧缓存页面继续使用第一版入口。
+// 四态、两个版本的入口和两个独立头像均需嵌入 Worker，旧缓存页面继续使用第一版入口。
 for (const name of ['buddy-rest-1.webp', 'buddy-aya-1.webp', 'buddy-erha-1.webp', 'buddy-both-1.webp',
-  'buddy-thumb-1.webp', 'buddy-thumb-2.webp', 'buddy-avatar-aya.webp', 'buddy-avatar-erha.webp',
-  'buddy-avatar-shutong.webp']) {
+  'buddy-thumb-1.webp', 'buddy-thumb-2.webp', 'buddy-avatar-aya.webp', 'buddy-avatar-erha.webp']) {
   assets[name] = {type:'image/webp', encoding:'base64', content:(await readFile(resolve(publicRoot,name))).toString('base64')};
 }
 assets['api-docs']={type:types.html,content:await readFile(resolve(publicRoot,'api-docs.html'),'utf8')};

@@ -3029,9 +3029,15 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
   .rl-kind-tabs button[data-mode=history] { flex:1.5; }
 }
 
-/* 主聊天的模型和强度放在「⋯」里，三位的聊天不用选。 */
-#buddy-model { min-width:0; padding:4px 4px 6px; }
+/* 输入文字独占一行，下一条消息的模型紧挨右下角的发送按钮。 */
+.buddy-chat-row:has(#buddy-model:not(:empty)) { flex-wrap:wrap; padding:7px 8px 8px; gap:4px 6px; border-radius:20px; }
+.buddy-chat-row:has(#buddy-model:not(:empty)) .buddy-chat-text { flex:1 0 100%; padding-inline:7px; box-sizing:border-box; }
+#buddy-model { min-width:0; margin-left:auto; align-self:flex-end; display:flex; align-items:center; height:36px; }
 #buddy-model:empty { display:none; }
+#buddy-model .buddy-model-pick { min-height:36px; white-space:nowrap; }
+#buddy-direct { margin-left:auto; min-width:0; }
+#buddy-chat .buddy-direct-pick { font-size:13px; padding-inline:10px; gap:6px; font-weight:500; }
+#buddy-chat .buddy-direct-pick[data-active=false] { background:transparent; border-color:var(--line-2,#dbd6cc); color:var(--ink); }
 .buddy-model-pick {
   position:relative; display:flex; align-items:center; gap:8px; height:36px; padding:0 12px;
   border:1px solid var(--line,#ebe6dc); border-radius:999px; font-size:14px;
@@ -3041,9 +3047,9 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 .buddy-model-pick span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .buddy-model-pick::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:translateY(-2px) rotate(45deg); flex:none; }
 .buddy-model-pick:focus-within { outline:2px solid var(--buddy-chat-tone); outline-offset:2px; }
-#buddy-model-select, #buddy-home-select { position:absolute; inset:0; width:100%; height:100%; min-width:0; min-height:0; opacity:0; font-size:16px; cursor:pointer; }
+#buddy-model-select, #buddy-home-select, #buddy-direct-select { position:absolute; inset:0; width:100%; height:100%; min-width:0; min-height:0; opacity:0; font-size:16px; cursor:pointer; }
 #buddy-chat { position:relative; }
-#buddy-model .buddy-model-pick { min-height:40px; width:100%; box-sizing:border-box; justify-content:space-between; white-space:nowrap; }
+#buddy-model:has(.buddy-home-info, #buddy-home-select) { max-width:calc(100% - 116px); }
 #buddy-model .buddy-model-pick small { font:inherit; flex:none; }
 #buddy-model .buddy-model-pick:has(#buddy-home-select:disabled)::after { display:none; }
 #buddy-home-select:disabled { cursor:default; }
@@ -3053,8 +3059,10 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 .buddy-home-info summary::-webkit-details-marker { display:none; }
 .buddy-home-info:not([open]) summary::after { transform:translateY(2px) rotate(225deg); }
 .buddy-home-card {
-  margin-top:6px; overflow-wrap:anywhere; padding:12px; border:1px solid var(--line,#ebe6dc); border-radius:12px;
-  color:var(--ink-2); font-size:13px; line-height:1.6;
+  position:absolute; z-index:10; right:14px; bottom:64px; width:268px; max-width:calc(100% - 28px);
+  max-height:calc(100cqh - 128px); overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere;
+  padding:14px; border:1px solid var(--line,#ebe6dc); border-radius:14px; box-shadow:0 6px 20px rgba(0,0,0,.12);
+  color:var(--ink-2); background:var(--buddy-chat-card); font-size:13px; line-height:1.6;
 }
 .buddy-home-card strong, .buddy-home-card p { color:var(--ink); font-size:14px; }
 .buddy-home-card p { margin:6px 0 9px; }
@@ -3064,11 +3072,14 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
   #buddy-chat .buddy-chat-tab { padding-inline:5px 9px; gap:5px; }
   .buddy-chat-name { flex-direction:column; gap:1px; }
   .buddy-chat-name small { font-size:11px; }
+  .buddy-model-pick { padding-inline:9px; font-size:13px; gap:5px; }
 }
 @container (max-width:380px) {
   #buddy-chat .buddy-chat-head { gap:2px; padding-inline:3px; }
   #buddy-chat .buddy-chat-tab { padding-inline:4px 6px; gap:3px; }
   #buddy-chat .buddy-chat-ava, #buddy-chat .buddy-chat-ava img { width:22px; height:22px; }
+  #buddy-chat .buddy-model-pick { padding-inline:6px; font-size:12px; }
+  #buddy-chat .buddy-direct-prefix { display:none; }
 }
 @container (max-width:315px) {
   #buddy-chat .buddy-chat-ava { display:none; }
@@ -3086,23 +3097,8 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 @container (max-height:320px) { .buddy-chat-text { max-height:60px; } }
 @container (max-height:270px) { .buddy-chat-text { max-height:36px; } }
 
-/* 三位各一个颜色，直连与主聊天的旧记录沿用原来的。 */
+/* 固定助手的设置只影响下一条消息。独立直连与原 Orca 历史分别保留。 */
 #buddy-chat[data-who=agent-erha] { --buddy-chat-mine:#ffe8c9; --buddy-chat-tone:#984d20; }
-#buddy-chat[data-who=agent-shutong] { --buddy-chat-mine:#dfe6f3; --buddy-chat-tone:#3d5684; }
-:root[data-skin=night] #buddy-chat[data-who=agent-shutong] { --buddy-chat-word:#a9bfe8; }
-#buddy-chat .buddy-chat-hand { color:var(--buddy-chat-word); }
-#buddy-chat .buddy-chat-from { margin:0 2px 3px; }
-#buddy-chat .buddy-chat-where { display:flex; align-items:center; justify-content:space-between; gap:10px; padding-block:2px; }
-#buddy-chat .buddy-chat-where .buddy-chat-act { flex:none; }
-#buddy-chat .buddy-chat-find { margin-top:9px; padding-top:9px; border-top:1px dashed var(--line,#e3dfd6); font-size:13.5px; }
-#buddy-chat .buddy-chat-find p { margin:0; color:var(--ink-2); }
-#buddy-chat .buddy-chat-find ol { display:grid; gap:10px; margin:0; padding:0; list-style:none; }
-#buddy-chat .buddy-chat-find ol + p { margin-top:8px; }
-#buddy-chat .buddy-chat-find li { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-#buddy-chat .buddy-chat-find li span { display:grid; gap:1px; min-width:0; }
-#buddy-chat .buddy-chat-find b { font-weight:500; }
-#buddy-chat .buddy-chat-find small { color:var(--ink-2); font-size:12px; }
-#buddy-chat .buddy-chat-find li > :last-child { flex:none; }
 #buddy-chat .buddy-chat-engine { margin:6px 0 2px; text-align:right; font-size:11px; color:var(--ink-2,#6d685f); }
 #buddy-chat .buddy-legacy-label { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:13px; color:var(--ink-2,#6d685f); }
 #buddy-chat .buddy-history { position:relative; }
@@ -3124,8 +3120,8 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
   position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; white-space:nowrap;
 }
 #buddy-chat .buddy-chat-tab:is([data-state=idle],[data-state=available]) .buddy-chat-ava i { visibility:hidden; }
-#buddy-chat .buddy-chat-more-btn { margin-left:auto; }
-#buddy-chat .buddy-chat-tab:hover { background:var(--buddy-chat-soft); }
+#buddy-chat #buddy-channel-name { border-color:transparent; background:transparent; font-size:13px; }
+#buddy-chat #buddy-channel-name:hover, #buddy-chat .buddy-chat-tab:hover { background:var(--buddy-chat-soft); }
 #buddy-chat .buddy-chat-log, #buddy-chat .buddy-chat-compose {
   padding-inline:max(18px,calc((100cqw - 690px) / 2)); background:var(--buddy-chat-card);
 }
@@ -3373,3 +3369,15 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 }
 .shell[data-sidebar-expanded=false] .sidebar-bottom > .is-synced { font-size:0; }
 .shell[data-sidebar-expanded=false] .sidebar-bottom > .is-synced::before { content:"✓"; font-size:18px; color:var(--color-success); }
+
+#buddy-chat .buddy-channels:has(> summary:empty) { display:none; }
+#buddy-chat .buddy-channels > summary { list-style:none; min-width:0; overflow:hidden; white-space:nowrap; font-size:13px; }
+#buddy-chat .buddy-channels > summary::before, #buddy-chat .buddy-channels > summary::-webkit-details-marker { display:none; }
+#buddy-chat .buddy-channel-panel { position:absolute; z-index:15; right:8px; top:100%; width:min(300px,calc(100% - 16px));
+  box-sizing:border-box; border:1px solid var(--line); border-radius:16px; padding:16px; background:var(--buddy-chat-card);
+  box-shadow:0 8px 32px #0002; max-height:60vh; overflow:auto; }
+#buddy-chat .buddy-channel-panel p { font-size:13px; color:var(--ink-2); line-height:1.6; margin:12px 0 6px; }
+#buddy-chat .buddy-channel-panel #buddy-model { max-width:100%; height:auto; justify-content:flex-start; }
+#buddy-chat .buddy-channel-panel .buddy-model-pick { min-height:42px; width:100%; max-width:100%; box-sizing:border-box; justify-content:space-between; }
+#buddy-chat .buddy-channel-panel .buddy-home-card { position:static; max-width:none; width:auto; box-shadow:none; }
+#buddy-chat .buddy-channel-panel .buddy-home-info { width:100%; }
