@@ -7,7 +7,7 @@ import {build} from 'esbuild';
 import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
 import {readingQuestion} from '../question.mjs';
-import {earlier,prompts} from '../ui/prompts.mjs';
+import {earlier,previous,prompts} from '../ui/prompts.mjs';
 
 const base=new URL('../ui/',import.meta.url);
 const css=await readFile(new URL('style.css',base),'utf8');
@@ -39,7 +39,9 @@ const script=(await build({stdin:{resolveDir:fileURLToPath(base),contents:`
     root.querySelectorAll('.tutor').forEach(n=>n.remove());
     const ui=createUI(root,life.signal),notebook=window.book=createNotebook({scope,signal:life.signal});
     const chat=live?pretend():createChat({scope,signal:life.signal,check:async()=>window.allowed});
-    window.tutor=createTutor({ui,chat,notebook,scope,jump(){},...(window.lines?{library:async()=>window.lines}:{})});
+    window.tutor=createTutor({ui,chat,notebook,scope,jump(){},...(window.lines?{library:async()=>window.lines}:{}),...(window.tone?{mind:{
+      // 假的「相处方式」：问题后面多带一句。
+      enrich:fields=>({fields:{...fields,question:fields.question+String.fromCharCode(10)+window.tone},personal:true,consent:{}}),command(){},learn(){},manage(){}}}:{})});
   };
   window.allowed=true;mount();
 `},bundle:true,write:false,target:'chrome113'})).outputFiles[0].text;
@@ -638,6 +640,180 @@ test('以前存在本机的旧回答认得出来，照常显示，不再提问',
   await box.getByText('「悬」是高高挂着的意思。').waitFor();
   assert.equal(s.sent.length,0);
 });
+test('选了几句：译文一句一行都露出来，一样醒目，说明收起',async t=>{
+  const {box,open,grow,done,asked}=await writing(t),quote='渔人归，潮未落。邻人问之，曰：「不与海争先。」';
+  await open({source:{...source,quote}});
+  await grow('译文：\n渔人回来时，潮水还没退。\n邻居问他，');
+  await box.getByText('邻居问他，').waitFor();
+  assert.equal(await box.getByText('译文：').count(),0,'记号不露出来');
+  await done('译文：\n渔人回来时，潮水还没退。\n邻居问他，他说：“我不跟大海抢先。”\n说明：\n「归」是回来。');
+  await box.getByText('展开看看').waitFor();
+  const lines=box.locator('.answer-said');
+  assert.deepEqual(await lines.allInnerTexts(),['渔人回来时，潮水还没退。','邻居问他，他说：“我不跟大海抢先。”']);
+  assert.equal(new Set(await lines.evaluateAll(all=>all.map(p=>{const s=getComputedStyle(p);return s.fontSize+s.fontWeight+s.color;}))).size,1,'两句一样醒目');
+  assert.equal(await box.getByText('「归」是回来。').isVisible(),false);
+  assert.equal((await asked())[0].question,prompts.ask);
+});
+test('上一版答过的：只选一句的照常认；选了几句的可能缺句，不拿来用，重新译全',async t=>{
+  const s=service([done('译文：\n第一句的新译文。\n第二句的新译文。')]),{page,box,open}=await setup(t,s);
+  const put=(quote,question,text)=>page.evaluate(async([key,text])=>{
+    const db=await new Promise(r=>{const q=indexedDB.open('hdy-answers-test',1);q.onupgradeneeded=()=>q.result.createObjectStore('answers',{keyPath:'key'});q.onsuccess=()=>r(q.result);});
+    await new Promise(r=>{const tx=db.transaction('answers','readwrite');tx.objectStore('answers').put({key,text,model:'cli-sonnet',at:'2026-12-29T00:00:00Z'});tx.oncomplete=r;});
+    db.close();
+  },[createHash('sha256').update(readingQuestion({title:source.title,chapterTitle:source.chapterTitle,quote,question})).digest('hex'),text]);
+  const about=quote=>'选中的话：'+quote+'\n所在段落：他念道：'+source.quote+'。众人都笑了。';
+  await put(about(source.quote),previous.ask,'潮水涨平，船帆高挂。');
+  await open();
+  await box.getByText('潮水涨平，船帆高挂。').waitFor();
+  assert.equal(s.sent.length,0,'一句的不再问');
+  // 几句的：缓存里有旧回答也不拿来用。
+  const two='渔人归，潮未落。邻人问之。';
+  await put(about(two),previous.ask,'只译了第一句。');
+  await open({source:{...source,quote:two}});
+  await box.getByText('第二句的新译文。').waitFor();
+  assert.equal(await box.getByText('只译了第一句。').count(),0);
+  assert.equal(s.sent.length,1);
+});
+// 把存着的问答改成以前的问法问的，按新问法存的那份也去掉。
+const ageAll=(page,question)=>page.evaluate(async question=>{
+  for(const {name} of await indexedDB.databases()){
+    const db=await new Promise(r=>{indexedDB.open(name).onsuccess=e=>r(e.target.result);});
+    if(db.objectStoreNames.contains('answers')){
+      const tx=db.transaction('answers','readwrite'),store=tx.objectStore('answers'),all=store.getAll();
+      all.onsuccess=()=>{for(const row of all.result)if(row.items){for(const item of row.items)if(item.id==='first')item.sent.question=question;store.put(row);}else store.delete(row.key);};
+      await new Promise(r=>{tx.oncomplete=r;});
+    }
+    db.close();
+  }
+},question);
+const stored=page=>page.evaluate(async()=>{
+  const rows=[];
+  for(const {name} of await indexedDB.databases()){
+    const db=await new Promise(r=>{indexedDB.open(name).onsuccess=e=>r(e.target.result);});
+    if(db.objectStoreNames.contains('answers'))rows.push(...await new Promise(r=>{db.transaction('answers').objectStore('answers').getAll().onsuccess=e=>r(e.target.result);}));
+    db.close();
+  }
+  return JSON.stringify(rows);
+});
+test('填了相处方式：旧问答只自己补译一次，补的那次不带个人资料，反复开关不再问',async t=>{
+  for(const broken of [false,true]){
+    const {page,box,open,done,asked}=await writing(t),two={source:{...source,quote:'渔人归，潮未落。邻人问之。'}};
+    await open(two);
+    await done('只译了第一句。');
+    await box.getByText('只译了第一句。').waitFor();
+    await page.waitForTimeout(150);
+    await ageAll(page,previous.ask);
+    await page.evaluate(()=>{window.tone='说话像老朋友';mount('test',true);});
+    await page.evaluate(()=>{window.asked=[];});
+    await open(two);
+    await page.waitForFunction(()=>asked.length===1);
+    assert.doesNotMatch((await asked())[0].question,/老朋友/);
+    if(broken)await page.evaluate(()=>asked[0].fail('网络断了'));
+    else await done('译文：\n第一句。\n第二句也译了。',0);
+    const words=broken?'只译了第一句。':'第二句也译了。';
+    await box.getByText(broken?'网络断了':words).waitFor();
+    await page.waitForTimeout(150);
+    for(let n=0;n<3;n++){
+      await box.getByRole('button',{name:'关闭小书童'}).click();
+      await open(two);
+      await box.getByText(words).waitFor();
+      await page.waitForTimeout(150);
+      assert.equal((await asked()).length,1,'第 '+(n+1)+' 次再打开');
+    }
+    assert.doesNotMatch(await stored(page),/老朋友/,'个人资料不存本机');
+    // 本人另外问的照常带，也照常不存。
+    await box.getByLabel('接着问').fill('谁写的？');
+    await box.getByLabel('接着问').press('Enter');
+    await page.waitForFunction(()=>asked.length===2);
+    assert.match((await asked())[1].question,/老朋友/);
+    await done('不存的回答',1);
+    await box.getByText('不存的回答').waitFor();
+    await page.waitForTimeout(150);
+    assert.doesNotMatch(await stored(page),/老朋友|不存的回答/);
+  }
+});
+test('补译写到一半关掉再开：旧的还在，接着取原来那一次，不多问',async t=>{
+  const results=[done('只译了第一句。'),{state:'taken'}],s=service(results),{page,box,open}=await setup(t,s),two={source:{...source,quote:'渔人归，潮未落。邻人问之。'}};
+  const shut=()=>box.getByRole('button',{name:'关闭小书童'}).click();
+  await open(two);
+  await box.getByText('只译了第一句。').waitFor();
+  await page.waitForTimeout(150);
+  await ageAll(page,previous.ask);
+  await shut();await open(two);
+  for(let i=0;s.sent.length<2&&i<100;i++)await page.waitForTimeout(30);
+  await page.waitForTimeout(200);
+  await shut();await open(two);
+  await box.getByText('只译了第一句。').waitFor();
+  results[1]=done('译文：\n第一句。\n第二句也译了。');
+  await box.getByText('第二句也译了。').waitFor();
+  assert.equal(s.sent.length,2);
+  await page.waitForTimeout(150);
+  await shut();await open(two);
+  await box.getByText('第二句也译了。').waitFor();
+  assert.equal(s.sent.length,2);
+});
+test('问过「别处划过的」再打开：那张卡、讲深一点和后面的追问都还在；这次没有的几样也不影响',async t=>{
+  const s=service([done('船走得很稳'),done('都写水面开阔'),done('一个行船一个停船'),done('这一章讲出海'),done('追问的回答')]),{page,box,open,button}=await setup(t,s);
+  await page.evaluate(source=>{window.lines=[{title:'江行小记',text:'两岸潮平，风正帆悬，船像停在镜子里。',date:'',source}];mount();},source);
+  await open({chapter:'整章的正文'});
+  await box.getByText('船走得很稳').waitFor();
+  await button('更多话题').click();
+  await button('别处划过的').click();
+  await button('书童说说有什么关系').click();
+  const card=box.locator('.answer',{hasText:'都写水面开阔'});
+  await card.waitFor();
+  await card.getByRole('button',{name:'回答操作',exact:true}).click();
+  await card.getByRole('button',{name:'讲深一点'}).click();
+  await box.getByText('一个行船一个停船').waitFor();
+  await button('本章概括').click();
+  await box.getByText('这一章讲出海').waitFor();
+  await box.getByLabel('接着问').fill('谁写的？');
+  await box.getByLabel('接着问').press('Enter');
+  await box.getByText('追问的回答').waitFor();
+  await page.waitForTimeout(150);
+  await box.getByRole('button',{name:'关闭小书童'}).click();
+  // 这次打开没有整章可讲。
+  await open();
+  for(const words of ['船走得很稳','都写水面开阔','一个行船一个停船','这一章讲出海','追问的回答'])await box.getByText(words,{exact:true}).waitFor();
+  assert.equal(s.sent.length,5);
+});
+test('再打开几句的旧问答：旧的先看得见，新的译全了换上；断了就还是旧的，只自己补一次，以后由本人点',async t=>{
+  const {page,box,open,done,asked}=await writing(t),two={source:{...source,quote:'渔人归，潮未落。邻人问之。'}};
+  await open(two);
+  await done('只译了第一句。\n· 邻人问他');
+  await box.getByText('只译了第一句。').waitFor();
+  const age=question=>ageAll(page,question);
+  await page.waitForTimeout(150);
+  // 现在的问法答过的，再打开不重问。
+  await open(two);
+  await box.getByText('只译了第一句。').waitFor();
+  await page.waitForTimeout(200);
+  assert.equal((await asked()).length,1);
+  await age(previous.ask+'\n后面还有性格');
+  await open(two);
+  await box.getByText('只译了第一句。').waitFor();
+  await page.waitForFunction(()=>asked.length===2);
+  await page.evaluate(()=>asked[1].fail('网络断了'));
+  await box.getByText('网络断了').waitFor();
+  assert.ok(await box.getByText('只译了第一句。').isVisible(),'没答成，旧的还在');
+  await page.waitForTimeout(150);
+  for(let n=0;n<2;n++){
+    await open(two);
+    await box.getByText('只译了第一句。').waitFor();
+    await page.waitForTimeout(200);
+    assert.equal((await asked()).length,2,'自己只补一次');
+  }
+  await box.getByRole('button',{name:'译全',exact:true}).click();
+  await page.waitForFunction(()=>asked.length===3);
+  await done('译文：\n第一句。\n第二句也译了。',2);
+  await box.getByText('第二句也译了。').waitFor();
+  assert.equal(await box.getByText('只译了第一句。').count(),0);
+  await page.waitForTimeout(150);
+  await open(two);
+  await box.getByText('第二句也译了。').waitFor();
+  await page.waitForTimeout(200);
+  assert.equal((await asked()).length,3,'译全以后不再重问');
+});
 test('讲深一点：用深的一档、更细的问法，带的摘录一样，接在下面；再打开都在',async t=>{
   const {page,box,open,button,done,asked}=await writing(t);
   await open({chapter:'整章'});
@@ -735,7 +911,7 @@ test('选中的原文只占一行，点一下看全；话题最多先露三个�
   await line.click();
   assert.ok(await line.evaluate(n=>n.offsetHeight>80&&n.getAttribute('aria-expanded')==='true'));
   await line.click();
-  assert.match((await asked())[0].question,/完整译文/,'选了一大段，译文放进展开');
+  assert.match((await asked())[0].question,/原文一句，译文一行/,'选了一大段，也逐句译全');
   assert.deepEqual(await box.locator('.tutor-chips button:visible').allInnerTexts(),['段落大意','本章概括','人物典故','更多话题']);
   await button('更多话题').click();
   assert.equal(await button('更多话题').count(),0);

@@ -79,6 +79,9 @@ async function clickLine(p,index){
   const point=await line.evaluate(el=>{const range=document.createRange();range.setStart(el.firstChild,5);range.setEnd(el.firstChild,6);const r=range.getBoundingClientRect();return {x:r.x+2,y:r.y+4};});
   await p.mouse.click(point.x,point.y);
 }
+const selectText=(p,index,from,to)=>p.locator('#text p').nth(index).evaluate((el,[from,to])=>{
+  (el.getRootNode().getSelection?.()||getSelection()).setBaseAndExtent(el.firstChild,from,el.firstChild,to);
+},[from,to]);
 try{
   const p=await pageFor(1548,970,true);
   await shot(p,'01-shelf');
@@ -160,6 +163,7 @@ try{
   assert.match(tutor.asked.at(-1).body.quote,/苏轼和苏辙/);
   await btn(p,'关闭小书童').click();
   await clickLine(p,4);
+  await selectText(p,4,0,9);
   await p.click('#mark-spot');
   await p.locator('#mark-spot[aria-pressed=true]').waitFor();
   await p.click('#reader-tutor');
