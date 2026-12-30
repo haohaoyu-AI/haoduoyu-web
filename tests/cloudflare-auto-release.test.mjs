@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {checkContext,manualOnlyChanges} from '../.github/scripts/cloudflare-auto-publish.mjs';
+import {checkContext,manualOnlyChanges,receipt361,confirm361} from '../.github/scripts/cloudflare-auto-publish.mjs';
 import {activeProduction} from '../.github/scripts/cloudflare-publish.mjs';
 
 const yaml=readFileSync(new URL('../.github/workflows/cloudflare-auto-release.yml',import.meta.url),'utf8');
@@ -38,4 +38,29 @@ test('reading the live version is read-only and returns the annotated commit',as
   const live=await activeProduction({accountId:'a'.repeat(32),workerName:'haoduoyu-prod',token:'synthetic-placeholder'},{request});
   assert.deepEqual(live,{versionId:id,latest:id,hasEncryptionSecret:true,commit:'b'.repeat(40)});
   assert.deepEqual([...new Set(methods)],['GET']);
+});
+
+test('361 只接续 #604 已上传的原件，要求基线、文件、版本、产物和只读核验全部一致',async()=>{
+  const p=receipt361,live={versionId:p.current,latest:p.uploaded,commit:p.base};
+  const request={target:{workerName:'haoduoyu-prod'},live,parent:p.commit,bytes:p.bytes,digest:p.digest,
+    files:['.github/scripts/cloudflare-auto-publish.mjs','tests/cloudflare-auto-release.test.mjs']};
+  const proof={status:'diagnosed',code:'CANDIDATE_VERIFIED',current:{active_version_id:p.current,latest_version_id:p.uploaded},
+    candidate:{version_id:p.uploaded,commit:p.commit}};
+  let reads=0;
+  const inspect=async opts=>{
+    assert.deepEqual(opts,{workerName:'haoduoyu-prod',expectedCurrentVersion:p.current,
+      sourceReferenceVersion:p.uploaded,expectedSourceCommit:p.commit});
+    reads++;return proof;
+  };
+  for(const change of [{parent:'other'},{live:{...live,versionId:'other'}},{live:{...live,commit:'other'}},
+    {live:{...live,latest:'other'}},{files:[...request.files,'src/worker.mjs']},{files:['other',request.files[1]]},
+    {bytes:p.bytes+1},{digest:'0'.repeat(64)}])await assert.rejects(confirm361({...request,...change},inspect));
+  assert.equal(reads,0);
+  for(const change of [{status:'blocked'},{code:'API_HTTP_404'},{candidate:null},{candidate:{...proof.candidate,commit:'other'}},
+    {candidate:{...proof.candidate,version_id:'other'}},{current:{...proof.current,active_version_id:'other'}},
+    {current:{...proof.current,latest_version_id:'other'}}])
+    await assert.rejects(confirm361(request,async()=>({...proof,...change})),/Could not verify/);
+  assert.deepEqual(await confirm361(request,inspect),{expectedCurrentVersion:p.current,uploadedVersionId:p.uploaded,
+    targetCommit:p.commit,expectedWorkerSha256:p.digest,expectedWorkerBytes:p.bytes});
+  assert.equal(reads,1);
 });
