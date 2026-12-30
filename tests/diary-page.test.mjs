@@ -606,5 +606,10 @@ test('日记分块：一句话总结在最前，每块一条标题；只有正�
   assert.equal(rest({entries:two,meta:named('甲')}),rest({entries:two,meta:named('乙')}));
   const old={entries:[{id:'o',date,title:'旧日记',mark:'m',body:'只有正文的旧日记。'}],recordings:[],warnings:[]};
   assert.doesNotMatch(diaryDay(view,old),/dj-block/);
+  const withCopy={...day,recordings:[{id:'r',title:'口述',mode:'diary',status:'done',transcript:'原转写还在。',
+    recording_copy:{revision:2,summary:'助理写的总结',transcript:'助理改过的全文'}}]};
+  const copyHtml=diaryDay(view,withCopy);
+  assert.doesNotMatch(copyHtml,/助理稿|助理写的总结|助理改过的全文/);
+  assert.match(copyHtml,/原转写还在/);
   assert.doesNotMatch(diaryDay(view,{...day,entries:[{id:'w',date,title:'',waiting:true}]}),/data-block="other"/);
 });

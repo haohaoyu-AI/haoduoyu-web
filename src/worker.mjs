@@ -73,6 +73,7 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleHistory} from './history-recordings.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
+import {ensureClaudeEditionCleanup} from './recording-edition-cleanup.mjs';
 import {autoPairArchived} from './diary-archive-pair.mjs';
 import {pairProbeRows} from './diary-pair-probe.mjs';
 import {AYAH_APPROVER,approveDevice} from './ayah-devices.mjs';
@@ -670,6 +671,8 @@ export default {
     const trace=requestTrace(request.method);
     // 记用量这类小事放到回完话以后做，不让人等。
     if(typeof ctx?.waitUntil==='function')trace.defer=work=>ctx.waitUntil(work);
+    // 只在正式 Worker 请求里清一次误写入的助理稿，避免测试里的直接 fetch 把读取预算算进去。
+    if(ctx&&env.DB)await ensureClaudeEditionCleanup(env.DB,env.DAILY_NOTES_OWNER_ID).catch(()=>{});
     let response,caughtError,didThrow=false;
     try {response=await handle(request,env,trace);} catch(error) {
       caughtError=error;didThrow=true;
