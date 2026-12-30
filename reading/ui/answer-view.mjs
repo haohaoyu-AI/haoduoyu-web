@@ -99,7 +99,37 @@ export function createView(shape,{open=false}={}){
   rest.open=open;
   node.append(rest);
   // 回：是不是已经写到收起来的那部分了。
+  // 只在回答完成后加链接。重新回答时还原文字节点，继续增量更新。
+  let linked=false;
+  function link(sources,jump){
+    for(const line of [...lines,more]){
+      const words=line.lastChild;
+      if(!words.data?.includes('['))continue;
+      const parts=words.data.split(/(\[\d{1,2}\])/);
+      const nodes=parts.map((part,i)=>{
+        const source=sources.get(part);
+        if(!source)return part;
+        const tail=source.line.slice(part.length);
+        if(parts[i+1]?.startsWith(tail)){
+          parts[i+1]=parts[i+1].slice(tail.length);
+          part=source.line;
+        }
+        const a=el('a',part,'answer-citation');
+        a.href=source.href;
+        a.title='回到原文 · '+source.line;
+        a.onclick=event=>{event.preventDefault();jump(source);};
+        return a;
+      });
+      words.replaceWith(...nodes);
+      linked=true;
+    }
+  }
   function paint(text){
+    if(linked){
+      for(const line of lines.splice(0))line.remove();
+      more.replaceChildren(document.createTextNode(''));
+      linked=false;
+    }
     const found=readAnswer(text,shape);
     for(const [i,[kind,words,term='']] of found.blocks.entries()){
       if(!lines[i]){
@@ -120,5 +150,5 @@ export function createView(shape,{open=false}={}){
     rest.hidden=!found.rest;
     return !!found.rest&&!rest.open;
   }
-  return {node,paint};
+  return {node,paint,link};
 }

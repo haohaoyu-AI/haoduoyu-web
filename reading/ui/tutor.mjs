@@ -6,6 +6,7 @@ import {createAnswerStore} from './answer-store.mjs';
 import {createView,halfway,tidy} from './answer-view.mjs';
 import {pointTo} from './point-to.mjs';
 import {illustrated,pictureHint,drawCards,spoken} from './illustrations.mjs';
+import {verifiedCitations} from '../citations.mjs';
 import {kitten} from './cat.mjs';
 import {nearby} from './known.mjs';
 import {deep,earlier,previous,prompts} from './prompts.mjs';
@@ -28,7 +29,7 @@ function fold(box,nodes,most,label){
   rest.append(el('summary',label(nodes.length-most)),...nodes.slice(most));
   box.append(rest);
 }
-export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=change=>change()}){
+export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scope='',around=change=>change()}){
   const store=createAnswerStore(scope),coarse=matchMedia('(pointer:coarse)');
   const box=el('aside',null,'tutor');
   box.setAttribute('role','dialog');
@@ -110,6 +111,17 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
       const content=illustrated(answer.text);
       node.querySelector('.book-diagram')?.remove();
       view.paint(content.text);
+      // 直问的答案由模型写，不能把它报出的书名、章节直接当成真实位置。
+      const active=currentBook?.();
+      if(active?.book&&active.book.id===here.source.bookId){
+        const {book,chapters}=active;
+        const cited=verifiedCitations(content.text,book,chapters);
+        if(cited)view.link(cited.sources,({chapter})=>{
+          if(signal.aborted||currentBook().book?.id!==book.id)return;
+          close();
+          jump({bookId:book.id,chapter,paragraph:null,offset:0});
+        });
+      }
       if(content.rows.length)view.node.after(drawCards(content.rows,ui));
       Object.assign(item,answer);
       delete item.sending;
@@ -186,7 +198,10 @@ export function createTutor({ui,chat,mind,notebook,library,jump,scope='',around=
         // 接着取时照当时发出去的原样去认，中间多问过几句也对得上。
         fields=back&&item.sending||{title:here.source.title.slice(0,300),chapterTitle:here.source.chapterTitle.slice(0,300),...made};
         if(!back&&!spec.of){
-          const hint=pictureHint(kind,label);
+          // 东京给直问补充的「翻到的原文」带章号，但不像鱼搭子那样自动附出处。
+          const cite=kind==='follow'&&here.source.bookId&&/原话|原文|原句|出处|哪一?章|哪里(?:说|写|提)|在哪(?:说|写|提|出现)|怎么写的|前面(?:说|写|提)过/.test(label)?
+            '\n只在「翻到的原文」有确切章号时，用「」括起逐字原文并紧跟 [1]。末尾空一行写「出处」，下一行按「[1] 《书名》第 N 章 章名」格式填入实际书名、原有章号和章名，多条依次编号。资料不足不加编号和出处。':'';
+          const hint=cite+pictureHint(kind,label);
           if(hint&&fields.question.length+hint.length<=1000)fields={...fields,question:fields.question+hint};
         }
         // 补译以前缺句的，不带个人资料：译文用不上，答完也才能存下，不会每次打开都再译。

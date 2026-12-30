@@ -1,3 +1,4 @@
+export {checkBookCitations} from './check-citations.mjs';
 import {startSkin} from '../../web/core/skin.mjs';
 import {createSync,fileID,openStore} from './store.mjs';
 import {button,el,createUI} from './common.mjs';
@@ -69,9 +70,10 @@ let clock;
 let lastFocus, oldScroll=0, paused=false, wake=()=>{};
 // 从 Obsidian 的摘抄点「回到原文」进来的。
 const wanted=!onBack&&/^#note=([\w-]{8,80})$/.exec(location.hash)?.[1];
-let arriving=!!wanted;
+const citation=!onBack&&!widget&&location.hash.startsWith('#cite=')&&new URLSearchParams(location.hash.slice(1));
+let arriving=!!(wanted||citation);
 // 刷新前正在读的那本，书架一出来就接着打开。阅读小窗由程序自己找书，不管。
-let resume=onBack?lately:!wanted&&!widget&&history.state?.reading&&history.state.book||'';
+let resume=onBack?lately:!arriving&&!widget&&history.state?.reading&&history.state.book||'';
 // 历史里记着是哪本书：fresh 是从书架新进来的一步，其余只改眼前这一步。
 function mark(fresh){
   if(onBack)return onBook?.(reading&&{id:reading.id,title:reading.short||reading.title});
@@ -601,6 +603,8 @@ async function open(book,file,source){
       doc=await openDocument(blob,{name:file?.name||book.title+'.'+(book.format||'txt'),signal});
     }
     signal.throwIfAborted();
+    if(source?.citation&&(!canLocate(doc,source)||source.heading&&source.heading!==doc.chapters[source.chapter].title))
+      throw new Error('这本书的章节和出处对不上，请核对版本');
     if(source&&!canLocate(doc,source))throw new Error('找不到这条笔记的原文位置');
     if(!doc.renderPage)await reader.prepare(signal);
     if(file){
@@ -748,7 +752,8 @@ async function bootstrap(){
   notebook.watch(()=>{void countOwn().then(draw);if(!settling)cloud?.soon();});
   mind=createMind({ui,preferences,remote,store});
   chat=createChat({scope:session.scope,check,signal:ui.signal});
-  tutor=createTutor({ui,chat,mind,notebook,scope:session.scope,library:elsewhere,jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
+  tutor=createTutor({ui,chat,mind,notebook,scope:session.scope,library:elsewhere,
+    currentBook:()=>({book:reader?.book(),chapters:reader?.chapters()}),jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
   companion=createCompanion({ui,review,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});
   covers=createCovers({store,request,range:partsOf,signal:ui.signal});
   organizer=createOrganizer({ui,preferences,draw,all:()=>shelf,render:card,choose,cover:covers,read:choice});
@@ -970,6 +975,7 @@ async function bootstrap(){
   await loadDrive(generation,true);
   await early;
   await pickUp(true);
+  if(citation)await openCitation().finally(()=>{arriving=false;});
   if(wanted)await openNote(wanted,synced).finally(()=>{arriving=false;});
 }
 // 接着打开刷新前那本。本机书架里有就不等云盘。
@@ -985,6 +991,17 @@ async function pickUp(last){
       if(!onBack&&location.hash)history.replaceState(null,'',location.pathname);
     }
   }
+}
+// 旧回答只带书名和从 1 开始的章号。等云盘加载后核对，重名时不猜版本。
+async function openCitation(){
+  if(locked||page.hidden||opening)return;
+  const title=citation.get('cite'),number=citation.get('chapter'),heading=citation.get('heading');
+  const matches=shelf.filter(b=>!b.bodyless&&(b.title===title||b.titles?.includes(title)));
+  if(!title?.trim()||!(/^[1-9]\d{0,5}$/).test(number)||!matches.length)return notify('书架上找不到这条出处对应的书');
+  if(matches.length!==1)return notify('书架上有多本同名书，请手动选择版本');
+  const book=matches[0];
+  if(citation.get('book')!==book.id)return notify('这本书的章节和出处对不上，请核对版本');
+  await open(book,null,{bookId:book.id,chapter:Number(number)-1,offset:0,paragraph:null,citation:true,heading});
 }
 async function openNote(id,synced){
   const find=async()=>(await notebook.all()).find(note=>note.id===id);
