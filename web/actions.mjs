@@ -17,6 +17,7 @@ import { ayahDeviceApply, ayahDeviceRevoke } from "./pages/ayah-device.mjs";
 import { buddyDeviceRevoke } from "./pages/buddy-device.mjs";
 import { siteLoginEverywhere, siteLoginRevokeAsk, siteLoginSignOut } from "./pages/site-login-account.mjs";
 import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel, retryTodoCreate } from "./pages/todos.mjs";
+import { pickTodoSuggest } from "./pages/todo-suggest.mjs";
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
 import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
 import { buddyChooseWho, buddyToggleRow, buddyUsePreset, openBuddyTasksModal, reloadBuddy } from "./pages/fish-buddy.mjs";
@@ -155,6 +156,7 @@ const actions = {
   "todo-restore": ({ target }) => restoreTodo(target.dataset),
   "todo-make-template": ({ target }) => changeTodoTemplate(target.dataset),
   "todo-remove-template": ({ target }) => changeTodoTemplate(target.dataset, true),
+  "todo-suggest-pick": ({ id }) => pickTodoSuggest(id),
   "todo-template-use": ({ id }) => useTodoTemplate(id),
   "todo-template-edit": ({ id }) => editTodoTemplate(id),
   "todo-template-archive": ({ id }) => archiveTodoTemplate(id),

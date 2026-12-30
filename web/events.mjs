@@ -11,6 +11,7 @@ import {atHome, homePage, insidePage, landRoute, readRoute, settleRoute, stepBac
 import {restoreReviewStep, reviewUp} from "./review-controller.mjs";
 import { runtime, state } from "./core/state.mjs";
 import { inputTodo, registerTodosClock, selectTodoDate, setTodoPanel, toggleTodo } from "./pages/todos.mjs";
+import { closeTodoSuggest, registerTodoSuggest } from "./pages/todo-suggest.mjs";
 import { inputTodoTemplate, loadTodoTemplates } from "./pages/todo-templates.mjs";
 import { canOpenTodoMenu, openTodoMenu } from "./pages/todo-actions.mjs";
 import { changeTodoCompletedMode } from "./pages/todo-preferences.mjs";
@@ -38,6 +39,7 @@ import {installNoteWorkspace} from "./note-workspace.mjs";
 // 写手排行榜点开的明细：返回先收它，榜单、筛选和位置都不动。
 const writerDetail = () => $('dialog.writer-detail[open]');
 const buddyMenuOpen = () => state.page === "buddy" && $("#buddy-chat-menu:not([hidden])");
+const todoSuggestOpen = () => state.page === "todos" && $("#todo-suggest");
 function workbenchBack() {
   if (readingBack()) return true;
   const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
@@ -51,6 +53,7 @@ function workbenchBack() {
   else if ($(".shell.menu-open")) setMenu(false);
   else if ($(".module-menu[open]")) $(".module-menu[open]").open = false;
   else if (buddyMenuOpen()) buddyChatCloseMenu();
+  else if (closeTodoSuggest()) return true;
   else if (!state.me) return false; // 登录页下面没有可回的
   else if (backToResults()) return true;
   else if (diaryBack()) return true;
@@ -239,11 +242,12 @@ function handlePopstate() {
   if (readingPopstate()) return;
   // 弹窗、小菜单开着时，浏览器的返回只关它，页面不换。
   const modal = $("#overlay")?.firstChild;
-  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen()) && undoRouteStep()) {
+  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen() || todoSuggestOpen()) && undoRouteStep()) {
     if (runtime.activePopover) closePopover();
     else if (modal) requestCloseModal();
     else if (writerDetail()) writerDetail().close();
-    else buddyChatCloseMenu();
+    else if (buddyMenuOpen()) buddyChatCloseMenu();
+    else closeTodoSuggest();
     return;
   }
   const results = returningToResults();
@@ -276,6 +280,7 @@ function registerEvents() {
   registerAppVoiceButton();
   registerCloudCaptions();
   registerTodosClock();
+  registerTodoSuggest();
   registerTouchPress();
   startAutoSync();
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);

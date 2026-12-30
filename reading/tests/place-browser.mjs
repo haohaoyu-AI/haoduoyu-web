@@ -1,4 +1,4 @@
-// node tests/place-browser.mjs [换字号|其余]  不带就全走。小书童把正文往上推的时候，进度照本人停的地方算；换字号、转屏幕、自己翻动都不乱。先 node build.mjs。全是合成的。
+// node tests/place-browser.mjs [换字号|其余]  不带就全走，PART=1/2 只跑一半。小书童把正文往上推的时候，进度照本人停的地方算；换字号、转屏幕、自己翻动都不乱。先 node build.mjs。全是合成的。
 import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
 import {startPreview} from '../preview.mjs';
@@ -83,7 +83,7 @@ const cases=[['手机 390',390,760,true],['窄手机 320',320,640,true],['横过
   await page.reload();
   await page.locator('#import:enabled').waitFor();
   is(same(await saved(),before),`${name}：开着小书童关掉页面，存的还是原来的地方`);
-  await page.getByRole('button',{name:/^阅读《合成的书/}).first().click();
+  // 刷新后自己回到这本书。
   await page.locator('#reader:not([hidden]) #text h1').waitFor();
   await page.waitForTimeout(600);
   is(Math.abs(await at(page)-still)<=2,`${name}：再打开停在 ${await at(page)}`);
@@ -223,7 +223,7 @@ cases.push(
     await page.setViewportSize({width:390,height:760});await page.waitForTimeout(1100);
     const back=await rows(page);
     is(Math.abs(back.scroll-pushed.scroll)<4&&back.seen,`PDF 手机：键盘弹出又收起，眼前没有跳 ${pushed.scroll} → ${back.scroll}`);
-    await page.locator('#tune').click();await page.locator('#panel .option-row',{hasText:'纸张'}).getByRole('button',{name:'夜间'}).click();
+    await page.locator('#tune').click();await page.locator('#panel .option-row',{hasText:'纸张'}).getByRole('button',{name:'夜间',exact:true}).click();
     await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(600);
     is(Math.abs((await rows(page)).scroll-back.scroll)<4,`PDF 手机：换纸张，眼前没有跳 ${back.scroll} → ${(await rows(page)).scroll}`);
     is(Math.abs((await saved()).offset-before.offset)<1e-4,'PDF 手机：进度一直是让开以前的');
@@ -367,7 +367,12 @@ const restyled=[[1270,760,false],[390,760,true],[880,700,false,true]].flatMap(([
   }
   if(/关上|翻过|只开关/.test(way)){await shut(page);await page.waitForTimeout(1200);}
   if(way==='翻过再关')spot=await top(page);
-  if(/刷新|后台|书签/.test(way))await page.reload();
+  if(/刷新|后台|书签/.test(way)){
+    // 刷新后自己回到这本书，再退到书架。
+    await page.reload();
+    await page.locator('#reader:not([hidden]) #text h1').waitFor();await page.waitForTimeout(500);
+    await page.locator('#back').evaluate(b=>b.click());
+  }
   else{
     if(way==='连按返回')await page.locator('#back').evaluate(b=>b.click());
     await page.locator('#back').evaluate(b=>b.click());
@@ -435,7 +440,7 @@ restyled.push(...['简体再字号','字号再简体'].flatMap(way=>[[1270,760,f
     await page.waitForTimeout(900);
   }
   await page.reload();await page.locator('#import:enabled').waitFor();
-  await page.getByRole('button',{name:/^阅读《/}).first().click();await page.locator('#reader:not([hidden]) #text h1').waitFor();await page.waitForTimeout(900);
+  await page.locator('#reader:not([hidden]) #text h1').waitFor();await page.waitForTimeout(900);
   is(Math.abs(await high(spot)-spot.at)<4,`${name}，不关就刷新：再打开还在原处 ${spot.at} → ${await high(spot)}`);
   await page.close();
 })),...['关上','刷新'].map(way=>async is=>{
@@ -455,7 +460,7 @@ restyled.push(...['简体再字号','字号再简体'].flatMap(way=>[[1270,760,f
 }));
 try{
   // 三个一起走，各说各的。
-  const turns=(only==='换字号'?restyled:only==='其余'?cases:[...cases,...restyled]).values();
+  const [part,of]=(process.env.PART||'1/1').split('/').map(Number),turns=(only==='换字号'?restyled:only==='其余'?cases:[...cases,...restyled]).filter((_,i)=>i%of===part-1).values();
   await Promise.all([0,1,2].map(async()=>{for(const run of turns){const said=[];try{await run((ok,what)=>said.push([ok,what]));}catch(error){said.push([false,String(error.message).split('\n').slice(0,3).join(' ')]);}said.forEach(([ok,what])=>show(ok,what));}}));
 }finally{await browser.close();close();}
 if(wrong.length){console.error(wrong.length+' 处没做到');process.exit(1);}

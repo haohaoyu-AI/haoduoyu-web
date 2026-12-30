@@ -52,7 +52,7 @@ function wasApplied(item,attempt){
   return attempt && item.revision===attempt.revision+1 &&
     ['chapter','offset','progress','saved'].every(k=>item[k]===attempt[k]);
 }
-export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}}){
+export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},scope=''}){
   const items=new Map(), sending=new Map();
   let active=null, stopped=false;
   const read=id=>items.get(id)||empty(id);
@@ -70,7 +70,9 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     items.set(id,next);
     return next;
   }
-  function accept(item,mine){
+  // 本人翻过、数据库还没写完的那几本。
+  const loose=new Map();
+  function accept(item,mine,make){
     if(stopped)return;
     // 「读到过的最远处」只在本机记，云端回执里没有，换进来时别弄丢。
     const reach=item.reach||items.get(item.id)?.reach;
@@ -79,7 +81,11 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     const seen=joinSeen(items.get(item.id)?.seen,item.seen);
     if(seen)item={...item,seen};
     items.set(item.id,item);
-    void (mine?store.swap('progress',item.id,old=>beside(item.id,old,mine==='turned')):store.put([['progress',item.id,item]])).catch(()=>notify('设备空间不足，本机进度未保存'));
+    if(mine==='turned')loose.set(item.id,item);
+    return (mine?store.swap('progress',item.id,make||(old=>beside(item.id,old,mine==='turned'))):store.put([['progress',item.id,item]])).then(()=>{
+      if(loose.get(item.id)===item)loose.delete(item.id);
+      return true;
+    },()=>notify('设备空间不足，本机进度未保存'));
   }
   function conflict(row,local){
     const recovery=payload(local.recovery||local);
@@ -140,7 +146,8 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
       notify('进度有变化，请重新打开这本书选择进度');
       return false;
     }
-    accept({...read(id),...values,updatedAt:Date.now(),pending:true},'turned');
+    // 后翻的总排在后面：别的设备钟走得快，也不会把眼前这一下当成旧的。
+    accept({...read(id),...values,updatedAt:Math.max(Date.now(),read(id).updatedAt+1),pending:true},'turned');
     void flush(id);
     moved(id);
     return true;
@@ -154,8 +161,35 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     accept(cloud);
     if(local)change(id,{...recovery,revision:cloud.revision,saved:cloud.saved});
   }
+  // 刷新、关页那一刻，本机数据库常常来不及写完，最后翻的那一下会丢。这里当场另记一份，下次打开时合回去。
+  // 只记这一页自己翻过、还没写完的：两页开着同一本书，停着没动的那页关掉时没有东西可记，盖不掉另一页刚读到的。
+  const last='hdy-reading-last:'+scope+':';
+  const parse=text=>{try{return JSON.parse(text);}catch{return null;}};
+  function hold(){
+    if(!scope)return;
+    for(const id of loose.keys()){
+      const {chapter,offset,progress,updatedAt,reach}=items.get(id);
+      try{
+        const held=parse(localStorage.getItem(last+id)),far=furthest(reach,held?.reach);
+        if(!(held?.updatedAt>updatedAt))localStorage.setItem(last+id,JSON.stringify({id,chapter,offset,progress,updatedAt,...(far?{reach:far}:{})}));
+      }catch{/* 记不下就靠数据库那份 */}
+    }
+  }
+  async function unhold(){
+    if(!scope)return;
+    try{
+      const keys=Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).filter(key=>key.startsWith(last));
+      await Promise.all(keys.map(async key=>{
+        const text=localStorage.getItem(key),held=parse(text),now=held&&read(held.id);
+        // 写进数据库了才划掉。数据库里已经有更新的，accept 不会拿这份盖它。
+        const kept=held?.updatedAt>now?.updatedAt&&!now.recovery?await accept({...now,...held,reach:furthest(held.reach,now.reach),saved:true,pending:true},'kept'):true;
+        if(kept&&localStorage.getItem(key)===text)localStorage.removeItem(key);
+      }));
+    }catch{/* 认不出就不用 */}
+  }
   async function init(){
     for(const row of await store.get('progress'))items.set(row.id,row);
+    await unhold();
     if(!cloud)return;
     try{await refresh();}catch{notify('暂时无法同步，正在使用本机进度');}
   }
@@ -168,19 +202,31 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{}})
     }
     return [...rows.values()];
   }
-  // 别的设备读到的位置。正在读的这本不挪，免得眼前的字突然跳走。
-  function adopt(id,place,fresh){
+  // 打开前再看一眼：另一页可能刚读过这本，这一页还停在旧位置上。
+  async function look(id){
+    const row=(await store.get('progress')).find(row=>row.id===id);
+    if(row?.updatedAt>read(id).updatedAt&&id!==active&&!stopped)items.set(id,row);
+  }
+  // 别的设备读到的位置。正在读的这本不挪，免得眼前的字突然跳走。at 是上传前看到的本机时间：
+  // 等云盘回话的工夫，本人又在这本上翻过（这一页或另一页），就不能拿云端那份盖掉，记在旁边由本人选。
+  function adopt(id,place,fresh,at=read(id).updatedAt){
     if(stopped)return false;
     if(id===active){
       // 眼前不挪，但别的设备读到哪、最远读到哪要先记下，下次打开时才问得出来。
       const now=read(id),far=now.reach,to=place.reach,other=fresh&&place.other,seen=joinSeen(now.seen,place.seen),further=to&&(!far||to.chapter+to.offset>far.chapter+far.offset);
       if(other||further||seen!==(now.seen||''))
-        accept({...now,...(seen?{seen}:{}),...(other?{other}:{}),...(further?{reach:to}:{})});
+        accept({...now,...(seen?{seen}:{}),...(other?{other}:{}),...(further?{reach:to}:{})},'kept',
+          old=>({...beside(id,old),...(other?{other}:{})}));
       return false;
     }
-    const {other:_,...old}=read(id);
-    accept({...old,...place,saved:true,pending:false});
+    const merge=(old=empty(id))=>{
+      const seen=joinSeen(old.seen,place.seen),reach=furthest(old.reach,place.reach),both={...(seen?{seen}:{}),...(reach?{reach}:{})};
+      if(old.updatedAt<=at){const {other:_,...rest}=old;return {...rest,...place,...both,saved:true,pending:false};}
+      return {...old,...both,...(place.from?{from:place.from}:{}),
+        ...(place.from&&place.from!==old.from&&apart(old,place)?{other:{chapter:place.chapter,offset:place.offset,progress:place.progress,at:place.updatedAt,stamp:place.from}}:{})};
+    };
+    accept(merge(read(id)),'kept',old=>{const next=merge(old);items.set(id,next);return next;});
     return true;
   }
-  return {all:()=>[...items.values()],latest,adopt,active:()=>active,init,change,keep,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
+  return {all:()=>[...items.values()],latest,look,adopt,active:()=>active,init,hold,change,keep,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
 }

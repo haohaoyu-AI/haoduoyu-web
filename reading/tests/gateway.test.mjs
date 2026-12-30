@@ -33,7 +33,7 @@ test('关闭、无会话、非本人、无身份绑定时均不下发书籍或�
   assert.equal((await api('state')).status,403);
   const {scope}=await (await api('session')).json();
   const headers={'x-reading-owner':scope};
-  assert.deepEqual(await (await api('drive',{headers})).json(),{enabled:false,books:[],problems:[],weread:null,covers:null});
+  assert.deepEqual(await (await api('drive',{headers})).json(),{enabled:false,books:[],problems:[],weread:null,covers:null,quotes:null});
   // 站内经典已撤下，旧接口不再有。
   assert.equal((await api('public/lib-24264',{headers})).status,404);
 });

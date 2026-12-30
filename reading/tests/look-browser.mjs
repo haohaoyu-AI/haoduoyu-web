@@ -349,8 +349,45 @@ async function look(browser,width,height,mobile){
   await choose(/^默认/,'字号');
   await choose('白','纸张');
   await choose('黑体','字体');
+  assert.deepEqual((await store(page,'hdy-reading-','prefs')).look,{theme:'white'},'点了白就记白，换皮肤也不变');
+  await choose(/^自动/,'纸张');
   assert.equal(await page.locator('#text p').first().evaluate(n=>parseFloat(getComputedStyle(n).fontSize)),small?19:21);
   assert.deepEqual((await store(page,'hdy-reading-','prefs')).look,{});
+
+  // 夜航皮肤：没选过底色的自动换夜间，换回来恢复；自己选过的不跟着变，白纸也留得住。
+  const theme=()=>page.locator('.reading-surface').getAttribute('data-theme'),skin=async name=>{
+    // 另一个标签页里换的皮肤，这边马上跟上。
+    await page.evaluate(name=>{localStorage.setItem('haoduoyu.skin',name);dispatchEvent(new StorageEvent('storage',{key:'haoduoyu.skin',newValue:name,storageArea:localStorage}));},name);
+    await page.waitForTimeout(80);
+  };
+  const still=await mark(page);
+  await skin('night');
+  assert.equal(await theme(),'night');
+  assert.equal((await mark(page)).scroll,still.scroll,'换底色不挪位置');
+  // 字、章名、小字在夜间纸上都看得清。
+  const clear=await page.evaluate(()=>{
+    const light=c=>{const [r,g,b]=c.match(/[\d.]+/g).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});return .2126*r+.7152*g+.0722*b;};
+    const paper=light(getComputedStyle(document.querySelector('#text')).backgroundColor);
+    return ['#text p','#text h1','#text .kicker'].map(s=>document.querySelector(s)).filter(Boolean).map(n=>(light(getComputedStyle(n).color)+.05)/(paper+.05));
+  });
+  assert.ok(clear.every(n=>n>=4.5),'对比度 '+clear);
+  await shot('夜航自动夜间');
+  await skin('plain');
+  assert.equal(await theme(),'white');
+  await skin('night');
+  await choose('白','纸张');
+  assert.equal(await theme(),'white');
+  await shot('夜航选白纸');
+  await skin('sketch');await skin('night');
+  assert.equal(await theme(),'white','自己选的白纸不跟着皮肤变');
+  await choose('浅绿','纸张');
+  await skin('journal');
+  assert.equal(await theme(),'sage');
+  await skin('night');
+  await choose(/^自动/,'纸张');
+  assert.equal(await theme(),'night');
+  await skin('sketch');
+  assert.equal(await theme(),'white');
 
   // 上一版留下的设置：没动过的换新默认，改过的留着。
   for(const [old,theme,size] of [[{theme:'paper',size:20,line:1.95},'white',small?19:21],[{theme:'sage',size:20,line:1.95},'sage',small?19:21],[{theme:'paper',size:24,line:1.95},'white',24]]){

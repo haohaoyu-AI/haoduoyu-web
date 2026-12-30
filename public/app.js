@@ -714,6 +714,7 @@ function todoDay(date2 = todoDate()) {
       sequence: 0,
       updates: /* @__PURE__ */ new Map(),
       templateCreates: /* @__PURE__ */ new Map(),
+      templateAdds: /* @__PURE__ */ new Map(),
       removals: /* @__PURE__ */ new Map(),
       templateLinks: /* @__PURE__ */ new Map(),
       templateWrites: /* @__PURE__ */ new Set(),
@@ -1714,15 +1715,15 @@ function keepTransactionAlive(transaction, name) {
     for (const task of queue.splice(0)) task.reject(new Error("Offline transaction ended"));
   } };
 }
-function idbTransaction(database, names, mode, callback) {
+function idbTransaction(database, names2, mode, callback) {
   return new Promise((resolve, reject) => {
     let tx, result, finished2 = false;
     try {
-      tx = database.transaction(names, mode, { durability: "strict" });
+      tx = database.transaction(names2, mode, { durability: "strict" });
     } catch {
-      tx = database.transaction(names, mode);
+      tx = database.transaction(names2, mode);
     }
-    const keeper = keepTransactionAlive(tx, names[0]);
+    const keeper = keepTransactionAlive(tx, names2[0]);
     const timer = setTimeout(() => {
       keeper.stop();
       try {
@@ -1783,7 +1784,7 @@ function openOfflineDB({ indexedDB: indexedDB2 = globalThis.indexedDB, name = "h
       }
       database.onversionchange = () => database.close();
       resolve({
-        transaction: (names, mode, callback) => idbTransaction(database, names, mode, callback),
+        transaction: (names2, mode, callback) => idbTransaction(database, names2, mode, callback),
         close: () => database.close()
       });
     };
@@ -1792,11 +1793,11 @@ function openOfflineDB({ indexedDB: indexedDB2 = globalThis.indexedDB, name = "h
 function createMemoryDB() {
   let tables = Object.fromEntries(OFFLINE_STORES.map((name) => [name, /* @__PURE__ */ new Map()]));
   let tail = Promise.resolve();
-  function transaction(names, mode, callback) {
+  function transaction(names2, mode, callback) {
     const work = tail.then(async () => {
       const next = structuredClone(tables);
       const table2 = (name) => {
-        if (!names.includes(name) || !next[name]) throw new Error("Store outside transaction");
+        if (!names2.includes(name) || !next[name]) throw new Error("Store outside transaction");
         return next[name];
       };
       const api2 = {
@@ -5781,7 +5782,7 @@ var init_conflict_draft_guards = __esm({
     changed = () => {
       throw Object.assign(new Error("本机输入或身份已变化，请保留原文并重新比较。"), { code: "OFFLINE_CONFLICT_CHANGED" });
     };
-    fields2 = (value, names) => value ? Object.fromEntries(names.filter((name) => value[name] !== void 0).map((name) => [name, value[name]])) : null;
+    fields2 = (value, names2) => value ? Object.fromEntries(names2.filter((name) => value[name] !== void 0).map((name) => [name, value[name]])) : null;
     canonical3 = (value) => Array.isArray(value) ? value.map(canonical3) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical3(value[key])])) : value;
     stable3 = (value) => JSON.stringify(canonical3(value));
   }
@@ -9096,9 +9097,300 @@ var init_phone_read = __esm({
   }
 });
 
+// web/pages/todo-suggest.mjs
+function suggestMatches(items, query) {
+  const words = suggestPlain(query).split(/\s+/).filter(Boolean);
+  return items.filter((item) => {
+    const text = suggestPlain(item.text);
+    return words.every((word) => text.includes(word));
+  });
+}
+function suggestPhase(day11, id2) {
+  if (todoTemplateAdded(day11, id2)) return "added";
+  return day11.templateAdds.get(id2)?.phase || (day11.submitting?.template_id === id2 ? "saving" : "");
+}
+function suggestRows(store, day11) {
+  const matched = new Map(suggestMatches(store.items, suggestView.query).map((item) => [item.id, item]));
+  if (suggestView.ready !== day11.loaded) {
+    suggestView.ready = day11.loaded;
+    suggestView.ids = [];
+  }
+  const kept = suggestView.ids.filter((id2) => matched.has(id2)), known3 = new Set(kept);
+  const fresh = [...matched.keys()].filter((id2) => !known3.has(id2)), done3 = (id2) => todoTemplateAdded(day11, id2);
+  suggestView.ids = [...kept, ...fresh.filter((id2) => !done3(id2)), ...fresh.filter(done3)];
+  return suggestView.ids.map((id2) => matched.get(id2));
+}
+function suggestRow(item, day11) {
+  const phase = suggestPhase(day11, item.id), active6 = suggestView.active === item.id;
+  const off = !day11.loaded || phase === "added" || phase === "saving";
+  return `<li id="todo-suggest-${e(item.id)}" class="todo-suggest-row${phase ? " is-" + phase : ""}${active6 ? " is-active" : ""}" role="option"
+data-action="todo-suggest-pick" data-id="${e(item.id)}" aria-selected="${active6}" aria-disabled="${off}">
+<span class="todo-suggest-mark" aria-hidden="true">${phase === "added" ? "✓" : "＋"}</span>
+<span class="todo-suggest-text">${e(item.text)}</span><span class="todo-suggest-state">${SUGGEST_STATE[phase] || ""}</span></li>`;
+}
+function patchSuggest(box, html) {
+  const next = document.createElement("template");
+  next.innerHTML = html;
+  const old = [...box.querySelectorAll("li")], rows2 = [...next.content.querySelectorAll("li")];
+  if (!rows2.length || old.length !== rows2.length || rows2.some((row, at2) => row.id !== old[at2].id)) {
+    const top = box.scrollTop;
+    box.replaceChildren(next.content);
+    box.scrollTop = top;
+    return;
+  }
+  rows2.forEach((row, at2) => {
+    for (const { name, value } of row.attributes) if (old[at2].getAttribute(name) !== value) old[at2].setAttribute(name, value);
+    [...row.children].forEach((cell, i) => {
+      if (old[at2].children[i].textContent !== cell.textContent) old[at2].children[i].textContent = cell.textContent;
+    });
+  });
+}
+function suggestContent(store, day11) {
+  const rows2 = suggestRows(store, day11);
+  if (rows2.length) return `<ul id="todo-suggest-list" role="listbox" aria-label="常用待办">${rows2.map((item) => suggestRow(item, day11)).join("")}</ul>`;
+  if (!store.items.length && store.error && !store.loading) return `<p class="todo-suggest-error">常用待办没读到。
+<button class="btn text small" type="button" data-action="todo-reload">重新读取</button></p>`;
+  return "";
+}
+function closeTodoSuggest() {
+  const was = Boolean($("#todo-suggest")), input = suggestInput();
+  Object.assign(suggestView, { open: false, ids: [], active: "", ready: false, room: false, want: 0 });
+  $("#todo-suggest")?.remove();
+  input?.setAttribute("aria-expanded", "false");
+  input?.removeAttribute("aria-activedescendant");
+  return was;
+}
+function openTodoSuggest(query) {
+  Object.assign(suggestView, { room: suggestView.room && suggestView.open, open: true, date: todoDay().date, query, ids: [], active: "" });
+  paintTodoSuggest();
+}
+function paintTodoSuggest() {
+  if (!suggestView.open) return;
+  const input = suggestInput(), day11 = todoDay();
+  if (state.page !== "todos" || !input || document.activeElement !== input || suggestView.date !== day11.date || !input.offsetParent) {
+    closeTodoSuggest();
+    return;
+  }
+  if (!input.value) suggestView.query = "";
+  const html = suggestContent(templateState(), day11);
+  let box = $("#todo-suggest");
+  if (!html) {
+    box?.remove();
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    return;
+  }
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "todo-suggest";
+    box.className = "todo-suggest";
+  }
+  const smart2 = $("#todo-smart"), anchor2 = smart2 || input.form;
+  if (anchor2.nextElementSibling !== box) anchor2.after(box);
+  if (suggestView.html !== html || !box.firstChild) {
+    patchSuggest(box, html);
+    suggestView.html = html;
+  }
+  const listed = Boolean($("#todo-suggest-list")), active6 = suggestView.ids.includes(suggestView.active) ? suggestView.active : "";
+  suggestView.active = active6;
+  input.setAttribute("aria-expanded", String(listed));
+  if (active6) input.setAttribute("aria-activedescendant", "todo-suggest-" + active6);
+  else input.removeAttribute("aria-activedescendant");
+  steadySuggest(input);
+  placeTodoSuggest();
+}
+function steadySuggest(input) {
+  const at2 = input.form.getBoundingClientRect().top + window.scrollY, moved2 = at2 - suggestView.at;
+  if (suggestView.room && moved2) window.scrollBy({ top: moved2, behavior: "instant" });
+  suggestView.at = at2;
+}
+function suggestFloor() {
+  const viewport = window.visualViewport, nav2 = $(".mobile-nav")?.getBoundingClientRect();
+  const floor = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+  return (nav2?.height && nav2.top > floor / 2 ? Math.min(floor, nav2.top) : floor) - 8;
+}
+function suggestCeiling() {
+  const top = window.visualViewport?.offsetTop || 0;
+  return Math.max(top, $(".mobile-bar")?.getBoundingClientRect().bottom || 0) + 8;
+}
+function suggestSide({ want, top, foot, ceiling, floor, spare }) {
+  const below = floor - foot - 6, above = top - ceiling - 6;
+  const lift = Math.max(0, Math.min(want - below, top - ceiling, spare));
+  if (below + lift >= want || below + lift >= above) return { up: false, lift };
+  return { up: true, lift: Math.max(0, Math.min(foot - floor, above - want, spare)) };
+}
+function suggestSpare(box) {
+  const page = document.scrollingElement, scrolled = box.scrollTop;
+  box.style.display = "none";
+  const spare = Math.max(0, page.scrollHeight - page.clientHeight - window.scrollY);
+  box.style.display = "";
+  box.scrollTop = scrolled;
+  return spare;
+}
+function placeTodoSuggest() {
+  const box = $("#todo-suggest"), input = suggestInput(), host = box?.offsetParent;
+  if (!host || !input) return;
+  const measure2 = () => ({
+    top: input.form.getBoundingClientRect().top,
+    foot: ($("#todo-smart") || input.form).getBoundingClientRect().bottom,
+    ceiling: suggestCeiling(),
+    floor: suggestFloor()
+  });
+  const want = Math.min(box.scrollHeight + 2, SUGGEST_ROW * (touchMode() ? 4.5 : 7.5));
+  const room2 = (at3) => suggestView.up ? at3.top - at3.ceiling - 6 : at3.floor - at3.foot - 6;
+  let at2 = measure2();
+  if (!suggestView.room || want > suggestView.want && room2(at2) < want || room2(at2) < SUGGEST_ROW) {
+    const side = suggestSide({ want, ...at2, spare: suggestSpare(box) });
+    Object.assign(suggestView, { room: true, up: side.up });
+    if (side.lift > 1) {
+      window.scrollBy({ top: side.lift, behavior: "instant" });
+      at2 = measure2();
+    }
+  }
+  Object.assign(suggestView, { floor: at2.floor, want, at: at2.top + window.scrollY });
+  box.style.maxHeight = Math.max(SUGGEST_ROW, Math.min(want, room2(at2))) + "px";
+  const form = input.form.getBoundingClientRect(), edge = host.getBoundingClientRect();
+  box.style.left = form.left - edge.left - host.clientLeft + "px";
+  box.style.width = form.width + "px";
+  box.style.top = (suggestView.up ? at2.top - 6 - box.offsetHeight : at2.foot + 6) - edge.top - host.clientTop + "px";
+}
+async function pickTodoSuggest(id2) {
+  const day11 = todoDay(), item = templateState().items.find((row) => row.id === id2) || day11.templateAdds.get(id2)?.item, phase = suggestPhase(day11, id2);
+  if (!item || !day11.loaded || phase === "added" || phase === "saving") return;
+  haptic();
+  const typed = $("#todo-suggest") ? day11.draft : "", found = typed.trim() && suggestMatches([item], typed).length;
+  if (await addDayTemplate(day11, item) && found) dropTodoDraft(day11, typed);
+}
+function moveTodoSuggest(step) {
+  const day11 = todoDay(), ids = suggestView.ids, free = (id2) => !["added", "saving"].includes(suggestPhase(day11, id2));
+  let at2 = ids.indexOf(suggestView.active);
+  if (at2 < 0 && step < 0) at2 = ids.length;
+  do
+    at2 += step;
+  while (ids[at2] && !free(ids[at2]));
+  suggestView.active = ids[at2] || "";
+  paintTodoSuggest();
+  const row = $("#todo-suggest .is-active"), box = $("#todo-suggest");
+  if (!row) return;
+  if (row.offsetTop < box.scrollTop) box.scrollTop = row.offsetTop;
+  else if (row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = row.offsetTop + row.offsetHeight - box.clientHeight;
+}
+function suggestKeydown(event) {
+  if (event.target.id !== "todo-text" || event.isComposing || event.keyCode === 229) return;
+  const shown2 = Boolean($("#todo-suggest-list")), take = () => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (event.shiftKey || event.ctrlKey || event.metaKey) return;
+    if (!shown2 && event.key === "ArrowDown") openTodoSuggest(event.target.value);
+    if (!$("#todo-suggest-list")) return;
+    take();
+    moveTodoSuggest(event.key === "ArrowDown" ? 1 : -1);
+  } else if (event.key === "Enter" && shown2 && suggestView.active) {
+    take();
+    if (!event.repeat) void pickTodoSuggest(suggestView.active);
+  } else if (event.key === "Escape" && $("#todo-suggest")) {
+    take();
+    closeTodoSuggest();
+  }
+}
+function suggestTyped(event) {
+  if (event.target.id !== "todo-text" || document.activeElement !== event.target) return;
+  const query = event.target.value;
+  if (event.isComposing && suggestView.open && !suggestMatches(templateState().items, query).length) return;
+  openTodoSuggest(query);
+}
+function suggestScreen(fresh = false) {
+  const width = window.innerWidth, height = window.visualViewport?.height || window.innerHeight;
+  if (fresh) suggestTall.clear();
+  if (!suggestTall.has(width) && suggestView.keyboard) suggestTall.set(width, suggestView.wide);
+  suggestTall.set(width, Math.max(height, suggestTall.get(width) || 0));
+  Object.assign(suggestView, { wide: width, keyboard: suggestTall.get(width) - height > 120 });
+  return suggestView.keyboard;
+}
+function markSuggestKeyboard() {
+  const input = suggestInput();
+  if (document.activeElement === input) input?.form.toggleAttribute("data-keyboard", suggestScreen() && touchMode());
+}
+function registerTodoSuggest() {
+  document.addEventListener("focusin", (event) => {
+    if (event.target.id === "todo-text") suggestScreen(true);
+  });
+  document.addEventListener("click", (event) => {
+    if (event.target.id === "todo-text") openTodoSuggest(event.target.value);
+    else if (suggestView.open && !event.target.closest?.("#todo-suggest")) closeTodoSuggest();
+  });
+  document.addEventListener("mousedown", (event) => {
+    if (event.target.closest?.("#todo-suggest")) event.preventDefault();
+  });
+  document.addEventListener("keydown", suggestKeydown, true);
+  document.addEventListener("input", suggestTyped);
+  document.addEventListener("compositionend", (event) => {
+    if (event.target.id === "todo-text" && suggestView.query !== event.target.value) suggestTyped(event);
+  });
+  document.addEventListener("submit", (event) => {
+    if (event.target.id === "todo-form") closeTodoSuggest();
+  }, true);
+  document.addEventListener("focusout", (event) => {
+    if (event.target.id !== "todo-text") return;
+    event.target.form?.removeAttribute("data-keyboard");
+    setTimeout(() => {
+      if (document.activeElement !== suggestInput()) closeTodoSuggest();
+    }, 0);
+  });
+  let settled2 = 0;
+  const moved2 = () => {
+    markSuggestKeyboard();
+    if (!suggestView.open) return;
+    if (suggestFloor() < suggestView.floor - 80) suggestView.room = false;
+    placeTodoSuggest();
+    settled2 = Date.now() + 600;
+  };
+  window.addEventListener("resize", moved2);
+  window.visualViewport?.addEventListener("resize", moved2);
+  const followed = () => {
+    if (suggestView.open && Date.now() < settled2) placeTodoSuggest();
+  };
+  window.addEventListener("scroll", followed);
+  window.visualViewport?.addEventListener("scroll", followed);
+}
+var SUGGEST_ROW, suggestView, suggestInput, suggestPlain, SUGGEST_STATE, suggestTall;
+var init_todo_suggest = __esm({
+  "web/pages/todo-suggest.mjs"() {
+    init_dom();
+    init_state();
+    init_touch_feedback();
+    init_todo_templates_state();
+    init_todos_state();
+    init_todos();
+    SUGGEST_ROW = 44;
+    suggestView = {
+      open: false,
+      date: "",
+      query: "",
+      ids: [],
+      ready: false,
+      active: "",
+      html: "",
+      room: false,
+      up: false,
+      floor: 0,
+      want: 0,
+      at: 0,
+      wide: 0,
+      keyboard: false
+    };
+    suggestInput = () => $("#todo-text");
+    suggestPlain = (text) => String(text || "").normalize("NFKC").toLowerCase().trim();
+    SUGGEST_STATE = { added: "已加", saving: "正在加", failed: "没加上，点这里重试" };
+    suggestTall = /* @__PURE__ */ new Map();
+  }
+});
+
 // web/pages/todo-templates.mjs
 function templateUnavailable(store, day11, id2) {
-  return !store.loaded || !day11.loaded || day11.loading || day11.adding || store.pending.has(id2) || todoTemplateAdded(day11, id2) || [...day11.removals.values()].some((ticket3) => ticket3.phase === "restoring" && ticket3.item.template_id === id2);
+  return !store.loaded || !day11.loaded || day11.loading || day11.adding || store.pending.has(id2) || todoTemplateAdded(day11, id2) || day11.templateAdds.get(id2)?.phase === "saving" || [...day11.removals.values()].some((ticket3) => ticket3.phase === "restoring" && ticket3.item.template_id === id2);
 }
 function todoTemplateRows(store) {
   const day11 = todoDay();
@@ -9164,6 +9456,7 @@ function templateStatus(store) {
 function paintTodoTemplates() {
   if (state.page !== "todos" || !state.me) return;
   const store = templateState();
+  paintTodoSuggest();
   const root2 = $("#todo-templates");
   if (!root2) return;
   const editor = $("#todo-template-editor", root2), form = $("#todo-template-edit-form", root2);
@@ -9384,6 +9677,7 @@ var init_todo_templates = __esm({
     init_todo_templates_state();
     init_todos_state();
     init_todos();
+    init_todo_suggest();
   }
 });
 
@@ -12436,8 +12730,10 @@ var init_todo_preferences = __esm({
 // web/pages/todos.mjs
 var todos_exports = {};
 __export(todos_exports, {
+  addDayTemplate: () => addDayTemplate,
   addOtherDayTodo: () => addToOtherDay,
   countNote: () => countNote,
+  dropTodoDraft: () => dropTodoDraft,
   floatingTodoSupported: () => floatingTodoSupported,
   inputTodo: () => inputTodo,
   keepOtherDayTodo: () => keepOtherDayTodo,
@@ -12681,7 +12977,8 @@ function todoForm(day11) {
   const label = day11.date === bjtDate() ? "今天想完成什么？" : "这一天的计划";
   return `<form id="todo-form" class="daily-todo-form" data-date="${e(day11.date)}" aria-label="添加 ${e(day11.date)} 的计划">
 <label for="todo-text" class="sr-only">${label}</label><input id="todo-text" class="input" name="text" maxlength="500" required
-autocomplete="off" placeholder="${label}" value="${e(day11.draft)}" >
+autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="todo-suggest-list"
+placeholder="${label}" value="${e(day11.draft)}" >
 <button class="icon-btn primary todo-add-submit" type="submit" ${tipAttrs("添加")} ${day11.adding ? "disabled" : ""}>${icon("plus", 20)}</button></form>`;
 }
 function todoCaption(day11) {
@@ -12736,7 +13033,7 @@ async function setTodoPanel(panel2) {
   $(selector)?.focus();
 }
 function todoPending(day11) {
-  return Boolean(day11.adding || day11.updates.size || day11.noteCompletions.size || day11.templateWrites.size || [...day11.removals.values()].some((ticket3) => ticket3.phase !== "ready") || todoPreferences().pending);
+  return Boolean(day11.adding || day11.updates.size || day11.noteCompletions.size || day11.templateWrites.size || [...day11.templateAdds.values()].some((entry) => entry.phase === "saving") || [...day11.removals.values()].some((ticket3) => ticket3.phase !== "ready") || todoPreferences().pending);
 }
 function todoStatus(day11) {
   if (todoPending(day11) || day11.error || todoPreferences().error) return "";
@@ -12764,8 +13061,11 @@ function pendingTodo(day11) {
 }
 function todoFeedback(day11) {
   const error2 = [day11.error, todoPreferences().error].filter(Boolean).join(" ");
-  return error2 ? `${e(error2)} ${day11.failedCreate ? `<span>「${e(day11.failedCreate.text)}」</span>
-<button class="btn text small" data-action="todo-retry-add">重试添加</button>` : ""} <button class="btn text small" data-action="todo-reload">重新读取</button>` : "";
+  const missed = [...day11.templateAdds].filter(([id2, entry]) => entry.phase === "failed" && !todoTemplateAdded(day11, id2)).map(([id2, entry]) => `<p>「${e(entry.item.text)}」没加上：${e(entry.error)}
+<button class="btn text small" type="button" data-action="todo-suggest-pick" data-id="${e(id2)}">重试</button></p>`).join("");
+  const retry = day11.failedCreate ? `<span>「${e(day11.failedCreate.text)}」</span>
+<button class="btn text small" data-action="todo-retry-add">重试添加</button>` : "";
+  return missed + (error2 ? `${e(error2)} ${retry} <button class="btn text small" data-action="todo-reload">重新读取</button>` : "");
 }
 function historyHabits(day11) {
   const model = planView();
@@ -12823,6 +13123,7 @@ function paintTodos() {
     repaintingTodos = false;
     loadTodoMeta();
   }
+  runTemplateAdds();
 }
 function paintTodoDom() {
   notifyTodoChanges();
@@ -12899,6 +13200,7 @@ function paintTodoDom() {
   refocusTodoRow(root2, checkbox, menu2, order);
   paintTodoTemplates();
   paintSmartTodo(root2, day11);
+  paintTodoSuggest();
 }
 function refocusTodoRow(root2, checkbox, menu2, order) {
   const id2 = checkbox || menu2;
@@ -12998,6 +13300,13 @@ function setTodoNotice(day11, text) {
   }, 2500);
   timer?.unref?.();
 }
+function keepAddedTodo(day11, item) {
+  mergeTodo(day11, item);
+  if (monthSnapshot.owner !== monthOwner() || monthSnapshot.month !== day11.date.slice(0, 7)) return;
+  monthSnapshot.days.set(day11.date, [...day11.items]);
+  const calendar = $("#todo-calendar");
+  if (calendar) calendar.dataset.month = "";
+}
 async function saveTodo(day11, request2, templateId = "") {
   const owner3 = todoOwner(), submittedDraft = day11.draft;
   day11.adding = true;
@@ -13010,12 +13319,7 @@ async function saveTodo(day11, request2, templateId = "") {
   try {
     const item = await api("/todos", { method: "POST", body: request2 });
     if (!todoSessionActive(owner3)) return;
-    mergeTodo(day11, item);
-    if (monthSnapshot.owner === monthOwner() && monthSnapshot.month === day11.date.slice(0, 7)) {
-      monthSnapshot.days.set(day11.date, [...day11.items]);
-      const calendar = $("#todo-calendar");
-      if (calendar) calendar.dataset.month = "";
-    }
+    keepAddedTodo(day11, item);
     if (templateId) day11.templateCreates.delete(templateId);
     else {
       if (day11.draft === submittedDraft && submittedDraft.trim() === request2.text) day11.draft = "";
@@ -13124,15 +13428,68 @@ async function countNote(item, note, tries = 8) {
     }
   }
 }
-async function submitTodoTemplate(template) {
-  if (!todosVisible()) return;
-  const day11 = todoDay();
-  if (day11.adding || todoTemplateAdded(day11, template.id)) return;
+function templateRequest(day11, template) {
   let request2 = day11.templateCreates.get(template.id);
   if (!request2 || request2.text !== template.text) {
     request2 = { id: crypto.randomUUID(), date: day11.date, text: template.text, template_id: template.id };
     day11.templateCreates.set(template.id, request2);
   }
+  return request2;
+}
+function addDayTemplate(day11, item) {
+  if (todoTemplateAdded(day11, item.id) || day11.templateAdds.get(item.id)?.phase === "saving") return Promise.resolve(false);
+  return new Promise((done3) => {
+    day11.templateAdds.delete(item.id);
+    day11.templateAdds.set(item.id, { item, phase: "saving", error: "", done: done3 });
+    paintTodos();
+  });
+}
+function runTemplateAdds() {
+  if (templateAdding === todosState.owner) return;
+  for (const day11 of todosState.days.values()) {
+    const next = day11.loading ? null : [...day11.templateAdds.values()].find((entry) => entry.phase === "saving");
+    if (next) {
+      void saveDayTemplate(day11, next);
+      return;
+    }
+  }
+}
+async function saveDayTemplate(day11, entry) {
+  const owner3 = todoOwner(), id2 = entry.item.id;
+  let saved = false;
+  templateAdding = owner3;
+  day11.revision++;
+  try {
+    const item = await api("/todos", { method: "POST", body: templateRequest(day11, entry.item) });
+    if (!todoSessionActive(owner3)) return;
+    keepAddedTodo(day11, item);
+    day11.templateCreates.delete(id2);
+    day11.templateAdds.delete(id2);
+    saved = true;
+    setTodoNotice(day11, `已添加「${entry.item.text}」`);
+  } catch (error2) {
+    if (!todoSessionActive(owner3)) return;
+    if (error2.status === 410) day11.templateCreates.delete(id2);
+    entry.phase = "failed";
+    entry.error = error2.message || "请稍后再试";
+    if (!todosVisible() || todoDate() !== day11.date) toast(`「${entry.item.text}」没加到 ${day11.date}：${entry.error}`, true);
+  } finally {
+    if (templateAdding === owner3) templateAdding = "";
+    if (todoSessionActive(owner3)) day11.revision++;
+    entry.done(saved);
+    paintTodos();
+  }
+}
+function dropTodoDraft(day11, typed) {
+  if (day11.draft !== typed) return;
+  day11.draft = "";
+  paintTodos();
+}
+async function submitTodoTemplate(template) {
+  if (!todosVisible()) return;
+  const day11 = todoDay();
+  if (day11.adding || todoTemplateAdded(day11, template.id) || day11.templateAdds.get(template.id)?.phase === "saving") return;
+  const request2 = templateRequest(day11, template);
   await saveTodo(day11, request2, template.id);
 }
 async function toggleTodo(target, { floating = false } = {}) {
@@ -13243,6 +13600,7 @@ function moveTodoDate(offset) {
 function refreshTodos() {
   if (!todosVisible()) return;
   todoDay().error = "";
+  for (const [id2, entry] of todoDay().templateAdds) if (entry.phase === "failed") todoDay().templateAdds.delete(id2);
   todoPreferences().error = "";
   loadTodos();
 }
@@ -13321,7 +13679,7 @@ function registerTodosClock() {
   document.addEventListener("visibilitychange", checkTodoDay);
   scheduleTodoClock();
 }
-var todoClock, monthSnapshot, calendarStatus, savingTimes, savingTimers, todoObservers, monthDayOwners, monthLoader, TODO_WEEKDAYS, TODO_LINGER_MS, lingeringTodos, todoLingers, repaintingTodos, todoRowOrder, carriedDays, smartHooks, refreshVisibleDay;
+var todoClock, monthSnapshot, calendarStatus, savingTimes, savingTimers, todoObservers, monthDayOwners, monthLoader, TODO_WEEKDAYS, TODO_LINGER_MS, lingeringTodos, todoLingers, repaintingTodos, todoRowOrder, carriedDays, smartHooks, templateAdding, refreshVisibleDay;
 var init_todos = __esm({
   "web/pages/todos.mjs"() {
     init_todo_plan_store();
@@ -13347,6 +13705,8 @@ var init_todos = __esm({
     init_todos_state();
     init_todos_state();
     init_todo_templates();
+    init_todo_suggest();
+    init_toast();
     init_todo_actions();
     init_todo_kept_words();
     init_todo_smart();
@@ -13461,6 +13821,7 @@ var init_todos = __esm({
       toDay: (request2, note) => addToOtherDay(request2, note),
       daily: (text, note) => smartHooks.saveDaily(todoDay(bjtDate()), text, note)
     });
+    templateAdding = "";
     refreshVisibleDay = createTodoDayRefresh({
       selection: todoDaySelection,
       read: (date2) => api("/todos?date=" + encodeURIComponent(date2)),
@@ -17023,9 +17384,9 @@ function* boxes(view5, from = 0, to = view5.byteLength) {
     at2 += size;
   }
 }
-function dig(view5, box, ...names) {
+function dig(view5, box, ...names2) {
   let found = box;
-  for (const name of names) {
+  for (const name of names2) {
     found = [...boxes(view5, found.body, found.end)].find((item) => item.name === name);
     if (!found) return null;
   }
@@ -17277,7 +17638,7 @@ function noteImportedRecording(id2) {
 }
 function labelChoices() {
   const used = /* @__PURE__ */ new Map();
-  for (const names of labels2.values()) for (const name of names) used.set(name, (used.get(name) || 0) + 1);
+  for (const names2 of labels2.values()) for (const name of names2) used.set(name, (used.get(name) || 0) + 1);
   return [.../* @__PURE__ */ new Set([...[...used].sort((a3, b) => b[1] - a3[1]).map(([name]) => name), ...COMMON])];
 }
 function forgetLabels() {
@@ -17299,14 +17660,14 @@ async function loadLabels(owner3, headers3) {
   }
   labelsFailedFor = "";
   if (before !== saves && loadedFor === owner3) return;
-  const fresh = Object.entries(data2?.items || {}).filter(([, names]) => Array.isArray(names) && names.length);
+  const fresh = Object.entries(data2?.items || {}).filter(([, names2]) => Array.isArray(names2) && names2.length);
   labels2 = new Map(fresh);
   labelOrigins = new Map(Object.entries(data2?.origins || {}));
   loadedFor = owner3;
   labelsReadAt = Date.now();
 }
-async function saveLabels(id2, names, headers3) {
-  const saved = await apiNetwork("/recordings/labels", { method: "PUT", headers: headers3, body: { id: id2, labels: names } });
+async function saveLabels(id2, names2, headers3) {
+  const saved = await apiNetwork("/recordings/labels", { method: "PUT", headers: headers3, body: { id: id2, labels: names2 } });
   if (saved?.id !== id2 || !Array.isArray(saved.labels)) throw new Error("标签没存上，请再试一次");
   saves++;
   if (saved.labels.length) labels2.set(id2, saved.labels);
@@ -17620,8 +17981,8 @@ function transferCard(row) {
 function transferAskHtml() {
   const ask2 = transferView.asking;
   if (!ask2 || ask2.owner !== transferOwner()) return "";
-  const names = ask2.files.map((file) => "「" + transferNameOf(file) + "」").join("、");
-  return `<div class="rl-tf-ask" role="alert"><p>${transferEsc(names)}已经导入过。再导入会再转写、再整理一次，也就再算一次钱。</p>
+  const names2 = ask2.files.map((file) => "「" + transferNameOf(file) + "」").join("、");
+  return `<div class="rl-tf-ask" role="alert"><p>${transferEsc(names2)}已经导入过。再导入会再转写、再整理一次，也就再算一次钱。</p>
     <div class="rl-actions"><button type="button" class="btn" data-rl-action="transfer-dup-skip">不重复导入</button>
     <button type="button" class="btn text" data-rl-action="transfer-dup-again">仍要再导入一次</button></div></div>`;
 }
@@ -18908,9 +19269,9 @@ function paintLabelFilter(root2) {
   if (!row) return;
   if (ui.deleted || ui.filter === "diary" || !labelChoices().includes(ui.label)) ui.label = "";
   const here = new Set(ui.deleted || ui.filter === "diary" ? [] : visibleGroups("").flatMap((day11) => day11.items).flatMap((item) => labelsOf2(item.id)));
-  const names = labelChoices().filter((name) => here.has(name) || name === ui.label);
-  row.hidden = !names.length;
-  row.innerHTML = names.length ? [["", "全部标签"], ...names.map((name) => [name, name])].map(([name, text]) => `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
+  const names2 = labelChoices().filter((name) => here.has(name) || name === ui.label);
+  row.hidden = !names2.length;
+  row.innerHTML = names2.length ? [["", "全部标签"], ...names2.map((name) => [name, name])].map(([name, text]) => `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
     aria-pressed="${name === ui.label}">${esc(text)}</button>`).join("") : "";
   const problem2 = root2.querySelector(".rl-label-problem"), failed = Boolean(state.me?.login) && !ui.deleted && labelsFailed(recordingOwner());
   if (!problem2 || problem2.hidden === !failed && (!failed || problem2.innerHTML)) return;
@@ -24140,8 +24501,8 @@ async function savedNotesOf(scope3, category, date2) {
   ]);
   return Array.isArray(list2?.entries) ? { legacy: legacy2, list: await withKeptLabels(scope3, category, date2, list2) } : { legacy: legacy2 };
 }
-function keepLabelNames(scope3, names, archived) {
-  if (scope3) void localCopies.put(NAMES_KEY, { scope: scope3, names, archived });
+function keepLabelNames(scope3, names2, archived) {
+  if (scope3) void localCopies.put(NAMES_KEY, { scope: scope3, names: names2, archived });
 }
 async function savedLabelNames(scope3) {
   const saved = await localCopies.get(NAMES_KEY);
@@ -25289,11 +25650,11 @@ async function showSavedNotes(date2, expected) {
   ensureDailyNotesStore();
   const categories = ["life", "work"];
   for (const category of categories) ensureDailyNotesStore(category, false);
-  const [names, ...found] = await Promise.all([savedLabelNames(scope3), ...categories.map((category) => savedNotesOf(scope3, category, date2))]);
+  const [names2, ...found] = await Promise.all([savedLabelNames(scope3), ...categories.map((category) => savedNotesOf(scope3, category, date2))]);
   if (!current4()) return;
-  if (names && !notesLabelsVerified && !notesLabels.length) {
-    notesLabels = names.names;
-    notesArchivedLabels = names.archived;
+  if (names2 && !notesLabelsVerified && !notesLabels.length) {
+    notesLabels = names2.names;
+    notesArchivedLabels = names2.archived;
   }
   categories.forEach((category, index) => {
     const { legacy: legacy2, list: list2 } = found[index];
@@ -25374,9 +25735,9 @@ function paintDailyNotesPage() {
   const archivedNames = new Set(notesArchivedLabels.map((row) => row.name));
   const activeLabels = [.../* @__PURE__ */ new Set(["生活", "工作", ...notesLabels])].filter((name) => !archivedNames.has(name));
   if (notesLabelsVerified) prunePins(new Set(activeLabels));
-  const paintLabels2 = (selector, names, action2, buttonText) => {
+  const paintLabels2 = (selector, names2, action2, buttonText) => {
     const list2 = root2.querySelector(selector);
-    list2.replaceChildren(...names.map((name) => {
+    list2.replaceChildren(...names2.map((name) => {
       const item = document.createElement("li"), text = document.createElement("span"), button3 = document.createElement("button");
       text.textContent = name;
       button3.type = "button";
@@ -29194,13 +29555,13 @@ function ruleShortName(text, max = 22) {
   return sentence.length > max ? sentence.slice(0, max) + "…" : sentence;
 }
 function ruleNames(playbooks = []) {
-  const names = /* @__PURE__ */ new Map();
+  const names2 = /* @__PURE__ */ new Map();
   for (const book3 of playbooks) for (const rule of book3.rules || []) {
-    if (!rule || typeof rule.rule_id !== "string" || names.has(rule.rule_id)) continue;
+    if (!rule || typeof rule.rule_id !== "string" || names2.has(rule.rule_id)) continue;
     const name = ruleShortName(rule.text);
-    if (name && name !== rule.rule_id) names.set(rule.rule_id, name);
+    if (name && name !== rule.rule_id) names2.set(rule.rule_id, name);
   }
-  return names;
+  return names2;
 }
 var EXPERIMENT_SAMPLES, RULE_STATUS_LABELS, measured, mid, namedPattern;
 var init_review_experiments = __esm({
@@ -29213,7 +29574,7 @@ var init_review_experiments = __esm({
       const known3 = values.filter((value) => value !== null && value !== void 0);
       return known3.length ? median(known3) : null;
     };
-    namedPattern = (pattern, names) => names?.has(pattern) ? `${names.get(pattern)}（${pattern}）` : pattern;
+    namedPattern = (pattern, names2) => names2?.has(pattern) ? `${names2.get(pattern)}（${pattern}）` : pattern;
   }
 });
 
@@ -29319,8 +29680,8 @@ function namesOf(data2) {
   if (!nameCache.has(books)) nameCache.set(books, ruleNames(books));
   return nameCache.get(books);
 }
-function patternHtml(pattern, names) {
-  return names.has(pattern) ? `${e(names.get(pattern))} <small class="review-pattern-code">${e(pattern)}</small>` : e(pattern);
+function patternHtml(pattern, names2) {
+  return names2.has(pattern) ? `${e(names2.get(pattern))} <small class="review-pattern-code">${e(pattern)}</small>` : e(pattern);
 }
 function onceOptions(ai2, feature) {
   if (ai2?.options !== feature) return "";
@@ -29399,7 +29760,7 @@ function weeklySection(vm2) {
 }
 function patternSection(data2, vm2) {
   const ai2 = vm2.ai, gate = unavailable(ai2), rows2 = enrichArticles(data2, { account: vm2.account });
-  const labels5 = ai2?.data?.titles || {}, stats2 = patternStats(rows2, labels5), pending = ai2?.data?.pending?.titles || 0, names = namesOf(data2);
+  const labels5 = ai2?.data?.titles || {}, stats2 = patternStats(rows2, labels5), pending = ai2?.data?.pending?.titles || 0, names2 = namesOf(data2);
   const article = (item) => `<li><a class="review-title-button" href="?${e(new URLSearchParams({
     page: "review",
     account: vm2.account,
@@ -29409,8 +29770,8 @@ function patternSection(data2, vm2) {
     <span class="review-note">阅读 ${e(reads(item.reads))}${item.verdict ? " · " + e(item.verdict) : ""}</span></li>`;
   const block2 = (item) => {
     const best = item.articles[0], few = item.count < 3;
-    const code = item.code && !names.has(item.pattern);
-    return `<details class="review-pattern-item"><summary><span class="review-pattern-name">${patternHtml(item.pattern, names)}${code ? ` <small class="review-pattern-code">${e(item.code)}</small>` : ""}${few ? ' <small class="review-pattern-code">样本少</small>' : ""}</span>
+    const code = item.code && !names2.has(item.pattern);
+    return `<details class="review-pattern-item"><summary><span class="review-pattern-name">${patternHtml(item.pattern, names2)}${code ? ` <small class="review-pattern-code">${e(item.code)}</small>` : ""}${few ? ' <small class="review-pattern-code">样本少</small>' : ""}</span>
       <span class="review-pattern-figures"><span><b>${item.count}</b> 篇</span><span>阅读中位数 <b>${e(reads(item.reads))}</b></span>
       <span>点击率 <b>${e(rate2(item.ctr))}</b></span><span>爆款 <b>${item.hits}</b></span></span>
       <span class="review-pattern-example">例：${e(best?.title || "未命名文章")}<span class="review-note">（阅读 ${e(reads(best?.reads))}）</span></span></summary>
@@ -29459,8 +29820,8 @@ function benchmarkAiNote(vm2, id2) {
   return `<div class="review-ai-note">${part("套路", note.pattern)}${part("钩子", note.hook)}${part("题材", note.topic)}${part("可套用", note.template)}</div>`;
 }
 function titlePattern(vm2, row, data2) {
-  const own3 = row.title_pattern, label = own3 || vm2.ai?.data?.titles?.[row.id], names = namesOf(data2);
-  const shown2 = names.has(label) ? names.get(label) : label, origin = own3 ? "已登记的标题套路" : "AI 归类";
+  const own3 = row.title_pattern, label = own3 || vm2.ai?.data?.titles?.[row.id], names2 = namesOf(data2);
+  const shown2 = names2.has(label) ? names2.get(label) : label, origin = own3 ? "已登记的标题套路" : "AI 归类";
   return label ? `<span class="review-pattern-tag${own3 ? "" : " is-ai"}" title="${e(origin + (shown2 === label ? "" : "：" + label))}">${e(shown2)}</span>` : "";
 }
 function runRow(run) {
@@ -30071,8 +30432,8 @@ function dcBytes(value) {
 }
 function dcModules(snapshot, now = Date.now()) {
   const found = new Map((snapshot?.modules || []).map((item) => [item.id, item]));
-  return Object.entries(DC_MODULES).map(([id2, [name, unit, names]]) => {
-    const item = found.get(id2), parts2 = Object.entries(names).map(([key, label]) => ({ key, label, ...item?.parts?.[key] || {} })).filter((part) => dcNumber(part.count) != null);
+  return Object.entries(DC_MODULES).map(([id2, [name, unit, names2]]) => {
+    const item = found.get(id2), parts2 = Object.entries(names2).map(([key, label]) => ({ key, label, ...item?.parts?.[key] || {} })).filter((part) => dcNumber(part.count) != null);
     if (!item?.known || !parts2.length) return { id: id2, name, unit, known: false, total: null, latest: "", parts: [] };
     const total = parts2.reduce((sum, part) => sum + part.count, 0);
     const stamps = parts2.filter((part) => part.latest_kind !== "date").map((part) => dcTime(part.latest)).filter((time3) => time3 != null);
@@ -30136,7 +30497,7 @@ function dcUsage(quota, snapshot, now, pageRows, sample) {
   const rows2 = dcNumber(snapshot?.rows_read);
   if (rows2 != null && read3) lines.push(`最近这次检查读了 ${dcCount(rows2)} 行，约占一天额度的 ${dcShare(rows2 / read3)}`);
   if (dcNumber(pageRows) != null) lines.push(`打开这一页读了 ${dcCount(pageRows)} 行`);
-  const names = {
+  const names2 = {
     review: "内容复盘",
     focus: "专注",
     buddy: "鱼搭子",
@@ -30148,7 +30509,7 @@ function dcUsage(quota, snapshot, now, pageRows, sample) {
     recordings: "录音库",
     diary: "日记"
   };
-  const parts2 = Object.entries(names).filter(([key]) => dcNumber(sample?.[key]) > 0).map(([key, name]) => name + " " + dcCount(sample[key]) + " 行");
+  const parts2 = Object.entries(names2).filter(([key]) => dcNumber(sample?.[key]) > 0).map(([key, name]) => name + " " + dcCount(sample[key]) + " 行");
   if (parts2.length) lines.push("本周期部分查询的读取行数（分批记录，未覆盖全部请求）", parts2.join("、"));
   return { ...dcItem("db-usage", "今天已用的读写量", "unknown", "未核实", "网站里拿不到 Cloudflare 的用量统计，要到 Cloudflare 后台看"), lines };
 }
@@ -31764,13 +32125,66 @@ var init_ai_reports_controller = __esm({
   }
 });
 
+// web/core/named-tab.mjs
+function nameTab(kind) {
+  try {
+    window.name = names[kind];
+  } catch {
+  }
+}
+function visitTab(kind) {
+  const tab = window.open("", names[kind]);
+  if (!tab) return false;
+  let there = false;
+  try {
+    there = tab.location.origin === location.origin && inRoom(tab.location.pathname) === (kind === "room");
+  } catch {
+  }
+  if (!there) tab.location.href = kind === "room" ? "/reading/" : "/";
+  tab.focus();
+  return true;
+}
+function windowHost() {
+  const host = globalThis.window?.__haoduoyuWindows;
+  if (!(host?.version >= 1) || typeof window.chrome?.webview?.postMessage !== "function") return null;
+  return { kind: host.kind, post(message2) {
+    try {
+      window.chrome.webview.postMessage(message2);
+      return true;
+    } catch {
+      return false;
+    }
+  } };
+}
+function ownTabs() {
+  return typeof window !== "undefined" && !window.chrome?.webview && !window.HaoduoyuApp && !window.HaoduoyuNative && !window.Android && Boolean(window.matchMedia?.("(hover:hover) and (pointer:fine)").matches);
+}
+var names, inRoom;
+var init_named_tab = __esm({
+  "web/core/named-tab.mjs"() {
+    names = { desk: "haoduoyu-desk", room: "haoduoyu-reading" };
+    inRoom = (path3) => path3 === "/reading" || path3.startsWith("/reading/");
+  }
+});
+
 // web/reading-room.mjs
 function readingEntry() {
   if (state.me?.login !== true) return "";
-  const title = canOpenTab() ? "书房 · 按住 Ctrl 或 ⌘ 点击可在浏览器新标签页打开" : "书房";
-  return `<button type="button" class="reading-entry" data-action="open-reading" aria-haspopup="dialog" aria-label="书房" title="${title}">
+  const apart = ownTabs() || Boolean(windowHost()), book3 = lately.read()?.title;
+  const name = book3 ? `回到《${e(book3)}》` : "书房";
+  const title = book3 ? name : ownTabs() ? "书房 · 单独一个标签页，再点回到那一页" : !apart && canOpenTab() ? "书房 · 按住 Ctrl 或 ⌘ 点击可在浏览器新标签页打开" : "书房";
+  const label = book3 ? `<span class="reading-return"><small>回到</small><b>《${e(book3)}》</b></span>` : "<span>书房</span>";
+  return `<button type="button" class="reading-entry${book3 ? " has-book" : ""}" data-action="open-reading"${apart ? "" : ' aria-haspopup="dialog"'}
+    aria-label="${name}" title="${title}">
     <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
-    <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>书房</span></button>`;
+    <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>${label}</button>`;
+}
+function repaintEntries() {
+  for (const old of document.querySelectorAll(".reading-entry")) {
+    const template = document.createElement("template");
+    template.innerHTML = readingEntry();
+    if (template.content.firstElementChild) old.replaceWith(template.content.firstElementChild);
+  }
 }
 async function readingModule() {
   const path3 = "/reading/app.js" + (moduleAttempt ? "?retry=" + moduleAttempt : "");
@@ -31817,7 +32231,7 @@ async function loadRoom(current4) {
     ]);
     if (room !== current4) return;
     root2.append(app);
-    current4.view = module.mountReading(root2, readingBack, switchToDesk);
+    current4.view = module.mountReading(root2, readingBack, switchToDesk, { book: lately.read()?.id, onBook: lately.write });
     status.parentElement.hidden = true;
     root2.getElementById("return-home").focus({ preventScroll: true });
   } catch {
@@ -31848,15 +32262,24 @@ function switchToDesk() {
     leavingToDesk = true;
     history.back();
   }
+  repaintEntries();
   Array.from(document.querySelectorAll(".reading-entry")).find((el3) => el3.getClientRects().length)?.focus({ preventScroll: true });
 }
 function openReading(input = {}) {
   if (room || state.me?.login !== true) return;
   const event = input.event || input;
-  if ((event.ctrlKey || event.metaKey) && canOpenTab()) {
+  const host = windowHost();
+  if (host?.kind === "desk" && host.post("open-reading-room")) return;
+  if (!parked && ownTabs()) {
+    nameTab("desk");
+    if (visitTab("room")) return;
+  } else if ((event.ctrlKey || event.metaKey) && canOpenTab()) {
     window.open("/reading/", "_blank", "noopener");
     return;
   }
+  openRoom();
+}
+function openRoom() {
   if (parked) {
     room = parked;
     parked = null;
@@ -31872,13 +32295,13 @@ function openReading(input = {}) {
   dialog.setAttribute("aria-label", "书房");
   dialog.innerHTML = '<div class="reading-wait"><p role="status"></p><button class="btn" type="button">返回工作台</button></div>';
   dialog.querySelector("button").onclick = readingBack;
-  dialog.addEventListener("cancel", (event2) => {
-    event2.preventDefault();
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
     readingBack();
   });
-  dialog.addEventListener("keydown", (event2) => {
-    if (event2.key === "BrowserBack" || event2.altKey && event2.key === "ArrowLeft") return;
-    event2.stopPropagation();
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "BrowserBack" || event.altKey && event.key === "ArrowLeft") return;
+    event.stopPropagation();
   });
   document.body.append(dialog);
   dialog.showModal();
@@ -31889,7 +32312,15 @@ function openReading(input = {}) {
 function pushRoom() {
   history.pushState({ ...history.state, readingRoom: true }, "");
 }
+function resumeReading() {
+  if (!inRoom2 || state.me?.login !== true) return;
+  inRoom2 = false;
+  if (room || parked) return;
+  if (!history.state?.readingRoom) history.replaceState({ ...history.state, readingRoom: true }, "");
+  openRoom();
+}
 function dismissReading() {
+  lately.write(null);
   if (!room && !parked) return;
   const { dialog, load: load2, view: view5 } = room || parked;
   room = parked = null;
@@ -31898,6 +32329,7 @@ function dismissReading() {
   view5?.destroy();
   dialog.close();
   dialog.remove();
+  repaintEntries();
 }
 function readingBack() {
   if (!room) return false;
@@ -31916,17 +32348,37 @@ function readingPopstate() {
     return true;
   }
   if (!room) {
-    if (!history.state?.readingRoom) return false;
-    openReading();
+    if (!history.state?.readingRoom || state.me?.login !== true) return false;
+    openRoom();
   } else if (!room.closing && room.view?.back()) pushRoom();
   else dismissReading();
   return true;
 }
-var room, parked, leavingToDesk, moduleAttempt, readingOpen, canOpenTab;
+var room, parked, leavingToDesk, moduleAttempt, inRoom2, lately, readingOpen, canOpenTab;
 var init_reading_room = __esm({
   "web/reading-room.mjs"() {
     init_state();
+    init_dom();
+    init_named_tab();
     room = null, parked = null, leavingToDesk = false, moduleAttempt = 0;
+    inRoom2 = typeof history !== "undefined" && Boolean(history.state?.readingRoom);
+    if (globalThis.document?.documentElement?.dataset) document.documentElement.dataset.readingWindows = "1";
+    lately = {
+      read() {
+        try {
+          return JSON.parse(sessionStorage.getItem("haoduoyu.reading") || "null");
+        } catch {
+          return null;
+        }
+      },
+      write(book3) {
+        try {
+          if (book3) sessionStorage.setItem("haoduoyu.reading", JSON.stringify(book3));
+          else sessionStorage.removeItem("haoduoyu.reading");
+        } catch {
+        }
+      }
+    };
     readingOpen = () => Boolean(room);
     canOpenTab = () => typeof window !== "undefined" && !window.chrome?.webview && !window.HaoduoyuApp && !window.HaoduoyuNative && !window.Android;
   }
@@ -37863,38 +38315,38 @@ function assembleReviewData(results, { partial = false } = {}) {
 async function prefetchContentReview() {
   const [{ apiNetwork: apiNetwork2 }, { runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
   const reads3 = /* @__PURE__ */ new Map(), { account: account2 } = route();
-  for (const [names, options3] of [[REVIEW_MAIN_RESOURCES, {}], [["playbooks"], { priority: "low" }]]) {
-    const path3 = reviewBundlePath(account2, names), asked = apiNetwork2(path3, { beforeSession: true, suppressAuthRedirect: true, ...options3 });
+  for (const [names2, options3] of [[REVIEW_MAIN_RESOURCES, {}], [["playbooks"], { priority: "low" }]]) {
+    const path3 = reviewBundlePath(account2, names2), asked = apiNetwork2(path3, { beforeSession: true, suppressAuthRedirect: true, ...options3 });
     asked.catch(() => {
     });
     reads3.set(path3, asked);
   }
   reviewEarly = { epoch: runtime2.sessionEpoch, reads: reads3 };
 }
-async function readReviewBundle(read3, names, selectedAccount, options3) {
-  const answer = await read3(reviewBundlePath(selectedAccount, names), options3);
+async function readReviewBundle(read3, names2, selectedAccount, options3) {
+  const answer = await read3(reviewBundlePath(selectedAccount, names2), options3);
   const lists = answer?.resources;
   if (!Number.isSafeInteger(answer?.read_revision) || !lists || typeof lists !== "object")
     throw Object.assign(new Error("网站不能一次读完内容复盘。"), { status: 404 });
-  if (names.some((name) => !Array.isArray(lists[name]))) throw new Error("复盘资料不完整，请重新读取。");
-  return Object.fromEntries(names.map((name) => {
+  if (names2.some((name) => !Array.isArray(lists[name]))) throw new Error("复盘资料不完整，请重新读取。");
+  return Object.fromEntries(names2.map((name) => {
     const found = { items: [], seen: /* @__PURE__ */ new Set(), foreignIds: /* @__PURE__ */ new Set() };
     acceptReviewRows(name, lists[name], selectedAccount, found);
     return [name, { items: found.items, read_revision: answer.read_revision, foreignIds: found.foreignIds }];
   }));
 }
-async function readReviewGroup(read3, names, selectedAccount, current4, options3) {
+async function readReviewGroup(read3, names2, selectedAccount, current4, options3) {
   if (!reviewBundleMissing) {
     try {
-      return await readReviewBundle(read3, names, selectedAccount, options3);
+      return await readReviewBundle(read3, names2, selectedAccount, options3);
     } catch (error2) {
       if (!reviewBundleBroken(error2)) throw error2;
       reviewBundleMissing = true;
     }
     if (!current4()) return null;
   }
-  const lists = await Promise.all(names.map((name) => readReviewCollection(read3, name, selectedAccount, current4)));
-  return lists.includes(null) ? null : Object.fromEntries(names.map((name, index) => [name, lists[index]]));
+  const lists = await Promise.all(names2.map((name) => readReviewCollection(read3, name, selectedAccount, current4)));
+  return lists.includes(null) ? null : Object.fromEntries(names2.map((name, index) => [name, lists[index]]));
 }
 async function readReviewBundles(read3, selectedAccount, current4, { playbooks: peer, revisionNow } = {}, first) {
   const main = readReviewGroup(read3, REVIEW_MAIN_RESOURCES, selectedAccount, current4);
@@ -38714,7 +39166,7 @@ var init_review_controller = __esm({
     REVIEW_PAGE_AHEAD = 3;
     REVIEW_MAIN_RESOURCES = resources.filter((name) => name !== "playbooks");
     reviewBundleMissing = false;
-    reviewBundlePath = (account2, names) => `/review/bundle?account=${encodeURIComponent(account2)}&resources=${names.join(",")}`;
+    reviewBundlePath = (account2, names2) => `/review/bundle?account=${encodeURIComponent(account2)}&resources=${names2.join(",")}`;
     reviewEarly = null;
     reviewBundleBroken = (error2) => error2?.status === 404 || error2?.status >= 500 || error2?.notFromSite === true;
     route = () => reviewRoute(location.href);
@@ -38818,6 +39270,7 @@ function renderShell() {
     "close"
   )}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><button type="button" class="sync-status" data-action="sync-time"></button>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}${readingEntry()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
+  resumeReading();
   paintSyncStatus();
   paintDataCenterAlert();
   syncMenu();
@@ -41693,9 +42146,9 @@ function timeHead(line) {
   return { time: tidy(start) + (end ? "–" + tidy(end) : ""), meta };
 }
 function headingNames(raw) {
-  const names = /* @__PURE__ */ new Set();
-  for (const match of (raw || "").matchAll(/^#{2,6}[ \t]+(.+)$/gm)) names.add(match[1].trim().replace(/\*\*([^*\n]+)\*\*/g, "$1"));
-  return names;
+  const names2 = /* @__PURE__ */ new Set();
+  for (const match of (raw || "").matchAll(/^#{2,6}[ \t]+(.+)$/gm)) names2.add(match[1].trim().replace(/\*\*([^*\n]+)\*\*/g, "$1"));
+  return names2;
 }
 function diarySegments(body4, title = "") {
   const text = diaryText(body4, title), headings = headingNames(body4);
@@ -46207,6 +46660,7 @@ init_ayah_device();
 init_buddy_device();
 init_site_login_account();
 init_todos();
+init_todo_suggest();
 init_todo_templates();
 init_ideas();
 init_fish_buddy();
@@ -46335,6 +46789,7 @@ var actions = {
   "todo-restore": ({ target }) => restoreTodo(target.dataset),
   "todo-make-template": ({ target }) => changeTodoTemplate(target.dataset),
   "todo-remove-template": ({ target }) => changeTodoTemplate(target.dataset, true),
+  "todo-suggest-pick": ({ id: id2 }) => pickTodoSuggest(id2),
   "todo-template-use": ({ id: id2 }) => useTodoTemplate(id2),
   "todo-template-edit": ({ id: id2 }) => editTodoTemplate(id2),
   "todo-template-archive": ({ id: id2 }) => archiveTodoTemplate(id2),
@@ -50434,6 +50889,7 @@ init_router();
 init_review_controller();
 init_state();
 init_todos();
+init_todo_suggest();
 init_todo_templates();
 init_todo_actions();
 init_todo_preferences();
@@ -50451,6 +50907,7 @@ init_fish_buddy_chat2();
 init_touch_feedback();
 var writerDetail = () => $("dialog.writer-detail[open]");
 var buddyMenuOpen = () => state.page === "buddy" && $("#buddy-chat-menu:not([hidden])");
+var todoSuggestOpen = () => state.page === "todos" && $("#todo-suggest");
 function workbenchBack() {
   if (readingBack()) return true;
   const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
@@ -50464,6 +50921,7 @@ function workbenchBack() {
   else if ($(".shell.menu-open")) setMenu(false);
   else if ($(".module-menu[open]")) $(".module-menu[open]").open = false;
   else if (buddyMenuOpen()) buddyChatCloseMenu();
+  else if (closeTodoSuggest()) return true;
   else if (!state.me) return false;
   else if (backToResults()) return true;
   else if (diaryBack()) return true;
@@ -50669,11 +51127,12 @@ function handlePopstate() {
   }
   if (readingPopstate()) return;
   const modal = $("#overlay")?.firstChild;
-  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen()) && undoRouteStep()) {
+  if ((modal || runtime.activePopover || writerDetail() || buddyMenuOpen() || todoSuggestOpen()) && undoRouteStep()) {
     if (runtime.activePopover) closePopover();
     else if (modal) requestCloseModal();
     else if (writerDetail()) writerDetail().close();
-    else buddyChatCloseMenu();
+    else if (buddyMenuOpen()) buddyChatCloseMenu();
+    else closeTodoSuggest();
     return;
   }
   const results = returningToResults();
@@ -50705,6 +51164,7 @@ function registerEvents2() {
   registerAppVoiceButton();
   registerCloudCaptions();
   registerTodosClock();
+  registerTodoSuggest();
   registerTouchPress();
   startAutoSync();
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);

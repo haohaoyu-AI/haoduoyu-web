@@ -77,7 +77,7 @@ async function setup(t,{respond},width=360,height=740){
   await page.route('**/*',route=>{
     const url=route.request().url();
     if(url==='https://reader.test/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width"><body></body>'});
-    if(url==='https://reader.test/reading/schoolcat.webp')return route.fulfill({contentType:'image/webp',path:fileURLToPath(new URL('schoolcat.webp',base))});
+    if(url==='https://reader.test/reading/kitten.webp')return route.fulfill({contentType:'image/webp',path:fileURLToPath(new URL('kitten.webp',base))});
     if(url.startsWith('https://reader.test/api/v1/buddy/chat/reader'))return respond(route);
     errors.push(url);return route.abort();
   });
