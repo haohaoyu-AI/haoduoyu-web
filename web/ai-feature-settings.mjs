@@ -137,7 +137,8 @@ export function registerFeatureSettings() {
     else if(action==='reset-feature')void sendFeature(id,'reset-feature::'+id,{routes:{[id]:null}},'已恢复原来的顺序');
   });
   document.addEventListener('change',event=>{
-    const local=event.target.closest?.('#ai-feature-settings [data-local-asr-preference]');
+    const local=event.target.dataset?.localAsrPreference!==undefined &&
+      event.target.closest?.('#ai-feature-settings [data-local-asr-preference]');
     if(local){
       const ok=setLocalTranscriptionFirst(local.value==='local');
       if(ok)paintFeatures();

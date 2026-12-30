@@ -19751,11 +19751,15 @@ function playerHtml(detail) {
       <button type="button" class="rl-speed" data-rl-action="speed">${ui.speed}×</button></div></div>`;
 }
 function failHtml(detail) {
+  const canUseLocal = canPlay(detail) && state.me?.login, preferred = canUseLocal && localTranscriptionFirst();
+  const local = canUseLocal ? localTranscriptionButton() : "";
+  const apiLabel = canUseLocal ? preferred ? "API 备选 · " : "API 首选 · " : "";
   const tries = Number(detail.attempts) || 0;
   const hint2 = !canPlay(detail) ? "" : detail.mode === "note" ? "可以回听原声。重试出的文字需要你确认后才存进碎碎念。" : "已保留原声，可以回听。";
   return `<div class="rl-fail-box"><b>${icon2("alert", 16, 2.4)} 这条没转成文字</b>
     <p>${esc(recordingMessage(detail.error) || "转写没有完成")}。<br>${hint2}</p>
-    <div class="rl-actions">${canPlay(detail) && state.me?.login ? localTranscriptionButton() : ""}<button class="btn ${canPlay(detail) && localTranscriptionFirst() ? "" : "primary"}" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon2("retry", 16)}${canPlay(detail) && state.me?.login ? localTranscriptionFirst() ? "API 备选 · " : "API 首选 · " : ""}重试转文字</button>
+    <div class="rl-actions">${local}<button class="btn ${preferred ? "" : "primary"}" type="button"
+      data-rl-action="retry" data-id="${esc(detail.id)}">${icon2("retry", 16)}${apiLabel}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除这条</button></div></div>
     <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}${onDevice(detail) ? "不想要了可以从本机移除，移除后找不回。" : "不想要了可以直接删除，30 天内还能在「最近删除」里找回。"}</p>`;
 }
@@ -29077,10 +29081,14 @@ function featureRow(feature, ui2) {
   const service = feature.choices.find((item) => item.provider === feature.now?.provider)?.name;
   const summary3 = feature.off ? "已关闭" : feature.automatic?.enabled && !feature.now ? "自动选用已暂停" : service || (!ui2.keyed ? "未配置" : "暂不可用");
   const fallback = service && !feature.automatic?.enabled && feature.now.provider !== feature.providers[0]?.provider;
+  const localFirst2 = feature.id === "transcribe" && localTranscriptionFirst();
+  const modeLabel = localFirst2 ? "TinyASR 本地优先" : e(summary3);
+  const modeSuffix = localFirst2 ? "" : fallback ? " · 备用" : feature.automatic?.enabled && service ? " · 自动" : "";
+  const apiLabel = feature.id === "transcribe" ? '<p class="ai-tip">下方是现有云端 API 路由（独立于本机 TinyASR 设置）。</p>' : "";
   return `<li class="ai-feature" data-ai-feature-row="${feature.id}">
     <details data-ai-feature-fold="${feature.id}"${open ? " open" : ""}><summary class="ai-settings-line">
       <strong>${e(feature.name)}</strong><span class="ai-service-cost${!service && !feature.off && ui2.keyed || fallback ? " is-warn" : ""}">
-      ${feature.id === "transcribe" && localTranscriptionFirst() ? "TinyASR 本地优先" : e(summary3)}${feature.id === "transcribe" && localTranscriptionFirst() ? "" : fallback ? " · 备用" : feature.automatic?.enabled && service ? " · 自动" : ""}</span>
+      ${modeLabel}${modeSuffix}</span>
       <span class="ai-settings-edit">${feature.fixed && !feature.cloud_captions ? "查看" : "修改"}</span></summary>
     <header>${feature.fixed || draft3 || !ui2.keyed && !feature.automatic ? "" : aiButton(
     feature.automatic ? "模式和模型" : feature.effort_supported ? "选模型和强度" : "选模型",
@@ -29089,7 +29097,7 @@ function featureRow(feature, ui2) {
   )}
     ${ABOUT[feature.id] ? `<p class="ai-tip">${ABOUT[feature.id]}</p>` : ""}</header>
     ${feature.id === "transcribe" ? localTranscriptionSetting() : ""}
-    ${draft3 ? featureEditor(feature, draft3, ui2) : `${feature.id === "transcribe" ? '<p class="ai-tip">下方是现有云端 API 路由（独立于本机 TinyASR 设置）。</p>' : ""}${currentMode(feature, ui2)}${featureSwitch(feature, ui2)}${ui2.messages[feature.id] ? aiMessage(ui2.messages[feature.id]) : ""}`}</details></li>`;
+    ${draft3 ? featureEditor(feature, draft3, ui2) : `${apiLabel}${currentMode(feature, ui2)}${featureSwitch(feature, ui2)}${ui2.messages[feature.id] ? aiMessage(ui2.messages[feature.id]) : ""}`}</details></li>`;
 }
 function renderFeatureRows(box, ui2) {
   const top = "<h2>每个功能用哪家</h2>", { view: view5 } = box;
@@ -29264,7 +29272,7 @@ function registerFeatureSettings() {
     } else if (action2 === "reset-feature") void sendFeature(id2, "reset-feature::" + id2, { routes: { [id2]: null } }, "已恢复原来的顺序");
   });
   document.addEventListener("change", (event) => {
-    const local = event.target.closest?.("#ai-feature-settings [data-local-asr-preference]");
+    const local = event.target.dataset?.localAsrPreference !== void 0 && event.target.closest?.("#ai-feature-settings [data-local-asr-preference]");
     if (local) {
       const ok = setLocalTranscriptionFirst(local.value === "local");
       if (ok) paintFeatures();

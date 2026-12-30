@@ -40,7 +40,7 @@ assets['api-docs']={type:types.html,content:await readFile(resolve(publicRoot,'a
 assets.privacy={type:types.html,content:await readFile(resolve(publicRoot,'privacy.html'),'utf8')};
 const shell=buildStampedShell({indexHtml:assets['index.html'].content,
   swSource:await readFile(resolve(publicRoot,'sw.js'),'utf8'),
-  assets:Object.fromEntries(Object.entries(assets).filter(([name])=>name.endsWith('.css')||
+  assets:Object.fromEntries(Object.entries(assets).filter(([name])=>(name.endsWith('.css')&&name!=='tinyasr-local.css')||
     ['app.js','native-record-pcm.js','skin-init.js','favicon.svg','manifest.webmanifest'].includes(name)).map(([name,asset])=>['/'+name,asset.content]))});
 assets['index.html'].content=shell.indexHtml;assets['sw.js']={type:types.js,content:shell.swSource};
 await writeFile(resolve(publicRoot,'index.html'),shell.indexHtml);

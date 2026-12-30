@@ -1177,11 +1177,15 @@ function playerHtml(detail) {
       <button type="button" class="rl-speed" data-rl-action="speed">${ui.speed}×</button></div></div>`;
 }
 function failHtml(detail) {
+  const canUseLocal=canPlay(detail)&&state.me?.login,preferred=canUseLocal&&localTranscriptionFirst();
+  const local=canUseLocal?localTranscriptionButton():'';
+  const apiLabel=canUseLocal?(preferred?'API 备选 · ':'API 首选 · '):'';
   const tries = Number(detail.attempts) || 0;
   const hint = !canPlay(detail) ? '' : detail.mode === 'note' ? '可以回听原声。重试出的文字需要你确认后才存进碎碎念。' : '已保留原声，可以回听。';
   return `<div class="rl-fail-box"><b>${icon('alert', 16, 2.4)} 这条没转成文字</b>
     <p>${esc(recordingMessage(detail.error) || '转写没有完成')}。<br>${hint}</p>
-    <div class="rl-actions">${canPlay(detail) && state.me?.login ? localTranscriptionButton() : ''}<button class="btn ${canPlay(detail) && localTranscriptionFirst() ? '' : 'primary'}" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon('retry', 16)}${canPlay(detail) && state.me?.login ? (localTranscriptionFirst()?'API 备选 · ':'API 首选 · ') : ''}重试转文字</button>
+    <div class="rl-actions">${local}<button class="btn ${preferred?'':'primary'}" type="button"
+      data-rl-action="retry" data-id="${esc(detail.id)}">${icon('retry', 16)}${apiLabel}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除这条</button></div></div>
     <p class="rl-note">${tries > 1 ? '已经试过 ' + tries + ' 次。' : ''}${onDevice(detail) ? '不想要了可以从本机移除，移除后找不回。'
       : '不想要了可以直接删除，30 天内还能在「最近删除」里找回。'}</p>`;

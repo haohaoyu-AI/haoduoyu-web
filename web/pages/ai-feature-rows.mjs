@@ -140,17 +140,21 @@ function featureRow(feature,ui) {
   const summary=feature.off?'已关闭':feature.automatic?.enabled&&!feature.now?'自动选用已暂停':
     service||(!ui.keyed?'未配置':'暂不可用');
   const fallback=service&&!feature.automatic?.enabled&&feature.now.provider!==feature.providers[0]?.provider;
+  const localFirst=feature.id==='transcribe'&&localTranscriptionFirst();
+  const modeLabel=localFirst?'TinyASR 本地优先':e(summary);
+  const modeSuffix=localFirst?'':fallback?' · 备用':feature.automatic?.enabled&&service?' · 自动':'';
+  const apiLabel=feature.id==='transcribe'?'<p class="ai-tip">下方是现有云端 API 路由（独立于本机 TinyASR 设置）。</p>':'';
   return `<li class="ai-feature" data-ai-feature-row="${feature.id}">
     <details data-ai-feature-fold="${feature.id}"${open?' open':''}><summary class="ai-settings-line">
       <strong>${e(feature.name)}</strong><span class="ai-service-cost${!service&&!feature.off&&ui.keyed||fallback?' is-warn':''}">
-      ${feature.id==='transcribe'&&localTranscriptionFirst()?'TinyASR 本地优先':e(summary)}${feature.id==='transcribe'&&localTranscriptionFirst()?'':fallback?' · 备用':feature.automatic?.enabled&&service?' · 自动':''}</span>
+      ${modeLabel}${modeSuffix}</span>
       <span class="ai-settings-edit">${feature.fixed&&!feature.cloud_captions?'查看':'修改'}</span></summary>
     <header>${feature.fixed||draft||!ui.keyed&&!feature.automatic?'':
     aiButton(feature.automatic?'模式和模型':feature.effort_supported?'选模型和强度':'选模型','edit-feature',
       {id:feature.id,more:` aria-label="${e(feature.name)}：选服务、模型和使用方式"`})}
     ${ABOUT[feature.id]?`<p class="ai-tip">${ABOUT[feature.id]}</p>`:''}</header>
     ${feature.id==='transcribe'?localTranscriptionSetting():''}
-    ${draft?featureEditor(feature,draft,ui):`${feature.id==='transcribe'?'<p class="ai-tip">下方是现有云端 API 路由（独立于本机 TinyASR 设置）。</p>':''}${currentMode(feature,ui)}${featureSwitch(feature,ui)}${
+    ${draft?featureEditor(feature,draft,ui):`${apiLabel}${currentMode(feature,ui)}${featureSwitch(feature,ui)}${
       ui.messages[feature.id]?aiMessage(ui.messages[feature.id]):''}`}</details></li>`;
 }
 export function renderFeatureRows(box,ui) {
