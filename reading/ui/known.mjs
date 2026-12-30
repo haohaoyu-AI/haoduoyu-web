@@ -85,17 +85,6 @@ export function mentions(read,name,{first=3,last=5,room=220}={}){
   const spots=all.length<=first+last?all:[...all.slice(0,first),...all.slice(-last)];
   return {count:all.length,spots};
 }
-/** 每天从旧划线里挑一条。同一天总是同一条，skip 是「换一条」点了几次。没有 AI。 */
-export function pickOld(lines,day,skip=0){
-  if(!lines.length)return null;
-  let seed=0;
-  for(const c of day)seed=(seed*31+c.charCodeAt(0))>>>0;
-  // 每点一次往后走一大步，全部看过一遍之前不重复。
-  const step=Math.max(1,Math.floor(lines.length*.618)),gcd=(a,b)=>b?gcd(b,a%b):a;
-  let jump=step;
-  while(gcd(jump,lines.length)!==1)jump++;
-  return lines[(seed+skip*jump)%lines.length];
-}
 // 只留有意思的相邻两字：带「的、了、是、不」这类字的不算，免得句句都像。
 const idle=new Set('的了是在不我你他她它们这那有就也和与都而之其以于为到说要会能把被从着过得地个一上下里来去很还又没么什吗呢吧啊人');
 function pairs(value){

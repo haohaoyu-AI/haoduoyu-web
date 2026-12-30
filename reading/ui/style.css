@@ -454,14 +454,31 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
 #text.pictures .pdf-page{margin:0 auto}
 .page-words{position:static;padding:30px 24px;color:var(--page-ink);opacity:1}
 #recall{grid-area:1/1;z-index:1;align-self:end;justify-self:center;margin:0 var(--shift) calc(66px + env(safe-area-inset-bottom)) 0;min-height:40px;padding:0 18px;border-radius:20px;border:1px solid var(--line);background:var(--paper);color:var(--accent);font-size:14px;box-shadow:var(--float)}
-#memory{border-bottom:1px solid var(--line);padding:18px 0 10px}
-.memory-line{display:block;width:100%;text-align:left}
-.memory-line q{quotes:none;font:17px/1.8 var(--read);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
-.memory-line small{display:block;margin-top:4px;color:var(--muted);font-size:13px}
-.memory-tools{display:flex;align-items:center;gap:16px;color:var(--muted);font-size:13px}
-.memory-tools button,#memory-on{min-height:40px;font-size:13px;color:var(--accent)}
-#memory:not([hidden])+.rail{margin-top:22px}
-#memory-on{margin:18px auto 0}
+/* 每日金句：一张横卡。左边封面，右边一句话，下面一排按钮。 */
+#quote{display:grid;grid-template-columns:104px minmax(0,1fr);gap:0 28px;align-items:center;margin-top:20px;padding:26px 28px 14px;background:var(--paper);border:1px solid var(--line);border-radius:var(--round);box-shadow:var(--float)}
+#quote .jacket{width:104px}
+.quote-main{min-width:0}
+.quote-kicker{display:flex;align-items:center;gap:8px;margin:0;color:var(--muted);font-size:12px;letter-spacing:.12em}
+.quote-kicker::before{content:'';width:16px;height:2px;border-radius:2px;background:var(--accent)}
+.quote-words{display:block;width:100%;margin:8px 0 10px;padding:4px 0;text-align:left}
+.quote-words q{quotes:none;display:block;font:23px/1.75 var(--serif);text-wrap:pretty;overflow-wrap:anywhere}
+.quote-by{display:flex;flex-wrap:wrap;gap:2px 14px;margin:0;color:var(--muted);font-size:13.5px}
+.quote-by b{font-weight:600;color:var(--ink)}
+.quote-foot{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:20px;padding-top:12px;border-top:1px solid var(--line)}
+.quote-foot small{margin-right:auto;color:var(--muted);font-size:12px}
+.quote-act{min-height:40px;padding:0 15px;border:1px solid var(--line);border-radius:20px;font-size:13px;white-space:nowrap}
+.quote-act:hover{background:var(--fill)}
+.quote-act[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+#quote:not([hidden])+.rail{margin-top:26px}
+@media(max-width:620px){
+ #quote{grid-template-columns:64px minmax(0,1fr);gap:0 16px;margin-top:16px;padding:18px 16px 12px;border-radius:16px;align-items:start}
+ #quote .jacket{width:64px}
+ .quote-words{margin:4px 0 6px}
+ .quote-words q{font-size:18px}
+ .quote-foot{margin-top:14px}
+ .quote-foot small{width:100%}
+ .quote-act{flex:1;padding:0 8px}
+}
 .spots{margin-top:10px;display:grid;gap:4px;color:var(--muted);font-size:13px}
 .spot{display:block;text-align:left;width:100%;padding:8px 0;border-top:1px solid var(--line)}
 .spot b{display:block;font-weight:600;font-size:13px;color:var(--accent)}
@@ -629,11 +646,6 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
 .series-samples .line{font-size:14px;min-height:32px}
 .to-desk.control{padding:0 12px;color:var(--accent);gap:3px;min-width:0;font:500 14px var(--sans);white-space:nowrap}
 .to-desk::before{content:'⇄';margin-right:3px;font-size:16px}
-#library #memory{display:flex;align-items:center;gap:12px;padding:14px 0}
-#library .memory-line{min-width:0;flex:1}
-#library .memory-line q{font:15px/1.55 var(--serif);-webkit-line-clamp:1}
-#library .memory-line small{font-size:12px}
-#library .memory-tools span{display:none}
 @media(max-width:880px){
  #library .rail #filters{flex-basis:100%;order:4}
 }
@@ -650,13 +662,10 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
  #library .rail #filters button{padding:3px 10px}
  #library .shelf-actions{gap:4px}
  #library .shelf-actions #shelf-companion{font-size:13px;padding:0 9px;min-height:36px}
- #library .memory-tools{gap:8px}
- #library .memory-tools button{font-size:12px}
  #organize-bar{font-size:12px;gap:4px}
  #organize-bar button{padding:0 8px;font-size:13px}
  .to-desk.control{font-size:13px;padding:0 6px}
  .to-desk::before{display:none}
- #library .memory-line q{-webkit-line-clamp:2}
 }
 @media(max-width:385px){
  #import span{display:none}

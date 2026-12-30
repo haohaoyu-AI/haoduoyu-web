@@ -16,7 +16,8 @@ import {discover} from './catalog.mjs';
 import {createFinder} from './finder.mjs';
 import {isNote} from '../merge.mjs';
 import {createPickMenu} from './pick-menu.mjs';
-import {gather,pickOld} from './known.mjs';
+import {gather} from './known.mjs';
+import {deal,people,readQuotes} from './quotes.mjs';
 import {guideTool,pageTool,reviewTool} from './book-tools.mjs';
 import {createTutor} from './tutor.mjs';
 import {findInBook} from './reader-selection.mjs';
@@ -56,7 +57,7 @@ const record=$('record'), recordView=$('record-view');
 let organizer,preferences,mind,session, store, sync, reader, companion, tutor, chat, notebook, covers, cloud, finder, recordMenu, opening, locked=false, settling=false;
 // 在书房里就向网站报到。登录、开通和多久说一次，都由下面 bootstrap 里那一段和 chat.warm 管。
 let report=()=>{};
-let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, checked=new Map(), shelf=[], reading=null, own=new Map(), ownNotes=[], memory={};
+let filter='全部', local=[], drive=[], problems=[], weread=[], meta={}, links={}, checked=new Map(), shelf=[], reading=null, own=new Map(), ownNotes=[], quotes={books:new Map(),quotes:[]}, quoteState=null;
 let lastFocus, oldScroll=0, paused=false, wake=()=>{};
 // 从 Obsidian 的摘抄点「回到原文」进来的。
 const wanted=!onBack&&/^#note=([\w-]{8,80})$/.exec(location.hash)?.[1];
@@ -176,7 +177,6 @@ function showResume(){
   link.append(art,el('strong',recent.short),el('small',displayPercent(recent.now.progress)+'%'),el('span','接着读 ›'));
   box.append(link);
 }
-// 旧划线：每天一条，从自己划过的句子里挑。只在本机算，没有 AI，不提醒，可以换、可以关。
 const today=at=>new Date(at+8*3600000).toISOString().slice(0,10);
 // 一本书里划过、想过的，按书里的先后。自己的笔记和微信读书里的是同一句时并成一条。AI 写的不算。
 function linesOf(book,notes=ownNotes){
@@ -193,7 +193,6 @@ function linesOf(book,notes=ownNotes){
     add(short(note.source.quote),short(note.thought),today(note.created||note.updated||Date.now()),note.source.chapterTitle||'',note.source,note.source.chapter||0);
   return out;
 }
-const oldLines=()=>shelf.flatMap(book=>linesOf(book)).filter(line=>line.text.length>=8&&line.date!==today(Date.now()));
 // 整理一本书、找别处相近的句子时，现读一遍笔记，刚划的也算上。
 const gathered=async book=>linesOf(book,await notebook.all()).map(({chapter:title,text,thought})=>({title,text,thought}));
 async function elsewhere(source){
@@ -216,28 +215,65 @@ function review(note){
       await notebook.save({...latest,ai});
     })]});
 }
-async function keepMemory(next){
-  try{
-    for(const btn of $('memory').querySelectorAll('button'))btn.disabled=true;
-    await store.put([['prefs','memory',next]]);
-    memory=next;
-  }catch{notify('没有记住这个设置');}
-  finally{if(!locked)showMemory();}
+// 每日金句：东京程序放好句子，这里每天自己换一句。看过哪些只记在本机；没有句子就整张不显示。
+const quoteBook=q=>{
+  const {title,author,read,local,cover}=quotes.books.get(q.book),id=read&&'weread-'+read;
+  // 有正文的那份优先。都不在书架上，就临时凑一本，只用来画封面、记出处。
+  const mine=shelf.find(b=>local&&b.id===local)||shelf.find(b=>id&&!b.bodyless&&bookIds(b).includes(id))||shelf.find(b=>id&&bookIds(b).includes(id));
+  return {mine,book:mine||{id:local||id,title,short:title,author,bodyless:true,...(read?{read:{id:read,cover}}:{})}};
+};
+const quoteSource=(q,book)=>({bookId:book.id,title:book.title,author:book.author||'',chapter:0,chapterTitle:'',offset:0,paragraph:null,start:null,quote:q.text,from:'weread'});
+const likedNote=q=>ownNotes.find(n=>n.source.quote===q.text&&kindOf(n)!=='bookmark');
+let quoteShown='',quoteBusy=false;
+function showQuote(next=false){
+  const box=$('quote'),day=today(Date.now()),quiet=organizer.active()||!!query.value||filter!=='全部';
+  if(quiet||widget||!quotes.quotes.length){box.hidden=true;return;}
+  const {quote:q,state}=deal(quotes.quotes,quoteState,day,next);
+  if(state!==quoteState){
+    quoteState=state;
+    void store.put([['prefs','quote',state]]).catch(()=>{/* 没记住，下次可能再看到这句 */});
+  }
+  const {mine,book}=quoteBook(q),liked=likedNote(q),face=[q.id,book.id,!!mine,book.read?.cover,!!liked,next].join();
+  box.hidden=false;
+  if(face===quoteShown&&box.firstChild)return;
+  quoteShown=face;
+  const held=box.contains(root.activeElement)&&root.activeElement.dataset.act;
+  const art=jacket(book),words=button('',()=>askQuote(q,book),'quote-words'),foot=el('div',null,'quote-foot'),by=el('p',null,'quote-by');
+  covers(book,art);
+  words.append(el('q',q.text));
+  words.setAttribute('aria-label',q.text+'，问小书童');
+  words.title='问问小书童';
+  by.append(el('b','《'+book.short+'》'),el('span',book.author||''));
+  const act=(name,label,go)=>{const b=button(label,go,'quote-act');b.dataset.act=name;return b;};
+  const like=act('like',liked?'♥ 已喜欢':'♡ 喜欢',()=>likeQuote(q,book));
+  like.setAttribute('aria-pressed',String(!!liked));
+  foot.append(el('small',q.count?people(q.count)+'划过这句':'小书童选'),like,
+    ...(quotes.quotes.length>1?[act('next','换一句',()=>showQuote(true))]:[]),
+    mine?act('read','去读这本',()=>choose(mine)):act('read','找这本书',()=>discover({ui,remote,query:book.title,finder})));
+  const main=el('div',null,'quote-main');
+  main.append(el('p','今日金句','quote-kicker'),words,by);
+  box.replaceChildren(art,main,foot);
+  if(held)box.querySelector('[data-act='+held+']')?.focus({preventScroll:true});
 }
-function showMemory(){
-  const box=$('memory'),day=today(Date.now()),quiet=organizer.active()||!!query.value||filter!=='全部';
-  const lines=quiet?[]:oldLines(),skip=memory.day===day?memory.skip||0:0,line=memory.off?null:pickOld(lines,day,skip);
-  $('memory-on').hidden=!memory.off||!lines.length;
-  box.hidden=!line;
-  box.replaceChildren();
-  if(!line)return;
-  const open=button('',()=>void locate(line.source),'memory-line');
-  open.append(el('q',line.text),el('small','《'+line.book.short+'》'+(line.date?' · '+line.date:'')));
-  const tools=el('div',null,'memory-tools');
-  tools.append(el('span','旧划线'));
-  if(lines.length>1)tools.append(button('换一条',()=>keepMemory({day,skip:skip+1}),'text-button'));
-  tools.append(button('关掉',()=>keepMemory({off:true}),'text-button'));
-  box.append(open,tools);
+function askQuote(q,book){
+  if(tutor.close())return;
+  tutor.open({kind:'ask',source:quoteSource(q,book),sentence:q.text});
+}
+// 喜欢就是摘抄一条，在「全部笔记」里，跟着笔记一起同步。再点一次收回；后来写了字的不替本人删。
+async function likeQuote(q,book){
+  if(quoteBusy)return;
+  quoteBusy=true;
+  try{
+    const now=(await notebook.all()).find(n=>n.source.quote===q.text&&kindOf(n)!=='bookmark');
+    if(!now){
+      await notebook.save({source:quoteSource(q,book),kind:'excerpt'});
+      notify('已收进「全部笔记」');
+    }else if(now.kind==='excerpt'&&!now.thought&&!now.ai&&!now.question&&!now.pendingChat&&now.delivery!=='pending')await notebook.remove(now);
+    else notify('这句在笔记里写过字，没有删，可以去「全部笔记」里改');
+    await countOwn();
+    if(!locked)showQuote();
+  }catch(error){notify(error.message);}
+  finally{quoteBusy=false;}
 }
 function card(book){
   const node=el('article',null,'book');
@@ -279,7 +315,7 @@ function askSame(book){
 function draw(){
   if(locked||!sync||!organizer||page.hidden)return;
   // 整个书架会重画。键盘正停在哪本书、哪个按钮上，画完还停在那里。
-  const held=root.activeElement,area=held&&['resume','memory','filters','books'].map($).find(box=>box.contains(held));
+  const held=root.activeElement,area=held&&['resume','filters','books'].map($).find(box=>box.contains(held));
   const nth=area&&Array.from(area.querySelectorAll('button')).indexOf(held),kept=held?.dataset?.book;
   arrange();
   const result=collect(),q=query.value.trim();
@@ -294,7 +330,7 @@ function draw(){
     return b;
   }));
   showResume();
-  showMemory();
+  showQuote();
   $('note').hidden=!!result.length;
   if(!result.length)$('note').replaceChildren(...(shelf.length?[el('strong',q?'书架里没有这本':'这里暂时没有书'),button('看全部',()=>{filter='全部';query.value='';draw();},'line')]:
     [el('strong','把想读的书放进来'),el('span','把 EPUB、TXT 或文字版 PDF 放进云盘「好多鱼书房」文件夹，这里会自动出现。')]));
@@ -735,8 +771,8 @@ async function bootstrap(){
     else if(!tutor.close())back();
   });
   [local,meta,links]=await Promise.all([store.get('books'),store.get('prefs','meta').then(v=>v||{}),store.get('prefs','links').then(v=>v||{})]);
-  memory=await store.get('prefs','memory').catch(()=>null)||{};
-  $('memory-on').onclick=()=>keepMemory({});
+  quoteState=await store.get('prefs','quote').catch(()=>null);
+  quotes=(await store.get('prefs','quotes').catch(()=>null))?.kept||quotes;
   const saved=await store.get('prefs','cloud').catch(()=>null);
   learnCovers(await store.get('prefs','covers').catch(()=>null));
   if(saved){drive=saved.books||[];problems=saved.problems||[];weread=(await store.get('prefs','weread').catch(()=>null))?.books||[];}
@@ -816,6 +852,7 @@ async function bootstrap(){
       void store.put([['prefs','cloud',{books:drive,problems}]]).catch(()=>{});
       draw();
       if(told)notify('书架已刷新，云盘里有 '+drive.length+' 本能读');
+      void takeQuotes(result.quotes);
       table=readCovers(result.covers).then(fresh=>{if(fresh&&!locked)draw();}).catch(()=>{});
       if(result.weread){
         const old=await store.get('prefs','weread').catch(()=>null);
@@ -831,6 +868,18 @@ async function bootstrap(){
       asked=0;
       if(!locked)$('source-status').textContent='云盘暂时连不上，先显示上次的书架。';
     }finally{await table;covers.settle();}
+  }
+  // 每日金句，版本没变就用本机存着的。认不出、取不到都接着用上次的；云盘里撤掉了才清空。
+  async function takeQuotes(file){
+    try{
+      const old=await store.get('prefs','quotes');
+      if((old?.version||'')===(file?.version||''))return;
+      const got=file?readQuotes(await request('quotes',{slow:true},response=>{if(!response.ok)throw new Error();return response.json();})):{books:new Map(),quotes:[]};
+      if(!got||locked)return;
+      quotes=got;
+      await store.put([['prefs','quotes',{version:file?.version||'',kept:got}]]).catch(()=>{});
+      if(!locked)draw();
+    }catch{/* 下次再取 */}
   }
   // 东京核对好的封面地址，版本没变就用本机存着的。取不到不碍事，封面还有别处可找。返回有没有换。
   async function readCovers(file){
