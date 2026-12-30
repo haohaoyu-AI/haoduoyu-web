@@ -21,7 +21,8 @@ import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTem
 import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
 import { buddyChooseWho, buddyToggleRow, buddyUsePreset, openBuddyTasksModal, reloadBuddy } from "./pages/fish-buddy.mjs";
 import { buddyCompareQuestion,
-  buddyChatApplyDevice, buddyChatCancel, buddyChatChoose, buddyChatCloseMenu, buddyChatDrop, buddyChatHand, buddyChatInspect, buddyChatSave, buddyChatMenu, buddyChatMic,
+  buddyChatApplyDevice, buddyChatCancel, buddyChatChoose, buddyChatCloseMenu, buddyChatDrop, buddyChatHand,
+  buddyChatInspect, buddyChatSave, buddyChatMenu, buddyChatMic,
   buddyChatNew, buddyChatOlder, buddyChatQuickReply, buddyChatRetry, buddyChatRevoke, buddyChatRevokedHere, buddyChatStop, buddyChatVoiceCancel,
   buddyChatVoiceDone, reloadBuddyChat } from "./pages/fish-buddy-chat.mjs";
 import { dataCenterRecheck, dataCenterReload } from "./pages/data-center.mjs";
