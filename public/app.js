@@ -32001,7 +32001,7 @@ var init_reading_room = __esm({
     init_named_tab();
     room = null, parked = null, leavingToDesk = false, moduleAttempt = 0;
     inRoom2 = typeof history !== "undefined" && Boolean(history.state?.readingRoom);
-    if (typeof document !== "undefined" && document.documentElement) document.documentElement.dataset.readingWindows = "1";
+    if (globalThis.document?.documentElement?.dataset) document.documentElement.dataset.readingWindows = "1";
     lately = {
       read() {
         try {

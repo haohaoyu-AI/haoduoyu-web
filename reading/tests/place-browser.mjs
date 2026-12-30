@@ -83,7 +83,7 @@ const cases=[['手机 390',390,760,true],['窄手机 320',320,640,true],['横过
   await page.reload();
   await page.locator('#import:enabled').waitFor();
   is(same(await saved(),before),`${name}：开着小书童关掉页面，存的还是原来的地方`);
-  await page.getByRole('button',{name:/^阅读《合成的书/}).first().click();
+  // 刷新后自己回到这本书。
   await page.locator('#reader:not([hidden]) #text h1').waitFor();
   await page.waitForTimeout(600);
   is(Math.abs(await at(page)-still)<=2,`${name}：再打开停在 ${await at(page)}`);
@@ -367,7 +367,12 @@ const restyled=[[1270,760,false],[390,760,true],[880,700,false,true]].flatMap(([
   }
   if(/关上|翻过|只开关/.test(way)){await shut(page);await page.waitForTimeout(1200);}
   if(way==='翻过再关')spot=await top(page);
-  if(/刷新|后台|书签/.test(way))await page.reload();
+  if(/刷新|后台|书签/.test(way)){
+    // 刷新后自己回到这本书，再退到书架。
+    await page.reload();
+    await page.locator('#reader:not([hidden]) #text h1').waitFor();await page.waitForTimeout(500);
+    await page.locator('#back').evaluate(b=>b.click());
+  }
   else{
     if(way==='连按返回')await page.locator('#back').evaluate(b=>b.click());
     await page.locator('#back').evaluate(b=>b.click());
@@ -435,7 +440,7 @@ restyled.push(...['简体再字号','字号再简体'].flatMap(way=>[[1270,760,f
     await page.waitForTimeout(900);
   }
   await page.reload();await page.locator('#import:enabled').waitFor();
-  await page.getByRole('button',{name:/^阅读《/}).first().click();await page.locator('#reader:not([hidden]) #text h1').waitFor();await page.waitForTimeout(900);
+  await page.locator('#reader:not([hidden]) #text h1').waitFor();await page.waitForTimeout(900);
   is(Math.abs(await high(spot)-spot.at)<4,`${name}，不关就刷新：再打开还在原处 ${spot.at} → ${await high(spot)}`);
   await page.close();
 })),...['关上','刷新'].map(way=>async is=>{

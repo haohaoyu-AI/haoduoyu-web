@@ -8,7 +8,7 @@ let room = null, parked = null, leavingToDesk = false, moduleAttempt = 0;
 // 刷新前这一步历史是不是书房借的。要趁早看：工作台一打开就会改写它。
 let inRoom = typeof history !== "undefined" && Boolean(history.state?.readingRoom);
 // 告诉 Windows 程序：这一版网站会自己说要开哪个窗口，不用替它拦点击。
-if (typeof document !== "undefined" && document.documentElement) document.documentElement.dataset.readingWindows = "1";
+if (globalThis.document?.documentElement?.dataset) document.documentElement.dataset.readingWindows = "1";
 // 正在读哪本，只记在这个标签页里：按钮上写书名，刷新以后还能回到这本。退出登录就忘掉。
 const lately = {
   read() { try { return JSON.parse(sessionStorage.getItem("haoduoyu.reading") || "null"); } catch { return null; } },
