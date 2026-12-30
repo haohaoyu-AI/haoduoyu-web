@@ -185,10 +185,6 @@ test('明说的风格可直接记住，只有同意后才累积可见的偏好�
   assert.equal(fields.personal,true);
   assert.match(fields.fields.quote,/我喜欢先听白话解释/);
   assert.equal(fields.consent.versions.length,2);
-  // 问到自己的事才许东京参考「认识主人」，而且不留本机；平常问书、开了安静模式都不带。
-  const mine=create().enrich({quote:'内容',question:'这和我最近的工作有什么关系'},{bookId:'lib-that'},'follow','这和我最近的工作有什么关系');
-  assert.match(mine.fields.question,/（可参考「认识主人」）/);assert.equal(mine.personal,true);
-  assert.doesNotMatch(fields.fields.question,/认识主人/);
   await tutor.learn('说短一点');
   assert.equal(updates.length,0);
   values.set('tutor',{...settings,learn:true});

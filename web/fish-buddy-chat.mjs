@@ -5,11 +5,7 @@ export const BUDDY_CLI = Object.freeze({
   "cli-opus": "Claude · Opus", "cli-sonnet": "Claude · Sonnet",
   "cli-neon": "反重力 · Gemini Neon", "cli-carbon": "反重力 · Gemini Carbon"
 });
-export const BUDDY_AGENTS = Object.freeze({"agent-aya": "aya", "agent-erha": "erha", "agent-shutong": "shutong"});
-// 顶栏上的三位。小书童没有自己的 Orca 主聊天，要动手的事转给另外两位。
-export const BUDDY_FACES = Object.freeze(["aya", "erha", "shutong"]);
-/** 东京的前台在不在线：三位都报到了才算，原来只有两位的固定助手不算。 */
-export const buddyFront = agents => Boolean(agents?.["agent-shutong"]);
+export const BUDDY_AGENTS = Object.freeze({"agent-aya": "aya", "agent-erha": "erha"});
 export const BUDDY_EFFORT = Object.freeze({low: "低", medium: "中", high: "高", xhigh: "极高"});
 // 主聊天由 Orca 报出实际组合，和固定助手可选的档位分开。
 export const BUDDY_HOME_EFFORT = Object.freeze({...BUDDY_EFFORT, max: "最高", persistent: "持续"});
@@ -28,7 +24,6 @@ export function buddyAgentOptions(agents, who) {
 export const BUDDY_CHAT_PEOPLE = Object.freeze({
   ...Object.fromEntries(Object.entries(BUDDY_CLI).map(([key, name]) => [key, Object.freeze({name})])),
   "agent-aya": Object.freeze({name: "阿雅"}), "agent-erha": Object.freeze({name: "二哈"}),
-  "agent-shutong": Object.freeze({name: "小书童"}), shutong: Object.freeze({name: "小书童"}),
   aya: Object.freeze({name: "阿雅"}), erha: Object.freeze({name: "二哈"})
 });
 export const BUDDY_CHAT_WHO = Object.freeze(["aya", "erha"]);
@@ -40,9 +35,6 @@ const BUDDY_CHAT_TAGS = {progress: "进度", done: "完成", need: "要你确认
 /** 回信开头的小标签。没标的（普通回复）不加标签，不冒充「完成」。 */
 export const buddyChatTag = tag => BUDDY_CHAT_TAGS[tag] || "";
 
-// 没转成的几种原因。只有网站确认排进了那边的主聊天，才说转给了谁。
-const BUDDY_HAND_WHY = {"hand-paused": "接单台现在是暂停的", "hand-silent": "现在联系不上接单台", "hand-off": "那边的主聊天没打开",
-  "hand-busy": "那边排队的已经满了，或者对话刚换过"};
 const buddyChatWhy = (why, name) => ({
   stale: "存下半小时还没被取走，这句作废了，没有送给" + name + "。",
   revoked: "发这句的设备已经撤销，这句没有送出。",
@@ -100,11 +92,6 @@ const buddyChatStage = (stage, name) => ({
  */
 export function buddyChatStatus(message, name, now = Date.now()) {
   const state = message?.state, stop = message?.kind === "stop";
-  if (message?.want && message.state === "failed" && BUDDY_HAND_WHY[message.why])
-    return {tone: "bad", text: "没转给" + BUDDY_CHAT_PEOPLE[message.want].name + "：" + BUDDY_HAND_WHY[message.why] + "。这件事还没人办。", hand: [message.want]};
-  if (message?.front && message.state === "failed" && ["cli-quota", "cli-login", "cli-unavailable", "timeout", "crashed"].includes(message.why))
-    return {tone: "bad", text: message.why === "cli-quota" ? name + "的额度用完了，这句没有答，也没有改用收费的。等恢复后再说，或者直接转给主聊天。" :
-      name + "这句没答上来。可以再说一遍，或者直接转给主聊天。", hand: true};
   if (state === "draft") return {tone: "wait", text: "草稿已单独保留，放回时会保留正在写的另一份。", drop: true};
   if (state === "sending") return {tone: "wait", text: "发送中…", open: true};
   if (state === "unsent") return {tone: "bad", text: message.problem || "不确定这句存没存上。", open: true, check: true};
@@ -138,15 +125,6 @@ export const buddyChatSettled = (messages, outbox) => {
   const known = new Set((messages || []).map(row => row.id));
   return (outbox || []).filter(row => !known.has(row.id));
 };
-
-/** 前台聊天里，已经转进主聊天的那句现在怎样了。只照主聊天那边的状态说。 */
-export function buddyHandLine(row, who) {
-  if (!row?.via || row.role !== "me" || row.kind === "stop") return "";
-  const name = BUDDY_CHAT_PEOPLE[row.via].name, from = row.by && row.by !== who ? "从" + BUDDY_CHAT_PEOPLE[row.by].name + "那里转来 · " : "";
-  if (row.state === "queued") return from + (row.by ? "已转给" + name + "，等它接单" : "等" + name + "接单");
-  if (row.state === "taken") return from + buddyChatStage(row.stage, name);
-  return from ? from.slice(0, -3) : "";
-}
 
 /** 只有本人对话的完整快照能启用主聊天。直连的 desk 只描述它自己。 */
 function buddyHomeSnapshot(data, previous) {
@@ -202,8 +180,6 @@ export function buddyChatApply(view, data, seq) {
   if (!buddyDirect(data.model)) view.home = buddyHomeSnapshot(data, view.home);
   if (!Object.hasOwn(BUDDY_CLI, data.model)) view.agents = data.agents || {};
   view.agentActivity = buddyAgent(data.model) ? data.agentActivity || {} : {};
-  // 前台那一屏顺带说两边主聊天能不能送、哪一位有新回信。别的快照没有这两样，保留上次的。
-  if (data.mains) { view.mains = data.mains; view.news = data.news || {}; }
   for (const who of buddyDirect(data.model) ? [data.model] : BUDDY_CHAT_WHO) {
     const chat = data.chats[who] || {}, before = view.chats[who];
     // 开了新对话：往前翻出来的旧话不再接在这一屏上面。
@@ -235,7 +211,7 @@ export function buddyChatGate({device, can, mode, name, unreachable = false}) {
   if (device !== "allowed") return {blocked: true, why: "unknown", text: "没读到这台设备开没开通，过一会儿再试。"};
   if (unreachable) return {blocked: true, why: "offline", text: "现在连不上网站。写的话留着，连上后再发。"};
   if (can === "agent-option") return {blocked: true, why: "off", text: "原来的模型或强度暂不可用，请重新选择。"};
-  if (can === "cli-offline") return {blocked: true, why: "off", text: name + "暂时没连上，草稿已保留。"};
+  if (can === "cli-offline") return {blocked: true, why: "off", text: name + "暂时未连接，草稿已保留。"};
   if (can === "paused") return {blocked: true, why: "paused", text: "接单台现在是暂停的，发了也没人接。写的话留着，等它恢复。"};
   // 接单台没来过（或太久没来）时，开没开通根本不知道，先说联系不上，别错怪成没开通。
   if (can && can !== "off") return {blocked: true, why: "silent", text: "现在联系不上接单台，发了也送不到" + name + "那里。写的话留着，过一会儿再试。"};
@@ -243,11 +219,8 @@ export function buddyChatGate({device, can, mode, name, unreachable = false}) {
     return {blocked: true, why: "off", text: name + "本人的聊天还没开通，这里发不出去。原来那两类交办在右上角「⋯」的「碎碎念交办记录」里，照旧能用。"};
   return {blocked: false, why: "", text: ""};
 }
-export function buddyChatScope(who, mode, front = false) {
+export function buddyChatScope(who, mode) {
   const person = BUDDY_CHAT_PEOPLE[who];
-  if (front) return who === "agent-shutong" ?
-    "小书童自己能办：查过去的资料、记住或忘掉、记待办和碎碎念、找书存书、整理摘抄。改网站转给阿雅，写文章转给二哈。忘掉之前会先问你。" :
-    "平常聊天" + person.name + "直接回。要动手的事把你的原话转进它的主聊天，进度和结果回到这里。发布、删除、付款、对外发送、改权限仍先问你。";
   if (buddyAgent(who)) return "切换模型从下一条消息生效。同一助手最多参考当前对话最近 48 轮，长对话会减少轮数。只可查阅已配置的资料。";
   if (Object.hasOwn(BUDDY_CLI, who)) return person.name + " 只聊天，最多参考本对话最近 6 轮。切换后可把上个问题放进草稿，再自行发送。";
   if (mode === "all") return "当前连着" + person.name + "本人对话，可直接聊天和交办。发布、删除、付款、对外发送、改权限仍先在聊天里问你。";
@@ -262,9 +235,6 @@ export function buddyChatCanReset(desk, who, epoch = 0) {
   return list.some(slot => Number.isInteger(slot) && slot > epoch);
 }
 
-/** 这一屏里有没有还在找、还在存的书。 */
-export const buddyChatFinding = rows => (rows || []).some(row => row.find?.waiting || row.find?.books?.some(book => book.save?.waiting));
-
 /**
  * 网页端轮询间隔（毫秒）。
  * 有待回消息的第 1 分钟 1.2 秒一次；1–3 分钟 3 秒；3–10 分钟 4 秒；10–30 分钟 10 秒；更久或刚空闲时 20 秒，连续三次没变化时 45 秒。
@@ -273,14 +243,8 @@ export const buddyChatFinding = rows => (rows || []).some(row => row.find?.waiti
 export function buddyChatPollDelay({device, code, again = false, tries = 0, messages = [], now = Date.now(), quiet = false}) {
   if (device === "waiting") return code ? 5000 : 0;
   if (device !== "allowed") return again ? Math.min(20000, 2500 * 2 ** tries) : 0;
-  const all = Array.isArray(messages) ? messages : [], open = all.filter(row => buddyChatIsOpen(row) && !row.via);
-  if (!open.length) {
-    // 转给主聊天的事一办就是几分钟，看得勤没有用，只白读。找书、存书也一样。
-    const away = all.filter(row => row.via && buddyChatIsOpen(row)).map(row => Math.max(0, now - Date.parse(row.at)));
-    if (buddyChatFinding(all)) away.push(60000);
-    if (away.length && Math.min(...away) < 600000) return Math.min(...away) < 60000 ? 4000 : 8000;
-    return quiet && !again ? 45000 : 20000;
-  }
+  const open = (Array.isArray(messages) ? messages : []).filter(buddyChatIsOpen);
+  if (!open.length) return quiet && !again ? 45000 : 20000;
   const held = row => row.state === "taken" && String(row.stage || "").startsWith("hold-");
   const active = open.filter(row => !held(row));
   const pool = active.length ? active : open;
@@ -310,15 +274,11 @@ export function buddyChatProgressLabel(rows) {
  */
 const BUDDY_CHAT_ASKS = [[/删除|删掉|移除/, "确认删除", "先不删"], [/发布|上线/, "确认发布", "先不发"], [/发出|发送|外发/, "确认发出", "先不发"],
   [/付款|支付|扣费/, "确认付款", "先不付"], [/权限/, "确认修改", "先不改"]];
-export function buddyChatConfirmActions(text, ask = "") {
-  // 忘掉一件记着的事：回话要一字不差，东京才认。
-  if (ask === "forget") return [{label: "确认忘掉", reply: "确认忘掉", primary: true}, {label: "先不", reply: "先不", primary: false}];
-  // 隔了很久才点头：前台又问了一句还要不要。
-  if (ask === "late") return [{label: "还要，送过去", reply: "确认", primary: true}, {label: "先不", reply: "先不", primary: false}];
+export function buddyChatConfirmActions(text) {
   const parts = String(text || "").split(/(?<=[。！!？?；;\n])/).map(part => part.trim()).filter(Boolean);
-  const asks = parts.filter(part => /[？?]$/.test(part)), last = asks.length === 1 ? asks[0] : asks.length ? "" : parts.at(-1) || "";
+  const asks = parts.filter(part => /[？?]$/.test(part)), ask = asks.length === 1 ? asks[0] : asks.length ? "" : parts.at(-1) || "";
   // 同一句里前半截常是背景（「正式发出属于对外发送，确认现在发出去吗？」），整句一起看：两种动作同时出现就不猜。
-  const hits = /不|别|取消|撤|还是/.test(last) ? [] : BUDDY_CHAT_ASKS.filter(([words]) => words.test(last));
+  const hits = /不|别|取消|撤|还是/.test(ask) ? [] : BUDDY_CHAT_ASKS.filter(([words]) => words.test(ask));
   const [yes, no] = hits.length === 1 ? hits[0].slice(1) : ["确认继续", "先不用"];
   return [{label: yes, reply: yes, primary: true}, {label: no, reply: no, primary: false}];
 }
@@ -332,7 +292,7 @@ export function buddyChatConfirmActions(text, ask = "") {
 export function buddyChatGroupMessages(list) {
   const rows = Array.isArray(list) ? list : [];
   const finalTo = new Set(rows.filter(r => r.role === "buddy" && r.to && r.tag !== "progress").map(r => r.to));
-  const pending = new Map(), out = [], lastNeed = rows.findLastIndex(r => r.role === "buddy" && r.tag === "need" && !r.from);
+  const pending = new Map(), out = [], lastNeed = rows.findLastIndex(r => r.role === "buddy" && r.tag === "need");
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     if (row.role === "buddy" && row.tag === "progress" && row.to && finalTo.has(row.to)) {
@@ -343,10 +303,7 @@ export function buddyChatGroupMessages(list) {
     if (row.role === "buddy" && row.to && row.tag !== "progress") {
       const folded = pending.get(row.to) || [];
       if (folded.length) pending.delete(row.to);
-      // 主聊天在问的，只看后来有没有回给它、它有没有又问一件。中间跟前台闲聊几句不算回过。
-      const later = rows.slice(i + 1), said = r => r.role === "me" && r.kind !== "stop" && r.state !== "cancelled";
-      const answered = row.tag === "need" && (row.from ? later.some(r => said(r) && r.via === row.from || r.tag === "need" && r.from === row.from) :
-        i !== lastNeed || later.some(said));
+      const answered = row.tag === "need" && (i !== lastNeed || rows.slice(i + 1).some(r => r.role === "me" && r.kind !== "stop" && r.state !== "cancelled"));
       out.push({...row, ...(folded.length ? {foldedProgress: folded} : {}), ...(row.tag === "need" ? {answered} : {})});
       continue;
     }
@@ -359,8 +316,7 @@ export function buddyChatGroupMessages(list) {
 export function buddyChatTypingState(list, now = Date.now()) {
   const rows = Array.isArray(list) ? list : [];
   const isStopping = id => rows.some(r => r.kind === "stop" && r.target === id && !r.stopRetry && r.state !== "cancelled");
-  // 转给主聊天的那句在它自己下面写着办到哪了，不占「正在输入」。
-  const open = rows.filter(r => r.role === "me" && r.kind !== "stop" && !r.via && ["sending", "queued", "taken"].includes(r.state));
+  const open = rows.filter(r => r.role === "me" && r.kind !== "stop" && ["sending", "queued", "taken"].includes(r.state));
   const taken = open.filter(r => r.state === "taken" && !String(r.stage || "").startsWith("hold-"));
   const working = taken.filter(r => r.stage !== "queued");
   if (working.length) {
@@ -378,16 +334,16 @@ export function buddyChatTypingState(list, now = Date.now()) {
 }
 
 /** 顶栏下方的临时轻提示条：正常时返回 null，仅断网、暂停、未开通、额度用完、等批准、排队中或读失败时出现。 */
-export function buddyChatBanner({device, loaded, can, mode, name, unreachable = false, error = "", list = [], main = false}) {
+export function buddyChatBanner({device, loaded, can, mode, name, unreachable = false, error = "", list = []}) {
   if (device !== "allowed" || !loaded) return null;
   if (unreachable) return {tone: "bad", why: "offline", text: "现在连不上网站，写的话留着，连上后再发。"};
   if (can === "checking") return null;
   if (can === "agent-option") return {tone: "warn", why: "off", text: "原来的模型或强度暂不可用，请重新选择。"};
-  if (can === "cli-offline") return {tone: "warn", why: "off", text: name + (main ? "快聊这边暂时没连上，主聊天还在。" : "暂时没连上，稍后再试。")};
+  if (can === "cli-offline") return {tone: "warn", why: "off", text: name + "暂时未连接，请稍后再试或换个模型。"};
   if (can === "paused") return {tone: "warn", why: "paused", text: "接单台已暂停，恢复后会继续处理。"};
   if (can && can !== "off") return {tone: "warn", why: "silent", text: "现在联系不上接单台，过一会儿再试。"};
   if (can === "off" || mode !== "all") return {tone: "warn", why: "off", text: name + "的聊天还没开通，右上角「⋯」可看碎碎念交办。"};
-  const taken = (Array.isArray(list) ? list : []).filter(r => r.role === "me" && r.kind !== "stop" && r.state === "taken" && !r.via);
+  const taken = (Array.isArray(list) ? list : []).filter(r => r.role === "me" && r.kind !== "stop" && r.state === "taken");
   if (taken.some(r => r.stage === "hold-quota"))
     return {tone: "warn", why: "hold-quota", text: name + "当前模型额度已用完，暂时等待中。急用可切另一位聊，或在 Orca 里换模型。"};
   if (taken.some(r => r.stage === "hold-approval"))

@@ -1770,3 +1770,4 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   }
   #content-review .review-more:not(:has(option[value=""]:checked)) { color:var(--accent); font-weight:600; }
 }
+#ai-reports .ai-read-face img.ai-reader-cat { width:72px; height:36px; max-width:none; left:-36px; background:var(--color-surface); }
