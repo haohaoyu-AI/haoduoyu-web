@@ -64,7 +64,7 @@ async function verifyWorker(commit) {
     bytes=await readFile(join(root,'dist/server/index.js'));
     const {build}=await import('esbuild');
     result=await build({absWorkingDir:root,entryPoints:[join(root,'src/worker.mjs')],bundle:true,format:'esm',
-      platform:'neutral',external:['node:*'],target:'es2022',outfile:join(root,'dist/server/index.js'),
+      platform:'neutral',external:['node:*'],target:'es2022',charset:'utf8',outfile:join(root,'dist/server/index.js'),
       write:false,logLevel:'silent'});
   }catch{throw new ReviewFailure('WORKER_SOURCE_CHECK_FAILED');}
   check(result.outputFiles.length===1&&bytes.equals(Buffer.from(result.outputFiles[0].contents)),
