@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {fixture} from './harness.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {handleMcp} from '../src/mcp.mjs';
@@ -230,7 +232,7 @@ test('Grok Bot can register its two fixed callbacks and must still present the c
   assert.match(html,/让 Grok Bot（Cursor） 连接好多鱼工作台/);
   assert.match(html,/同意并连接/);
   const previous=["'self'",'https://claude.ai','https://claude.com','https://agent.meta.ai'];
-  assert.deepEqual(formSources(page),[...previous,'https://www.cursor.com','https://cursor.com']);
+  assert.deepEqual(formSources(page),["'self'"]);
   const device=await consent(local);
   assert.match(await device.text(),/让 本机助理 连接好多鱼工作台/);
   assert.deepEqual(formSources(device),[...previous,'http://localhost:8787']);
@@ -243,5 +245,56 @@ test('Grok Bot can register its two fixed callbacks and must still present the c
     web.replace('https:','http:'),web.replace('cursor.com','cursor.com.example.org')]){
     assert.equal((await register([local,uri])).status,400);
     await assert.rejects(consent(uri),error=>error.status===400);
+  }
+});
+
+test('only Grok web finishes approval with a private HTML navigation and a single-use code',async t=>{
+  const app=await fixture(t),{cookie}=await app.login();
+  const web='https://www.cursor.com/agents/mcp/oauth/callback',state=`"'><script>& +#鱼`;
+  const verifier='v'.repeat(64),challenge=createHash('sha256').update(verifier).digest('base64url');
+  const post=(path,params,headers={})=>app.mf.dispatchFetch(app.origin+path,{method:'POST',redirect:'manual',
+    headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:app.origin,Cookie:cookie,...headers},
+    body:new URLSearchParams(params).toString()});
+  const approve=(redirect_uri,headers)=>post('/oauth/authorize',{response_type:'code',client_id:'synthetic',
+    redirect_uri,state,code_challenge:challenge,code_challenge_method:'S256'},headers);
+
+  assert.equal((await approve(web,{Origin:'https://other.test'})).status,403);
+  assert.equal((await approve(web+'?extra=1')).status,400);
+  const login=await approve(web,{Cookie:''});
+  assert.equal(login.status,200);
+  assert.match(await login.text(),/需要管理员登录/);
+  assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_api_keys').first()).n,0);
+
+  const response=await approve(web);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.has('location'),false);
+  assert.equal(response.headers.get('content-type'),'text/html; charset=utf-8');
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+  assert.equal(response.headers.get('content-security-policy'),"default-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
+  const html=await response.text();
+  const refresh=html.match(/<meta http-equiv="refresh" content="0;url=([^"]+)">/)?.[1];
+  assert.ok(refresh?.endsWith("&amp;"+new URLSearchParams({state}).toString()));
+  assert.ok(!/<script/i.test(html));
+  assert.ok(html.includes(`如果未自动跳转，<a href="${refresh}">请点击继续</a>`));
+  const target=new URL(refresh.replaceAll('&amp;','&'));
+  assert.equal(target.origin+target.pathname,web);
+  assert.equal(target.searchParams.get('state'),state);
+  const code=target.searchParams.get('code');
+  assert.ok(/^[a-f0-9]{64}$/.test(code));
+  const exchange=code_verifier=>post('/oauth/token',{grant_type:'authorization_code',redirect_uri:web,code,code_verifier});
+  assert.equal((await exchange('x'.repeat(64))).status,400);
+  assert.equal((await exchange(verifier)).status,200);
+  assert.equal((await exchange(verifier)).status,400);
+
+  for(const uri of ['https://claude.ai/api/mcp/auth_callback','https://claude.com/api/mcp/auth_callback',
+    'https://chatgpt.com/connector/oauth','https://agent.meta.ai/api/hatch/oauth/callback',
+    'http://localhost:8787/callback','http://127.0.0.1:1455/callback']){
+    const redirect=await approve(uri);
+    assert.equal(redirect.status,302,uri);
+    const location=new URL(redirect.headers.get('location'));
+    assert.equal(location.origin+location.pathname,uri);
+    assert.equal(location.searchParams.get('state'),state);
+    assert.ok(location.searchParams.has('code'));
   }
 });
