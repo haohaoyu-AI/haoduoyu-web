@@ -78,7 +78,7 @@ export function plan(input,{now=new Date(),id=randomUUID()}={}) {
   throw new Error('ACTION');
 }
 
-async function call(token,path,{method='GET',body}={}) {
+export async function call(token,path,{method='GET',body}={}) {
   const headers={authorization:'Bearer '+token,accept:'application/json',...(body?{'content-type':'application/json'}:{})};
   const response=await fetch(API+path,{method,headers,body,redirect:'error',signal:AbortSignal.timeout(60000)});
   let json=null;try {json=JSON.parse(await response.text());} catch {}
@@ -86,7 +86,7 @@ async function call(token,path,{method='GET',body}={}) {
   return json.result;
 }
 // 正式站现在用的那个版本绑的 D1（不写死库编号，跟着线上走）。
-async function database(token,account,worker) {
+export async function database(token,account,worker) {
   const deployments=await call(token,`/accounts/${account}/workers/scripts/${worker}/deployments?per_page=1`);
   const versions=deployments?.deployments?.[0]?.versions||[];
   if(versions.length!==1)throw new Error('ACTIVE_VERSION');

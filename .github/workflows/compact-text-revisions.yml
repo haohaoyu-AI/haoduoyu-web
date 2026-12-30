@@ -1,0 +1,44 @@
+name: Compact text revisions
+# 改词历史的旧行瘦身（2026-12-28）：只能手动运行，要主人点头。先 check，看数对了再 compact；要变回去用 restore。
+# 做法和顺序见 docs/text-revisions.md。运行记录是公开的，脚本只打印条数和大小。
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check = 只看不改；compact = 把旧的整篇改成只存改动处；restore = 原样变回每版整篇
+        required: true
+        type: choice
+        options: [check, compact, restore]
+        default: check
+      max_rows:
+        description: 这一次最多改几行（1 到 5000）。结果里 more 是 true 就再跑一次
+        required: false
+        type: string
+        default: '200'
+permissions:
+  contents: read
+concurrency:
+  # 和发布排同一个队：改写途中不会换版本。
+  group: haoduoyu-cloudflare-production
+  cancel-in-progress: false
+jobs:
+  compact:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: cloudflare-production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Rewrite old revision rows
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+        run: node .github/scripts/compact-text-revisions.mjs
