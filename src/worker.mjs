@@ -6,7 +6,7 @@ import {recordingCapabilities,recordingPath,recordingTools} from './mcp-recordin
 import {addBody,withdrawBody,bodyEnabled,bodyTool} from './diary-body.mjs';
 import {transfers,transferEnabled,transferFor} from './mcp-transfer-tools.mjs';
 import {diaryTransfer,downloadDiaryAudio} from './mcp-transfer.mjs';
-import {weekly,monthly,recordingDate} from './diary-weekly.mjs';
+import {weekly,monthly,yearly,recordingDate} from './diary-weekly.mjs';
 import {enqueueDiary,dispatchDiary} from './diary-delivery.mjs';
 import {driveBinding,museGrant} from './muse.mjs';
 import {museWeek} from './muse-week.mjs';
@@ -203,7 +203,16 @@ async function protectedRead(db,request,route,query,initialRevision,publicActor=
     }
     // ?only=diary-pair-probe：只给日记录音接回的那几行诊断（按主键取，不扫整张表，不带文章标题）。照旧只有管理员能读。
     if(route==='/audit'&&query.only==='diary-pair-probe') {requireAdmin(actor);return json(await pairProbeRows(store));}
-    if(route==='/audit') {requireAdmin(actor);return json((await store.all("SELECT log.*,article.title AS entity_label FROM audit AS log LEFT JOIN articles AS article ON article.id=log.entity_id AND (log.action IN ('POST /articles','PATCH /articles','article.create','article.update') OR log.action='PUT /articles/'||article.id) ORDER BY log.created_at DESC,log.rowid DESC LIMIT 200")).map(({detail_json,...row})=>({...row,detail:JSON.parse(detail_json)})));}
+    if(route==='/audit') {
+      requireAdmin(actor);
+      // 操作记录可见年稿的年份和时间。正文只在单年阅读时返回，备份仍保留原始修订。
+      const rows=await store.all(`SELECT log.id,log.actor,log.action,log.entity_id,log.created_at,
+        CASE WHEN log.action='diary.yearly' THEN '{}' ELSE log.detail_json END AS detail_json,article.title AS entity_label
+        FROM audit AS log LEFT JOIN articles AS article ON article.id=log.entity_id AND
+        (log.action IN ('POST /articles','PATCH /articles','article.create','article.update') OR log.action='PUT /articles/'||article.id)
+        ORDER BY log.created_at DESC,log.rowid DESC LIMIT 200`);
+      return json(rows.map(({detail_json,...row})=>({...row,detail:JSON.parse(detail_json)})));
+    }
     if(route==='/backup') {
       // 美国服务器每天备份用自己的后台钥匙（登录总闸核过、只开这一个读接口），不再用主人的密码登录。
       if(!(actor.kind==='service'&&actor.permissions.includes('backup')))requireAdmin(actor);
@@ -435,6 +444,10 @@ async function handle(request,env,trace) {
         path:'/assistant/monthly',period:'YYYY-MM',read:'GET ?month=YYYY-MM',history:'GET ?month=YYYY-MM&version=1',
         save:'POST',required:['month','markdown','version'],max_chars:6000,
         instructions:'先读当前月稿，初稿版本为 0。修改带上读到的版本号，有冲突先重读再合并。'};
+      if(mcp&&env.DIARY_PAGE==='1')info.yearly_summary={
+        path:'/assistant/yearly',period:'YYYY',read:'GET ?year=YYYY',history:'GET ?year=YYYY&version=1',
+        save:'POST',required:['year','markdown','version'],max_chars:6000,
+        instructions:'只读目标年份的年度总结，初稿版本为 0。修改带上读到的版本号，有冲突先重读再合并。'};
       if(mcp&&env.DIARY_PAGE==='1')info.heart_dialogue_update={name:'update_heart_dialogue',
         method:'PATCH',path:'/assistant/heart-dialogue',required:['date','id','expected_hash','text']};
       if(mcp&&replaceReady) {
@@ -463,6 +476,7 @@ async function handle(request,env,trace) {
       return diaryTransfer(db,request,env,grant);
     }
     const monthlyRoute=route==='/assistant/monthly'&&['GET','POST'].includes(method);
+    const yearlyRoute=route==='/assistant/yearly'&&['GET','POST'].includes(method);
     const weeklyRoute=route==='/assistant/weekly'&&['GET','POST'].includes(method);
     const moveRoute=route==='/assistant/recording-date'&&method==='POST';
     const daysRoute=route==='/assistant/days'&&method==='GET';
@@ -470,7 +484,8 @@ async function handle(request,env,trace) {
     const lineRoute=route==='/assistant/day-line'&&['GET','POST','PUT'].includes(method);
     const bodyRoute=method==='POST'&&['/assistant/diary-body','/assistant/withdraw-body'].includes(route);
     const replaceRoute=route==='/assistant/text-replace'&&['GET','POST'].includes(method);
-    if(replaceRoute||bodyRoute||heartRoute||lineRoute||weeklyRoute||monthlyRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
+    if(replaceRoute||bodyRoute||heartRoute||lineRoute||weeklyRoute||monthlyRoute||yearlyRoute||moveRoute||daysRoute||
+      route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
       route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
       let grant=museGrant(request);
       if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
@@ -509,13 +524,13 @@ async function handle(request,env,trace) {
         if(!grant.mcp)throw fail(404,'NOT_FOUND','接口不存在');
         return diaryDays(db,request,env,grant);
       }
-      if(weeklyRoute||monthlyRoute||moveRoute) {
+      if(weeklyRoute||monthlyRoute||yearlyRoute||moveRoute) {
         // 主人登录或经核实的 MCP 连接。独立服务钥匙仍不可用。
         if(!grant.session&&!grant.mcp||moveRoute&&env.RECORDING_LIBRARY!=='1')throw fail(403,'FORBIDDEN','请由主人登录');
-        if(monthlyRoute) {
+        if(monthlyRoute||yearlyRoute) {
           if(request.headers.has('X-Diary-Owner')&&request.headers.get('X-Diary-Owner')!==recordingScope(grant.userId))
             throw fail(403,'FORBIDDEN','日记归属未确认');
-          return monthly(db,request,grant);
+          return yearlyRoute?yearly(db,request,grant):monthly(db,request,grant);
         }
         return weeklyRoute?weekly(db,request,grant):recordingDate(db,request,grant);
       }
