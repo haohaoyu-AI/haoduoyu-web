@@ -1,4 +1,4 @@
-import {notePageChange,pageRevision} from './page-revision.mjs';
+import {notePageChange} from './page-revision.mjs';
 // 专注记录（多台设备合计、长期保存）、挂件标签设置、待办标签。
 // 数据都归碎碎念主人（DAILY_NOTES_OWNER_ID），读写权限与碎碎念相同：公开工作区免登录可读写，
 // 写入需要同源 + X-Public-Business: 1。时间一律由服务器记，按北京时间切日。
@@ -184,18 +184,9 @@ export async function focusSummary(store,owner,{period='day',date,label}={},now=
 // An unchanged clock needs no history lookup. The token is only a freshness
 // hint: the owner check and both sides of consistentRead still run on every call.
 // Older windows get the full, unchanged response. Active clocks use a precise baseline and server time.
-async function currentFocus(store,request,owner,now,today,revision,db) {
+async function currentFocus(store,request,owner,now,today,revision) {
   const seen=request.headers.get('X-Focus-Check'),marker=today+':'+revision;
   if(seen===marker)return {same:true,marker,server_time:iso(now)};
-  // A continuous run of reading saves or delivery pulses leaves the workbench
-  // unchanged. Focus writes advance its fence. Gaps fall back to global revision.
-  if(seen?.startsWith(today+':')) {
-    const previous=Number(seen.slice(today.length+1));
-    if(Number.isSafeInteger(previous)&&previous>=0&&previous<revision&&seen===today+':'+previous) {
-      const fence=await pageRevision(db,'workbench',revision);
-      if(previous>=fence.page_revision)return {same:true,marker:seen,server_time:iso(now)};
-    }
-  }
   const start=dayStart(today),end=start+DAY,before=iso(start),after=iso(end);
   // One pass instead of two. Keep paused sessions across any number of midnights.
   const rows=await store.all(`SELECT ${fields} FROM matrix_focus_sessions WHERE user_id=? AND deleted_at IS NULL
@@ -216,13 +207,13 @@ async function currentFocus(store,request,owner,now,today,revision,db) {
   return {...current,marker,clock:{today_ms:total,focused_ms:focusedMs(segmentsOf(active),now,active.planned_seconds)}};
 }
 
-async function handleRead(store,request,route,owner,env,origin,query,revision,db) {
+async function handleRead(store,request,route,owner,env,origin,query,revision) {
   await reader(store,request,owner,env,origin);
   await ownerReady(store,owner);
   const now=Date.now(),today=beijingDay(now);
   if(route==='/focus/current') {
     queryFor(query,[]);
-    return currentFocus(store,request,owner,now,today,revision,db);
+    return currentFocus(store,request,owner,now,today,revision);
   }
   if(route==='/focus/summary') {
     queryFor(query,['period','date','label']);
@@ -502,6 +493,6 @@ function saveTodoTag(todoId,input) {
 export async function handleFocus(db,request,route,env,origin,initialRevision) {
   const owner=dailyNotesOwner(env),query=new URL(request.url).searchParams;
   await ensureFocusSchema(db);
-  if(request.method==='GET')return consistentRead(db,async (store,revision)=>json(await handleRead(store,request,route,owner,env,origin,query,revision,db)),initialRevision);
+  if(request.method==='GET')return consistentRead(db,async (store,revision)=>json(await handleRead(store,request,route,owner,env,origin,query,revision)),initialRevision);
   return handleWrite(db,request,route,owner,env,origin);
 }

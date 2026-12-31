@@ -711,11 +711,8 @@ async function handle(db,request,route,env,origin,initialRevision) {
       return json(publicView(kind,row));
     }
     if(kind==='articles') {
+      const rows=await store.all(visibleArticles+filters.where.map(sql=>' AND '+sql).join('')+articleOrder,owner,...filters.args);
       const data=await accountData(store,owner,url.searchParams.has('account')?reviewSpecs.articles.fields.account(url.searchParams.get('account')):null);
-      // Without a date range accountData already read the same ordered articles.
-      const rows=url.searchParams.has('from')||url.searchParams.has('to')
-        ?await store.all(visibleArticles+filters.where.map(sql=>' AND '+sql).join('')+articleOrder,owner,...filters.args)
-        :data.articles;
       const enriched=new Map(enrichArticles(data,{}).map(row=>[row.id,row]));
       const all=rows.map(row=>enriched.get(row.id)).filter(row=>!filters.verdict||(filters.verdict==='pending'?row.verdict===null:row.verdict===filters.verdict)).sort(activityArticles);
       const items=all.slice(filters.offset,filters.offset+100);
