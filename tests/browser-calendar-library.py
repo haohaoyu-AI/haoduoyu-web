@@ -55,7 +55,7 @@ def check(width):
             expect(page.locator('.dj-rating')).to_have_count(25)
             expect(page.locator('[data-points="9"] .dj-rating').first).to_have_text('9')
             expect(page.locator('.dj-stats')).to_contain_text('25 天有分')
-            expect(page.locator('.dj-stats')).to_contain_text('九月漫步')
+            expect(page.locator('.dj-stats')).not_to_contain_text('最近评分')
             grid=page.locator('.dj-days')
             expect(grid.locator('.dj-week-empty')).to_have_count(0)
             box=grid.bounding_box()

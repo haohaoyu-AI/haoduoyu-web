@@ -38,6 +38,7 @@ export function diaryShell() {
       <span class="dj-acts"><button class="dj-btn dj-icon plain" data-dj="calendar" aria-label="打开日历" aria-haspopup="dialog">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
       <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 10h18M7 14h2m2 0h2m2 0h2M7 17h2m2 0h2"/></svg></button>
+      <button class="dj-btn dj-icon plain" data-dj="scores" aria-label="打开打分统计" aria-haspopup="dialog">${icon('chart',20)}</button>
       <span class="dj-order"></span>
       ${noteScope()?`<button type="button" class="dj-btn dj-icon plain" data-nw-shelf="diary" ${tipAttrs('日记素材')}>${icon('tag',19)}</button>`:''}
       <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs('搜日记')}>${icon('search',20)}</button></span></div>
