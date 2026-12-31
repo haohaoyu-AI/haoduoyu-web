@@ -1052,7 +1052,7 @@ for(const code of ['HOME_CHANGED','HOME_EXPIRED'])test(code+' 收起失效的近
 });
 
 // ---- 三位的前台 ----
-const frontCaps=Object.fromEntries(['aya','erha','shutong'].map(who=>['agent-'+who,{'cli-sonnet':['low']}]));
+const frontCaps=Object.fromEntries(['aya','erha','shutong'].map(who=>['agent-'+who,{'cli-astra':['low'],'cli-sol':['low']}]));
 const mains=(can='')=>({aya:{epoch:3,can,busy:false,route:'a'.repeat(32)},erha:{epoch:0,can,busy:null,route:'b'.repeat(32)}});
 async function frontPage(t,{who='agent-aya'}={}) {
   const p=await page(t),view={agents:frontCaps,messages:[],mains:mains(),news:{},activity:{},epoch:0};
@@ -1079,13 +1079,15 @@ test('三个头像，不用选通道和模型。发一句以后边写边出，�
   assert.doesNotMatch(p.chat.renderBuddyChat(),/buddy-direct|对话方式/);
   assert.match(p.menu.innerHTML,/optgroup label="模型直连".*cli-astra.*cli-carbon.*optgroup label="Orca 主聊天"/s);
   assert.equal(p.calls.findLast(c=>c.path==='agent-aya').opts.headers['X-Buddy-Front'],'1');
+  assert.match(p.chat.renderBuddyChat(),/id="buddy-front-model".*buddy-model-select.*Astra.*Sol/);
+  chooseOption(p,'cli-sol:low');
   p.type('今天累不累');
   let sent;
   p.once('agent-aya',{then:done=>{sent=JSON.parse(p.calls.at(-1).opts.body);done(ok({message:{...row(sent.id,sent.text),cli:true}}));}});
   const send=p.chat.submitBuddyChat({form:p.form});
   await settle();
   const path='agent-aya?id='+sent.id;
-  assert.deepEqual([sent.model,sent.effort],['cli-sonnet','low']);
+  assert.deepEqual([sent.model,sent.effort],['cli-sol','low']);
   const asked=()=>p.calls.filter(c=>c.path.startsWith(path)).map(c=>c.path.split('seen=')[1]);
   assert.deepEqual(asked(),['0']);
   await send;
@@ -1105,7 +1107,7 @@ test('三个头像，不用选通道和模型。发一句以后边写边出，�
   assert.match(p.log.innerHTML,/还行，你呢？/);assert.doesNotMatch(p.log.innerHTML,/is-live/);
   // 没听出是要办事的，点一下这句可以自己转。
   p.chat.buddyChatInspect(sent.id);
-  assert.match(p.log.innerHTML,/data-action="buddy-chat-hand" data-id="[^"]+" data-to="aya"[^>]*>转给主聊天去办/);
+  assert.match(p.log.innerHTML,/data-action="buddy-chat-hand" data-id="[^"]+" data-to="aya"[^>]*>交给阿雅办，回这里看结果/);
 });
 
 test('转进主聊天的只照那边的状态说；没转成写明没人办，再转还是原编号；停下、撤回发给主聊天',async t=>{

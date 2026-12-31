@@ -102,9 +102,16 @@ export function buddyChatStatus(message, name, now = Date.now()) {
   const state = message?.state, stop = message?.kind === "stop";
   if (message?.want && message.state === "failed" && BUDDY_HAND_WHY[message.why])
     return {tone: "bad", text: "没转给" + BUDDY_CHAT_PEOPLE[message.want].name + "：" + BUDDY_HAND_WHY[message.why] + "。这件事还没人办。", hand: [message.want]};
-  if (message?.front && message.state === "failed" && ["cli-quota", "cli-login", "cli-unavailable", "timeout", "crashed"].includes(message.why))
-    return {tone: "bad", text: message.why === "cli-quota" ? name + "的额度用完了，这句没有答，也没有改用收费的。等恢复后再说，或者直接转给主聊天。" :
-      name + "这句没答上来。可以再说一遍，或者直接转给主聊天。", hand: true};
+  if (message?.front && state === "failed") {
+    const reason = {
+      "cli-quota": "的额度用完了，这句没有答，也没有改用收费的。可在上方换模型。",
+      "cli-login": "的模型登录失效，请在上方换模型或稍后再试。",
+      "cli-unavailable": "的模型暂时连不上，请在上方换模型或稍后再试。",
+      timeout: "等回复超时了。请先核对回执，避免重复办事。",
+      crashed: "的快聊中断了。请先核对回执，避免重复办事。"
+    };
+    if (Object.hasOwn(reason, message.why)) return {tone: "bad", text: name + reason[message.why], refresh: true};
+  }
   if (state === "draft") return {tone: "wait", text: "草稿已单独保留，放回时会保留正在写的另一份。", drop: true};
   if (state === "sending") return {tone: "wait", text: "发送中…", open: true};
   if (state === "unsent") return {tone: "bad", text: message.problem || "不确定这句存没存上。", open: true, check: true};
@@ -144,7 +151,7 @@ export function buddyHandLine(row, who) {
   if (!row?.via || row.role !== "me" || row.kind === "stop") return "";
   const name = BUDDY_CHAT_PEOPLE[row.via].name, from = row.by && row.by !== who ? "从" + BUDDY_CHAT_PEOPLE[row.by].name + "那里转来 · " : "";
   if (row.state === "queued") return from + (row.by ? "已转给" + name + "，等它接单" : "等" + name + "接单");
-  if (row.state === "taken") return from + buddyChatStage(row.stage, name);
+  if (row.state === "taken") return from + buddyChatStage(row.stage, name) + "，进度和回复会显示在这里";
   return from ? from.slice(0, -3) : "";
 }
 
