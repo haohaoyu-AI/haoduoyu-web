@@ -125,10 +125,10 @@ html[data-reading-settled][data-skin=night] .reading-surface[data-theme]:not([da
  container-type:inline-size;--top:73px;--foot:64px;--column:min(1000px,100% - var(--gutter,0px)*2);--shift:0px}
 /* 放大看时正文比一栏宽，顶栏底栏跟着铺满。 */
 #reader[data-wide]{--column:100%}
-/* 右边放得下按钮但不够宽时，正文这一栏往左让一点。 */
+/* 左边放得下按钮但不够宽时，正文这一栏往右让一点。 */
 #reader[data-rail]{--shift:clamp(0px,1126px - 100cqw,63px)}
 .reader-bar{display:flex;align-items:center;gap:3px;min-height:73px;padding:env(safe-area-inset-top) 13px 0;background:var(--bg);border-bottom:1px solid var(--line);user-select:none}
-#reader>.reader-bar{grid-area:1/1;z-index:2;justify-self:center;width:var(--column);margin-right:var(--shift)}
+#reader>.reader-bar{grid-area:1/1;z-index:2;justify-self:center;width:var(--column);margin-left:var(--shift)}
 #reader>.reader-bar:first-child{align-self:start}
 .reader-bar .control,#reader .controls .control{color:var(--muted)}
 .reader-bar .icon{stroke-width:1.6}
@@ -145,13 +145,13 @@ html[data-reading-settled][data-skin=night] .reading-surface[data-theme]:not([da
 #seek{flex:1;min-width:45px;max-width:530px;height:38px;accent-color:var(--accent);cursor:pointer}
 #percent{font-size:14px;font-variant-numeric:tabular-nums;text-align:center;color:var(--muted);min-width:42px}
 /* 「回到刚才」和从目录跳走后的「回到刚才的位置」：浮在进度条上面，不推动正文。 */
-#review-location,#reader>.contents-return{grid-area:1/1;z-index:1;align-self:end;justify-self:center;display:flex;margin:0 var(--shift) calc(var(--foot) + 8px) 0;
+#review-location,#reader>.contents-return{grid-area:1/1;z-index:1;align-self:end;justify-self:center;display:flex;margin:0 0 calc(var(--foot) + 8px) var(--shift);
  border:1px solid var(--line);border-radius:22px;background:var(--paper);color:var(--accent);box-shadow:var(--float);transition:transform .2s}
 #review-location button,#reader>.contents-return button{padding:0 16px;min-height:42px;font-size:14px;white-space:nowrap}
 #review-location button+button,#reader>.contents-return button+button{border-left:1px solid var(--line)}
 #review-location:not([hidden])~.contents-return{display:none!important}
 #return-position{font-weight:600}
-#viewport{grid-area:1/1;z-index:0;overflow:auto;overscroll-behavior:contain;outline:none;padding-right:var(--shift);scroll-padding:var(--top) 0 var(--foot)}
+#viewport{grid-area:1/1;z-index:0;overflow:auto;overscroll-behavior:contain;outline:none;padding-left:var(--shift);scroll-padding:var(--top) 0 var(--foot)}
 /* 一行放整数个字，每行右边才齐。字号改了，这一栏的宽度不变。 */
 #text{--size:21px;--name:calc(var(--size)*1.5);--sheet:min(1000px,100%);--wide:min(798px,var(--sheet) - clamp(44px,12cqw,202px));--side:calc((var(--sheet) - var(--wide))/2);
  width:var(--sheet);min-height:100%;margin:0 auto;padding:calc(var(--top) + 18px) var(--side) calc(var(--foot) + 64px);
@@ -168,6 +168,19 @@ html[data-reading-settled][data-skin=night] .reading-surface[data-theme]:not([da
 .chapter-no::before{content:attr(data-no);content:attr(data-no)/"";font-size:calc(var(--name)*var(--fit,1))}
 .chapter-name{min-width:0;margin-top:-1px}
 #text p{margin:0 0 1em;white-space:pre-wrap;text-align:justify}
+/* 译文独占一行。只参与显示，选字、划线和定位仍只取原书文字。 */
+#text{--gloss:#257165}
+#text[data-tone=blue]{--gloss:#345e98}
+#text[data-tone=ochre]{--gloss:#95512c}
+[data-theme=night] #text{--gloss:#89d3b7}
+[data-theme=night] #text[data-tone=blue]{--gloss:#9cc5ff}
+[data-theme=night] #text[data-tone=ochre]{--gloss:#efb588}
+#text:not([data-measuring]) .sentence[data-gloss]::after{content:attr(data-gloss);display:block;user-select:none;
+ font:400 max(.76em,14px)/1.7 var(--sans);color:var(--gloss);text-align:start;white-space:pre-wrap;overflow-wrap:anywhere;margin:1px 0 .6em}
+#reader .controls #translate[aria-pressed=true]{background:var(--accent);color:var(--on)}
+#reader #translate[aria-busy] b{border-bottom:2px dotted currentColor}
+@container (max-width:370px){#reader .controls #translate{display:none}}
+@media(max-height:432px){#reader[data-rail] .controls #translate{display:none}}
 #text[data-picked] ::selection{background-color:transparent}
 #text .end{display:flex;margin:1.4em auto 0;min-width:180px;font:16px var(--sans)}
 #text.pdf .pdf-page{position:relative;margin:auto;width:max-content}
@@ -210,8 +223,8 @@ dialog input{width:100%;border-radius:var(--nook);padding:11px 13px;background:v
 /* 电脑：进度条平时收着，鼠标贴到底边、键盘走到时才显出来。收着时只留贴边那一条接鼠标，上面的字才选得到。 */
 #reader[data-bars=off] .pager:not(:has(:focus-visible)){opacity:0;clip-path:inset(calc(100% - 36px) 0 0);transition:opacity .16s,clip-path 0s .16s}
 @media(any-pointer:coarse){#reader[data-bars=off] .pager:not(:has(:focus-visible)){pointer-events:none}}
-/* 右边那列圆按钮。 */
-#reader[data-rail] .controls{position:fixed;bottom:max(20px,min(63px,7vh));left:calc((100cqw - var(--shift) + 1000px)/2 + clamp(7px,(100cqw - 1120px)/2,48px));
+/* 左边那列圆按钮。 */
+#reader[data-rail] .controls{position:fixed;bottom:max(20px,min(63px,7vh));left:calc((100cqw + var(--shift) - 1000px)/2 - clamp(7px,(100cqw - 1120px)/2,48px) - 48px);
  flex-direction:column;gap:clamp(4px,(100vh - 490px)/8,24px)}
 #reader[data-rail] .controls>*{flex:none;width:48px;height:48px;min-width:0;min-height:0;padding:0;border-radius:50%;background:var(--fill);border:1px solid var(--line);box-shadow:var(--float)}
 #reader .controls #toc{font-size:0;gap:0}
@@ -483,7 +496,7 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
 #text.pictures .kicker{margin:0 0 4px}
 #text.pictures .pdf-page{margin:0 auto}
 .page-words{position:static;padding:30px 24px;color:var(--page-ink);opacity:1}
-#recall{grid-area:1/1;z-index:1;align-self:end;justify-self:center;margin:0 var(--shift) calc(66px + env(safe-area-inset-bottom)) 0;min-height:40px;padding:0 18px;border-radius:20px;border:1px solid var(--line);background:var(--paper);color:var(--accent);font-size:14px;box-shadow:var(--float)}
+#recall{grid-area:1/1;z-index:1;align-self:end;justify-self:center;margin:0 0 calc(66px + env(safe-area-inset-bottom)) var(--shift);min-height:40px;padding:0 18px;border-radius:20px;border:1px solid var(--line);background:var(--paper);color:var(--accent);font-size:14px;box-shadow:var(--float)}
 /* 每日金句：一张横卡。左边封面，右边一句话，下面一排按钮。 */
 #quote{display:grid;grid-template-columns:104px minmax(0,1fr);gap:0 28px;align-items:center;margin-top:20px;padding:26px 28px 14px;background:var(--paper);border:1px solid var(--line);border-radius:var(--round);box-shadow:var(--float)}
 #quote .jacket{width:104px}
@@ -714,8 +727,8 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
 .catalog-more{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}
 .catalog-more a{color:var(--accent);font-size:14px;text-decoration:none}
 
-::highlight(hdy-pin){background-color:#f6d98280}
-[data-theme=night] ::highlight(hdy-pin){background-color:#6b5126}
+::highlight(hdy-pin){background-color:#ffdf81;text-decoration:underline #bf871f}
+[data-theme=night] ::highlight(hdy-pin){background-color:#74541b;text-decoration-color:#ffdb83}
 .pin-label{font-size:12px;color:var(--accent)}
 @media(max-width:425px){
  .pick-menu:has([data-act=pin]){width:max-content}
@@ -735,7 +748,7 @@ html[data-reading-settled]:not([data-reading-tools]) #reader#reader[data-bars]>.
 .book-cat[data-pose=yawn] img{margin-left:-600%}
 .book-cat[data-pose=flick] img{margin-left:-700%}
 #reader-tutor.control{width:48px;height:48px;padding:2px}
-/* 电脑上猫坐在右边那列的最上面，不要圆底，约 64 像素。 */
+/* 电脑上猫坐在左边那列的最上面，不要圆底，约 64 像素。 */
 #reader[data-rail] .controls #reader-tutor.control{order:-1;width:64px;height:64px;margin:0 -8px;padding:0;background:transparent;border:0;box-shadow:none;border-radius:var(--nook)}
 /* 窗口刚好放得下这一列时，两边只剩几个像素，猫小一点，不压到纸边。 */
 @media(max-width:1110px){#reader[data-rail] .controls #reader-tutor.control{width:58px;height:58px;margin:0 -5px}}
@@ -781,8 +794,18 @@ html[data-reading-tools] #reader#reader[data-bars=off]>.reader-bar:first-child #
 .tutor .answer[data-writing]>.answer-live{margin:0;position:static}
 .tutor .answer :is(.answer-core,.answer-said){font-size:17px;line-height:1.72}
 .tutor .answer .answer-point{margin-top:6px;line-height:1.8}
-.tutor .tutor-quote{font-size:13px;margin:4px 0 12px;line-height:1.6;border-left-width:2px;align-items:center}
-.tutor .tutor-quote::after{margin-top:0}
+.tutor .tutor-quote{font-size:18px;margin:4px 0 12px;line-height:1.65;color:var(--ink);align-items:flex-start}
+.tutor-quote small,.answer-original::before,.answer-said::before{font:600 12px/1.5 system-ui;color:var(--accent);white-space:nowrap}
+.tutor-quote small{margin-top:6px}
+.tutor .answer :is(.answer-original,.answer-said){position:relative;padding-left:38px}
+.tutor .answer .answer-original{font-size:17px;font-family:serif;margin:16px 0 0;padding-top:12px;border-top:1px solid var(--edge)}
+/* 面板和正文纸张可能不一样，嵌入工作台时也跟面板本身的字色。 */
+.tutor .answer .answer-said{color:color-mix(in srgb,var(--ink,currentColor) 58%,#2b9c87);margin:4px 0 10px}
+.tutor .answer .answer-said::before{color:inherit}
+.answer-original::before,.answer-said::before{position:absolute;left:0;margin-top:5px}
+.answer-original::before{content:"原文";color:inherit;opacity:.72}
+.answer-said::before{content:"译文"}
+.tutor .tutor-quote::after{margin-top:8px}
 .tutor .tutor-chips{gap:6px;align-items:center}
 .tutor .tutor-chips button{padding:0 10px;font-size:13px;min-height:34px}
 .point-to small{flex:none;font-size:12px;font-weight:600;color:var(--accent)}

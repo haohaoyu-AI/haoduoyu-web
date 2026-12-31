@@ -1,3 +1,4 @@
+import {audioFilename} from './recording-download.mjs';
 import {recordingCopy} from './recording-copy.mjs';
 function historyStatusLabel(status) {
   switch(status) {
@@ -251,7 +252,7 @@ export function historyHeading(row) {
   return {title,date,source};
 }
 
-function historyPlayer(card, row, list, active, {toast,wholeAudio,progress}) {
+function historyPlayer(card, row, list, active, {toast,wholeAudio,saveAudio,progress}) {
   const audio = document.createElement('audio'), play = document.createElement('button'), download = document.createElement('button');
   audio.controls = true;
   audio.hidden = true;
@@ -309,12 +310,9 @@ function historyPlayer(card, row, list, active, {toast,wholeAudio,progress}) {
     download.disabled = true;
     download.textContent = '正在下载…';
     try {
-      const link = document.createElement('a');
-      link.href = await wholeAudio(audio.src);
-      link.download = (row.download_title || row.title) + row.extension;
-      if (active() && download.isConnected) link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-    } catch { if (active()) toast('原声没有下载完，请稍后重试', true); }
+      const blob = await wholeAudio(audio.src,undefined,message => { download.textContent = message; });
+      if (active() && download.isConnected) await saveAudio(blob,audioFilename(row.download_title || row.title,row.date,row.extension));
+    } catch (error) { if (active()) toast(error?.message || '原声没有下载完，请稍后重试', true); }
     finally { download.disabled = false; download.textContent = '下载原件'; }
   };
   card.querySelector('.rl-history-actions').append(play,download);

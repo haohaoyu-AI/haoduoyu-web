@@ -5,7 +5,7 @@ import {startPreview} from '../preview.mjs';
 
 const lines=Array.from({length:40},(_,i)=>'第'+(i+1)+'段先说潮水退到了哪里。第'+(i+1)+'段再说船上的灯还亮着，老周坐在石阶上等天亮。');
 const {origin,drive,tutor,close}=await startPreview();
-drive.file('click','点一下 - 小舟.txt',['书名：点一下','作者：小舟','第一章 退潮',...lines].join('\n'));
+for(const name of ['点一下','轻触'])drive.file('click'+name.length,name+' - 小舟.txt',['书名：'+name,'作者：小舟','第一章 退潮',...lines].join('\n'));
 tutor.wait=300;tutor.first=60;
 const browser=await chromium.launch(),errors=[];
 const notes=page=>page.evaluate(async()=>{
@@ -17,14 +17,14 @@ const notes=page=>page.evaluate(async()=>{
     out.push(...req.result.filter(n=>n?.source?.quote!==undefined));
   }
   base.close();
-  return out.filter(n=>n.spot).map(n=>({quote:n.source.quote,precise:!!n.precise}));
+  return out.filter(n=>n.spot).filter(n=>n.source.title===document.querySelector('#current').textContent).map(n=>({quote:n.source.quote,precise:!!n.precise}));
 });
 async function walk(touch){
   const context=await browser.newContext({viewport:touch?{width:390,height:844}:{width:1440,height:900},isMobile:touch,hasTouch:touch}),page=await context.newPage();
   page.setDefaultTimeout(8000);
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto(origin+'/reading/');
-  await page.getByRole('button',{name:'阅读《点一下》',exact:true}).click();
+  await page.getByRole('button',{name:touch?'阅读《轻触》':'阅读《点一下》',exact:true}).click();
   await page.locator('#text p').first().waitFor();
   await page.waitForTimeout(400);
   // 每一帧都看一眼，闪一下也算变了色。
@@ -81,8 +81,26 @@ async function walk(touch){
   const saved=(await notes(page)).find(n=>n.precise);
   assert.equal(saved.quote,chosen,'选中了才记那一句');
   assert.equal(await pressed(),'true');
-  // 存下的那一下、从书签跳过去，短暂提示仍在。
-  assert.ok((await page.evaluate(()=>window.tinted)).includes('hdy-pin'),'存好时仍短暂标出这句');
+  const pin=()=>page.evaluate(()=>[...CSS.highlights.get('hdy-pin')||[]].map(range=>range.toString()).join(''));
+  await page.waitForTimeout(3100);
+  assert.equal(await pin(),chosen,'高亮保留到本人点击');
+  await page.locator('#back').click();
+  await page.getByRole('button',{name:touch?'阅读《轻触》':'阅读《点一下》',exact:true}).click();
+  await page.waitForFunction(()=>CSS.highlights.get('hdy-pin')?.size);
+  assert.equal(await pin(),chosen,'再次进书仍有标记');
+  await page.locator('#text p').nth(6).click();
+  assert.equal(await pin(),'');
+  assert.equal((await notes(page)).find(n=>n.precise).quote,chosen,'收起高亮保留书签');
+  await page.locator('#toc').click();
+  const panel=page.locator('#panel');
+  await panel.getByRole('tab',{name:/^书签/}).click();
+  await panel.getByText('读到这里',{exact:true}).first().click();
+  await page.waitForFunction(()=>CSS.highlights.get('hdy-pin')?.size);
+  await page.locator('#toc').click();
+  await panel.getByRole('tab',{name:/^书签/}).click();
+  await panel.getByRole('button',{name:'取消书签',exact:true}).first().click();
+  await page.waitForFunction(()=>!CSS.highlights.get('hdy-pin')?.size);
+  assert.equal(await pin(),'','从目录取消书签后高亮也要消失');
   await context.close();
   console.log('✓ '+(touch?'触屏':'鼠标')+'：单击不变色，书签没选字记这一屏、选中才记那句');
 }

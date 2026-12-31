@@ -409,6 +409,37 @@ async function playback(source) {
   return {run,shared};
 }
 
+test('只剩一段时详情保留按原段号下载的入口，完整单文件不重复', async () => {
+  const {run} = await playback('haoduoyu');
+  run(`const only=(seq,count,total)=>show({id:'site',mode:'long',title:'合成',started_at:1,status:'done',source:'app',
+    audio_store:'buffer',duration_ms:total,segment_count:1,audio_complete:true,final_count:count,
+    segments:[{seq,start_ms:(seq-1)*5000,duration_ms:5000,status:'done'}]});`);
+  assert.doesNotMatch(run('only(1,1,5000)'),/下载原始分段/);
+  for (const [seq,count,total] of [[1,14,5000],[2,1,5000],[14,14,70000],[1,undefined,70000]]) {
+    const html=run('only('+seq+','+count+','+total+')');
+    assert.match(html,/下载音频/);
+    assert.ok(html.includes('下载原始分段') && html.includes('data-part="0">第 '+seq+' 段</button>'),
+      '应能单独保存原第 '+seq+' 段，应有段数 '+count);
+  }
+});
+
+test('桌面端完整单文件没有多余分段入口，带原始编号的云盘文件仍可单独下载', async () => {
+  const {run} = await playback('haoduoyu');
+  run(`const archived=(name,learned)=>{const detail=withAudio({id:'desk',title:'合成',mode:'long',source:'desktop',
+    started_at:1,status:'done',segment_count:0,segments:[],duration_ms:600000,archive_id:'sample',
+    audio_store:'drive',drive_state:'done',audio_complete:true},{source:'haoduoyu',category:'02-长录音',id:'sample',
+    audio:[{name,url:'/api/v1/drive-archive/recordings/sample/audio/10000000-0000-4000-8000-000000000014'}]});
+    if(learned)learnDuration(detail,detail.segments[0],599.99);
+    return show(detail);
+  };`);
+  for (const learned of [false,true]) {
+    const html=run('archived("音频.mp3",'+learned+')');
+    assert.match(html,/下载音频/);
+    assert.doesNotMatch(html,/下载原始分段/);
+  }
+  assert.match(run('archived("音频-14.mp3",false)'),/data-part="0">第 14 段<\/button>/);
+});
+
 test('录音列表播放、暂停和续播共用详情播放器，已删除的录音不显示播放键', async () => {
   const {run, shared} = await playback('haoduoyu');
   run(`const sample = withAudio(archiveCard(row),row);

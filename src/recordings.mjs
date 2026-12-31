@@ -211,6 +211,16 @@ function uploadReceipt(request,item) {
 }
 async function linkedDetail(db,request,owner,env,{row,segments}) {
   const item=view(row,segments,true,await recordingFolders(db,request,owner,[row],env));
+  // 只读详情复用已取出的收尾回执、长度和摘要。分段行数本身不能证明已经传完。
+  if(request.method==='GET'&&!row.deleted_at&&item.segments) {
+    item.audio_complete=row.lecture?row.final_count!=null:
+      closingDiary(row)||['done','organizing','failed'].includes(row.status)||row.status==='transcribing'&&row.error===QUEUED;
+    if(row.lecture)item.final_count=row.final_count;
+    for(const [i,seg] of segments.entries()) {
+      item.segments[i].bytes=seg.bytes;
+      if(hashedKey(seg))item.segments[i].sha256=seg.audio_key.split(':')[2];
+    }
+  }
   // 归档了、回听还没接好，网站这份原声还在：照没归档时那样回，页面就从网站放。查不成按已归档回。
   if(request.headers.get('x-recording-client')!=='android-v1'&&await playsHeld(db,env,owner,row,segments).catch(()=>false)){
     item.audio_store='buffer';
@@ -1002,10 +1012,9 @@ async function storedSegments(env,segments) {
   return found;
 }
 // 主人回听时，已归档但原声还留着的照样给（held）。归档服务来取的照旧说已经搬走。
-async function segmentAudioResponse(db,env,row,seq,header,held=false) {
+async function segmentAudioResponse(env,row,seg,header,held=false) {
   if(row.audio_store==='drive'&&!(held&&holdable(row)))throw fail(404,'AUDIO_ARCHIVED','音频已经搬到 Drive');
   if(!row.audio_store||row.audio_store==='none')throw fail(404,'AUDIO_MISSING','音频还没传上来');
-  const seg=(await segmentsOf(db,row.id)).find(item=>item.seq===seq);
   const found=seg?await storedSegments(env,[seg]):[];
   if(!found.length&&row.audio_store==='drive')throw fail(404,'AUDIO_ARCHIVED','音频已经搬到 Drive');
   if(!found.length)throw fail(404,'AUDIO_MISSING','音频还没传上来');
@@ -1265,10 +1274,10 @@ async function handleSync(db,request,route,env,origin,revision) {
     const input=diary?await diaryInput(storeFor(db),owner,diary[1]):null;
     return json({items:rows.map(item=>syncItem(item,byRecording.get(item.id))),...(input?.text.trim()?{input}:{})});
   }
-  const {row}=await load(db,owner,(syncAudio||audio||archived)[1]);
+  const {row,segments}=await load(db,owner,(syncAudio||audio||archived)[1],syncAudio?Number(syncAudio[2]):undefined);
   if(row.mode==='note')throw fail(404,'NOT_FOUND','随手记不进 Drive');
   if((audio||syncAudio)&&row.deleted_at)throw fail(404,'NOT_FOUND','没有这条录音');
-  if(syncAudio)return segmentAudioResponse(db,env,row,Number(syncAudio[2]),request.headers.get('range'));
+  if(syncAudio)return segmentAudioResponse(env,row,segments[0],request.headers.get('range'));
   if(audio)return audioResponse(db,env,row,request.headers.get('range'));
   let body;
   try {body=JSON.parse(new TextDecoder().decode(raw));} catch {throw fail(400,'VALIDATION_ERROR','归档回执无法读取');}
@@ -1307,7 +1316,8 @@ export async function handleRecordings(db,request,route,env,origin,revision) {
       return finishReceipt(saved,false);
     }
   }
-  const loaded=await load(db,owner,id,segment?Number(segment[2]):undefined);
+  const selected=segment||segmentAudio;
+  const loaded=await load(db,owner,id,selected?Number(selected[2]):undefined);
   const grant=museGrant(request);
   if(grant&&loaded.row.deleted_at&&!(grant.mcp&&action?.[2]==='restore'&&request.method==='POST'))throw fail(404,'NOT_FOUND','没有这条录音');
   if(protectedDelete(loaded.row)&&action?.[2]!=='restore') {
@@ -1321,7 +1331,7 @@ export async function handleRecordings(db,request,route,env,origin,revision) {
   }
   if(segmentAudio) {
     if(request.method!=='GET')throw fail(404,'NOT_FOUND','录音接口不存在');
-    return segmentAudioResponse(db,env,loaded.row,Number(segmentAudio[2]),request.headers.get('range'),true);
+    return segmentAudioResponse(env,loaded.row,loaded.segments[0],request.headers.get('range'),true);
   }
   if(segment) {
     if(request.method!=='PUT')throw fail(404,'NOT_FOUND','录音接口不存在');

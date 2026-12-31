@@ -68,7 +68,7 @@ function pageExcerpt(layer,range){
   return {quote:text,paragraph:null,start:null,sentence:sentenceAt(flat,before.length,before.length+text.length),context:''};
 }
 
-// 一行里被选中的部分。段落只有一个文字节点；章名的号和字分在两处，按整行的位置来算。
+// 一行里被选中的部分。章名的号和字、分句的原文都可能在不同节点里，按整行的位置来算。
 function cut(line,range){
   const walker=document.createTreeWalker(line,NodeFilter.SHOW_TEXT);
   let value='',part='',from=0;
@@ -106,9 +106,29 @@ export function excerpt(text,range){
   if(quote.trim())return {quote,paragraph,start,sentence,context};
 }
 
+// 逐句翻译时每句一个 span。偏移仍按整段原文计，译文不进入选区、笔记或朗读。
+export function textPoint(line,offset,end=false){
+  const first=line.firstChild;
+  if(first?.nodeType===3)return [first,offset];
+  for(const part of line.children){
+    const node=part.firstChild;
+    if(!node?.length)continue;
+    if(offset<node.length||end&&offset===node.length)return [node,offset];
+    offset-=node.length;
+  }
+  return [line,line.childNodes.length];
+}
+export function paragraphOffset(range){
+  const node=range.startContainer,parent=node.parentElement;
+  if(parent.localName==='p')return range.startOffset;
+  const before=document.createRange();
+  before.selectNodeContents(parent.closest('p'));
+  before.setEnd(node,range.startOffset);
+  return before.toString().length;
+}
 // 把一条笔记的原文找回到正在显示的这一章。先看记下的位置，对不上再在附近找，仍找不到就不画。
 export function locateQuote(text,source){
-  const lines=Array.from(text.querySelectorAll('p')).filter(p=>p.firstChild?.nodeType===3);
+  const lines=Array.from(text.querySelectorAll('p')).filter(p=>p.firstChild?.nodeType===3||p.firstElementChild?.classList.contains('sentence'));
   const parts=String(source.quote||'').split('\n').filter(Boolean);
   if(!parts.length||!lines.length)return [];
   const fits=(at,from)=>parts.every((part,i)=>{
@@ -128,9 +148,9 @@ export function locateQuote(text,source){
   }
   if(at<0)return [];
   return parts.map((part,i)=>{
-    const node=lines[at+i].firstChild,begin=i?0:from,range=document.createRange();
-    range.setStart(node,begin);
-    range.setEnd(node,Math.min(node.length,begin+part.length));
+    const line=lines[at+i],begin=i?0:from,range=document.createRange();
+    range.setStart(...textPoint(line,begin));
+    range.setEnd(...textPoint(line,begin+part.length,true));
     return range;
   });
 }

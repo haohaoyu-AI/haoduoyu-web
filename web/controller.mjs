@@ -139,8 +139,8 @@ class="sidebar" aria-label="主要导航"><div class="sidebar-brand"><a \
 href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}" class="brand" data-nav="review">\
 <span class="brand-mark" aria-hidden="true"></span><span class="brand-title">好多鱼工作台</span></a>\
 <button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
- "close")}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" \
-aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button>\
+ "close")}</button><button class="icon-button sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" \
+aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}</button></div>\
 <nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div \
 class="sidebar-bottom"><button type="button" class="sync-status" data-action="sync-time"></button>${settingsNavigation()}</div>\
 </aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">\

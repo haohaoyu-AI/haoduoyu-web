@@ -1,6 +1,7 @@
 // 把回答排成一眼能看懂的样子：核心回答最醒目，要点紧跟，其余收进「展开看看」。
 // 模型没按格式写时照常全部显示，不丢字。写的过程中反复调用，只补新写出来的字，不重画，正在选的字不会被冲掉。
 import {el} from './common.mjs';
+import {pairLines} from './translation.mjs';
 
 // 模型偶尔还是会带上星号和井号，显示前去掉，内容不动。
 export const tidy=text=>text.replace(/\r\n?/g,'\n').replace(/^\s{0,3}#{1,6}\s+/gm,'').replace(/\*\*([^*\n]+)\*\*/g,'$1')
@@ -124,13 +125,20 @@ export function createView(shape,{open=false}={}){
       linked=true;
     }
   }
-  function paint(text){
+  function paint(text,quote){
     if(linked){
       for(const line of lines.splice(0))line.remove();
       more.replaceChildren(document.createTextNode(''));
       linked=false;
     }
     const found=readAnswer(text,shape);
+    if(quote&&found.blocks[0]?.[0]==='said')found.blocks=pairLines(found.blocks,quote);
+    else if(quote&&shape==='core'){
+      // 早期的答复直接交替写原句和白话，没有总标题。逐字核对成功后才拆分。
+      const raw=text.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>['said',s]);
+      const paired=pairLines(raw,quote,true);
+      if(paired!==raw){found.blocks=paired;found.rest='';}
+    }
     for(const [i,[kind,words,term='']] of found.blocks.entries()){
       if(!lines[i]){
         const line=el('p'),name=el('b');
@@ -140,6 +148,8 @@ export function createView(shape,{open=false}={}){
       }
       const line=lines[i],style='answer-'+kind;
       if(line.className!==style)line.className=style;
+      if(kind==='original'||kind==='said')line.setAttribute('aria-label',kind==='original'?'原文':'译文');
+      else line.removeAttribute('aria-label');
       line.firstChild.hidden=!term;
       write(line.firstChild.firstChild,term);
       write(line.lastChild,words);
