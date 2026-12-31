@@ -59,10 +59,15 @@ export async function openScoreStats(view,month) {
     return paint(view,statsTab);
   }
   paint(view,statsTab);
-  const data = await (view.scoreLoad ??= loadDays(view));
-  if (view.scores !== s || view.signal.aborted || !view.root.isConnected || !data) return;
-  view.scoreLoad = null;
-  if (!data.partial) view.scoreTable = data;
+  const request = view.scoreLoad ??= loadDays(view);
+  const data = await request;
+  if (view.signal.aborted || !view.root.isConnected) return;
+  // 切到月历时也要清掉失败请求。旧弹窗的回执不能清掉新弹窗的请求。
+  if (view.scoreLoad === request) {
+    view.scoreLoad = null;
+    if (data && !data.partial) view.scoreTable = data;
+  }
+  if (view.scores !== s || !data) return;
   Object.assign(s,data);
   const active = document.activeElement;
   const close = active?.matches('.dj-scores header [data-dj="unpick"]');

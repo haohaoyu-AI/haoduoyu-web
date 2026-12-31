@@ -140,6 +140,23 @@ async function delayed(page,io) {
   assert(io.months-count<=1,'读取失败时禁止轮询历史月份');
   await el(tab('month')).click();
   await el('.dj-days').waitFor();
+  // 请求失败时已切回月历，恢复后第一次进入统计就重新读取。
+  io.hold = Promise.withResolvers();
+  const started = page.waitForRequest(r=>r.url().endsWith('/daily-scores?all=1'));
+  await el(tab('stats')).click();
+  await started;
+  await el(tab('year')).click();
+  const failed = page.waitForResponse(r=>r.url().endsWith('/daily-scores?all=1'));
+  io.hold.resolve();
+  const reply = await failed;
+  assert.equal(reply.status(),503);
+  await reply.finished();
+  await el('.dj-months').waitFor();
+  io.hold = null;
+  io.fail = false;
+  await el(tab('stats')).click();
+  await el('.ds-over').waitFor();
+  assert.equal(await el('.dj-scores [role=status]').count(),0,'恢复联网后的第一次切回不能复用失败结果');
 }
 async function walk(browser,origin,today,width,height) {
   const errors = [], mobile = width<768;
@@ -204,7 +221,7 @@ async function walk(browser,origin,today,width,height) {
   if (width===360) {
     const count = io.all;
     await delayed(page,io);
-    assert.equal(io.all-count,2);
+    assert.equal(io.all-count,4);
   }
   assert.deepEqual(errors,[]);
   await ctx.close();

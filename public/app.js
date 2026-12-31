@@ -41150,10 +41150,14 @@ async function openScoreStats(view5, month) {
     return paint3(view5, statsTab);
   }
   paint3(view5, statsTab);
-  const data2 = await (view5.scoreLoad ??= loadDays(view5));
-  if (view5.scores !== s || view5.signal.aborted || !view5.root.isConnected || !data2) return;
-  view5.scoreLoad = null;
-  if (!data2.partial) view5.scoreTable = data2;
+  const request2 = view5.scoreLoad ??= loadDays(view5);
+  const data2 = await request2;
+  if (view5.signal.aborted || !view5.root.isConnected) return;
+  if (view5.scoreLoad === request2) {
+    view5.scoreLoad = null;
+    if (data2 && !data2.partial) view5.scoreTable = data2;
+  }
+  if (view5.scores !== s || !data2) return;
   Object.assign(s, data2);
   const active6 = document.activeElement;
   const close = active6?.matches('.dj-scores header [data-dj="unpick"]');
