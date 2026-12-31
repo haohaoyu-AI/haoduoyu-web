@@ -102,16 +102,9 @@ export function buddyChatStatus(message, name, now = Date.now()) {
   const state = message?.state, stop = message?.kind === "stop";
   if (message?.want && message.state === "failed" && BUDDY_HAND_WHY[message.why])
     return {tone: "bad", text: "没转给" + BUDDY_CHAT_PEOPLE[message.want].name + "：" + BUDDY_HAND_WHY[message.why] + "。这件事还没人办。", hand: [message.want]};
-  if (message?.front && state === "failed") {
-    const reason = {
-      "cli-quota": "的额度用完了，这句没有答，也没有改用收费的。可在上方换模型。",
-      "cli-login": "的模型登录失效，请在上方换模型或稍后再试。",
-      "cli-unavailable": "的模型暂时连不上，请在上方换模型或稍后再试。",
-      timeout: "等回复超时了。请先核对回执，避免重复办事。",
-      crashed: "的快聊中断了。请先核对回执，避免重复办事。"
-    };
-    if (Object.hasOwn(reason, message.why)) return {tone: "bad", text: name + reason[message.why], refresh: true};
-  }
+  if (message?.front && message.state === "failed" && ["cli-quota", "cli-login", "cli-unavailable", "timeout", "crashed"].includes(message.why))
+    return {tone: "bad", text: message.why === "cli-quota" ? name + "的额度用完了，这句没有答，也没有改用收费的。等恢复后再说，或者直接转给主聊天。" :
+      name + "这句没答上来。可以再说一遍，或者直接转给主聊天。", hand: true};
   if (state === "draft") return {tone: "wait", text: "草稿已单独保留，放回时会保留正在写的另一份。", drop: true};
   if (state === "sending") return {tone: "wait", text: "发送中…", open: true};
   if (state === "unsent") return {tone: "bad", text: message.problem || "不确定这句存没存上。", open: true, check: true};
@@ -151,7 +144,7 @@ export function buddyHandLine(row, who) {
   if (!row?.via || row.role !== "me" || row.kind === "stop") return "";
   const name = BUDDY_CHAT_PEOPLE[row.via].name, from = row.by && row.by !== who ? "从" + BUDDY_CHAT_PEOPLE[row.by].name + "那里转来 · " : "";
   if (row.state === "queued") return from + (row.by ? "已转给" + name + "，等它接单" : "等" + name + "接单");
-  if (row.state === "taken") return from + buddyChatStage(row.stage, name) + "，进度和回复会显示在这里";
+  if (row.state === "taken") return from + buddyChatStage(row.stage, name);
   return from ? from.slice(0, -3) : "";
 }
 
@@ -195,21 +188,6 @@ export function buddyHomeTimeline(rows, recent) {
   return buddyChatMerge(rows, extra);
 }
 
-// 同一授权、同一轮的旧快照不能把终态改回排队。正式回信或转进主聊天时，采用整屏里的完整记录。
-function buddyKeepReceipts(previous, messages) {
-  const keep = new Set();
-  for (const row of previous) {
-    if (!row.cli || row.role !== "me" || !["done", "failed", "cancelled"].includes(row.state)) continue;
-    const next = messages.find(item => item.id === row.id);
-    if (next ? next.cli && !next.via && ["queued", "taken"].includes(next.state) : row.receipt) {
-      keep.add(row.id);
-      keep.add(row.id + ":answer");
-    }
-  }
-  if (!keep.size) return messages;
-  return buddyChatMerge(messages.filter(row => !keep.has(row.id)), previous.filter(row => keep.has(row.id)));
-}
-
 /**
  * 读回来的一份该不该用：只用比手上那份更晚发出去的请求的回话。
  * 慢的旧回话晚到（比如切到后台前发的），不会把新的盖回去。返回 true 表示用了。
@@ -230,11 +208,7 @@ export function buddyChatApply(view, data, seq) {
     const chat = data.chats[who] || {}, before = view.chats[who];
     // 开了新对话：往前翻出来的旧话不再接在这一屏上面。
     if (before.epoch !== (chat.epoch || 0)) { view.older[who] = []; view.olderMore[who] = null; }
-    const rows = Array.isArray(chat.messages) ? chat.messages : [];
-    const same = buddyAgent(who) && view.grant && view.grant === data.grant && before.epoch === (chat.epoch || 0);
-    const messages = same ? buddyKeepReceipts(before.messages, rows) : rows;
-    if (messages !== rows) view.tag = "";
-    view.chats[who] = {epoch: chat.epoch || 0, more: chat.more === true, messages};
+    view.chats[who] = {epoch: chat.epoch || 0, more: chat.more === true, messages: Array.isArray(chat.messages) ? chat.messages : []};
     view.can[who] = typeof data.can?.[who] === "string" ? data.can[who] : "silent";
     view.outbox[who] = buddyChatSettled(view.chats[who].messages, view.outbox[who]);
   }
