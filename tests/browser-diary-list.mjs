@@ -82,6 +82,11 @@ try {
     const frame=el('.dj-calendar'),title=el('.dj-calendar-title'),tag=el('.dj-week-tag[data-week="2025-09-15"]');
     const monthTag=el('.dj-period .dj-month-tag'),monthCell=el('.dj-months [data-value="9"]');
     const waitMotion=()=>page.waitForFunction(()=>!document.querySelector('.dj-calendar-body[inert]'));
+    // 弹窗到下一帧才取得焦点，过早按 Esc 会把下面的日历也关掉。
+    const closeSummary=async()=>{
+      await el('#overlay .modal-head [data-action=close-modal]:focus').waitFor();
+      await page.keyboard.press('Escape');
+    };
     await el('.dj-calendar [data-dj=unpick]').focus();
     await page.keyboard.press('Shift+Tab');
     // 评分和书签可能分别重绘日历。在同一次页面求值中查当前节点和焦点，不拿已被替换的节点核对。
@@ -144,7 +149,7 @@ try {
     await el('#monthly').getByText('月稿最后一句。').waitFor();
     assert.equal(await el('#monthly button').count(),0);
     await shot('month-detail');
-    await page.keyboard.press('Escape');
+    await closeSummary();
     assert(await focused('.dj-period .dj-month-tag'));
     const animate=async (button,folding)=>button.evaluate((node,fold)=>{
       node.click();
@@ -164,11 +169,19 @@ try {
     await waitMotion();
     assert.deepEqual(await frame.boundingBox(),stable);
     await el('.dj-month-cell [data-month="2025-01"]').waitFor();
-    await el('.dj-period').click({position:{x:55,y:6}});
+    // 年度书签会改变标题在窄屏上的位置。点上一页与年份之间的实际空隙，保留全年视图。
+    const gap=await el('.dj-period').evaluate(header=>{
+      const {left,height}=header.getBoundingClientRect();
+      const prev=header.querySelector('[data-value=prev]').getBoundingClientRect();
+      const title=header.querySelector('.dj-calendar-title').getBoundingClientRect();
+      return {x:(prev.right+title.left)/2-left,y:height/2};
+    });
+    await el('.dj-period').click({position:gap});
+    await el('.dj-year-tag[data-year="2025"]').waitFor();
     await shot('year');
     await el('.dj-month-cell [data-month="2025-09"]').click();
     await el('#monthly').getByText('月稿最后一句。').waitFor();
-    await page.keyboard.press('Escape');
+    await closeSummary();
     const expanded=await animate(monthCell,false);
     assert(expanded.stats&&expanded.diff<1,JSON.stringify(expanded));
     await waitMotion();
@@ -215,7 +228,7 @@ try {
     assert(await el('.dj-day .p').evaluateAll(ns=>ns.every(n=>n.clientHeight<=Math.ceil(2*parseFloat(getComputedStyle(n).lineHeight))+2)));
     await el('.dj-month-summary').click();
     await el('#monthly').getByText('月稿最后一句。').waitFor();
-    await page.keyboard.press('Escape');
+    await closeSummary();
     await el('.dj-order button').click();
     assert.deepEqual((await dates()).slice(-2),['2025-09-30','2025-09']);
     await el('.dj-order button').click();

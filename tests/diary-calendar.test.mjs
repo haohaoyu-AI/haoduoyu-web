@@ -55,3 +55,16 @@ test('未读到时单独提示，空周和未来不加小结标签',()=>{
   assert.match(grid,/未读到/);
   assert.doesNotMatch(grid,/data-dj="weekly"|暂无/);
 });
+
+test('年度总结书签只在有权限的全年视图出现，空年可写，月小结仍各归各月',()=>{
+  const today='2025-03-17',monthlies=new Map([['2024-12',{month:'2024-12',markdown:'月稿',preview:'月末'}]]);
+  const show=(month,mode,canOpenYear=true)=>calendarGrid([],month,mode,today,null,{monthlies,canOpenYear});
+  const historical=show('2024-12',true);
+  assert.equal(historical.match(/data-dj="yearly"/g).length,1);
+  assert.match(historical,/class="dj-year-tag" data-dj="yearly" data-year="2024"\s+aria-label="2024年 年度总结" aria-haspopup="dialog"/);
+  assert.match(historical,/data-dj="monthly" data-month="2024-12"/);
+  assert.match(show('2025-03',true),/data-dj="yearly" data-year="2025"/);
+  assert.match(show('2021-07',true),/data-dj="yearly" data-year="2021"/);
+  for (const html of [show('2026-01',true),show('2024-12',false),show('2025-03','decade'),show('2025-03',true,false)])
+    assert.doesNotMatch(html,/data-dj="yearly"/);
+});

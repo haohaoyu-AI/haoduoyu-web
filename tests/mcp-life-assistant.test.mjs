@@ -93,6 +93,7 @@ test('新旧连接共用站主业务权限，同意页列明删除和找回范�
     /所有已授权的 MCP 助理（含已有连接）都可逐条私密读取站内、口述日记、得到和有道历史录音的原声、全文与总结/,
     /不开放整篇改写独立日记正文和今天的打字稿。核对哈希与唯一前后文后可按处修正日记正文、得到录音原文和站内录音转写中的错词（改动前版本保留可找回）。不能删除归档日记、录音总结和周总结。可按要求分段备份普通日记录音/,/「设置 → API 管理」的已连接/])
     assert.match(consent.text,line);
+  assert.match(consent.text,/年度总结按年新增和修订，保留旧版，不能删除/);
   assert.doesNotMatch(consent.text,/设置 → 账号/);
   // 没开登录的网站不签这个范围，同意页也不列。
   const plain=await app.call('/oauth/authorize?'+new URLSearchParams({response_type:'code',client_id:'claude-1',redirect_uri:'https://claude.ai/api/mcp/auth_callback',
@@ -1183,4 +1184,109 @@ test('月小结校验月份、范围、版本和归属，不接受空稿，不�
   const results=await Promise.all([write({markdown:'并发甲'}),write({markdown:'并发乙'})]);
   assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
   assert.deepEqual((await app.call(url,owner)).data.items,[{month:valid.month,version:1}]);
+});
+
+test('年度总结由本人和已授权助理按年共同维护，原文、归属和修订历史可回读，不改变周月稿、日记和评分',async t=>{
+  const app=await setup(t),writer=await app.connect('年稿合成连接'),reader=await oldKey(app);
+  const year='2024',date=year+'-10-07',route='/assistant/yearly',url='/api/v1'+route;
+  const headers={Origin:app.origin,'X-Public-Business':'1'},owner={cookie:app.cookie};
+  const save=draft=>app.tool(writer.token,'save_yearly_summary',draft);
+  const read=version=>app.tool(reader.token,'get_yearly_summary',{year,version});
+  const list=()=>app.tool(reader.token,'list_yearly_summaries');
+  const time=date+'T00:00:00.000Z';
+  await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,body,drive_path,audio_json,visibility,fingerprint)
+    VALUES(?, 'diary','obsidian',?,?,?,?,'[]','public',?)`)
+    .bind(randomUUID(),date,'合成标题','合成日记原文','synthetic/day.md',randomBytes(32).toString('hex')).run();
+  await app.db.prepare('INSERT INTO matrix_daily_scores(user_id,date,score,version,created_at,updated_at) VALUES(?,?,?,1,?,?)')
+    .bind(app.owner,date,7,time,time).run();
+  const week=await api(app,writer,'POST','/assistant/weekly',{week:date,markdown:'合成周稿',version:0});
+  const month=await api(app,writer,'POST','/assistant/monthly',{month:date.slice(0,7),markdown:'合成月稿',version:0});
+  assert.equal(week.version,1);
+  assert.equal(month.version,1);
+  const originals=()=>app.db.batch(['matrix_drive_archive','matrix_daily_scores','matrix_recordings'].map(table=>
+    app.db.prepare('SELECT * FROM '+table+' ORDER BY rowid'))).then(rows=>rows.map(row=>row.results));
+  const before=await originals();
+  const visible=(await app.rpc(writer.token,'tools/list')).json.result.tools.map(tool=>tool.name);
+  for(const name of ['list_yearly_summaries','get_yearly_summary','save_yearly_summary'])assert.ok(visible.includes(name));
+  const info=(await api(app,reader,'GET','/assistant/me')).yearly_summary;
+  assert.equal(info.path,route);
+  assert.deepEqual(info.required,['year','markdown','version']);
+  assert.deepEqual(await read(),{year,version:0,markdown:''});
+  assert.deepEqual((await list()).items,[]);
+  const first={year,version:1,markdown:'## 合成年稿\r\n\r\n  - 练习一  \r\n  - 练习二\r\n'};
+  const next={year,version:2,markdown:'## 本人修订\n\n末行空格  \n'};
+  assert.deepEqual(await save({...first,version:0}),first);
+  assert.deepEqual(await save({...first,version:0}),first);
+  const current=await app.call(url+'?year='+year,owner);
+  assert.match(current.headers.get('cache-control'),/no-store/);
+  assert.deepEqual(current.data,first);
+  assert.deepEqual((await app.call(url,{...owner,method:'POST',headers,body:{...next,version:1}})).data,next);
+  assert.match((await save({...next,version:1,markdown:'旧版冲突'})).error,/内容已更新/);
+  assert.deepEqual(await read(1),first);
+  assert.deepEqual(await read(),next);
+  const other={year:'2023',version:1,markdown:'上一个年度的合成记录'};
+  assert.deepEqual(await api(app,reader,'POST',route,{...other,version:0}),other);
+  assert.deepEqual(await api(app,reader,'GET',route+'?year=2023'),other);
+  assert.deepEqual((await list()).items,[{year,version:2},{year:'2023',version:1}]);
+  assert.deepEqual((await api(app,reader,'GET','/assistant/weekly?week='+date)),week);
+  assert.deepEqual((await api(app,reader,'GET','/assistant/monthly?month='+month.month)),month);
+  assert.deepEqual(await originals(),before);
+  const rows=await app.db.prepare("SELECT detail_json FROM matrix_audit WHERE action='diary.yearly' AND entity_id=? ORDER BY id").bind(year).all();
+  assert.deepEqual(rows.results.map(row=>JSON.parse(row.detail_json).by),[writer.id,'owner']);
+  assert.doesNotMatch((await app.call('/api/v1/audit',owner)).text,/合成年稿|本人修订/);
+  // 沿用原有备份，不依赖新表或额外同步任务。
+  const target=await fixture(t,{bootstrap:false});
+  const backup=await app.call('/api/v1/backup',owner);
+  await restoreIntoEmptyDatabase(target.db,backup.data,{allowEmptyRestore:true});
+  const settings={...app.env,DB:target.db};
+  const login=await app.call('/api/v1/auth/login',{method:'POST',headers:{Origin:app.origin},body:{username:USERNAME,password:PASSWORD},settings});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const restored=async query=>(await app.call(url+query,{cookie,settings})).data;
+  assert.deepEqual(await restored('?year=2024&version=1'),first);
+  assert.deepEqual(await restored('?year=2024'),next);
+  assert.deepEqual(await restored('?year=2023'),other);
+});
+
+test('年度总结只读所选年份，拒绝无权访问、无效输入和跨年正文查询，变更冲突时不覆盖',async t=>{
+  const app=await setup(t),agent=await app.connect('合成年稿'),url='/api/v1/assistant/yearly';
+  const headers={Origin:app.origin,'X-Public-Business':'1'},owner={cookie:app.cookie};
+  const year=beijingDay(Date.now()).slice(0,4),valid={year,version:0,markdown:'合成记录'};
+  const write=(changes,opts)=>app.call(url,{...owner,method:'POST',headers,body:{...valid,...changes},...opts});
+  for(const query of ['year=0000','year=0999','year=24','year=2024-12','year=2024&year=2023','year=2024&month=2024-01',
+    'year=2024&version=0','year=2024&version=-1','from=2023&to=2024','from=2023','to=2024','year='+String(Number(year)+1)])
+    assert.equal((await app.call(url+'?'+query,owner)).status,400,query);
+  for(const change of [{year:2024},{year:'9999'},{year:' 2024'},{year:['2024']},{year:'0000'},{version:-1},{version:'0'},{extra:1},
+    {markdown:'  \n'},{markdown:'\0空'},{markdown:null},{markdown:'字'.repeat(6001)}])assert.equal((await write(change)).status,400);
+  assert.equal((await app.call(url+'?year=2024&version=1',owner)).status,404);
+  assert.equal((await write({},{headers:{}})).status,403);
+  assert.equal((await write({},{headers:{...headers,'X-Diary-Owner':'wrong'}})).status,403);
+  assert.equal((await app.call(url+'?year=2024',{...owner,headers:{'X-Diary-Owner':'wrong'}})).status,403);
+  assert.ok([401,403].includes((await write({},{cookie:undefined})).status));
+  assert.ok([401,403].includes((await app.call(url+'?year=2024')).status));
+  assert.ok((await app.tool(agent.token,'get_yearly_summary',{year:2024})).error);
+  assert.ok((await app.tool(agent.token,'save_yearly_summary',{...valid,extra:true})).error);
+  for(const env of [{LOGIN_REQUIRED:'0'},{DIARY_PAGE:'0'},{DAILY_NOTES_OWNER_ID:randomUUID()}]) {
+    const settings={...app.env,...env};
+    const listed=await app.rpc(agent.token,'tools/list',{},settings);
+    assert.ok(!listed.json.result.tools.some(tool=>tool.name.includes('_yearly_summar')));
+    assert.ok((await app.tool(agent.token,'save_yearly_summary',valid,settings)).error);
+    assert.ok((await api(app,agent,'GET','/assistant/yearly?year='+year,undefined,settings)).error);
+  }
+  const service='hdys_'+randomBytes(32).toString('hex');
+  await app.db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
+    .bind(randomUUID(),'独立服务',digest(service),'[]',JSON.stringify(['service:assistant:'+app.owner+':0:-']),new Date().toISOString()).run();
+  assert.equal((await app.call(url+'?year='+year,{token:service})).status,403);
+  assert.equal((await app.call(url,{method:'POST',token:service,body:valid})).status,403);
+  assert.deepEqual((await app.call(url,owner)).data.items,[]);
+  const race=await Promise.all([write({markdown:'甲'}),write({markdown:'乙'})]);
+  assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+  assert.deepEqual((await app.call(url,owner)).data.items,[{year,version:1}]);
+  const sql=[];
+  const db={prepare:q=>{sql.push(q);return app.db.prepare(q);},batch:batch=>app.db.batch(batch)};
+  const result=await app.call(url+'?year='+year,{...owner,settings:{...app.env,DB:db}});
+  assert.deepEqual(result.data,race.find(r=>r.status===200).data);
+  const summaries=sql.filter(q=>/SELECT detail_json FROM matrix_audit/i.test(q));
+  assert.equal(summaries.length,1);
+  assert.match(summaries[0],/WHERE id>=\? AND id<\? ORDER BY id DESC LIMIT 1/);
+  assert.doesNotMatch(sql.join('\n'),/matrix_(drive_archive|daily_scores|recordings|diary_inputs|daily_notes)\b/i);
 });

@@ -40879,7 +40879,11 @@ function monthTag(month, monthlies) {
   return `<button type="button" class="dj-month-tag" data-dj="monthly" data-month="${month}"
     aria-label="${label}" aria-haspopup="dialog" title="${e(row.preview || label)}">${diaryBookmark(true)}</button>`;
 }
-function calendarGrid(rows2, month, yearView, today2, selected, { summaries: summaries2 = [], monthlies, monthFailed = false, weekStatus = "暂无", heartDates: heartDates2 = [], canOpenEmpty = false, scoreFor = () => void 0 } = {}) {
+function yearTag(year) {
+  return `<button type="button" class="dj-year-tag" data-dj="yearly" data-year="${year}"
+    aria-label="${year}年 年度总结" aria-haspopup="dialog">${diaryBookmark(true)}年度总结</button>`;
+}
+function calendarGrid(rows2, month, yearView, today2, selected, { summaries: summaries2 = [], monthlies, monthFailed = false, weekStatus = "暂无", heartDates: heartDates2 = [], canOpenEmpty = false, canOpenYear = false, scoreFor = () => void 0 } = {}) {
   const year = Number(month.slice(0, 4)), m = Number(month.slice(5));
   const totals = Array(12).fill(0), days2 = /* @__PURE__ */ new Set(), rated = [];
   const scores = /* @__PURE__ */ new Map();
@@ -40899,8 +40903,8 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries: sum
   } else if (yearView) {
     cells = totals.map((n, i) => {
       const tile = button2(i + 1, `${i + 1} 月<small>${count3(n)}</small>`, chosen(m === i + 1));
-      const tag3 = monthTag(year + "-" + String(i + 1).padStart(2, "0"), monthlies);
-      return tag3 ? `<div class="dj-month-cell">${tile}${tag3}</div>` : tile;
+      const tag4 = monthTag(year + "-" + String(i + 1).padStart(2, "0"), monthlies);
+      return tag4 ? `<div class="dj-month-cell">${tile}${tag4}</div>` : tile;
     }).join("");
   } else {
     cells = [..."一二三四五六日"].map((s) => "<span>周" + s + "</span>").join("");
@@ -40932,13 +40936,14 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries: sum
     `class="dj-calendar-title" aria-label="${title}，选择${yearView ? "年份" : "月份"}"`
   );
   const summary3 = scoreSummary(rated, title);
+  const tag3 = !yearView ? monthTag(month, monthlies) : !decade && canOpenYear && year <= Number(today2.slice(0, 4)) ? yearTag(year) : "";
   const body4 = decade ? "dj-months dj-decade" : yearView ? "dj-months" : "dj-days";
   const failed = [!yearView && weekStatus === "未读到" && "周小结", monthFailed && "月小结"].filter(Boolean);
   const warning = failed.length ? `<p class="dj-week-error" role="status">${failed.join("、")}暂未读到，请重新打开日历。</p>` : "";
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
     ${calendarHeader(today2, yearView ? "year" : "month")}
     <header class="dj-period">${button2("prev", "‹", 'aria-label="上一页"')}
-      <strong aria-live="polite">${heading3}${yearView ? "" : monthTag(month, monthlies)}</strong>
+      <strong aria-live="polite">${heading3}${tag3}</strong>
       ${button2("next", "›", 'aria-label="下一页"')}</header>
     <div class="dj-calendar-area"><div class="dj-calendar-body">
       ${summary3}<div class="${body4}">${cells}</div>${warning}</div></div></section>`;
@@ -43596,6 +43601,125 @@ var init_diary_monthly = __esm({
   }
 });
 
+// web/diary-yearly.mjs
+function openYearly(year, signal2) {
+  const owner3 = state.me?.recordingScope, epoch2 = runtime.sessionEpoch;
+  if (!owner3 || !/^[1-9]\d{3}$/.test(year) || signal2.aborted || document.querySelector("#yearly")) return;
+  openModal(year + " 年度总结", '<div id="yearly" class="dj-summary-reader"></div>');
+  const box = document.querySelector("#yearly"), context = beginModalRequests();
+  const header = box.closest(".modal").querySelector(".modal-head");
+  const active6 = () => box.isConnected && !context.controller.signal.aborted && !signal2.aborted && epoch2 === runtime.sessionEpoch && state.me?.login && !state.me.offlineIdentity && owner3 === state.me.recordingScope && state.diaryPage;
+  async function request2(body4) {
+    if (!active6()) return;
+    const options3 = { headers: { "X-Diary-Owner": owner3 }, silent: true, signal: signal2 };
+    const row = body4 ? await apiNetwork(yearlyPath, { ...options3, method: "POST", body: body4 }) : await apiNetwork(yearlyPath + "?year=" + year, { ...options3, context });
+    if (!active6()) return;
+    if (row?.year !== year || !Number.isSafeInteger(row.version) || row.version < 0 || (row.version ? !markdownSections(row.markdown) : row.markdown !== "" || body4) || body4 && row.markdown !== body4.markdown) throw new Error("未能核实年度总结，请重试。");
+    return row;
+  }
+  function show(row) {
+    if (!active6() || !row) return;
+    box.parentElement.scrollTop = 0;
+    box.innerHTML = row.version ? yearlyText(row) : '<div class="dj-year-empty"><p>这一年还没有年度总结</p><button class="btn primary" type="button">写年度总结</button></div>';
+    if (row.version) header.lastElementChild.insertAdjacentHTML("beforebegin", '<button type="button" class="btn small dj-year-edit">编辑</button>');
+    const edit = box.querySelector("button") || header.querySelector(".dj-year-edit");
+    edit.onclick = () => {
+      if (!active6()) return;
+      edit.remove();
+      editYearly(box, row, { active: active6, request: request2, show });
+    };
+  }
+  async function load2() {
+    box.innerHTML = '<p role="status">正在读取年度总结…</p>';
+    try {
+      show(await request2());
+    } catch {
+      if (!active6()) return;
+      box.innerHTML = '<p role="alert">暂时没读到年度总结，请检查网络后重试。</p><button class="btn" type="button">重试</button>';
+      box.querySelector("button").onclick = load2;
+    }
+  }
+  return load2();
+}
+function editYearly(box, row, { active: active6, request: request2, show }) {
+  box.innerHTML = `<form>
+    <div class="dj-year-compare"></div>
+    <label>年度总结正文<textarea class="input" rows="14" aria-describedby="yearly-limit" required></textarea></label>
+    <p class="hint" id="yearly-limit">支持 Markdown，最多 6000 字</p>
+    <p role="alert"></p>
+    <div class="form-actions"><button type="button" class="btn">取消</button><button class="btn primary">保存</button></div>
+  </form>`;
+  const form = box.querySelector("form"), field2 = form.querySelector("textarea"), alert = form.querySelector("[role=alert]");
+  const save = form.querySelector(".primary"), cancel = form.querySelector("[type=button]"), compare4 = form.querySelector(".dj-year-compare");
+  field2.defaultValue = row.markdown;
+  const original = field2.value;
+  box.parentElement.scrollTop = 0;
+  field2.focus();
+  let current4 = row;
+  cancel.onclick = () => field2.value === original ? show(current4) : requestCloseModal();
+  function conflict() {
+    save.disabled = true;
+    compare4.innerHTML = `<p role="alert">这一年已有新版本。你的修改还在下方，核对后再保存。</p>
+      <button type="button" class="btn">查看新版</button>`;
+    const reload = compare4.querySelector("button");
+    box.parentElement.scrollTop = 0;
+    reload.onclick = async () => {
+      reload.disabled = true;
+      try {
+        const latest2 = await request2();
+        if (!latest2 || !form.isConnected) return;
+        if (latest2.version <= current4.version) throw new Error();
+        current4 = latest2;
+        compare4.innerHTML = `<details open><summary>网站上的新版</summary>${yearlyText(latest2)}</details>
+          <label><input type="checkbox" required> 已核对新版，以下方正文为准</label>`;
+        save.textContent = "保存核对稿";
+        compare4.querySelector("input").onchange = (event) => {
+          save.disabled = !event.target.checked;
+        };
+      } catch {
+        reload.disabled = false;
+        reload.textContent = "未读到新版，重试";
+      }
+    };
+  }
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (save.disabled || !active6()) return;
+    const markdown = field2.value;
+    if (!markdownSections(markdown)) {
+      alert.textContent = "请填写 1 至 6000 字的正文，去掉不可见控制字符。";
+      return;
+    }
+    if (current4 === row && markdown === original) return show(row);
+    alert.textContent = "";
+    save.disabled = field2.disabled = cancel.disabled = true;
+    const check3 = compare4.querySelector("input");
+    if (check3) check3.disabled = true;
+    try {
+      show(await request2({ year: row.year, version: current4.version, markdown }));
+    } catch (error2) {
+      if (!active6()) return;
+      save.disabled = field2.disabled = cancel.disabled = false;
+      if (check3) check3.disabled = false;
+      if (error2.status === 409) conflict();
+      else alert.textContent = "未能确认保存。内容还在，请稍后重试。";
+    }
+  };
+}
+var yearlyPath, yearlyText;
+var init_diary_yearly = __esm({
+  "web/diary-yearly.mjs"() {
+    init_api();
+    init_requests();
+    init_state();
+    init_modal();
+    init_summary_markdown();
+    init_diary_voice();
+    yearlyPath = "/assistant/yearly";
+    yearlyText = (row) => renderVoiceSummary(markdownSections(row.markdown));
+  }
+});
+
 // web/diary-segments.mjs
 var init_diary_segments2 = __esm({
   "web/diary-segments.mjs"() {
@@ -45533,6 +45657,7 @@ function renderCalendar(view5, transition) {
       monthlies: view5.monthly.rows,
       monthFailed: c.monthRead?.failed,
       weekStatus,
+      canOpenYear: canReadHeart(view5),
       heartDates: heartDates(view5),
       canOpenEmpty: canReadHeart(view5),
       scoreFor: knownScore,
@@ -45566,7 +45691,7 @@ function renderCalendar(view5, transition) {
   document.body.classList.add("dj-picking");
   const buttons = [...sheet.querySelectorAll("button")];
   $(".dj-calendar", sheet).scrollTop = top;
-  const marked = !transition && old && buttons.find((b) => old.week && b.dataset.week === old.week || old.month && b.dataset.month === old.month);
+  const marked = !transition && old && buttons.find((b) => ["week", "month", "year"].some((key) => old[key] && b.dataset[key] === old[key]));
   const focus2 = marked || c.focus && (buttons.find((b) => b.dataset.value === c.focus && b.closest(".dj-days")) || buttons.find((b) => b.dataset.value === c.focus)) || buttons[0];
   if (modal) {
     if (old) runtime.lastFocus = focus2;
@@ -45789,6 +45914,21 @@ async function latestDay(view5) {
   }
   return active5(view5) && view5.mode === "day" && view5.date === date2 && Boolean(view5.extra);
 }
+function openPeriodSummary(view5, { dj, year, month, week: week2 }) {
+  if (dj === "yearly") {
+    const calendar = view5.calendar;
+    if (canReadHeart(view5) && calendar?.year === true && calendar.month.slice(0, 4) === year && year <= view5.today.slice(0, 4)) {
+      return openYearly(year, view5.signal);
+    }
+    return;
+  }
+  if (dj === "monthly") {
+    const known4 = canReadHeart(view5) && view5.monthly.rows.get(month);
+    return known4 ? openMonthly(known4) : void 0;
+  }
+  const known3 = weeklyBetween(week2, week2)[0];
+  return known3 ? openWeekly(known3.week, known3) : void 0;
+}
 async function diaryAction(view5, target, event) {
   const { dj, date: date2, id: id2, value } = target.dataset;
   if (runtime.booting && !readOnlyActions.includes(dj)) await runtime.booting;
@@ -45798,14 +45938,7 @@ async function diaryAction(view5, target, event) {
   if (dj === "back") return diaryBack();
   if (dj === "play") return playDiary(view5, target, event);
   if (dj === "confirm" || dj === "transcribe") return reviewVoice(view5, target, dj === "confirm");
-  if (dj === "monthly") {
-    const known3 = canReadHeart(view5) && view5.monthly.rows.get(target.dataset.month);
-    return known3 ? openMonthly(known3) : void 0;
-  }
-  if (dj === "weekly") {
-    const known3 = weeklyBetween(target.dataset.week, target.dataset.week)[0];
-    return known3 ? openWeekly(known3.week, known3) : void 0;
-  }
+  if (dj === "weekly" || dj === "monthly" || dj === "yearly") return openPeriodSummary(view5, target.dataset);
   if (dj === "today") return showList(view5, dailyNotesToday().slice(0, 7));
   if (dj === "calendar") return calendarAction(view5, value);
   if (dj === "scores") return scoresAction(view5, value);
@@ -46086,6 +46219,7 @@ var init_diary_controller = __esm({
     init_diary_preview();
     init_diary_revisit();
     init_diary_monthly();
+    init_diary_yearly();
     init_diary_segments2();
     init_diary_meta();
     init_diary();
@@ -46134,7 +46268,8 @@ var init_diary_controller = __esm({
       "seg",
       "daymenu",
       "weekly",
-      "monthly"
+      "monthly",
+      "yearly"
     ];
   }
 });

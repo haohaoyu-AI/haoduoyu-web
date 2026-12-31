@@ -45,7 +45,8 @@ async function login(page,origin) {
   await page.click('#login-form button[type=submit]');
   await page.waitForSelector('.shell[data-user]');
   await page.locator('[data-nav=diary]:visible').first().click();
-  await page.locator('.dj-tl [data-date]').first().waitFor();
+  // 每月 1 日「今天」单列，本月时间线还没有往日条目。
+  await page.locator('.dj-day.is-today [data-dj=day]').waitFor();
 }
 async function changeMonth(page) {
   const el = s => page.locator(s);
@@ -188,7 +189,11 @@ async function walk(browser,origin,today,width,height) {
   await el('.dj-days').waitFor();
   assert.equal(io.all,0);
   await noOverflow(page);
-  const bounds = await el('.dj-calendar').boundingBox();
+  // 周月稿到达时会替换日历节点，一次量取完整的在屏尺寸。
+  const bounds = await el('.dj-calendar').evaluate(node => {
+    const {x,y,width,height} = node.getBoundingClientRect();
+    return {x,y,width,height};
+  });
   await el(tab('stats')).click();
   await el('.ds-over').waitFor();
   assert.equal(await el('[data-score-month]').inputValue(),today.slice(5,7));
