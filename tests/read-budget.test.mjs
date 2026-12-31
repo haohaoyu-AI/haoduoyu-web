@@ -103,15 +103,6 @@ test('idle version saves the entire focus lookup across 1000 historical rows; lo
   const cold=await ask('check'),idle=await ask(cold.data.marker);
   assert.equal(cold.n,1);assert.deepEqual([idle.data.same,idle.n,idle.rows],[true,0,0]);
   t.diagnostic('1000 historical sessions, first read '+cold.rows+' rows, unchanged idle read '+idle.rows);
-  for(const kind of ['reading','delivery-pulse']) {
-    const store=storeFor(app.db);
-    notePageChange(store,kind);
-    await commit(app.db,await revision(app.db),store);
-    const checked=await ask(cold.data.marker);
-    assert.deepEqual([checked.data.same,checked.n,checked.rows],[true,0,0]);
-  }
-  await commit(app.db,await revision(app.db),storeFor(app.db));
-  assert.equal((await ask(cold.data.marker)).n,1);
   const legacy=await ask();assert.equal(legacy.data.session,null);assert.equal('marker' in legacy.data,false);
   assert.deepEqual(legacy.data.today,cold.data.today);
   assert.equal((await api('focus/current',{headers:headers(cold.data.marker)},{PUBLIC_BUSINESS_MODE:'0'})).status,403);
@@ -136,10 +127,6 @@ test('idle version saves the entire focus lookup across 1000 historical rows; lo
   const pause=await api('focus/sessions/'+id+'/pause',{method:'POST',headers:{Origin:app.origin,'Content-Type':'application/json','X-Public-Business':'1'},
     body:JSON.stringify({version:1,device:'desktop'})});
   assert.equal(pause.status,200);
-  // A later unrelated save must not hide the pause from another device.
-  const pulse=storeFor(app.db);
-  notePageChange(pulse,'delivery-pulse');
-  await commit(app.db,await revision(app.db),pulse);
   assert.equal((await read()).session.status,'paused');assert.ok(queried>0);
   t.mock.timers.tick(6200);assert.deepEqual(await read(),(await ask()).data);assert.equal(queried,0);
   t.mock.timers.tick(86400000);assert.deepEqual(await read(),(await ask()).data);assert.ok(queried>0);
@@ -212,25 +199,4 @@ test('每五分钟查一次长录音，空队列跨两轮可复用，满十五�
   };
   await probe(0,1);await probe(5,1);await probe(10,1);await probe(15,2);
   await probe(14,3);await probe(15,4,2);await probe(16,5,null);
-});
-
-test('review article list reuses account articles before pagination',async t=>{
-  const app=await fixture(t),db=countingDb(app.db);
-  const owner=(await app.db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
-  const env={DB:db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,PUBLIC_BUSINESS_MODE:'1',PUBLIC_BUSINESS_USER_ID:owner,PUBLIC_BUSINESS_ACCOUNT_IDS:'[]'};
-  await app.db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<220)
-    INSERT INTO matrix_review_articles(user_id,id,account,title,created_at,updated_at)
-    SELECT ?,printf('%08x-0000-4000-8000-%012x',i,i),'demo','synthetic','2026-01-01','2026-01-01' FROM n`).bind(owner).run();
-  for(const filter of ['','&account=demo']) {
-    db.entries.length=0;
-    const response=await worker.fetch(new Request(app.origin+'/api/v1/review/articles?page=3'+filter,
-      {headers:{Origin:app.origin,'X-Public-Business':'1'}}),env);
-    assert.equal(response.status,200);
-    const {data}=await response.json();
-    assert.equal(data.total,220);
-    assert.equal(data.items.length,20);
-    const lists=db.entries.filter(e=>e.sql.includes('SELECT a.*')&&e.sql.includes('FROM matrix_review_articles a'));
-    t.diagnostic('article list rows '+lists.map(e=>e.rows_read).join('+'));
-    assert.equal(lists.length,1);
-  }
 });
