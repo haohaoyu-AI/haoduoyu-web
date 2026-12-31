@@ -91,6 +91,16 @@ async function walk(touch){
   await page.locator('#text p').nth(6).click();
   assert.equal(await pin(),'');
   assert.equal((await notes(page)).find(n=>n.precise).quote,chosen,'收起高亮保留书签');
+  await page.locator('#toc').click();
+  const panel=page.locator('#panel');
+  await panel.getByRole('tab',{name:/^书签/}).click();
+  await panel.getByText('读到这里',{exact:true}).first().click();
+  await page.waitForFunction(()=>CSS.highlights.get('hdy-pin')?.size);
+  await page.locator('#toc').click();
+  await panel.getByRole('tab',{name:/^书签/}).click();
+  await panel.getByRole('button',{name:'取消书签',exact:true}).first().click();
+  await page.waitForFunction(()=>!CSS.highlights.get('hdy-pin')?.size);
+  assert.equal(await pin(),'','从目录取消书签后高亮也要消失');
   await context.close();
   console.log('✓ '+(touch?'触屏':'鼠标')+'：单击不变色，书签没选字记这一屏、选中才记那句');
 }

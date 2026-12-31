@@ -132,16 +132,22 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
   const textual=()=>!current.doc.renderPage&&!current.doc.pictures;
   // 进度始终按原文排版保存。只在落盘时量一次，避免每次滚动引起重排。
   function savedPosition(){
-    if(!parallel.enabled()||unmoved())return reading();
+    return unmoved()?parked.at:plainPosition();
+  }
+  // 小书童面板也要保存原文排版的位置，切后台时可直接采用它。
+  function plainPosition(){
+    if(!parallel.enabled())return position();
     const was=view.scrollTop,{lines,first,top}=onScreen(),p=lines[first];
-    if(!p)return reading();
+    if(!p)return position();
     const at=shownFrom(p,top),y=letter(p,at).top;
     text.dataset.measuring='';
-    view.scrollTop=was+letter(p,at).top-y;
-    const value=position();
-    delete text.dataset.measuring;
-    view.scrollTop=was;
-    return value;
+    try{
+      view.scrollTop=was+letter(p,at).top-y;
+      return position();
+    }finally{
+      delete text.dataset.measuring;
+      view.scrollTop=was;
+    }
   }
   // 从屏幕最上面那一段起往下数，按段落二分查找。
   function onScreen(){
@@ -219,13 +225,13 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
   const unmoved=()=>parked?.index===current.index&&view.scrollTop===parked.still;
   const reading=()=>unmoved()?parked.at:position();
   // 换简体、缩放要按比例放回来：正文变窄过，就照眼前这种排法算。
-  const spotNow=()=>parked&&view.clientWidth!==parked.width?position():reading();
+  const spotNow=()=>parked&&view.clientWidth!==parked.width?plainPosition():savedPosition();
   const wordTop=({line,from})=>(from?letter(line,from):line.getBoundingClientRect()).top;
   function beside(open){
     let spot=parked;
     if(!unmoved()){
       const {lines,first,top}=onScreen(),line=lines[first],word=line&&{line,n:first,from:shownFrom(line,top)};
-      spot={index:current.index,width:view.clientWidth,top:view.scrollTop,at:position(),fits:view.scrollHeight<=view.clientHeight,word,wordTop:word&&wordTop(word),edge:top,
+      spot={index:current.index,width:view.clientWidth,top:view.scrollTop,at:plainPosition(),fits:view.scrollHeight<=view.clientHeight,word,wordTop:word&&wordTop(word),edge:top,
         mark:!textual()||line?spotPlace():null,held:spotsHere().map(note=>note.id)};
     }
     open();
@@ -268,7 +274,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     delete app.dataset.tutor;
     bars.rail();
     putBack(back);
-    if(!back.fits)back.at=position();
+    if(!back.fits)back.at=plainPosition();
     app.dataset.tutor=open;
     bars.rail();
     view.scrollTop=back.still;
@@ -778,6 +784,9 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     try{own=await notebook.of(bookIds(book));}catch{return;}
     if(current!==active)return;
     active.spots=own.filter(note=>kindOf(note)==='bookmark'&&note.source.bookId===book.id);
+    // 目录里取消，或另一台设备同步取消时，也要收起所对应的高亮。
+    if(resumePin&&active.index===index&&!active.spots.some(note=>note.precise&&
+      ['chapter','paragraph','start'].every(k=>note.source[k]===resumePin.source[k])))clearPoint();
     own=own.filter(note=>kindOf(note)!=='bookmark');
     showSpot();
     if(doc.renderPage||active.index!==index||!active.ready)return;

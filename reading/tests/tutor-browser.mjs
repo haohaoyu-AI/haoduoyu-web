@@ -850,6 +850,8 @@ test('讲深一点：用深的一档、更细的问法，带的摘录一样，�
   assert.deepEqual(all.map(a=>a.pace),['quick','deep','quick','quick','deep','deep']);
   assert.match(all[4].question,/^风从哪来？\n（这个问题请讲深一点/);
   assert.equal(all[3].quote,all[4].quote);
+  assert.match(all[4].question,/不剧透/);
+  assert.doesNotMatch(all[4].question,/想知道才讲/);
   const order=()=>box.locator('.answer').evaluateAll(n=>n.map(x=>x.getAttribute('aria-label')));
   const shown=['这句的意思','讲深一点','本章概括','风从哪来？','讲深一点','引申'];
   assert.deepEqual(await order(),shown);

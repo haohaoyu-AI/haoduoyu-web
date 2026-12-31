@@ -1,3 +1,4 @@
+import {audioFilename} from './recording-download.mjs';
 import {recordingCopy} from './recording-copy.mjs';
 function historyStatusLabel(status) {
   switch(status) {
@@ -309,8 +310,8 @@ function historyPlayer(card, row, list, active, {toast,wholeAudio,saveAudio,prog
     download.disabled = true;
     download.textContent = '正在下载…';
     try {
-      const blob = await wholeAudio(audio.src);
-      if (active() && download.isConnected) await saveAudio(blob,(row.download_title || row.title) + row.extension);
+      const blob = await wholeAudio(audio.src,undefined,message => { download.textContent = message; });
+      if (active() && download.isConnected) await saveAudio(blob,audioFilename(row.download_title || row.title,row.date,row.extension));
     } catch (error) { if (active()) toast(error?.message || '原声没有下载完，请稍后重试', true); }
     finally { download.disabled = false; download.textContent = '下载原件'; }
   };

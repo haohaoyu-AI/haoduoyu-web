@@ -799,10 +799,9 @@ html[data-reading-tools] #reader#reader[data-bars=off]>.reader-bar:first-child #
 .tutor-quote small{margin-top:6px}
 .tutor .answer :is(.answer-original,.answer-said){position:relative;padding-left:38px}
 .tutor .answer .answer-original{font-size:17px;font-family:serif;margin:16px 0 0;padding-top:12px;border-top:1px solid var(--edge)}
-.tutor .answer .answer-said{color:#24675f;margin:4px 0 10px}
+/* 面板和正文纸张可能不一样，嵌入工作台时也跟面板本身的字色。 */
+.tutor .answer .answer-said{color:color-mix(in srgb,var(--ink,currentColor) 58%,#2b9c87);margin:4px 0 10px}
 .tutor .answer .answer-said::before{color:inherit}
-[data-skin=night] .tutor .answer .answer-said,[data-theme=night] .tutor .answer .answer-said{color:#90d6c3}
-html[data-reading-settled][data-skin=night] [data-theme]:not([data-theme=night]) .tutor .answer .answer-said{color:#24675f}
 .answer-original::before,.answer-said::before{position:absolute;left:0;margin-top:5px}
 .answer-original::before{content:"原文";color:inherit;opacity:.72}
 .answer-said::before{content:"译文"}

@@ -6,13 +6,48 @@ import {join} from 'node:path';
 import {audioSource, withAudio} from '../web/drive-recordings.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {prepareAudio, saveAudio, wholeAudio} from '../web/recording-download.mjs';
+import {prepareAudio, saveAudio, wholeAudio, audioFilename} from '../web/recording-download.mjs';
 import {page} from './recording-page.mjs';
 
 const source = (_,part) => String(part.seq);
 const prepare = (detail,index) => prepareAudio(detail,'课程/练习',source,index,()=>{});
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const reply = bytes => new Response(bytes,{headers:{'Content-Type':'audio/mpeg'}});
+test('下载名用原题和可信日期，不猜无日期的历史录音，已有日期不重复',()=>{
+  assert.equal(audioFilename('..采访/复盘','2026-12-31','.m4a'),'采访_复盘-2026-12-31.m4a');
+  assert.equal(audioFilename('访谈20261231','2026-12-31','.mp3'),'访谈20261231.mp3');
+  assert.equal(audioFilename('访谈',null,'.mp3'),'访谈.mp3');
+  assert.equal(audioFilename('..','2026-12-31','.mp3',12),'录音-2026-12-31-第12段.mp3');
+  const long='课'+'🎵'.repeat(50)+'2026-12-31';
+  assert.equal(audioFilename(long,'2026-12-31','.wav'),'课'+'🎵'.repeat(29)+'-2026-12-31.wav');
+});
+
+test('确实离线时等恢复事件再续传，已取得的范围不重读',async t=>{
+  const events = new EventTarget(), keys = ['navigator','addEventListener','removeEventListener'];
+  for(const key of keys){
+    const previous=Object.getOwnPropertyDescriptor(globalThis,key);
+    t.after(()=>{if(previous)Object.defineProperty(globalThis,key,previous);else delete globalThis[key];});
+    const value=key==='navigator'?{onLine:false}:events[key].bind(events);
+    Object.defineProperty(globalThis,key,{configurable:true,value});
+  }
+  const calls=[],messages=[];
+  t.mock.method(globalThis,'fetch',async (_,opts)=>{
+    calls.push(opts.headers.Range);
+    if(calls.length===2)throw new Error('simulated offline');
+    const start=calls.length===1?0:1;
+    return new Response(new Uint8Array([start]),{status:206,headers:{'Content-Type':'audio/mpeg','Content-Range':'bytes '+start+'-'+start+'/2'}});
+  });
+  const job=wholeAudio('/mock',2,msg=>messages.push(msg));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,['bytes=0-','bytes=1-']);
+  assert.match(messages[0],/网络中断/);
+  globalThis.navigator.onLine=true;
+  events.dispatchEvent(new Event('online'));
+  assert.deepEqual(new Uint8Array(await (await job).arrayBuffer()),new Uint8Array([0,1]));
+  assert.deepEqual(calls,['bytes=0-','bytes=1-','bytes=1-']);
+  assert.match(messages[1],/已恢复/);
+});
+
 function sample() {
   // 每帧 36ms、36 字节，按累计时间切，帧中标记原段号，检查整条的每一帧。
   const files = [], segments = [];

@@ -41,8 +41,24 @@ function orderedParts(detail, parts) {
   return parts;
 }
 
+// 手机、笔记本切换网络时，保留已校验的片段，等浏览器真正恢复联网后再试。
+async function waitForInternet(delay,progress) {
+  if (globalThis.navigator?.onLine !== false || !globalThis.addEventListener)
+    return new Promise(resolve => setTimeout(resolve,delay));
+  progress?.('网络中断，等联网后继续下载…');
+  await new Promise((resolve,reject) => {
+    const online = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(() => {
+      globalThis.removeEventListener('online',online);
+      reject(new Error('离线超过两分钟，请联网后重试'));
+    },120000);
+    globalThis.addEventListener('online',online,{once:true});
+  });
+  progress?.('网络已恢复，继续下载…');
+}
+
 // Drive 限制每次可读长度。断网只重试当前范围，前面核对过的片段留在本次下载中。
-async function fetchRange(url, start) {
+async function fetchRange(url, start, progress) {
   for (let attempt=0; ; attempt++) {
     try {
       const response = await fetch(url, {headers:{Range:'bytes='+start+'-'},cache:'no-store',redirect:'error',
@@ -51,16 +67,16 @@ async function fetchRange(url, start) {
       return {response, data:await response.blob()};
     } catch {
       if (attempt >= 2) failDownload('网络中断，请联网后重试');
-      await new Promise(resolve => setTimeout(resolve,1000 * (attempt+1)));
+      await waitForInternet(1000 * (attempt+1),progress);
     }
   }
 }
-export async function wholeAudio(url, expected) {
+export async function wholeAudio(url, expected, progress) {
   if (!url) failDownload('找不到原声');
   const chunks = [];
   let size = 0, total = expected, type;
   do {
-    const {response,data} = await fetchRange(url,size);
+    const {response,data} = await fetchRange(url,size,progress);
     const mime = data.type.split(';')[0];
     const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('Content-Range'));
     if (response.status === 404) failDownload('找不到原声，请重新打开录音');
@@ -152,7 +168,7 @@ export async function prepareAudio(detail,title,source,index,progress) {
       const url = source(detail,detail.segments[part.index]);
       if (seen.has(url)) failDownload('原声地址重复');
       seen.add(url);
-      const blob = await wholeAudio(url,part.bytes);
+      const blob = await wholeAudio(url,part.bytes,progress);
       if (part.sha256) {
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()));
         if (Array.from(digest,b => b.toString(16).padStart(2,'0')).join('') !== part.sha256)
@@ -180,9 +196,16 @@ export async function prepareAudio(detail,title,source,index,progress) {
     if (!blob) failDownload('无法安全合并这些原声，请下载原始分段');
   }
   const ext = files.length === 1 && parts[0].extension || extensions[blob.type] || extensions[detail.audio_type] || '.audio';
-  const name = (title || '录音').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,60);
   const date = detail.started_at ? new Date(detail.started_at+28800000).toISOString().slice(0,10) : detail.business_day;
-  return {blob,filename:[name,date,single && '第'+parts[0].seq+'段'].filter(Boolean).join('-')+ext};
+  return {blob,filename:audioFilename(title,date,ext,single ? parts[0].seq : null)};
+}
+
+// 日期只用已确认的录制日期。历史原件没有日期时不猜测，也不采用建议标题中的日期。
+export function audioFilename(title,date,ext,part) {
+  const safe = (title || '').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').trim().replace(/^\.+/,'').trim() || '录音';
+  const name = safe.slice(0,60).replace(/[\uD800-\uDBFF]$/,'');
+  const add = /^\d{4}-\d{2}-\d{2}$/.test(date) && !name.includes(date) && !name.includes(date.replaceAll('-',''));
+  return [name,add && date,part && '第'+part+'段'].filter(Boolean).join('-')+(ext || '');
 }
 
 export async function saveAudio(blob,filename) {
