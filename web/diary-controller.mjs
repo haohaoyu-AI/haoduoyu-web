@@ -498,7 +498,7 @@ function markPickedDay(view) {
   const node = view.results.querySelector(`[data-dj="day"][data-date="${view.jump}"]:not(.dj-memory-story)`);
   if (!node) return;
   node.classList.add('dj-picked');
-  if (view.calendar || view.jumped) return;
+  if (view.calendar || view.scores || view.jumped) return;
   view.jumped = true;
   if (view.restore == null) {
     node.scrollIntoView({block:'center',behavior:'instant'});
@@ -844,7 +844,7 @@ export function restoreDiaryStep() {
   // 页面要重新摆的（从碎碎念、设置回到日记，或者这一步不是这次打开里记的）：交给 mountDiary 按记下的位置摆。
   if (!trail || history.state?.diaryStep !== trail.step || !active(view)) return false;
   if (history.state.detail) {
-    if (view.calendar) closePicker(view,true);
+    if (view.calendar || view.scores) closePicker(view,true);
     void showDay(view,trail.date,trail.id);
   } else backToList(view,trail);
   return true;
@@ -1031,9 +1031,10 @@ function watchDiaryKeys(view) {
     if (view.calendar && event.target.closest('.dj-calendar')) view.calendar.focus = event.target.dataset.value;
   });
   root.addEventListener('keydown',event => {
-    if (!view.calendar) revisitKey(event);
-    if (event.key === 'Tab' && view.calendar) {
-      const buttons = root.querySelectorAll('.dj-calendar button:enabled:not([inert] *)');
+    if (!view.calendar && !view.scores) revisitKey(event);
+    if (event.key === 'Tab' && (view.calendar || view.scores)) {
+      const buttons = [...root.querySelectorAll('.dj-sheet :is(button:enabled,select:enabled,summary):not([inert] *)')]
+        .filter(el => el.getClientRects().length);
       if (event.target === (event.shiftKey ? buttons[0] : buttons[buttons.length-1])) {
         event.preventDefault();
         buttons[event.shiftKey ? buttons.length-1 : 0].focus();
@@ -1072,6 +1073,7 @@ export function mountDiary(signal) {
     stopWeekly();
     clearTimeout(view.monthRead?.timer);
     stopCalendar(view.calendar);
+    closeScoreStats(view);
     view.heartDay = null;
     for (const [date,line] of view.lines) if (!line.busy) view.lines.delete(date);
     view.heartDates = [];
@@ -1245,9 +1247,12 @@ function renderCalendar(view, transition) {
   });
 }
 function scoresAction(view,value) {
-  if (!value) {
+  if (!value || value === 'stats') {
+    if (view.scores) return;
+    const month = view.calendar?.month;
     stopCalendar(view.calendar);
     view.calendar = null;
+    return openScoreStats(view,month);
   }
   if (value === 'close') return closePicker(view);
   if (value?.startsWith('open:')) {
@@ -1261,6 +1266,11 @@ function scoresAction(view,value) {
   return scoreStatsAction(view,value);
 }
 function calendarAction(view,value) {
+  if (view.scores && (value === 'year' || value === 'month')) {
+    view.calendar = {month:view.scores.month,year:value === 'year',focus:value};
+    closeScoreStats(view,true);
+    return renderCalendar(view);
+  }
   if (!value) {
     view.calendar = {month:/^\d{4}-\d{2}$/.test(view.month) ? view.month : view.today.slice(0,7), year:false, focus:view.jump};
   } else if (!view.calendar) return;
@@ -1330,7 +1340,7 @@ function stopCalendar(calendar) {
   calendar?.stopMotion?.();
 }
 function closePicker(view,forward=false) {
-  if (!forward && view.calendar && view.trail?.fromCalendar) {
+  if (!forward && (view.calendar || view.scores) && view.trail?.fromCalendar) {
     view.trail.fromCalendar = false;
     keepPlace(view);
   }
@@ -1338,7 +1348,7 @@ function closePicker(view,forward=false) {
   sheet.hidden = true;
   sheet.innerHTML = '';
   document.body.classList.remove('dj-picking');
-  const trigger = view.scores ? 'scores' : view.calendar ? 'calendar' : 'pick';
+  const trigger = view.scores || view.calendar ? 'calendar' : 'pick';
   stopCalendar(view.calendar);
   view.calendar = null;
   closeScoreStats(view);

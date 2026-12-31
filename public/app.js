@@ -7979,8 +7979,8 @@ function weekOf(date2) {
   const week2 = 1 + Math.floor((thursday.getTime() - Date.UTC(year, 0, 1)) / (7 * DAY));
   return `${year}-W${String(week2).padStart(2, "0")}`;
 }
-function weekStart(period) {
-  const [year, week2] = [Number(period.slice(0, 4)), Number(period.slice(6))];
+function weekStart(period2) {
+  const [year, week2] = [Number(period2.slice(0, 4)), Number(period2.slice(6))];
   const jan4 = Date.UTC(year, 0, 4), weekday4 = (new Date(jan4).getUTCDay() + 6) % 7;
   return iso2(jan4 - weekday4 * DAY + (week2 - 1) * 7 * DAY);
 }
@@ -7998,22 +7998,22 @@ function periodChoices(today2) {
     next_month: nextMonth(monthOf(today2))
   };
 }
-function periodGroup(period, today2) {
-  if (!validPeriod(period)) return "none";
+function periodGroup(period2, today2) {
+  if (!validPeriod(period2)) return "none";
   const choices = periodChoices(today2);
-  if (period.includes("W")) return period <= choices.week ? "week" : period === choices.next_week ? "next_week" : "month";
-  return period <= choices.month ? "month" : "next_month";
+  if (period2.includes("W")) return period2 <= choices.week ? "week" : period2 === choices.next_week ? "next_week" : "month";
+  return period2 <= choices.month ? "month" : "next_month";
 }
-function periodPast(period, today2) {
-  if (!validPeriod(period)) return false;
-  return period.includes("W") ? period < weekOf(today2) : period < monthOf(today2);
+function periodPast(period2, today2) {
+  if (!validPeriod(period2)) return false;
+  return period2.includes("W") ? period2 < weekOf(today2) : period2 < monthOf(today2);
 }
-function nextPeriod(period, recurrence, today2) {
+function nextPeriod(period2, recurrence, today2) {
   if (recurrence === "week") {
-    const now2 = weekOf(today2), base2 = validPeriod(period) && period.includes("W") && period > now2 ? period : now2;
+    const now2 = weekOf(today2), base2 = validPeriod(period2) && period2.includes("W") && period2 > now2 ? period2 : now2;
     return weekOf(iso2(parse(weekStart(base2)) + 7 * DAY));
   }
-  const now = monthOf(today2), base = validPeriod(period) && !period.includes("W") && period > now ? period : now;
+  const now = monthOf(today2), base = validPeriod(period2) && !period2.includes("W") && period2 > now ? period2 : now;
   return nextMonth(base);
 }
 function dueLabel(due, today2) {
@@ -8039,7 +8039,7 @@ var init_todo_period = __esm({
     };
     PERIOD_GROUPS = [["week", "本周"], ["next_week", "下周"], ["month", "本月"], ["next_month", "下个月"], ["none", "不定"]];
     RECURRENCES = ["week", "month"];
-    periodFits = (period, recurrence) => validPeriod(period) && recurrence === "week" === period.includes("W");
+    periodFits = (period2, recurrence) => validPeriod(period2) && recurrence === "week" === period2.includes("W");
     daysUntil = (due, today2) => Math.round((parse(due) - parse(today2)) / DAY);
     DUE_LEAD = 3;
     dueSoon = (due, today2) => typeof due === "string" && daysUntil(due, today2) <= DUE_LEAD;
@@ -8101,14 +8101,14 @@ function planStats(items, habits, dates, today2) {
 function typedHabit(text, choice2 = "") {
   if (TODO_COMMAND_HINT.test(text) || /截止|到期|天后|天前|下个月|下周/.test(text)) return null;
   const every = /(?:每|一)(个?月|周|个?星期|个?礼拜)(?!后|前|内)/.exec(text);
-  const period = choice2 === "every_month" ? "month" : choice2 === "every_week" ? "week" : every ? every[1].includes("月") ? "month" : "week" : "";
+  const period2 = choice2 === "every_month" ? "month" : choice2 === "every_week" ? "week" : every ? every[1].includes("月") ? "month" : "week" : "";
   const amount = /(?<![\d一二三四五六七八九十])([1-9]\d{0,2}|[一二三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])\s*(次|天|回|遍)/.exec(text);
-  if (!period || !amount || choice2 && !choice2.startsWith("every_")) return null;
+  if (!period2 || !amount || choice2 && !choice2.startsWith("every_")) return null;
   const digit = (value) => "零一二三四五六七八九".indexOf(value.replace("两", "二"));
   const [tens, units] = amount[1].split("十");
   const target = Number(amount[1]) || (units === void 0 ? digit(tens) : (digit(tens) || 1) * 10 + digit(units));
   const label = text.replace(every?.[0] || "", "").replace(amount[0], "").replace(/^[\s,，、：:]+|[\s,，、：:]+$/g, "");
-  return label ? { period, target, unit: amount[2] === "天" ? "days" : "times", text: label } : null;
+  return label ? { period: period2, target, unit: amount[2] === "天" ? "days" : "times", text: label } : null;
 }
 function suggestPriorities(rows2, stars, today2) {
   const manual = new Set(stars.filter((x) => x.on).map((x) => x.id));
@@ -8489,10 +8489,10 @@ function paintFocusReview(root2, review) {
   });
 }
 function statsBlock() {
-  const { period, data: data2, error: error2 } = focus.stats;
-  const tabs = [["week", "本周"], ["month", "本月"]].map(([value, label]) => `<button class="btn small${value === period ? " is-on" : ""}" type="button" data-action="focus-stats-period" data-period="${value}" aria-pressed="${value === period}">${label}</button>`).join("");
-  const ready = data2 && data2.period === period;
-  const body4 = ready ? `<p class="focus-stats-sum">${period === "week" ? "本周" : "本月"}合计 <b>${e(formatDuration(data2.total_seconds))}</b></p>${bars(data2)}` : `<p class="muted focus-stats-sum${error2 ? "" : " hdy-wait"}">${error2 ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>
+  const { period: period2, data: data2, error: error2 } = focus.stats;
+  const tabs = [["week", "本周"], ["month", "本月"]].map(([value, label]) => `<button class="btn small${value === period2 ? " is-on" : ""}" type="button" data-action="focus-stats-period" data-period="${value}" aria-pressed="${value === period2}">${label}</button>`).join("");
+  const ready = data2 && data2.period === period2;
+  const body4 = ready ? `<p class="focus-stats-sum">${period2 === "week" ? "本周" : "本月"}合计 <b>${e(formatDuration(data2.total_seconds))}</b></p>${bars(data2)}` : `<p class="muted focus-stats-sum${error2 ? "" : " hdy-wait"}">${error2 ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>
 <div class="focus-bars" aria-hidden="true"></div>`;
   return `<section class="focus-stats" aria-label="专注统计"><p class="focus-stats-label">今天合计</p>
 <p class="focus-stats-today" data-focus-today>${e(formatDuration(todayTotal()))}</p>
@@ -8523,11 +8523,11 @@ function applyBarHeights(root2) {
 }
 async function loadFocusStats() {
   if (!state.me || !$("#focus-panel")) return;
-  const owner3 = focusOwner(), stats2 = focus.stats, seq = ++stats2.seq, period = stats2.period;
+  const owner3 = focusOwner(), stats2 = focus.stats, seq = ++stats2.seq, period2 = stats2.period;
   try {
-    const data2 = await api("/focus/summary?" + new URLSearchParams({ period, date: bjtDate() }));
+    const data2 = await api("/focus/summary?" + new URLSearchParams({ period: period2, date: bjtDate() }));
     if (owner3 !== focusOwner() || stats2 !== focus.stats || seq !== stats2.seq) return;
-    stats2.data = { ...data2, period };
+    stats2.data = { ...data2, period: period2 };
     stats2.error = false;
   } catch {
     if (owner3 !== focusOwner() || stats2 !== focus.stats || seq !== stats2.seq) return;
@@ -8540,9 +8540,9 @@ function openFocusFromRoute() {
   state.focusPanelFromRoute = false;
   if (state.me) void openFocusPanel();
 }
-function setFocusStatsPeriod(period) {
-  if (period !== "week" && period !== "month") return;
-  focus.stats.period = period;
+function setFocusStatsPeriod(period2) {
+  if (period2 !== "week" && period2 !== "month") return;
+  focus.stats.period = period2;
   paintFocusStats();
   return loadFocusStats();
 }
@@ -10115,10 +10115,10 @@ var init_todo_smart = __esm({
       every_month: "每月重复"
     };
     COMMAND_VERB = { delete: "删掉", complete: "标为完成", reschedule: "改到" };
-    PERIOD_NAME = (period, today2) => {
-      if (!period) return "";
+    PERIOD_NAME = (period2, today2) => {
+      if (!period2) return "";
       const choices = periodChoices(today2);
-      return { [choices.week]: "本周", [choices.next_week]: "下周", [choices.month]: "本月", [choices.next_month]: "下个月" }[period] || period;
+      return { [choices.week]: "本周", [choices.next_week]: "下周", [choices.month]: "本月", [choices.next_month]: "下个月" }[period2] || period2;
     };
   }
 });
@@ -10286,8 +10286,8 @@ var init_todo_times = __esm({
 // web/pages/unscheduled-todos.mjs
 function choiceValue(choice2, today2 = bjtDate()) {
   const choices = periodChoices(today2), recurrence = REPEAT_OF[choice2] || null;
-  const period = recurrence === "week" ? choices.week : recurrence === "month" ? choices.month : choices[choice2] || null;
-  return { period, recurrence };
+  const period2 = recurrence === "week" ? choices.week : recurrence === "month" ? choices.month : choices[choice2] || null;
+  return { period: period2, recurrence };
 }
 function owner() {
   const who2 = JSON.stringify([runtime.sessionEpoch, state.me?.id ?? null]), scope3 = getOfflineRuntime()?.state.scope ?? null;
@@ -10451,8 +10451,8 @@ function paintFutureList() {
   const unverified = planUnverified();
   if (planned || unverified) {
     bridge.bindTodoPlan($("#daily-todos"));
-    const bar = $("#tp-future-bar", root2);
-    if (bar) bar.innerHTML = plannerBar(true);
+    const bar2 = $("#tp-future-bar", root2);
+    if (bar2) bar2.innerHTML = plannerBar(true);
     if (status && !v.notice) status.textContent = "";
   }
   if (list2 && !keep && unverified) {
@@ -10814,7 +10814,7 @@ async function addTyped(typed, choice2) {
   if (choice2 === "none" && !v.manualPeriod && heard) choice2 = heard.period;
   const counted = readTimes(typed);
   if (choice2 === "none" && !v.manualPeriod && counted?.every) choice2 = counted.every;
-  const { period, recurrence } = choiceValue(choice2), times = recurrence && counted ? counted.times : 1;
+  const { period: period2, recurrence } = choiceValue(choice2), times = recurrence && counted ? counted.times : 1;
   const text = times > 1 ? counted.text : heard && heard.period === choice2 ? heard.text : typed;
   if (!v.request || v.request.text !== text) v.request = { id: crypto.randomUUID(), text };
   const submitted = v.request;
@@ -10824,11 +10824,11 @@ async function addTyped(typed, choice2) {
   try {
     const row = await api("/unscheduled-todos", { method: "POST", body: submitted });
     if (v.owner !== key || owner() !== key) return;
-    v.items = [...v.items.filter((x) => x.id !== row.id), period ? { ...row, period, ...recurrence ? { recurrence } : {} } : row];
+    v.items = [...v.items.filter((x) => x.id !== row.id), period2 ? { ...row, period: period2, ...recurrence ? { recurrence } : {} } : row];
     v.request = null;
     done(v, typed);
-    if (period) void addMeta(row.id, recurrence ? { period, recurrence } : { period }, key);
-    for (let i = 1; i < times; i++) await addFutureTodo({ text, period, recurrence });
+    if (period2) void addMeta(row.id, recurrence ? { period: period2, recurrence } : { period: period2 }, key);
+    for (let i = 1; i < times; i++) await addFutureTodo({ text, period: period2, recurrence });
     if (times > 1) toast(`已加：${text}，${recurrence === "week" ? "每周" : "每月"} ${times} 次`);
   } catch (error2) {
     if (v.owner === key && owner() === key && !error2.staleSession) v.error = error2.message;
@@ -10900,7 +10900,7 @@ function undo(id2, key, error2) {
   if (v.owner !== key || owner() !== key) return;
   v.items = v.items.map((x) => {
     if (x.id !== id2) return x;
-    const { period, recurrence, due_date, ...rest } = x;
+    const { period: period2, recurrence, due_date, ...rest } = x;
     return rest;
   });
   v.error = `时间没保存上，这条先放在「不定」，可以点 ⋯ 再选一次（${error2?.message || "请稍后再试"}）`;
@@ -10937,8 +10937,8 @@ function setUnscheduledTodoRepeat(id2, repeat) {
   const v = current(), row = v.items.find((x) => x.id === id2);
   if (!row) return;
   const recurrence = repeat || null, choices = periodChoices(bjtDate());
-  const period = !recurrence ? row.period || null : periodFits(row.period, recurrence) ? row.period : recurrence === "week" ? choices.week : choices.month;
-  return savePeriod(id2, { period, recurrence });
+  const period2 = !recurrence ? row.period || null : periodFits(row.period, recurrence) ? row.period : recurrence === "week" ? choices.week : choices.month;
+  return savePeriod(id2, { period: period2, recurrence });
 }
 function setUnscheduledTodoDue(id2, clear = false) {
   const v = current(), row = v.items.find((x) => x.id === id2);
@@ -10952,10 +10952,10 @@ function setUnscheduledTodoDue(id2, clear = false) {
   delete v.dues[id2];
   return savePeriod(id2, { period: row.period || null, due_date: value });
 }
-function setUnscheduledTodoPeriod(id2, period) {
+function setUnscheduledTodoPeriod(id2, period2) {
   const row = current().items.find((x) => x.id === id2);
   if (!row) return;
-  return savePeriod(id2, { period: period || null });
+  return savePeriod(id2, { period: period2 || null });
 }
 async function savePeriod(id2, change3) {
   if (!visible() || blockedAction(id2)) return;
@@ -12165,11 +12165,11 @@ async function changeStars(model, ids, on2, source, token = crypto.randomUUID())
   if (!saved.some((x) => x.on && x.token === model.undo)) model.undo = null;
 }
 async function saveHabitGoal(goal, previous, model = planView()) {
-  const { text, unit, period, target, active: active6 = true } = goal;
+  const { text, unit, period: period2, target, active: active6 = true } = goal;
   const body4 = {
     text: text.trim(),
     unit,
-    period,
+    period: period2,
     target,
     active: active6,
     date: model.today,
@@ -12194,11 +12194,11 @@ async function saveHabitGoal(goal, previous, model = planView()) {
 }
 function openHabitGoal(row = null, defaults = {}) {
   const model = planView(), current4 = row?.item_version ? row : null;
-  const { period = "week", unit = "times", target = 3 } = current4 || defaults;
+  const { period: period2 = "week", unit = "times", target = 3 } = current4 || defaults;
   const option2 = (key, label, selected) => `<option value="${key}" ${key === selected ? "selected" : ""}>${label}</option>`;
   openModal(current4 ? "修改习惯" : "添加习惯", `<div id="tp-goal" class="tp-modal">
     <label>习惯名称<input class="input" maxlength="500" placeholder="例如：读书" value="${e(row?.text || "")}" ${row ? "readonly" : ""}></label>
-    <div class="tp-goal-fields"><select class="input" aria-label="周期">${option2("week", "每周", period)}${option2("month", "每月", period)}</select>
+    <div class="tp-goal-fields"><select class="input" aria-label="周期">${option2("week", "每周", period2)}${option2("month", "每月", period2)}</select>
     <input type="number" class="input" min="1" max="999" aria-label="目标" value="${target}">
     <select class="input" aria-label="按次数或天数">${option2("times", "次", unit)}${option2("days", "天", unit)}</select></div>
     <p class="muted">按天算时，同一天多次只算一天。达到目标后仍可继续记录。</p>
@@ -12852,19 +12852,19 @@ function moveTodoMonth(offset) {
   const nextMonth2 = date2.toISOString().slice(0, 7);
   if (!validTodoDate(`${nextMonth2}-01`)) return;
   todosState.calendarMonth = nextMonth2;
-  const calendar2 = $("#todo-calendar"), action2 = document.activeElement?.dataset?.action;
-  if (!calendar2) return;
+  const calendar = $("#todo-calendar"), action2 = document.activeElement?.dataset?.action;
+  if (!calendar) return;
   paintTodoCalendar(day11.date);
   void loadTodoMonth2(nextMonth2);
-  if (["todo-calendar-prev", "todo-calendar-next"].includes(action2)) $(`[data-action="${action2}"]`, calendar2)?.focus();
+  if (["todo-calendar-prev", "todo-calendar-next"].includes(action2)) $(`[data-action="${action2}"]`, calendar)?.focus();
 }
 function paintTodoCalendar(date2) {
-  const calendar2 = $("#todo-calendar"), month = todoCalendarMonth(date2), today2 = bjtDate();
-  if (!calendar2) return;
+  const calendar = $("#todo-calendar"), month = todoCalendarMonth(date2), today2 = bjtDate();
+  if (!calendar) return;
   const title = $(".todo-day-title");
   if (title) title.textContent = todoDayTitle(date2);
-  if (!calendar2.dataset.viewBound) {
-    calendar2.addEventListener("click", (event) => {
+  if (!calendar.dataset.viewBound) {
+    calendar.addEventListener("click", (event) => {
       const retry = event.target.closest("[data-todo-calendar-retry]");
       if (retry) {
         void loadTodoMonth2(todoCalendarMonth(todoDay().date));
@@ -12873,13 +12873,13 @@ function paintTodoCalendar(date2) {
       const button3 = event.target.closest("[data-todo-calendar-view]");
       if (!button3) return;
       todosState.calendarView = button3.dataset.todoCalendarView;
-      calendar2.dataset.month = "";
+      calendar.dataset.month = "";
       paintTodoCalendar(todoDay().date);
     });
-    calendar2.addEventListener("change", (event) => {
+    calendar.addEventListener("change", (event) => {
       if (event.target.matches("[data-todo-calendar-status]")) {
         calendarStatus = event.target.value;
-        calendar2.dataset.month = "";
+        calendar.dataset.month = "";
         paintTodoCalendar(todoDay().date);
         return;
       }
@@ -12891,21 +12891,21 @@ function paintTodoCalendar(date2) {
       const month2 = event.target.value;
       if (!validTodoDate(`${month2}-01`)) return;
       todosState.calendarMonth = month2;
-      calendar2.dataset.month = "";
+      calendar.dataset.month = "";
       paintTodoCalendar(todoDay().date);
       void loadTodoMonth2(month2);
     });
-    calendar2.dataset.viewBound = "true";
+    calendar.dataset.viewBound = "true";
   }
-  if (calendar2.dataset.month === month && calendar2.dataset.today === today2 && calendar2.dataset.selected === date2) return;
-  calendar2.dataset.selected = date2;
+  if (calendar.dataset.month === month && calendar.dataset.today === today2 && calendar.dataset.selected === date2) return;
+  calendar.dataset.selected = date2;
   const focusedDate = document.activeElement?.dataset?.date;
-  const expanded = calendar2.querySelector?.(".todo-stat-details")?.open;
-  calendar2.innerHTML = todoCalendar(date2);
-  if (expanded) calendar2.querySelector(".todo-stat-details")?.setAttribute("open", "");
-  calendar2.dataset.month = month;
-  calendar2.dataset.today = today2;
-  if (focusedDate) $(`[data-date="${CSS.escape(focusedDate)}"]`, calendar2)?.focus();
+  const expanded = calendar.querySelector?.(".todo-stat-details")?.open;
+  calendar.innerHTML = todoCalendar(date2);
+  if (expanded) calendar.querySelector(".todo-stat-details")?.setAttribute("open", "");
+  calendar.dataset.month = month;
+  calendar.dataset.today = today2;
+  if (focusedDate) $(`[data-date="${CSS.escape(focusedDate)}"]`, calendar)?.focus();
 }
 async function loadTodoMonth2(month) {
   const snapshot = monthLoader.open(month, monthOwner(), { invalidate: canPlan() && planView().history?.month !== month });
@@ -13138,8 +13138,8 @@ function paintTodoDom() {
       stamp4.revision = day11.revision;
     }
     if (monthLoader.update(monthOwner(), day11.date, monthDayItems(day11))) {
-      const calendar2 = $("#todo-calendar");
-      if (calendar2) calendar2.dataset.month = "";
+      const calendar = $("#todo-calendar");
+      if (calendar) calendar.dataset.month = "";
     }
   }
   const menu2 = document.activeElement?.dataset?.action === "todo-menu" ? document.activeElement.dataset.id : null;
@@ -13250,8 +13250,8 @@ async function loadTodos(context) {
     if (date2 === bjtDate()) void carryUnfinishedTodos(day11, owner3);
     if (monthSnapshot.owner === monthOwner() && monthSnapshot.month === date2.slice(0, 7) && !monthSnapshot.loading) {
       monthSnapshot.days.set(date2, data2.items);
-      const calendar2 = $("#todo-calendar");
-      if (calendar2) calendar2.dataset.month = "";
+      const calendar = $("#todo-calendar");
+      if (calendar) calendar.dataset.month = "";
     }
     if (state.todoPanel === "templates") paintTodoTemplates();
   } catch (error2) {
@@ -13304,8 +13304,8 @@ function keepAddedTodo(day11, item) {
   mergeTodo(day11, item);
   if (monthSnapshot.owner !== monthOwner() || monthSnapshot.month !== day11.date.slice(0, 7)) return;
   monthSnapshot.days.set(day11.date, [...day11.items]);
-  const calendar2 = $("#todo-calendar");
-  if (calendar2) calendar2.dataset.month = "";
+  const calendar = $("#todo-calendar");
+  if (calendar) calendar.dataset.month = "";
 }
 async function saveTodo(day11, request2, templateId = "") {
   const owner3 = todoOwner(), submittedDraft = day11.draft;
@@ -13404,8 +13404,8 @@ function keepOtherDayTodo(item) {
   if (monthSnapshot.owner === monthOwner() && monthSnapshot.month === item.date.slice(0, 7)) {
     monthSnapshot.days.set(item.date, [...(monthSnapshot.days.get(item.date) || []).filter((row) => row.id !== item.id), item]);
     monthLoader.update(monthOwner(), item.date, monthSnapshot.days.get(item.date));
-    const calendar2 = $("#todo-calendar");
-    if (calendar2) calendar2.dataset.month = "";
+    const calendar = $("#todo-calendar");
+    if (calendar) calendar.dataset.month = "";
   }
   return item;
 }
@@ -16110,8 +16110,8 @@ function openLocalTranscription({ title = "", urls = [] } = {}) {
   const dialog = document.createElement("dialog");
   dialog.className = "local-asr-dialog";
   dialog.setAttribute("aria-label", "TinyASR 本地转写");
-  const bar = document.createElement("div");
-  bar.className = "local-asr-dialog-bar";
+  const bar2 = document.createElement("div");
+  bar2.className = "local-asr-dialog-bar";
   const heading3 = document.createElement("strong");
   heading3.textContent = "本地转写（TinyASR）";
   const close = document.createElement("button");
@@ -16119,7 +16119,7 @@ function openLocalTranscription({ title = "", urls = [] } = {}) {
   close.type = "button";
   close.textContent = "关闭";
   close.addEventListener("click", closeLocalTranscription);
-  bar.append(heading3, close);
+  bar2.append(heading3, close);
   const frame = document.createElement("iframe");
   frame.title = "本地录音转写";
   frame.setAttribute("referrerpolicy", "no-referrer");
@@ -16128,7 +16128,7 @@ function openLocalTranscription({ title = "", urls = [] } = {}) {
     frame.contentWindow.postMessage({ type: "hdy-local-asr-source-v1", title: String(title).slice(0, 150), urls }, location.origin);
   }, { once: true });
   frame.src = "/tinyasr-local.html";
-  dialog.append(bar, frame);
+  dialog.append(bar2, frame);
   document.body.append(dialog);
   opened = dialog;
   dialog.addEventListener("cancel", (event) => {
@@ -17215,9 +17215,9 @@ function showHistory(root2, options3) {
   const reader2 = historyReader(api2, active6, close, denied);
   const local = { ...options3, progress: /* @__PURE__ */ new Map() };
   function append(row) {
-    const period = historyPeriod(row);
-    if (period !== month) {
-      month = period;
+    const period2 = historyPeriod(row);
+    if (period2 !== month) {
+      month = period2;
       list2.insertAdjacentHTML("beforeend", '<div class="rl-month">' + esc2(month) + "</div>");
     }
     historyCard(row, local, list2, active6, reader2.read);
@@ -17850,20 +17850,20 @@ var init_drive_recordings = __esm({
 });
 
 // web/audio-seek.mjs
-function wireSeek(bar, { keys = bar, duration: duration3, position, paused, paint: paint5, seek }) {
+function wireSeek(bar2, { keys = bar2, duration: duration3, position, paused, paint: paint5, seek }) {
   const listeners3 = new AbortController();
   const { signal: signal2 } = listeners3;
   let press, blockClick = false;
-  bar.style.touchAction = "pan-y pinch-zoom";
-  bar.style.userSelect = "none";
+  bar2.style.touchAction = "pan-y pinch-zoom";
+  bar2.style.userSelect = "none";
   function finish(cancel) {
     if (!press) return;
     const { id: id2, wasPaused } = press;
-    const ms = previews2.get(bar);
+    const ms = previews2.get(bar2);
     press = null;
-    previews2.delete(bar);
+    previews2.delete(bar2);
     window.removeEventListener("blur", abort);
-    if (bar.hasPointerCapture?.(id2)) bar.releasePointerCapture(id2);
+    if (bar2.hasPointerCapture?.(id2)) bar2.releasePointerCapture(id2);
     if (cancel || ms != null) blockClick = true;
     if (ms == null) return;
     if (!cancel && duration3()) seek(ms, wasPaused);
@@ -17873,37 +17873,37 @@ function wireSeek(bar, { keys = bar, duration: duration3, position, paused, pain
   function move(event) {
     if (!press || event.pointerId !== press.id) return;
     const dx = Math.abs(event.clientX - press.x), dy = Math.abs(event.clientY - press.y);
-    if (!previews2.has(bar)) {
+    if (!previews2.has(bar2)) {
       if (Math.max(dx, dy) < 5) return;
       if (dy >= dx) return abort();
     }
-    const length = duration3(), { left, width } = bar.getBoundingClientRect();
+    const length = duration3(), { left, width } = bar2.getBoundingClientRect();
     if (!length || !width) return abort();
-    previews2.set(bar, Math.min(1, Math.max(0, (event.clientX - left) / width)) * length);
+    previews2.set(bar2, Math.min(1, Math.max(0, (event.clientX - left) / width)) * length);
     paint5();
   }
-  bar.addEventListener("pointerdown", (event) => {
+  bar2.addEventListener("pointerdown", (event) => {
     if (!event.isPrimary || event.button !== 0) return;
     blockClick = false;
     if (!duration3()) return;
     try {
-      bar.setPointerCapture(event.pointerId);
+      bar2.setPointerCapture(event.pointerId);
     } catch {
       return;
     }
     press = { id: event.pointerId, x: event.clientX, y: event.clientY, wasPaused: paused() };
     window.addEventListener("blur", abort, { signal: signal2 });
   }, { signal: signal2 });
-  bar.addEventListener("pointermove", move, { signal: signal2 });
-  bar.addEventListener("pointerup", (event) => {
+  bar2.addEventListener("pointermove", move, { signal: signal2 });
+  bar2.addEventListener("pointerup", (event) => {
     if (event.pointerId !== press?.id) return;
     move(event);
     finish(false);
   }, { signal: signal2 });
-  for (const type of ["pointercancel", "lostpointercapture"]) bar.addEventListener(type, (event) => {
+  for (const type of ["pointercancel", "lostpointercapture"]) bar2.addEventListener(type, (event) => {
     if (event.pointerId === press?.id) abort();
   }, { signal: signal2 });
-  bar.addEventListener("click", (event) => {
+  bar2.addEventListener("click", (event) => {
     if (!blockClick || !event.detail && !event.pointerType) return;
     blockClick = false;
     event.preventDefault();
@@ -17928,7 +17928,7 @@ var previews2, previewMs;
 var init_audio_seek = __esm({
   "web/audio-seek.mjs"() {
     previews2 = /* @__PURE__ */ new WeakMap();
-    previewMs = (bar) => previews2.get(bar);
+    previewMs = (bar2) => previews2.get(bar2);
   }
 });
 
@@ -18476,7 +18476,7 @@ function transferCard(row) {
   const live4 = transferLive(row), tab = transferTabOf(row), id2 = transferEsc(row.id), percent3 = transferPercent(row);
   const info = [row.bytes ? transferSize(row.bytes) : "", row.durationMs ? transferClock(row.durationMs) : ""].filter(Boolean).join(" · ");
   const button3 = (action2, label, kind = "text") => `<button type="button" class="btn ${kind}" data-rl-action="${action2}" data-id="${id2}">${label}</button>`;
-  let side = "", bar = "", meta = "", extra = "", tone = "";
+  let side = "", bar2 = "", meta = "", extra = "", tone = "";
   if (row.state === "reading") {
     side = '<span class="rl-tf-pct">读取中</span>';
     meta = "正在读取文件、切成小段。这一步请先别关页面。";
@@ -18495,7 +18495,7 @@ function transferCard(row) {
     const queued = !waiting3 && !live4?.active && !percent3;
     const closing = !waiting3 && Boolean(live4) && live4.left === 0 && !live4.active;
     side = `<span class="rl-tf-pct${waiting3 ? " is-wait" : ""}">${queued ? "排队中" : closing ? "收尾中" : percent3 + "%"}</span>`;
-    bar = `<div class="rl-progress"><i data-rl-pct="${closing ? 100 : percent3}"></i></div>`;
+    bar2 = `<div class="rl-progress"><i data-rl-pct="${closing ? 100 : percent3}"></i></div>`;
     meta = waiting3 ? waiting3 + (percent3 ? " · 传好的 " + percent3 + "% 不用重传" : " · 原声还在这台设备上") : queued ? "等待上传" : closing ? "原声已全部传上去，等网站确认收下" : "已上传 " + transferSize(row.bytes * percent3 / 100) + " / " + transferSize(row.bytes);
     if (waiting3 && !offline && !unsure) extra = button3("transfer-retry", "现在重试");
     tone = waiting3 ? "wait" : "";
@@ -18508,7 +18508,7 @@ function transferCard(row) {
   return `<article class="rl-tf-card" data-id="${id2}">
     <div class="rl-tf-row"><span class="rl-tf-wave">${transferIcon("wave", 20)}</span>
       <div class="rl-tf-name"><b>${transferEsc(row.name)}</b>${info ? `<small>${transferEsc(info)}</small>` : ""}</div>${side}</div>
-    ${bar}<div class="rl-tf-meta${tone ? " " + tone : ""}"${tone ? ' role="status"' : ""}>${transferEsc(meta)}${extra}</div>
+    ${bar2}<div class="rl-tf-meta${tone ? " " + tone : ""}"${tone ? ' role="status"' : ""}>${transferEsc(meta)}${extra}</div>
   </article>`;
 }
 function transferAskHtml() {
@@ -20274,8 +20274,8 @@ function armPlayback(audio, detail2, ms, nextIndex) {
 function wirePlayer(node3) {
   if (!node3) return;
   const detail2 = ui.detail;
-  const bar = document.querySelector("#notes-recordings .rl-bar");
-  if (bar) wireSeek(bar, {
+  const bar2 = document.querySelector("#notes-recordings .rl-bar");
+  if (bar2) wireSeek(bar2, {
     duration: () => node3.isConnected && ui.detail === detail2 && !detail2.unknownTiming && !node3.error ? detail2.duration_ms : 0,
     position: () => placedMs(node3, detail2),
     paused: () => node3.paused,
@@ -20321,7 +20321,7 @@ function paintPlayerTime() {
   syncListPlayback();
   const audio = document.getElementById("rl-audio");
   const read3 = document.querySelector("#notes-recordings .rl-time-read");
-  const bar = document.querySelector("#notes-recordings .rl-bar");
+  const bar2 = document.querySelector("#notes-recordings .rl-bar");
   const speed = document.querySelector("#notes-recordings .rl-speed");
   const play = document.querySelector("#notes-recordings .rl-play");
   if (speed) speed.textContent = ui.speed + "×";
@@ -20329,22 +20329,22 @@ function paintPlayerTime() {
     play.innerHTML = icon2(ui.playing ? "pause" : "play", 22);
     play.setAttribute("aria-label", ui.playing ? "暂停" : "播放");
   }
-  if (!read3 || !bar) return;
-  const current4 = previewMs(bar) ?? (audio ? placedMs(audio, ui.detail) : 0);
+  if (!read3 || !bar2) return;
+  const current4 = previewMs(bar2) ?? (audio ? placedMs(audio, ui.detail) : 0);
   const duration3 = ui.detail?.duration_ms || 0;
   read3.textContent = playerClock(current4) + (duration3 ? " / " + playerClock(duration3) : "");
-  if (bar.getAttribute("aria-disabled") !== String(!duration3)) {
-    bar.setAttribute("aria-disabled", String(!duration3));
-    bar.tabIndex = duration3 ? 0 : -1;
+  if (bar2.getAttribute("aria-disabled") !== String(!duration3)) {
+    bar2.setAttribute("aria-disabled", String(!duration3));
+    bar2.tabIndex = duration3 ? 0 : -1;
     for (const button3 of document.querySelectorAll('#notes-recordings [data-rl-action="skip"]')) button3.disabled = !duration3;
   }
   const ratio = duration3 ? Math.min(1, current4 / duration3) : 0;
-  const fill = bar.querySelector("i"), knob = bar.querySelector("b");
+  const fill = bar2.querySelector("i"), knob = bar2.querySelector("b");
   const width = metricPercent(ratio * 100) + "%";
   if (fill) fill.style.setProperty("--w", width);
   if (knob) knob.style.setProperty("--w", width);
-  bar.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
-  bar.setAttribute("aria-valuetext", read3.textContent);
+  bar2.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+  bar2.setAttribute("aria-valuetext", read3.textContent);
 }
 function sentNow(detail2, item) {
   const root2 = libraryRoot(), note = root2?.querySelector(".rl-pane .rl-sending"), dest = root2?.querySelector(".rl-pane .rl-dest");
@@ -21714,8 +21714,8 @@ function paintClock() {
   if (mark && mark.dataset.look !== look + still) {
     mark.dataset.look = look + still;
     mark.innerHTML = icon2(look, 22, 2.8);
-    layer.querySelectorAll(".rl-wave i").forEach((bar, i) => {
-      bar.dataset.rlH = still ? "3" : WAVE[i];
+    layer.querySelectorAll(".rl-wave i").forEach((bar2, i) => {
+      bar2.dataset.rlH = still ? "3" : WAVE[i];
     });
     applyRecordingMetrics(layer);
   }
@@ -22639,20 +22639,20 @@ async function storeHeld() {
 }
 function paintHeldNotice() {
   try {
-    let bar = document.getElementById("rl-held-notice");
+    let bar2 = document.getElementById("rl-held-notice");
     const risk = [...unsafeLegacy.values()].includes(voiceOwner());
     if (!heldRows.size && !risk) {
-      bar?.remove();
+      bar2?.remove();
       return;
     }
-    if (!bar) {
-      bar = document.createElement("div");
-      bar.id = "rl-held-notice";
-      bar.className = "rl-held-notice";
-      bar.setAttribute("role", "alert");
-      document.body.append(bar);
+    if (!bar2) {
+      bar2 = document.createElement("div");
+      bar2.id = "rl-held-notice";
+      bar2.className = "rl-held-notice";
+      bar2.setAttribute("role", "alert");
+      document.body.append(bar2);
     }
-    bar.textContent = risk ? legacyWarning : "本机空间不足，原声还没完整存好。请保持页面打开，腾出空间后再重试。";
+    bar2.textContent = risk ? legacyWarning : "本机空间不足，原声还没完整存好。请保持页面打开，腾出空间后再重试。";
   } catch {
   }
 }
@@ -23329,10 +23329,10 @@ function seekTo(seconds, paused = false) {
 }
 function seekBar(target, event) {
   const audio = audioNode();
-  const bar = target.closest(".rl-bar");
+  const bar2 = target.closest(".rl-bar");
   const duration3 = ui.detail?.duration_ms || 0;
-  if (!audio || !bar || !duration3) return;
-  const rect = bar.getBoundingClientRect();
+  if (!audio || !bar2 || !duration3) return;
+  const rect = bar2.getBoundingClientRect();
   const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
   seekTo(ratio * duration3 / 1e3, audio.paused && !!audio.dataset.seq);
 }
@@ -23938,13 +23938,13 @@ var init_recording_hooks = __esm({
 // web/record-bar.mjs
 function barMount() {
   if (barEl || typeof document === "undefined" || !document.body) return barEl;
-  const bar = document.createElement("div");
-  bar.id = "record-bar";
-  bar.className = "record-bar";
-  bar.hidden = true;
-  bar.innerHTML = '<span class="record-bar-say"></span><button type="button" class="record-bar-cap record-bar-write" data-record-bar="write">' + BAR_PEN + "<span>写一条</span></button>";
-  document.body.append(bar);
-  barEl = bar;
+  const bar2 = document.createElement("div");
+  bar2.id = "record-bar";
+  bar2.className = "record-bar";
+  bar2.hidden = true;
+  bar2.innerHTML = '<span class="record-bar-say"></span><button type="button" class="record-bar-cap record-bar-write" data-record-bar="write">' + BAR_PEN + "<span>写一条</span></button>";
+  document.body.append(bar2);
+  barEl = bar2;
   document.addEventListener("focusin", (event) => {
     if (barTextField(event.target)) {
       barFocus = true;
@@ -23961,7 +23961,7 @@ function barMount() {
   });
   window.addEventListener("resize", () => syncRecordBar());
   window.visualViewport?.addEventListener("resize", () => syncRecordBar());
-  return bar;
+  return bar2;
 }
 function barTextField(node3) {
   if (!node3?.matches) return false;
@@ -24000,11 +24000,11 @@ function syncRecordBar(info) {
     if (typeof info.canEdit === "boolean") barCanEdit = info.canEdit;
     barEditing = Boolean(info.editing);
   }
-  const bar = barMount();
-  if (!bar) return;
+  const bar2 = barMount();
+  if (!bar2) return;
   barWatchNav();
   const show = isMobileLayout() && barCanEdit && !barEditing && !barKeyboardUp();
-  if (bar.hidden === show) bar.hidden = !show;
+  if (bar2.hidden === show) bar2.hidden = !show;
   rehomeVoiceButton();
 }
 var BAR_KEYBOARD_PX, BAR_NO_KEYBOARD, barIcon, BAR_PEN, barEl, barCanEdit, barEditing, barFocus, barSawShrink, barWidth, barTall, barNav, barNavWatch;
@@ -27979,6 +27979,21 @@ async function readMeta(date2, signal2, { within = 0 } = {}) {
   changed3(date2);
   void keepCopy();
 }
+async function readScoreTable(signal2) {
+  const mark = who();
+  let partial = false;
+  try {
+    const data2 = await api("/daily-scores?all=1", { signal: signal2 });
+    if (mark !== who() || signal2.aborted) return;
+    if (!Array.isArray(data2?.items)) throw new Error("未收到打分列表");
+    for (const item of data2.items) takeScore(item.date, item);
+  } catch {
+    if (mark !== who() || signal2.aborted) return;
+    partial = true;
+  }
+  const items = [...mine()].filter(([, row]) => row.scoreRead && row.score != null).map(([date2, row]) => ({ date: date2, score: row.score }));
+  return { items, partial };
+}
 async function readMonthScores(month, today2, signal2) {
   const mark = who(), saved = await localCopies.get(monthKey(month));
   if (mark !== who()) return;
@@ -29056,13 +29071,13 @@ function resourceBlock({ resources: resources2, account: account2 }) {
     <div><b>CLI 订阅</b>${kindRows("cli")}</div></div>`;
 }
 function usageBlock(card4, ui2) {
-  const { account: account2, id: id2 } = card4, { usage, period } = account2;
+  const { account: account2, id: id2 } = card4, { usage, period: period2 } = account2;
   if (account2.id && account2.id !== id2) return `<div class="ai-usage"><p class="ai-tip">和 ${KEY_PAGES[account2.id]?.[0] || e(account2.id)} 是同一个账号，用量和上限看那张卡。</p></div>`;
   if (!card4.resources && !card4.keys.length && !usage.calls && account2.quota_usd === null && account2.cap_usd === null && !account2.calibration) return "";
   const open = ui2.accounts[id2], models = usage.models.map((item) => `<li><b>${e(item.model || "未知模型")}</b><span>${costText(item)}</span>
     ${sizeText(item) ? `<small>${sizeText(item)}</small>` : ""}</li>`).join("");
   return `<div class="ai-usage">${resourceBlock(card4)}${remainingHtml(card4)}
-    <p class="ai-usage-line"><span>网站估算 · ${cardDay(period.start)}起</span><b>${costText(usage)}</b></p>${capLine(card4)}
+    <p class="ai-usage-line"><span>网站估算 · ${cardDay(period2.start)}起</span><b>${costText(usage)}</b></p>${capLine(card4)}
     ${account2.remaining_usd !== null || usage.estimated_usd !== null ? `<p class="ai-tip">${e(account2.note)}。</p>` : ""}
     ${models ? `<details class="ai-models" data-ai-fold="models:${e(id2)}"${flagAttr("open", ui2.folds["models:" + id2])}><summary>按模型看</summary>
       <ul>${models}</ul></details>` : ""}
@@ -32287,13 +32302,13 @@ function paintAiCalendar(selectedDate, visibleMonth = selectedDate.slice(0, 7), 
   const first = /* @__PURE__ */ new Date(`${visibleMonth}-01T00:00:00Z`);
   const end = new Date(first);
   end.setUTCMonth(end.getUTCMonth() + 1, 0);
-  let calendar2 = '<div class="ai-calendar-grid">' + ["日", "一", "二", "三", "四", "五", "六"].map((d) => `<span>${d}</span>`).join("");
-  calendar2 += "<span></span>".repeat(first.getUTCDay());
+  let calendar = '<div class="ai-calendar-grid">' + ["日", "一", "二", "三", "四", "五", "六"].map((d) => `<span>${d}</span>`).join("");
+  calendar += "<span></span>".repeat(first.getUTCDay());
   for (let day11 = 1; day11 <= end.getUTCDate(); day11++) {
     const date2 = `${visibleMonth}-${String(day11).padStart(2, "0")}`;
-    calendar2 += `<button type="button" class="btn text" data-ai-report-select="${date2}" aria-label="${date2}" ${date2 === selectedDate ? 'aria-current="date"' : ""}${daysWithReports.has(date2) ? " data-has-report" : ""}>${day11}</button>`;
+    calendar += `<button type="button" class="btn text" data-ai-report-select="${date2}" aria-label="${date2}" ${date2 === selectedDate ? 'aria-current="date"' : ""}${daysWithReports.has(date2) ? " data-has-report" : ""}>${day11}</button>`;
   }
-  root2.querySelector("#ai-report-calendar").innerHTML = calendar2 + "</div>";
+  root2.querySelector("#ai-report-calendar").innerHTML = calendar + "</div>";
 }
 function reportDayTitle(date2) {
   return `${Number(date2.slice(5, 7))}月${Number(date2.slice(8))}日 ${WEEKDAYS3[(/* @__PURE__ */ new Date(date2 + "T00:00:00Z")).getUTCDay()]}`;
@@ -32655,11 +32670,11 @@ function reportClick(event) {
     setRange(aiReportSelect);
     reader.root.querySelector("#ai-report-date-title").focus({ preventScroll: true });
   } else if (button3.id === "ai-report-date-title") {
-    const calendar2 = reader.root.querySelector("#ai-report-calendar");
+    const calendar = reader.root.querySelector("#ai-report-calendar");
     if (!reader.range) setRange(reader.month, true);
     else {
-      calendar2.hidden = !calendar2.hidden;
-      button3.setAttribute("aria-expanded", String(!calendar2.hidden));
+      calendar.hidden = !calendar.hidden;
+      button3.setAttribute("aria-expanded", String(!calendar.hidden));
     }
   } else if (button3.matches("[data-ai-range]")) setRange(reader.range === reader.month ? "" : reader.month);
 }
@@ -34122,10 +34137,10 @@ function buddyChatPaint({ bottom = false, draft: draft3 = false } = {}) {
   if (who2 === "agent-shutong") watchBuddyCitations(log, buddyChatRich);
   log?.setAttribute("aria-labelledby", buddyTabId(who2));
   buddyChatSet(root2, "buddy-chat-foot", buddyChatFoot());
-  const bar = root2.querySelector("#buddy-chat-voice");
+  const bar2 = root2.querySelector("#buddy-chat-voice");
   let turned = false;
-  if (bar) {
-    bar.hidden = !voice;
+  if (bar2) {
+    bar2.hidden = !voice;
     turned = buddyChatSet(root2, "buddy-chat-voice", buddyChatVoiceBar()) && Boolean(voice);
   }
   if (!form || !field2) return;
@@ -39149,11 +39164,11 @@ async function toggleReviewFullscreen() {
 function revealReviewTab(refocus = false) {
   const tab = root()?.querySelector('.review-secondary-tabs [aria-selected="true"]');
   if (refocus === true) tab?.focus({ preventScroll: true });
-  const bar = tab?.parentElement;
-  if (!bar || bar.scrollWidth <= bar.clientWidth) return;
-  const bounds = bar.getBoundingClientRect(), item = tab.getBoundingClientRect();
-  if (item.left < bounds.left) bar.scrollLeft += item.left - bounds.left;
-  else if (item.right > bounds.right) bar.scrollLeft += item.right - bounds.right;
+  const bar2 = tab?.parentElement;
+  if (!bar2 || bar2.scrollWidth <= bar2.clientWidth) return;
+  const bounds = bar2.getBoundingClientRect(), item = tab.getBoundingClientRect();
+  if (item.left < bounds.left) bar2.scrollLeft += item.left - bounds.left;
+  else if (item.right > bounds.right) bar2.scrollLeft += item.right - bounds.right;
 }
 function paintContentReviewPage() {
   const node3 = root();
@@ -40823,6 +40838,15 @@ var init_diary_score_stats = __esm({
 });
 
 // web/diary-calendar.mjs
+function calendarHeader(today2, tab, { loading: loading2, recent } = {}) {
+  const stats2 = tab === "stats";
+  const action2 = recent ? '<button type="button" data-dj="scores" data-value="current" aria-label="只看所选月份的走势">按月</button>' : `<button type="button" data-dj="scores" data-value="latest" aria-label="回到最近有分的日期" ${loading2 ? "disabled" : ""}>最近</button>`;
+  return `<header class="dj-calendar-tabs"><button type="button" data-dj="unpick" aria-label="关闭日历与统计">×</button>
+    <div role="group" aria-label="日记视图">
+      ${button2("month", "月历", chosen(tab === "month"))}${button2("year", "全年", chosen(tab === "year"))}
+      <button type="button" data-dj="scores" data-value="stats" ${chosen(stats2)}>统计</button>
+    </div>${stats2 ? action2 : button2(today2, "今天")}</header>`;
+}
 function scoreSummary(rated, title) {
   if (!rated.length) return "";
   const values = rated.map((pair) => pair[1]), high = Math.max(...values);
@@ -40863,7 +40887,7 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries: sum
     if (!date2?.startsWith(year + "-")) continue;
     totals[Number(date2.slice(5, 7)) - 1]++;
     days2.add(date2);
-    if (score2 != null && !scores.has(date2)) scores.set(date2, score2);
+    if (validScore(score2) && !scores.has(date2)) scores.set(date2, score2);
   }
   const heart = new Set(heartDates2);
   const count3 = (n) => rows2 ? n + " 篇" : "目录未就绪";
@@ -40886,12 +40910,12 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries: sum
       const date2 = month + "-" + String(i).padStart(2, "0");
       const has = days2.has(date2), hasHeart = heart.has(date2);
       const availability = date2 === today2 ? 'aria-current="date"' : date2 > today2 || !has && !hasHeart && !canOpenEmpty ? "disabled" : "";
-      const score2 = scoreFor(date2) ?? scores.get(date2);
+      const score2 = pickDayScore(scores.get(date2), scoreFor(date2));
       const valid3 = date2 <= today2 && validScore(score2);
       if (valid3) rated.push([date2, score2]);
       const badge = valid3 ? `<b class="dj-rating">${scoreText(score2)}</b>` : `<i>${has || hasHeart ? "●" : "·"}</i>`;
       const label = date2 + (has ? " 有日记" : hasHeart ? " 有心灵交流" : "") + (valid3 ? " " + scoreText(score2) + "分" : "");
-      const tone = valid3 ? `data-points="${score2}" style="--dj-p:${scoreTone(score2)}"` : "";
+      const tone = valid3 ? `data-points="${score2}" data-tone="${Math.round(score2)}"` : "";
       const day11 = button2(date2, `<span>${i}</span>` + badge, `${chosen(date2 === selected)} aria-label="${label}"
         class="${has || hasHeart ? "has-entry" : ""}" ${tone} ${availability}`);
       const remaining2 = (7 - (offset + i) % 7) % 7;
@@ -40909,12 +40933,10 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries: sum
   );
   const summary3 = scoreSummary(rated, title);
   const body4 = decade ? "dj-months dj-decade" : yearView ? "dj-months" : "dj-days";
-  const tabs = button2("month", "月历", chosen(!yearView)) + button2("year", "全年", chosen(Boolean(yearView)));
   const failed = [!yearView && weekStatus === "未读到" && "周小结", monthFailed && "月小结"].filter(Boolean);
   const warning = failed.length ? `<p class="dj-week-error" role="status">${failed.join("、")}暂未读到，请重新打开日历。</p>` : "";
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
-    <header><button data-dj="unpick" aria-label="关闭日历">×</button>
-      <div>${tabs}</div>${button2(today2, "今天")}</header>
+    ${calendarHeader(today2, yearView ? "year" : "month")}
     <header class="dj-period">${button2("prev", "‹", 'aria-label="上一页"')}
       <strong aria-live="polite">${heading3}${yearView ? "" : monthTag(month, monthlies)}</strong>
       ${button2("next", "›", 'aria-label="下一页"')}</header>
@@ -40975,221 +40997,192 @@ var init_diary_calendar = __esm({
 });
 
 // web/diary-score-view.mjs
-function overview2(month, stats2) {
+function overview2(stats2) {
   const high = stats2.high;
+  const caption = high ? shortDate2(high.date) + (high.count > 1 ? " 等" + high.count + "天" : "") : "还没有分数";
   return `<div class="ds-over">
-    <div><span>本月平均</span><b>${avgText(stats2.average)}</b><small>${monthLabel(month)}</small></div>
-    <div><span>有分天数</span><b>${stats2.days}</b><small>只按有分的日子算</small></div>
-    <div><span>本月最高</span><b>${high ? scoreText(high.score) : "—"}</b>
-      <small>${high ? e(dayLabel(high.date)) + (high.count > 1 ? " 等" + high.count + "天" : "") : "还没有分数"}</small></div>
+    <div><span>本月平均</span><b>${avgText(stats2.average)}</b></div>
+    <div><span>有分天数</span><b>${stats2.days}</b></div>
+    <div><span>本月最高</span><b>${high ? scoreText(high.score) : "—"}</b><small>${caption}</small></div>
   </div>`;
 }
-function legend2() {
-  return `<p class="ds-legend">${[
-    ["低", "#9aafc4"],
-    ["5", "#c5d0b8"],
-    ["6", "#f0e6c8"],
-    ["7", "#f7ddba"],
-    ["8", "#f1c4b5"],
-    ["9", "#d97862"]
-  ].map(([n, c]) => `<i style="background:${c}"></i>${n}`).join("")}</p>`;
-}
-function dayCell(date2, day11, today2, selected) {
-  const n = Number(date2.slice(8)), score2 = day11?.score;
-  const tone = score2 == null ? "" : ` style="--ds-p:${scoreTone(score2)}"`;
-  const mark = [date2 === today2 ? 'aria-current="date"' : "", date2 === selected ? 'aria-pressed="true"' : 'aria-pressed="false"'];
-  return `<button type="button" class="ds-day${score2 == null ? "" : " has-score"}" data-dj="scores" data-value="day:${date2}"
-    ${mark.join(" ")}${tone} aria-label="${date2}${score2 == null ? "" : " " + scoreText(score2) + "分"}">
-    <span>${n}</span>${score2 == null ? "<i>·</i>" : `<b>${scoreText(score2)}</b>`}</button>`;
-}
-function calendar(month, days2, today2, selected) {
-  const byDate2 = new Map(days2.map((day11) => [day11.date, day11]));
-  const { offset, length } = calendarCells(month);
-  const years = [...new Set(days2.map((day11) => day11.date.slice(0, 4)))];
-  if (!years.includes(month.slice(0, 4))) years.push(month.slice(0, 4));
-  years.sort();
-  const yearOpts = years.map((year) => `<option value="${year}"${year === month.slice(0, 4) ? " selected" : ""}>${year}年</option>`);
+function period(month, years, today2) {
+  const selected = month.slice(0, 4), year = today2.slice(0, 4);
+  const values = [.../* @__PURE__ */ new Set([selected, year, ...years.map((row) => row.year)])].sort();
+  const yearOpts = values.map((y) => `<option value="${y}"${y === selected ? " selected" : ""}>${y}年</option>`);
   const monthOpts = Array.from({ length: 12 }, (_2, i) => {
     const value = String(i + 1).padStart(2, "0");
     return `<option value="${value}"${value === month.slice(5) ? " selected" : ""}>${i + 1}月</option>`;
   });
-  let cells = [..."一二三四五六日"].map((s) => `<span>周${s}</span>`).join("") + "<i></i>".repeat(offset);
-  for (let i = 1; i <= length; i++) cells += dayCell(month + "-" + String(i).padStart(2, "0"), byDate2.get(month + "-" + String(i).padStart(2, "0")), today2, selected);
-  return `<div class="ds-nav">${btn("prev", "‹", 'aria-label="上一月"')}
-    <label>年<select data-score-year aria-label="选择年份">${yearOpts.join("")}</select></label>
-    <label>月<select data-score-month aria-label="选择月份">${monthOpts.join("")}</select></label>
-    ${btn("next", "›", 'aria-label="下一月"')}</div>
-    <div class="ds-cal">${cells}</div>${legend2()}`;
+  const arrow = (value, text, label, edge) => btn(value, text, `aria-label="${label}" ${month === edge ? "disabled" : ""}`);
+  return `<div class="ds-nav">${arrow("prev", "‹", "上一月", "1000-01")}
+    <div><select data-score-year aria-label="选择年份">${yearOpts.join("")}</select>
+    <select data-score-month aria-label="选择月份">${monthOpts.join("")}</select></div>
+    ${arrow("next", "›", "下一月", "9999-12")}</div>`;
 }
-function detail(day11) {
-  if (!day11) return '<p class="ds-detail">点一个月历上的日子，看当天分数和标题。</p>';
-  return `<div class="ds-detail"><p><b>${e(dayLabel(day11.date))}</b> · ${scoreText(day11.score)} 分</p>
-    <p>${day11.title ? "「" + e(day11.title) + "」" : "这天还没有标题"}</p>
-    ${btn("open:" + day11.date, "打开这天的日记")}</div>`;
+function detail(day11, list2) {
+  if (!day11) return '<p class="ds-empty">这个月还没有打分</p>';
+  const crossYear = list2[0].date.slice(0, 4) !== list2.at(-1).date.slice(0, 4);
+  const options3 = list2.map((d) => `<option value="${d.date}"${day11.date === d.date ? " selected" : ""}>${crossYear ? d.date : dayLabel(d.date)}</option>`);
+  const label = `<b>${scoreText(day11.score)} 分</b><span>${day11.title ? e(day11.title) : "打开日记"}</span><i aria-hidden="true">›</i>`;
+  const title = "打开这天的日记，" + dayLabel(day11.date) + "，" + scoreText(day11.score) + " 分，" + e(day11.title);
+  return `<div class="ds-detail"><select data-score-day aria-label="选择有分的日期">${options3.join("")}</select>
+    ${btn("open:" + day11.date, label, `aria-label="${title}"`)}</div>`;
 }
-function monthRows(groups) {
-  return groups.map((group) => `<section class="ds-year"><h3>${group.year}年
-    <small>年平均 ${avgText(group.average)} · ${group.days} 天有分</small></h3>
+function bar(ratio) {
+  const width = Math.max(0, Math.min(100, ratio * 100));
+  return `<svg class="ds-bar" aria-hidden="true"><rect width="${width}%" height="100%" rx="4"/></svg>`;
+}
+function monthRows(groups, year) {
+  return groups.map((group) => `<details class="ds-year"${group.year === year ? " open" : ""}><summary>${group.year}年
+    <small>年平均 ${avgText(group.average)} · ${group.days} 天有分</small></summary>
     ${group.months.map((row) => `<button type="button" class="ds-month" data-dj="scores" data-value="month:${row.month}">
-      <span class="ds-m">${Number(row.month.slice(5))}月</span>
-      <span class="ds-n">${row.days}天</span>
-      <span class="ds-bar" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, row.average / 10 * 100))}%"></i></span>
-      <span class="ds-a">${avgText(row.average)}</span>
-      <span class="ds-d">${deltaText(row.delta)}</span></button>`).join("")}</section>`).join("");
+      <span>${Number(row.month.slice(5))}月</span><span class="ds-n">${row.days}天</span>
+      ${bar(row.average / 10)}
+      <span>${avgText(row.average)}</span><span class="ds-d">${deltaText(row.delta)}</span></button>`).join("")}</details>`).join("");
 }
-function compare3(stats2) {
+function compare3(stats2, month) {
   const high = stats2.highMonth, low = stats2.lowMonth;
-  return `<section class="ds-block"><h2>各月平均分对比</h2>
-    <p class="ds-sum">共 ${stats2.months} 个月
-      ${high ? " · 最高 " + e(monthLabel(high.month)) + " " + avgText(high.average) : ""}
-      ${low ? " · 最低 " + e(monthLabel(low.month)) + " " + avgText(low.average) : ""}</p>
-    <div class="ds-scale"><span>0</span><span>5</span><span>10</span></div>
-    ${monthRows(stats2.years)}</section>`;
+  return `<details class="ds-block"><summary>各月平均分对比<small>${stats2.months} 个月</small></summary>
+    <p class="ds-sum">最高 ${e(monthLabel(high.month))} ${avgText(high.average)}<br>最低 ${e(monthLabel(low.month))} ${avgText(low.average)}</p>
+    <p class="ds-note">箭头表示和上一个有评分月份的差值。</p>
+    ${monthRows(stats2.years, month.slice(0, 4))}</details>`;
 }
 function globalBlock(stats2) {
   const max = Math.max(1, ...stats2.distribution.map((row) => row.days));
-  const range2 = stats2.from ? monthLabel(stats2.from.slice(0, 7)) + " 至今" : "还没有评分";
-  return `<section class="ds-block"><h2>全局统计</h2>
-    <p class="ds-sum">${e(range2)} · ${stats2.days} 天有分 · 总平均 ${avgText(stats2.average)}</p>
+  return `<details class="ds-block"><summary>分数分布<small>总平均 ${avgText(stats2.average)}</small></summary>
+    <p class="ds-sum">${e(monthLabel(stats2.from.slice(0, 7)))} 至今 · ${stats2.days} 天有分</p>
     ${stats2.distribution.map((row) => `<div class="ds-dist"><span>${scoreText(row.score)} 分</span>
-      <i style="width:${row.days / max * 100}%"></i><b>${row.days}天</b></div>`).join("")}</section>`;
+      ${bar(row.days / max)}<b>${row.days}天</b></div>`).join("")}</details>`;
 }
-function trend(stats2, selected) {
-  const max = 10;
-  return `<section class="ds-block"><h2>最近 30 个有分日</h2>
-    <div class="ds-trend">${stats2.recent.map((day11) => `<button type="button" data-dj="scores" data-value="bar:${day11.date}"
-      class="${day11.date === selected ? "is-on" : ""}" style="--h:${day11.score / max * 100}%;--ds-p:${scoreTone(day11.score)}"
-      aria-label="${day11.date} ${scoreText(day11.score)}分"><i></i><span>${Number(day11.date.slice(8))}</span></button>`).join("")}</div>
-  </section>`;
+function scoreColumn(score2) {
+  const y = 100 - score2 * 10;
+  return `<svg aria-hidden="true"><rect y="${y}%" width="100%" height="${100 - y}%" fill="${scoreTone(score2)}" rx="3"/></svg>`;
 }
-function scoreStatsView({ days: days2, month, today: today2, selected, stats: stats2 }) {
-  const monthStats = monthScoreStats(days2, month);
-  const current4 = days2.find((day11) => day11.date === selected) || null;
-  return `<div class="dj-sheet-back" data-dj="scores" data-value="close"></div>
+function trend(list2, selected, recent) {
+  if (!list2.length) return "";
+  const fmt = list2[0].date.slice(0, 4) === list2.at(-1).date.slice(0, 4) ? shortDate2 : (date2) => date2.slice(2).replaceAll("-", ".");
+  return `<section class="ds-chart"><div class="ds-heading"><h2>${recent ? "最近 " + list2.length + " 个有分日" : "本月走势"}</h2>
+    <span>${fmt(list2[0].date)}${list2.length > 1 ? " – " + fmt(list2.at(-1).date) : ""}</span></div>
+    <div class="ds-trend">${list2.map((day11) => btn(
+    "bar:" + day11.date,
+    scoreColumn(day11.score),
+    `aria-pressed="${day11.date === selected}" aria-label="${day11.date} ${scoreText(day11.score)}分" title="${dayLabel(day11.date)} · ${scoreText(day11.score)}分"`
+  )).join("")}</div></section>`;
+}
+function scoreStatsView({ days: days2, month, today: today2, selected, stats: stats2, recent, partial }) {
+  const current4 = monthScoreStats(days2, month);
+  const list2 = recent && stats2 ? stats2.recent : current4.items;
+  const day11 = list2.find((day12) => day12.date === selected) || list2.at(-1);
+  return `<div class="dj-sheet-back" data-dj="unpick"></div>
     <section class="dj-scores" role="dialog" aria-modal="true" aria-label="打分统计">
-    <header><button type="button" data-dj="scores" data-value="close" aria-label="关闭统计">×</button>
-      <strong>打分统计</strong>${btn("latest", "回到最近")}</header>
-    ${overview2(month, monthStats)}${calendar(month, days2, today2, selected)}${detail(current4)}
-    ${compare3(stats2)}${globalBlock(stats2)}${trend(stats2, selected)}</section>`;
+      ${calendarHeader(today2, "stats", { loading: !stats2, recent })}
+      ${!stats2 ? '<p class="ds-empty" role="status">正在读取分数…</p>' : `
+      <div class="ds-content">
+        ${period(month, stats2.years, today2)}
+        ${partial ? '<p class="ds-note" role="status">部分记录未能更新，暂按已读到的分数统计。</p>' : ""}
+        ${overview2(current4)}
+        ${trend(list2, day11?.date, recent)}
+        ${detail(day11, list2)}
+        ${stats2.days ? compare3(stats2, month) + globalBlock(stats2) : ""}
+      </div>`}
+    </section>`;
 }
-var btn, deltaText;
+var btn, deltaText, shortDate2;
 var init_diary_score_view = __esm({
   "web/diary-score-view.mjs"() {
     init_dom();
+    init_diary_calendar();
     init_diary_score_stats();
     btn = (value, text, attrs = "") => `<button type="button" data-dj="scores" data-value="${e(value)}" ${attrs}>${text}</button>`;
     deltaText = (delta2) => delta2 == null ? "—" : (delta2 > 0 ? "↑" : delta2 < 0 ? "↓" : "→") + Math.abs(delta2).toFixed(2);
+    shortDate2 = (date2) => Number(date2.slice(5, 7)) + "月" + Number(date2.slice(8)) + "日";
   }
 });
 
 // web/diary-score-page.mjs
-async function loadSiteMonths(view5) {
-  const months = new Set((currentBook()?.rows || []).map((row) => row.date?.slice(0, 7)).filter(Boolean));
-  months.add(view5.today.slice(0, 7));
-  const items = [];
-  for (const month of months) {
-    try {
-      const data2 = await api("/daily-scores?month=" + encodeURIComponent(month), { signal: view5.signal });
-      items.push(...data2.items || []);
-    } catch {
-    }
-  }
-  return items;
-}
-async function loadSiteScores(view5) {
-  try {
-    const data2 = await api("/daily-scores?all=1", { signal: view5.signal });
-    return data2.items || [];
-  } catch {
-    return loadSiteMonths(view5);
-  }
-}
 async function loadDays(view5) {
-  await checkBook().catch(() => {
-  });
-  const site = await loadSiteScores(view5);
-  return collectScoreDays(currentBook()?.rows || [], site, knownTitle);
+  const [site, bookFailed] = await Promise.all([readScoreTable(view5.signal), checkBook().then(() => false, () => true)]);
+  if (!site || view5.signal.aborted) return;
+  const days2 = collectScoreDays(currentBook()?.rows || [], site.items, knownTitle).filter((day11) => day11.date <= view5.today);
+  return { days: days2, stats: buildScoreStats(days2, view5.today), partial: bookFailed || site.partial };
 }
-function paint3(view5) {
+function paint3(view5, focus2) {
   const sheet = $(".dj-sheet", view5.root), s = view5.scores;
   if (!s) return;
-  const stats2 = buildScoreStats(s.days, view5.today);
-  sheet.innerHTML = scoreStatsView({ days: s.days, month: s.month, today: view5.today, selected: s.selected, stats: stats2 });
+  sheet.innerHTML = scoreStatsView({ ...s, today: view5.today });
   sheet.hidden = false;
   document.body.classList.add("dj-picking");
-  wireSelects(view5);
+  wireSelects(view5, sheet);
+  $(focus2, sheet)?.focus({ preventScroll: true });
 }
 function shiftMonth(month, step) {
   const date2 = /* @__PURE__ */ new Date(month + "-01T00:00:00Z");
   date2.setUTCMonth(date2.getUTCMonth() + step);
   return date2.toISOString().slice(0, 7);
 }
-function wireSelects(view5) {
-  const sheet = $(".dj-sheet", view5.root);
-  sheet.querySelector("[data-score-year]")?.addEventListener("change", (event) => {
-    if (!view5.scores) return;
-    view5.scores.month = event.target.value + view5.scores.month.slice(4);
-    paint3(view5);
+function wireSelects(view5, sheet) {
+  const s = view5.scores;
+  $("[data-score-year]", sheet)?.addEventListener("change", (event) => pickMonth(view5, event.target.value + s.month.slice(4), "[data-score-year]"));
+  $("[data-score-month]", sheet)?.addEventListener("change", (event) => pickMonth(view5, s.month.slice(0, 5) + event.target.value, "[data-score-month]"));
+  $("[data-score-day]", sheet)?.addEventListener("change", (event) => pickDay(view5, event.target.value, "[data-score-day]"));
+}
+function pickMonth(view5, month, focus2) {
+  Object.assign(view5.scores, { month, selected: "", recent: false });
+  paint3(view5, focus2);
+}
+function pickDay(view5, date2, focus2) {
+  const prior = $(".ds-content", view5.root).scrollTop;
+  const folds = () => [...view5.root.querySelectorAll(".ds-content details")];
+  const expanded = folds().map((row) => row.open);
+  Object.assign(view5.scores, { selected: date2, month: date2.slice(0, 7) });
+  paint3(view5, focus2);
+  folds().forEach((row, i) => {
+    row.open = expanded[i];
   });
-  sheet.querySelector("[data-score-month]")?.addEventListener("change", (event) => {
-    if (!view5.scores) return;
-    view5.scores.month = view5.scores.month.slice(0, 5) + event.target.value;
-    paint3(view5);
-  });
+  $(".ds-content", view5.root).scrollTop = prior;
 }
-function pickDay(view5, date2) {
-  view5.scores.selected = date2;
-  view5.scores.month = date2.slice(0, 7);
-  paint3(view5);
-  $('.ds-day[data-value="day:' + date2 + '"]', view5.root)?.scrollIntoView({ block: "nearest" });
+async function openScoreStats(view5, month) {
+  const s = view5.scores = { days: [], month: month || view5.today.slice(0, 7), selected: view5.scoreChoice || view5.jump };
+  const statsTab = '[data-value="stats"]';
+  if (view5.scoreTable) {
+    Object.assign(s, view5.scoreTable);
+    return paint3(view5, statsTab);
+  }
+  paint3(view5, statsTab);
+  const data2 = await (view5.scoreLoad ??= loadDays(view5));
+  if (view5.scores !== s || view5.signal.aborted || !view5.root.isConnected || !data2) return;
+  view5.scoreLoad = null;
+  if (!data2.partial) view5.scoreTable = data2;
+  Object.assign(s, data2);
+  const active6 = document.activeElement;
+  const close = active6?.matches('.dj-scores header [data-dj="unpick"]');
+  paint3(view5, close ? 'header [data-dj="unpick"]' : statsTab);
 }
-async function openScoreStats(view5) {
-  view5.calendar = null;
-  view5.scores = { days: [], month: view5.today.slice(0, 7), selected: "" };
-  const sheet = $(".dj-sheet", view5.root);
-  sheet.innerHTML = '<section class="dj-scores" role="dialog" aria-label="打分统计"><p class="ds-detail">正在读取分数…</p></section>';
-  sheet.hidden = false;
-  document.body.classList.add("dj-picking");
-  const days2 = await loadDays(view5);
-  if (!view5.scores) return;
-  const latest2 = [...days2].reverse().find((day11) => day11.date <= view5.today);
-  view5.scores.days = days2;
-  view5.scores.month = latestScoreMonth(days2, view5.today);
-  view5.scores.selected = latest2?.date || "";
-  paint3(view5);
-}
-function closeScoreStats(view5) {
-  if (!view5.scores) return false;
+function closeScoreStats(view5, keep = false) {
+  view5.scoreChoice = keep ? view5.scores?.selected : "";
   view5.scores = null;
-  return true;
+  if (!keep) view5.scoreLoad = view5.scoreTable = null;
 }
-function scoreStatsAction(view5, value, openDay) {
-  if (!value) return openScoreStats(view5);
-  if (!view5.scores) return;
-  if (value === "close") return;
+function scoreStatsAction(view5, value) {
+  const s = view5.scores;
+  if (!s?.stats) return;
   if (value === "latest") {
-    const latest2 = [...view5.scores.days].reverse().find((day11) => day11.date <= view5.today);
-    view5.scores.month = latestScoreMonth(view5.scores.days, view5.today);
-    view5.scores.selected = latest2?.date || "";
-    return paint3(view5);
+    Object.assign(s, { month: s.stats.latestMonth, selected: s.stats.to, recent: true });
+    return paint3(view5, '[data-value="current"]');
+  }
+  if (value === "current") {
+    s.recent = false;
+    return paint3(view5, '[data-value="latest"]');
   }
   if (value === "prev" || value === "next") {
-    view5.scores.month = shiftMonth(view5.scores.month, value === "prev" ? -1 : 1);
-    return paint3(view5);
+    return pickMonth(view5, shiftMonth(s.month, value === "prev" ? -1 : 1), '[data-value="' + value + '"]');
   }
-  if (value.startsWith("month:")) {
-    view5.scores.month = value.slice(6);
-    view5.scores.selected = "";
-    paint3(view5);
-    $(".dj-scores", view5.root)?.scrollTo({ top: 0 });
-    return;
-  }
-  if (value.startsWith("day:") || value.startsWith("bar:")) return pickDay(view5, value.slice(4));
-  if (value.startsWith("open:")) return openDay(value.slice(5));
+  if (value.startsWith("month:")) return pickMonth(view5, value.slice(6), "[data-score-month]");
+  if (value.startsWith("bar:")) return pickDay(view5, value.slice(4), '[data-value="' + value + '"]');
 }
 var init_diary_score_page = __esm({
   "web/diary-score-page.mjs"() {
-    init_api();
     init_dom();
     init_diary_book();
     init_diary_meta();
@@ -43615,11 +43608,10 @@ function monthLabel2(month) {
 function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记" data-mode="list">
     <div class="dj-top"><button class="dj-when" data-dj="pick" aria-haspopup="dialog"><b></b>${down}</button>
-      <button class="dj-return" data-dj="today" hidden>回到今天</button>
-      <span class="dj-acts"><button class="dj-btn dj-icon plain" data-dj="calendar" aria-label="打开日历" aria-haspopup="dialog">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-      <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 10h18M7 14h2m2 0h2m2 0h2M7 17h2m2 0h2"/></svg></button>
-      <button class="dj-btn dj-icon plain" data-dj="scores" aria-label="打开打分统计" aria-haspopup="dialog">${icon("chart", 20)}</button>
+      <button class="dj-return" data-dj="today" aria-label="回到今天" hidden><span>回到</span>今天</button>
+      <span class="dj-acts"><button class="dj-btn dj-icon plain" data-dj="calendar" ${tipAttrs("打开日历与打分统计")} aria-haspopup="dialog">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 2.5v5m10-5v5M3 10h18M8 17.5V16m4 1.5V13m4 4.5V15"/></svg></button>
       <span class="dj-order"></span>
       ${noteScope() ? `<button type="button" class="dj-btn dj-icon plain" data-nw-shelf="diary" ${tipAttrs("日记素材")}>${icon("tag", 19)}</button>` : ""}
       <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs("搜日记")}>${icon("search", 20)}</button></span></div>
@@ -44746,7 +44738,7 @@ function markPickedDay(view5) {
   const node3 = view5.results.querySelector(`[data-dj="day"][data-date="${view5.jump}"]:not(.dj-memory-story)`);
   if (!node3) return;
   node3.classList.add("dj-picked");
-  if (view5.calendar || view5.jumped) return;
+  if (view5.calendar || view5.scores || view5.jumped) return;
   view5.jumped = true;
   if (view5.restore == null) {
     node3.scrollIntoView({ block: "center", behavior: "instant" });
@@ -45124,7 +45116,7 @@ function restoreDiaryStep() {
   const view5 = current3, trail = view5?.trail;
   if (!trail || history.state?.diaryStep !== trail.step || !active5(view5)) return false;
   if (history.state.detail) {
-    if (view5.calendar) closePicker(view5, true);
+    if (view5.calendar || view5.scores) closePicker(view5, true);
     void showDay(view5, trail.date, trail.id);
   } else backToList(view5, trail);
   return true;
@@ -45332,9 +45324,9 @@ function watchDiaryKeys(view5) {
     if (view5.calendar && event.target.closest(".dj-calendar")) view5.calendar.focus = event.target.dataset.value;
   });
   root2.addEventListener("keydown", (event) => {
-    if (!view5.calendar) revisitKey(event);
-    if (event.key === "Tab" && view5.calendar) {
-      const buttons = root2.querySelectorAll(".dj-calendar button:enabled:not([inert] *)");
+    if (!view5.calendar && !view5.scores) revisitKey(event);
+    if (event.key === "Tab" && (view5.calendar || view5.scores)) {
+      const buttons = [...root2.querySelectorAll(".dj-sheet :is(button:enabled,select:enabled,summary):not([inert] *)")].filter((el3) => el3.getClientRects().length);
       if (event.target === (event.shiftKey ? buttons[0] : buttons[buttons.length - 1])) {
         event.preventDefault();
         buttons[event.shiftKey ? buttons.length - 1 : 0].focus();
@@ -45387,6 +45379,7 @@ function mountDiary(signal2) {
     stopWeekly();
     clearTimeout(view5.monthRead?.timer);
     stopCalendar(view5.calendar);
+    closeScoreStats(view5);
     view5.heartDay = null;
     for (const [date3, line] of view5.lines) if (!line.busy) view5.lines.delete(date3);
     view5.heartDates = [];
@@ -45583,9 +45576,12 @@ function renderCalendar(view5, transition) {
   });
 }
 function scoresAction(view5, value) {
-  if (!value) {
+  if (!value || value === "stats") {
+    if (view5.scores) return;
+    const month = view5.calendar?.month;
     stopCalendar(view5.calendar);
     view5.calendar = null;
+    return openScoreStats(view5, month);
   }
   if (value === "close") return closePicker(view5);
   if (value?.startsWith("open:")) {
@@ -45599,6 +45595,11 @@ function scoresAction(view5, value) {
   return scoreStatsAction(view5, value);
 }
 function calendarAction(view5, value) {
+  if (view5.scores && (value === "year" || value === "month")) {
+    view5.calendar = { month: view5.scores.month, year: value === "year", focus: value };
+    closeScoreStats(view5, true);
+    return renderCalendar(view5);
+  }
   if (!value) {
     view5.calendar = { month: /^\d{4}-\d{2}$/.test(view5.month) ? view5.month : view5.today.slice(0, 7), year: false, focus: view5.jump };
   } else if (!view5.calendar) return;
@@ -45668,13 +45669,13 @@ function openPicker(view5) {
   }
   $(".dj-ok", sheet).focus({ preventScroll: true });
 }
-function stopCalendar(calendar2) {
-  clearTimeout(calendar2?.monthRead?.timer);
-  clearTimeout(calendar2?.timer);
-  calendar2?.stopMotion?.();
+function stopCalendar(calendar) {
+  clearTimeout(calendar?.monthRead?.timer);
+  clearTimeout(calendar?.timer);
+  calendar?.stopMotion?.();
 }
 function closePicker(view5, forward = false) {
-  if (!forward && view5.calendar && view5.trail?.fromCalendar) {
+  if (!forward && (view5.calendar || view5.scores) && view5.trail?.fromCalendar) {
     view5.trail.fromCalendar = false;
     keepPlace(view5);
   }
@@ -45682,7 +45683,7 @@ function closePicker(view5, forward = false) {
   sheet.hidden = true;
   sheet.innerHTML = "";
   document.body.classList.remove("dj-picking");
-  const trigger = view5.scores ? "scores" : view5.calendar ? "calendar" : "pick";
+  const trigger = view5.scores || view5.calendar ? "calendar" : "pick";
   stopCalendar(view5.calendar);
   view5.calendar = null;
   closeScoreStats(view5);
@@ -45944,12 +45945,12 @@ function playDiary(view5, button3, event) {
     toast("暂无原声", true);
     return;
   }
-  const list2 = item.segments, bar = $(".rl-bar", button3);
-  const seeking = bar.contains(event.target);
+  const list2 = item.segments, bar2 = $(".rl-bar", button3);
+  const seeking = bar2.contains(event.target);
   const prior = $(".dj-play.is-on", view5.root);
   if (seeking) {
-    if (prior !== button3 || !item.duration_ms || item.unknownTiming || !bar.clientWidth) return;
-    const ratio = (event.clientX - bar.getBoundingClientRect().left) / bar.clientWidth;
+    if (prior !== button3 || !item.duration_ms || item.unknownTiming || !bar2.clientWidth) return;
+    const ratio = (event.clientX - bar2.getBoundingClientRect().left) / bar2.clientWidth;
     view5.player?.seek(ratio * item.duration_ms, audio.paused);
     return;
   }
@@ -45966,18 +45967,18 @@ function playDiary(view5, button3, event) {
   $("small", button3).hidden = true;
   const time3 = $("em", button3);
   time3.dataset.length ??= time3.textContent;
-  bar.hidden = false;
+  bar2.hidden = false;
   let index = -1, attempt = 0;
   const player = view5.player = { seek };
   const present = () => view5.player === player && audio.isConnected && state.page === "diary" && $("audio", view5.root) === audio;
   const duration3 = () => present() && !item.unknownTiming && !player.failed ? item.duration_ms : 0;
   const position = () => (list2[index].start_ms || 0) + audio.currentTime * 1e3;
   function paintTime2() {
-    const ms = previewMs(bar) ?? position(), length = item.duration_ms;
+    const ms = previewMs(bar2) ?? position(), length = item.duration_ms;
     if (length) time3.dataset.length = audioTime(length);
-    bar.setAttribute("aria-disabled", String(!duration3()));
+    bar2.setAttribute("aria-disabled", String(!duration3()));
     time3.textContent = audioTime(ms) + (length && Number.isFinite(length) ? " / " + audioTime(length) : "");
-    bar.style.setProperty("--w", (length ? Math.min(100, ms / length * 100) : 0) + "%");
+    bar2.style.setProperty("--w", (length ? Math.min(100, ms / length * 100) : 0) + "%");
   }
   function paintState() {
     $("i", button3).innerHTML = icon(audio.paused ? "play" : "pause", 14);
@@ -46026,7 +46027,7 @@ function playDiary(view5, button3, event) {
       player.dispose();
       button3.classList.remove("is-on");
       $("small", button3).hidden = false;
-      bar.hidden = true;
+      bar2.hidden = true;
       time3.textContent = item.duration_ms ? audioTime(item.duration_ms) : time3.dataset.length;
       paintState();
       if (view5.late || view5.rollLater) setTimeout(() => {
@@ -46043,7 +46044,7 @@ function playDiary(view5, button3, event) {
     paintTime2();
     paintState();
   }
-  const unbind = wireSeek(bar, { keys: button3, duration: duration3, position, paused: () => audio.paused, paint: paintTime2, seek });
+  const unbind = wireSeek(bar2, { keys: button3, duration: duration3, position, paused: () => audio.paused, paint: paintTime2, seek });
   player.dispose = () => {
     view5.player = null;
     unbind();
@@ -51198,8 +51199,8 @@ function notePart(text, a3, b, day11, kind) {
   const quote = text.slice(start, end);
   const compact2 = quote.replace(/\s+/gu, " ").replace(/^(?:另外|对了|然后|再就是|还有|记得|提醒我|别忘了|待办)[，,：: ]*/u, "").replace(/^(?:今天|明天|今晚|明早|明晚|后天|大后天)(?=[^上中下午早晚\d])/u, "").replace(/[。；，、！？!?,;]+$/u, "").trim();
   const date2 = noteWhen(quote, day11);
-  const period = date2 ? null : /下周|下星期/u.test(quote) ? periodChoices(day11).next_week : /下个?月/u.test(quote) ? periodChoices(day11).next_month : /本周|这周/u.test(quote) ? periodChoices(day11).week : null;
-  return { start, end, quote, kind: kind ?? suggestedKind(quote), date: date2, period, text: trunc(compact2 || quote, 500) };
+  const period2 = date2 ? null : /下周|下星期/u.test(quote) ? periodChoices(day11).next_week : /下个?月/u.test(quote) ? periodChoices(day11).next_month : /本周|这周/u.test(quote) ? periodChoices(day11).week : null;
+  return { start, end, quote, kind: kind ?? suggestedKind(quote), date: date2, period: period2, text: trunc(compact2 || quote, 500) };
 }
 function anchor(text, hint2, pieces) {
   if (!hint2 || typeof hint2 !== "string") return null;
@@ -52521,9 +52522,9 @@ function bridgeExtras(workspace, updateTodo) {
       workspace();
       return readFocusCurrent();
     },
-    focusSummary({ period = "day", date: date2, label } = {}) {
+    focusSummary({ period: period2 = "day", date: date2, label } = {}) {
       workspace();
-      const query = new URLSearchParams({ period });
+      const query = new URLSearchParams({ period: period2 });
       if (date2) query.set("date", day10(date2));
       if (label) query.set("label", label);
       return api("/focus/summary?" + query);

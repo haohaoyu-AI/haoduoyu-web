@@ -1,118 +1,94 @@
-import {api} from './core/api.mjs';
 import {$} from './core/dom.mjs';
 import {currentBook, checkBook} from './diary-book.mjs';
-import {knownTitle} from './diary-meta.mjs';
-import {collectScoreDays, buildScoreStats, latestScoreMonth} from './diary-score-stats.mjs';
+import {knownTitle, readScoreTable} from './diary-meta.mjs';
+import {collectScoreDays, buildScoreStats} from './diary-score-stats.mjs';
 import {scoreStatsView} from './diary-score-view.mjs';
 
-async function loadSiteMonths(view) {
-  const months = new Set((currentBook()?.rows || []).map(row => row.date?.slice(0, 7)).filter(Boolean));
-  months.add(view.today.slice(0, 7));
-  const items = [];
-  for (const month of months) {
-    try {
-      const data = await api('/daily-scores?month=' + encodeURIComponent(month), {signal: view.signal});
-      items.push(...(data.items || []));
-    } catch { /* 这一月没读到就先用日记里的分数 */ }
-  }
-  return items;
-}
-
-async function loadSiteScores(view) {
-  try {
-    const data = await api('/daily-scores?all=1', {signal: view.signal});
-    return data.items || [];
-  } catch {
-    return loadSiteMonths(view);
-  }
-}
-
 async function loadDays(view) {
-  await checkBook().catch(() => {});
-  const site = await loadSiteScores(view);
-  return collectScoreDays(currentBook()?.rows || [], site, knownTitle);
+  const [site,bookFailed] = await Promise.all([readScoreTable(view.signal), checkBook().then(() => false, () => true)]);
+  if (!site || view.signal.aborted) return;
+  const days = collectScoreDays(currentBook()?.rows || [], site.items, knownTitle).filter(day => day.date <= view.today);
+  return {days, stats:buildScoreStats(days,view.today), partial:bookFailed || site.partial};
 }
 
-function paint(view) {
-  const sheet = $('.dj-sheet', view.root), s = view.scores;
+function paint(view,focus) {
+  const sheet = $('.dj-sheet',view.root), s = view.scores;
   if (!s) return;
-  const stats = buildScoreStats(s.days, view.today);
-  sheet.innerHTML = scoreStatsView({days: s.days, month: s.month, today: view.today, selected: s.selected, stats});
+  sheet.innerHTML = scoreStatsView({...s,today:view.today});
   sheet.hidden = false;
   document.body.classList.add('dj-picking');
-  wireSelects(view);
+  wireSelects(view,sheet);
+  $(focus,sheet)?.focus({preventScroll:true});
 }
 
-function shiftMonth(month, step) {
+function shiftMonth(month,step) {
   const date = new Date(month + '-01T00:00:00Z');
   date.setUTCMonth(date.getUTCMonth() + step);
-  return date.toISOString().slice(0, 7);
+  return date.toISOString().slice(0,7);
 }
 
-function wireSelects(view) {
-  const sheet = $('.dj-sheet', view.root);
-  sheet.querySelector('[data-score-year]')?.addEventListener('change', event => {
-    if (!view.scores) return;
-    view.scores.month = event.target.value + view.scores.month.slice(4);
-    paint(view);
-  });
-  sheet.querySelector('[data-score-month]')?.addEventListener('change', event => {
-    if (!view.scores) return;
-    view.scores.month = view.scores.month.slice(0, 5) + event.target.value;
-    paint(view);
-  });
+function wireSelects(view,sheet) {
+  const s = view.scores;
+  $('[data-score-year]',sheet)?.addEventListener('change', event =>
+    pickMonth(view,event.target.value + s.month.slice(4),'[data-score-year]'));
+  $('[data-score-month]',sheet)?.addEventListener('change', event =>
+    pickMonth(view,s.month.slice(0,5) + event.target.value,'[data-score-month]'));
+  $('[data-score-day]',sheet)?.addEventListener('change', event => pickDay(view,event.target.value,'[data-score-day]'));
 }
 
-function pickDay(view, date) {
-  view.scores.selected = date;
-  view.scores.month = date.slice(0, 7);
-  paint(view);
-  $('.ds-day[data-value="day:' + date + '"]', view.root)?.scrollIntoView({block: 'nearest'});
+function pickMonth(view,month,focus) {
+  Object.assign(view.scores,{month,selected:'',recent:false});
+  paint(view,focus);
 }
 
-export async function openScoreStats(view) {
-  view.calendar = null;
-  view.scores = {days: [], month: view.today.slice(0, 7), selected: ''};
-  const sheet = $('.dj-sheet', view.root);
-  sheet.innerHTML = '<section class="dj-scores" role="dialog" aria-label="打分统计"><p class="ds-detail">正在读取分数…</p></section>';
-  sheet.hidden = false;
-  document.body.classList.add('dj-picking');
-  const days = await loadDays(view);
-  if (!view.scores) return;
-  const latest = [...days].reverse().find(day => day.date <= view.today);
-  view.scores.days = days;
-  view.scores.month = latestScoreMonth(days, view.today);
-  view.scores.selected = latest?.date || '';
-  paint(view);
+function pickDay(view,date,focus) {
+  const prior = $('.ds-content',view.root).scrollTop;
+  const folds = () => [...view.root.querySelectorAll('.ds-content details')];
+  const expanded = folds().map(row => row.open);
+  Object.assign(view.scores,{selected:date,month:date.slice(0,7)});
+  paint(view,focus);
+  folds().forEach((row,i) => { row.open = expanded[i]; });
+  $('.ds-content',view.root).scrollTop = prior;
 }
 
-export function closeScoreStats(view) {
-  if (!view.scores) return false;
+export async function openScoreStats(view,month) {
+  const s = view.scores = {days:[],month:month || view.today.slice(0,7),selected:view.scoreChoice || view.jump};
+  const statsTab = '[data-value="stats"]';
+  if (view.scoreTable) {
+    Object.assign(s,view.scoreTable);
+    return paint(view,statsTab);
+  }
+  paint(view,statsTab);
+  const data = await (view.scoreLoad ??= loadDays(view));
+  if (view.scores !== s || view.signal.aborted || !view.root.isConnected || !data) return;
+  view.scoreLoad = null;
+  if (!data.partial) view.scoreTable = data;
+  Object.assign(s,data);
+  const active = document.activeElement;
+  const close = active?.matches('.dj-scores header [data-dj="unpick"]');
+  paint(view,close ? 'header [data-dj="unpick"]' : statsTab);
+}
+
+export function closeScoreStats(view,keep = false) {
+  view.scoreChoice = keep ? view.scores?.selected : '';
   view.scores = null;
-  return true;
+  if (!keep) view.scoreLoad = view.scoreTable = null;
 }
 
-export function scoreStatsAction(view, value, openDay) {
-  if (!value) return openScoreStats(view);
-  if (!view.scores) return;
-  if (value === 'close') return;
+export function scoreStatsAction(view,value) {
+  const s = view.scores;
+  if (!s?.stats) return;
   if (value === 'latest') {
-    const latest = [...view.scores.days].reverse().find(day => day.date <= view.today);
-    view.scores.month = latestScoreMonth(view.scores.days, view.today);
-    view.scores.selected = latest?.date || '';
-    return paint(view);
+    Object.assign(s,{month:s.stats.latestMonth,selected:s.stats.to,recent:true});
+    return paint(view,'[data-value="current"]');
+  }
+  if (value === 'current') {
+    s.recent = false;
+    return paint(view,'[data-value="latest"]');
   }
   if (value === 'prev' || value === 'next') {
-    view.scores.month = shiftMonth(view.scores.month, value === 'prev' ? -1 : 1);
-    return paint(view);
+    return pickMonth(view,shiftMonth(s.month,value === 'prev' ? -1 : 1),'[data-value="' + value + '"]');
   }
-  if (value.startsWith('month:')) {
-    view.scores.month = value.slice(6);
-    view.scores.selected = '';
-    paint(view);
-    $('.dj-scores', view.root)?.scrollTo({top: 0});
-    return;
-  }
-  if (value.startsWith('day:') || value.startsWith('bar:')) return pickDay(view, value.slice(4));
-  if (value.startsWith('open:')) return openDay(value.slice(5));
+  if (value.startsWith('month:')) return pickMonth(view,value.slice(6),'[data-score-month]');
+  if (value.startsWith('bar:')) return pickDay(view,value.slice(4),'[data-value="' + value + '"]');
 }

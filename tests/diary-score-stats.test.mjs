@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {diaryShell} from '../web/pages/diary.mjs';
+import {calendarGrid} from '../web/diary-calendar.mjs';
 import {collectScoreDays, pickDayScore, buildScoreStats, monthScoreStats, yearScoreGroups,
   monthCompareRows, scoreDistribution, recentScoreDays, latestScoreMonth, avgText} from '../web/diary-score-stats.mjs';
 import {scoreStatsView} from '../web/diary-score-view.mjs';
@@ -90,4 +92,45 @@ test('截至参照口径：只除以有分天数，分布含 6.5 与 7.5', () =>
   assert.equal(stats.distribution.find(row => row.score === 6.5).days, 2);
   assert.equal(stats.distribution.find(row => row.score === 7.5).days, 6);
   assert.equal(stats.distribution.some(row => row.score === 5), false);
+});
+
+test('日记只有一个日历与统计入口，保留年月选择和搜索',()=>{
+  const shell=diaryShell();
+  assert.equal(shell.match(/data-dj="calendar"/g)?.length,1);
+  assert.match(shell,/打开日历与打分统计/);
+  assert.match(shell,/data-dj="pick"/);
+  assert.match(shell,/data-dj="find"/);
+  assert.doesNotMatch(shell,/data-dj="scores"/);
+});
+
+test('月历和统计共用视图切换和半分规则，详情折叠且没有重复月历',()=>{
+  const today='2026-02-01', month='2026-01', date='2026-01-18';
+  const rows=[{date,score:7.5,title:'合成的月份'}], site=[{date,score:6}];
+  const days=collectScoreDays(rows,site);
+  const stats=buildScoreStats(days,today);
+  const calendar=calendarGrid(rows,month,false,today,'',{scoreFor:key=>key===date?6:undefined});
+  const panel=scoreStatsView({days,month,today,stats});
+  for(const html of [calendar,panel]) {
+    assert.match(html,/7\.50/);
+    for(const tab of ['month','year','stats']) assert.equal(html.split('data-value="'+tab+'"').length,2);
+    assert.equal(html.match(/aria-modal="true"/g)?.length,1);
+    assert.doesNotMatch(html,/style="/);
+  }
+  assert.match(calendar,/data-value="month" aria-pressed="true"/);
+  assert.match(panel,/data-value="stats" aria-pressed="true"/);
+  assert.equal(panel.match(/<details class="ds-block">/g)?.length,2);
+  assert.doesNotMatch(panel,/ds-cal|dj-days|ds-day/);
+  assert.match(panel,/height="75%"/);
+  assert.match(panel,/data-value="open:2026-01-18"/);
+  const empty=scoreStatsView({days,month:'2026-02',today,stats});
+  assert.match(empty,/这个月还没有打分/);
+  assert.doesNotMatch(empty,/data-value="(?:bar|open):/);
+});
+
+test('最近走势跨年时显示两个年份，能返回按月查看',()=>{
+  const today='2026-01-01', days=[day('2025-12-30',8,'甲'),day(today,7,'乙')];
+  const html=scoreStatsView({days,month:'2026-01',today,recent:true,stats:buildScoreStats(days,today)});
+  assert.match(html,/25\.12\.30 – 26\.01\.01/);
+  assert.match(html,/data-value="current"/);
+  assert.match(html,/value="2025-12-30">2025-12-30/);
 });

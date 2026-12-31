@@ -2236,7 +2236,7 @@ body:has(#diary) .toast:not(.error)::before { content:"✓"; margin-right:8px; }
 
 /* ---- 日记页新排版（2026-12-16，参考得到大脑的思路）：顶上年月、每天一条、某一天只看正文 ---- */
 .dj-top { display:flex; align-items:center; gap:4px; min-height:48px; margin:-4px 0 -2px; }
-.dj-when { display:inline-flex; align-items:center; gap:6px; min-height:44px; padding:0 4px; border:0; background:none; cursor:pointer;
+.dj-when { display:inline-flex; flex-shrink:0; white-space:nowrap; align-items:center; gap:6px; min-height:44px; padding:0 4px; border:0; background:none; cursor:pointer;
   font-family:Georgia,"Songti SC","Noto Serif SC",serif; font-size:23px; font-weight:600; color:var(--color-text); font-variant-numeric:tabular-nums; }
 .dj-when .dj-down { color:var(--color-text-secondary); }
 .dj-acts { margin-left:auto; display:flex; align-items:center; gap:0; }
