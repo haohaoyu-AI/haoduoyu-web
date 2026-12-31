@@ -36,6 +36,12 @@ export async function handleDailyScores(db,request,route,env,origin,initialRevis
     return consistentRead(db,async store=>{
       if(!await store.get('SELECT id FROM users WHERE id=?',owner))throw fail(503,'NOTES_CONFIG','打分归属尚未核实');
       const canEdit=Boolean(await noteEditor(store,request,owner,env,'scores',origin));
+      if(url.searchParams.has('all')) {
+        queryKeys(url.searchParams,['all']);
+        if(url.searchParams.get('all')!=='1')throw fail(400,'VALIDATION_ERROR','打分查询参数无效');
+        const rows=await store.all('SELECT date,score,version,updated_at FROM matrix_daily_scores WHERE user_id=? ORDER BY date',owner);
+        return json({items:rows.map(row=>({date:row.date,score:row.score,version:row.version,updated_at:row.updated_at}))});
+      }
       if(url.searchParams.has('month')) {
         queryKeys(url.searchParams,['month']);
         const month=scoreMonth(url.searchParams.get('month'));

@@ -183,13 +183,14 @@ test('日历按日显示评分，网站读数优先，不把没打分的日子�
   assert.match(grid,/aria-label="2025-09-01 有日记 3分"/);
 });
 
-test('月历按天计算平均、最高分和最近一次有分的日期及标题，未打分和跨月不混入',()=>{
+test('月历按天计算平均、最高分和对应日期，未打分和跨月不混入，也不再单列最近评分',()=>{
   const rows=[{date:'2025-09-01',score:6},{date:'2025-09-01',score:2},{date:'2025-09-03',score:8},
     {date:'2025-09-07',score:8,title:'<雪>'},{date:'2025-09-08'},{date:'2025-10-01',score:10}];
   const grid=calendarGrid(rows,'2025-09',false,'2026-12-22');
   assert.match(grid,/7\.33/);
-  assert.match(grid,/3 天有分 · 最高 8 分<span>（2天）/);
-  assert.match(grid,/最近评分 · 9月7日 周日/);
-  assert.match(grid,/「&lt;雪&gt;」/);
+  assert.match(grid,/3 天有分/);
+  assert.match(grid,/最高分/);
+  assert.match(grid,/9月7日 等2天/);
+  assert.doesNotMatch(grid,/最近评分/);
   assert.doesNotMatch(calendarGrid([],'2025-09',false,'2026-12-22'),/dj-stats|NaN/);
 });

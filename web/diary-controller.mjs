@@ -1,4 +1,5 @@
 import {calendarGrid,calendarWeeks,calendarTransition} from './diary-calendar.mjs';
+import {openScoreStats,closeScoreStats,scoreStatsAction} from './diary-score-page.mjs';
 import {api,apiNetwork} from './core/api.mjs';
 import {$, e, icon} from './core/dom.mjs';
 import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
@@ -1243,6 +1244,22 @@ function renderCalendar(view, transition) {
     if (c.refresh && active(view) && view.calendar === c) renderCalendar(view);
   });
 }
+function scoresAction(view,value) {
+  if (!value) {
+    stopCalendar(view.calendar);
+    view.calendar = null;
+  }
+  if (value === 'close') return closePicker(view);
+  if (value?.startsWith('open:')) {
+    const date = value.slice(5);
+    closePicker(view,true);
+    view.month = date.slice(0,7);
+    view.jump = date;
+    view.jumped = false;
+    return openDiaryDay(view,date,'',true);
+  }
+  return scoreStatsAction(view,value);
+}
 function calendarAction(view,value) {
   if (!value) {
     view.calendar = {month:/^\d{4}-\d{2}$/.test(view.month) ? view.month : view.today.slice(0,7), year:false, focus:view.jump};
@@ -1321,9 +1338,10 @@ function closePicker(view,forward=false) {
   sheet.hidden = true;
   sheet.innerHTML = '';
   document.body.classList.remove('dj-picking');
-  const trigger = view.calendar ? 'calendar' : 'pick';
+  const trigger = view.scores ? 'scores' : view.calendar ? 'calendar' : 'pick';
   stopCalendar(view.calendar);
   view.calendar = null;
+  closeScoreStats(view);
   $(`[data-dj="${trigger}"]`, view.root)?.focus({preventScroll:true});
   if (!forward) markPickedDay(view);
 }
@@ -1408,8 +1426,8 @@ async function editVoice(view, voice) {
 
 // 说日记是新录一条，不改旧的，马上开录。
 // 要动手改的，先等这次读到网站最新的再打开，免得在旧版本上改。没连上就用手机里存的，保存时网站会按版本核对。
-const readOnlyActions = ['revisit','recall','today','calendar','day','back','play','more','retry','order','pick','unpick','pickok','allmonths',
-  'find','cancel','seg','daymenu','weekly','monthly'];
+const readOnlyActions = ['revisit','recall','today','calendar','scores','day','back','play','more','retry','order','pick','unpick',
+  'pickok','allmonths','find','cancel','seg','daymenu','weekly','monthly'];
 async function latestDay(view) {
   const {date} = view;
   const hint = setTimeout(() => toast(runtime.booting ? '正在连接网站，连上就打开' : '正在读最新的内容，马上打开'),400);
@@ -1440,8 +1458,8 @@ async function diaryAction(view,target,event) {
   }
   if (dj === 'today') return showList(view,dailyNotesToday().slice(0,7));
   if (dj === 'calendar') return calendarAction(view,value);
-  if (dj === 'pick') return openPicker(view);
-  if (dj === 'unpick') return closePicker(view);
+  if (dj === 'scores') return scoresAction(view,value);
+  if (dj === 'pick' || dj === 'unpick') return dj === 'pick' ? openPicker(view) : closePicker(view);
   if (dj === 'pickok' || dj === 'allmonths') {
     const month = dj === 'allmonths' ? 'all' : pickedMonth(view);
     closePicker(view);

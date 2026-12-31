@@ -59,3 +59,14 @@ test('anonymous score writes need the public header and do not accept another da
   assert.equal((await call('?month=2026-13')).status, 400);
   assert.equal((await call('/not-a-date', {method:'PUT', body:{score:4, version:0, save_id:randomUUID()}})).status, 404);
 });
+
+test('all=1 returns every saved daily score without changing any row', async t => {
+  const {call} = await setup(t);
+  await call('/2026-11-11', {method:'PUT', body:{score:8, version:0, save_id:randomUUID()}});
+  await call('/2026-12-02', {method:'PUT', body:{score:6, version:0, save_id:randomUUID()}});
+  const all = await call('?all=1');
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.data.items.map(item => [item.date, item.score]), [['2026-11-11', 8], ['2026-12-02', 6]]);
+  assert.equal((await call('?all=1&month=2026-11')).status, 400);
+  assert.equal((await call('?all=true')).status, 400);
+});

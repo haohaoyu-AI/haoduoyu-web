@@ -9,6 +9,16 @@ test('打开详情后没有另存的分数就沿用归档分数，有单独评�
   assert.match(grid,/data-value="2025-09-29"[^>]*data-points="10"/);
   assert.doesNotMatch(grid,/data-value="2025-09-28"[^>]*data-points=/);
   assert.match(grid,/9\.00/);
+  assert.doesNotMatch(grid,/最近评分/);
+});
+
+test('月历保留半分，并按分数着色',()=>{
+  const rows=[{date:'2025-09-07',score:6.5},{date:'2025-09-09',score:7.5}];
+  const grid=calendarGrid(rows,'2025-09',false,'2026-12-26');
+  assert.match(grid,/data-points="6.5"/);
+  assert.match(grid,/data-points="7.5"/);
+  assert.match(grid,/7\.00/);
+  assert.doesNotMatch(grid,/最近评分/);
 });
 
 test('十年只列十个年份，全年保留月份篇数',()=>{
