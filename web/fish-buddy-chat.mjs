@@ -195,6 +195,21 @@ export function buddyHomeTimeline(rows, recent) {
   return buddyChatMerge(rows, extra);
 }
 
+// 同一授权、同一轮的旧快照不能把终态改回排队。正式回信或转进主聊天时，采用整屏里的完整记录。
+function buddyKeepReceipts(previous, messages) {
+  const keep = new Set();
+  for (const row of previous) {
+    if (!row.cli || row.role !== "me" || !["done", "failed", "cancelled"].includes(row.state)) continue;
+    const next = messages.find(item => item.id === row.id);
+    if (next ? next.cli && !next.via && ["queued", "taken"].includes(next.state) : row.receipt) {
+      keep.add(row.id);
+      keep.add(row.id + ":answer");
+    }
+  }
+  if (!keep.size) return messages;
+  return buddyChatMerge(messages.filter(row => !keep.has(row.id)), previous.filter(row => keep.has(row.id)));
+}
+
 /**
  * 读回来的一份该不该用：只用比手上那份更晚发出去的请求的回话。
  * 慢的旧回话晚到（比如切到后台前发的），不会把新的盖回去。返回 true 表示用了。
@@ -215,7 +230,11 @@ export function buddyChatApply(view, data, seq) {
     const chat = data.chats[who] || {}, before = view.chats[who];
     // 开了新对话：往前翻出来的旧话不再接在这一屏上面。
     if (before.epoch !== (chat.epoch || 0)) { view.older[who] = []; view.olderMore[who] = null; }
-    view.chats[who] = {epoch: chat.epoch || 0, more: chat.more === true, messages: Array.isArray(chat.messages) ? chat.messages : []};
+    const rows = Array.isArray(chat.messages) ? chat.messages : [];
+    const same = buddyAgent(who) && view.grant && view.grant === data.grant && before.epoch === (chat.epoch || 0);
+    const messages = same ? buddyKeepReceipts(before.messages, rows) : rows;
+    if (messages !== rows) view.tag = "";
+    view.chats[who] = {epoch: chat.epoch || 0, more: chat.more === true, messages};
     view.can[who] = typeof data.can?.[who] === "string" ? data.can[who] : "silent";
     view.outbox[who] = buddyChatSettled(view.chats[who].messages, view.outbox[who]);
   }
