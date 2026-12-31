@@ -648,7 +648,10 @@ test('选了几句：译文一句一行都露出来，一样醒目，说明收�
   assert.equal(await box.getByText('译文：').count(),0,'记号不露出来');
   await done('译文：\n渔人回来时，潮水还没退。\n邻居问他，他说：“我不跟大海抢先。”\n说明：\n「归」是回来。');
   await box.getByText('展开看看').waitFor();
-  const lines=box.locator('.answer-said');
+  const originals=box.locator('.answer-original'),lines=box.locator('.answer-said');
+  assert.deepEqual(await originals.allInnerTexts(),['渔人归，潮未落。','邻人问之，曰：「不与海争先。」']);
+  assert.notEqual(await originals.first().evaluate(p=>getComputedStyle(p).color),await lines.first().evaluate(p=>getComputedStyle(p).color));
+  assert.ok(await box.locator('.tutor-quote span').evaluate(p=>parseFloat(getComputedStyle(p).fontSize)>=17));
   assert.deepEqual(await lines.allInnerTexts(),['渔人回来时，潮水还没退。','邻居问他，他说：“我不跟大海抢先。”']);
   assert.equal(new Set(await lines.evaluateAll(all=>all.map(p=>{const s=getComputedStyle(p);return s.fontSize+s.fontWeight+s.color;}))).size,1,'两句一样醒目');
   assert.equal(await box.getByText('「归」是回来。').isVisible(),false);

@@ -26,7 +26,7 @@ async function moves(){
   const {page,context,cat,pose,did}=await enter();
   const box=await cat.boundingBox();
   assert.ok(Math.abs(box.width-64)<1&&Math.abs(box.height-64)<1,'电脑上约 64 像素 '+JSON.stringify(box));
-  await page.mouse.move(300,300);
+  await page.mouse.move(720,300);
   await page.clock.runFor(1500);
   assert.equal(await pose(),'nap');
   await did();
@@ -39,7 +39,7 @@ async function moves(){
   await page.mouse.move(box.x-40,box.y+30);
   await page.clock.runFor(400);
   assert.equal(await pose(),'sit');
-  await page.mouse.move(300,300);
+  await page.mouse.move(720,300);
   await page.clock.runFor(1600);
   assert.equal(await pose(),'nap');
   // 很久没动过，打一个哈欠，只打一次。
@@ -79,7 +79,7 @@ async function still(){
   await page.clock.runFor(120000);
   await page.mouse.move(box.x+30,box.y+30);
   await page.clock.runFor(500);
-  await page.mouse.move(300,300);
+  await page.mouse.move(720,300);
   await page.clock.runFor(120000);
   assert.ok((await did()).every(name=>['nap','sit'].includes(name)),'减少动态时没有动作');
   assert.equal(await cat.evaluate(node=>getComputedStyle(node).animationName),'none');

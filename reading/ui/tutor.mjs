@@ -6,16 +6,17 @@ import {createAnswerStore} from './answer-store.mjs';
 import {createView,halfway,tidy} from './answer-view.mjs';
 import {pointTo} from './point-to.mjs';
 import {illustrated,pictureHint,drawCards,spoken} from './illustrations.mjs';
+import {locationPattern} from '../question.mjs';
 import {verifiedCitations} from '../citations.mjs';
 import {kitten} from './cat.mjs';
 import {nearby} from './known.mjs';
-import {deep,earlier,previous,prompts} from './prompts.mjs';
+import {deep,earlier,previous,prior,prompts} from './prompts.mjs';
 
 const stamp=at=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）';
 const brief=at=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 const fill=(words,args)=>typeof words==='function'?words(...args):words;
 // 一样问法的三种说法：现在的、以前的（只用来认本机答过的）、讲深一点的。
-const wording=(name,...args)=>({question:fill(prompts[name],args),was:fill(earlier[name==='passage'?'ask':name],args),deep:fill(deep[name],args)});
+const wording=(name,...args)=>({question:fill(prompts[name],args),recent:prompts[name]!==prior[name]?fill(prior[name],args):'',was:fill(earlier[name==='passage'?'ask':name],args),deep:fill(deep[name],args)});
 // 以前的问法只译得全一句。选了几句或一长段的，那时的回答可能缺句，不再当成答案，要重新译。
 const partly=text=>Array.from(text).length>60||text.split(/[。！？；!?;…\n]+|\.(?=\s|$)/u).filter(s=>/[\p{L}\p{N}]/u.test(s)).length>1;
 const outdated=[previous.ask,previous.passage,earlier.ask];
@@ -110,7 +111,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
       live.hidden=true;
       const content=illustrated(answer.text);
       node.querySelector('.book-diagram')?.remove();
-      view.paint(content.text);
+      view.paint(content.text,kind==='ask'||kind==='follow'?(item.about||here.source).quote:'');
       // 直问的答案由模型写，不能把它报出的书名、章节直接当成真实位置。
       const active=currentBook?.();
       if(active?.book&&active.book.id===here.source.bookId){
@@ -194,9 +195,12 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
       stop=()=>{quit();if(sent)void Promise.resolve(chat.halt?.()).catch(()=>{});};
       node.setAttribute('aria-busy','true');
       try{
-        const {was,before,deep:finer,...made}=await build();
+        const {was,before,recent,deep:finer,...made}=await build();
         // 接着取时照当时发出去的原样去认，中间多问过几句也对得上。
         fields=back&&item.sending||{title:here.source.title.slice(0,300),chapterTitle:here.source.chapterTitle.slice(0,300),...made};
+        const source=item.about||here.source;
+        const location=source.bookId+' '+source.chapter;
+        if(!back&&locationPattern.test(location))fields.location=location;
         if(!back&&!spec.of){
           // 东京给直问补充的「翻到的原文」带章号，但不像鱼搭子那样自动附出处。
           const cite=kind==='follow'&&here.source.bookId&&/原话|原文|原句|出处|哪一?章|哪里(?:说|写|提)|在哪(?:说|写|提|出现)|怎么写的|前面(?:说|写|提)过/.test(label)?
@@ -213,8 +217,10 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
         // 先记下已经自己补过一次。没成的，以后由本人点「译全」。
         if(mend&&!back)store.keep(thread,{...item,...last,mended:true,sending:fields});
         stopped.throwIfAborted();
-        let answer=fresh||item.personal?null:await store.recall([fields,...(was?[{...fields,question:was}]:[]),
-          ...(before?[{...fields,question:fields.question.replace(made.question,()=>before)}]:[])]);
+        const {location:unusedLocation,...old}=fields;
+        let answer=fresh||item.personal?null:await store.recall([fields,...(unusedLocation?[old]:[]),
+          ...(recent?[{...old,question:fields.question.replace(made.question,()=>recent)}]:[]),...(was?[{...old,question:was}]:[]),
+          ...(before?[{...old,question:fields.question.replace(made.question,()=>before)}]:[])]);
         stopped.throwIfAborted();
         if(!answer&&back&&!await store.pending(fields))return rest('上次没有等到回答',button('再试一次',()=>void run()));
         stopped.throwIfAborted();
@@ -488,7 +494,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
         quote.setAttribute('aria-expanded',String(quote.toggleAttribute('data-open')));
         cut();
       },'tutor-quote');
-      quote.append(line);
+      quote.append(el('small','选段'),line);
       quote.setAttribute('aria-expanded','false');
       body.append(quote);
       cut=()=>{if(!quote.hasAttribute('data-open'))quote.disabled=line.scrollWidth<=line.clientWidth+1&&!source.quote.includes('\n');};

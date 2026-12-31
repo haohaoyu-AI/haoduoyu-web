@@ -1,8 +1,9 @@
 import {el,button} from './common.mjs';
 import {kitten} from './cat.mjs';
 import {icon} from './art.mjs';
-import {chapterRange,clearRange,excerpt,joinLines,locateQuote} from './reader-selection.mjs';
+import {chapterRange,clearRange,excerpt,joinLines,locateQuote,textPoint,paragraphOffset} from './reader-selection.mjs';
 import {clickedLine,onPage} from './focus-text.mjs';
+import {inlineTranslation} from './inline-translation.mjs';
 import {createPickMenu} from './pick-menu.mjs';
 import {createBars} from './bars.mjs';
 import {chapterHeading} from './heading.mjs';
@@ -23,10 +24,10 @@ export function canLocate(doc,{chapter,paragraph,offset}){
     (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
 }
 
-export function createReader({ui,sync,settings,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
+export function createReader({ui,chat,sync,settings,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
-  const {rest,look:chosen}=readLook(settings),prefs={zoom:100,script:'original',...rest};
+  const {rest,look:chosen}=readLook(settings),prefs={zoom:100,script:'original',tone:'jade',...rest};
   const phone=matchMedia('(max-width:620px)');
   // 皮肤记在最外面的 html 上，嵌在工作台里、单独打开都一样。
   const dark=()=>document.documentElement.dataset.skin==='night';
@@ -49,12 +50,16 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   const show=value=>prefs.script==='cn'&&converter?converter(value):value;
   let current,rendering,timer,reflow,touch,marks=[];
   // 最近一小会儿每次看到的是哪几段的哪一截。一直在屏幕上停够这么久的才算读过，一晃而过的不算。
-  let watch=0,trail=[],chosenLine,hoverLine,hoverTimer,flashTimer;
+  let watch=0,trail=[],chosenLine,hoverLine,hoverTimer,flashTimer,resumePin;
+  function dismissPin(){
+    clearTimeout(flashTimer);
+    resumePin=null;
+    erase('pin');
+  }
   function clearPoint(){
     clearTimeout(hoverTimer);
-    clearTimeout(flashTimer);
+    dismissPin();
     chosenLine=hoverLine=null;
-    erase('pin');
   }
   text.addEventListener('pointermove',event=>{
     if(event.pointerType!=='mouse'||event.buttons||!current?.ready||!textual())return;
@@ -69,6 +74,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   text.addEventListener('click',event=>{
     if(!current?.ready||!textual()||event.detail!==1||menu.open||chapterRange(text))return;
     // 只记下点在哪，给小书童参考。纸面上不变色，书签也不拿它当「选中的句子」，免得存了看不见的一句。
+    dismissPin();
     chosenLine=clickedLine(text,event);
   },{signal});
   const dwell=750;
@@ -116,7 +122,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     clearTimeout(timer);
     if(!current?.ready||current.review||!current.changed)return;
     current.changed=false;
-    const next=reading();
+    const next=savedPosition();
     const old=sync.read(current.book.id);
     if(old.chapter===next.chapter&&Math.abs(old.offset-next.offset)<=.00001)return;
     // 读到过的最远处单独记，往回翻不会变小。以后「只讲读过的部分」都以它为准。
@@ -124,7 +130,20 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     sync.change(current.book.id,{...next,saved:true,reach:further?{chapter:next.chapter,offset:next.offset}:far});
   }
   const textual=()=>!current.doc.renderPage&&!current.doc.pictures;
-  // 从屏幕最上面那一段起往下数。段落按顺序排着，对半找，几千段的长章也不费事。
+  // 进度始终按原文排版保存。只在落盘时量一次，避免每次滚动引起重排。
+  function savedPosition(){
+    if(!parallel.enabled()||unmoved())return reading();
+    const was=view.scrollTop,{lines,first,top}=onScreen(),p=lines[first];
+    if(!p)return reading();
+    const at=shownFrom(p,top),y=letter(p,at).top;
+    text.dataset.measuring='';
+    view.scrollTop=was+letter(p,at).top-y;
+    const value=position();
+    delete text.dataset.measuring;
+    view.scrollTop=was;
+    return value;
+  }
+  // 从屏幕最上面那一段起往下数，按段落二分查找。
   function onScreen(){
     const {top,bottom}=bars.pane(),lines=text.getElementsByTagName('p');
     let from=0,to=lines.length;
@@ -142,9 +161,11 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   // 记下真正读过的段落：从头到尾每一截都停过。小书童只用这些，不按位置去猜。
   function look(){
     watch=0;
-    if(!current?.ready||current.review||app.dataset.paused||document.hidden||!textual()){trail=[];return;}
+    if(!current?.ready||app.dataset.paused||document.hidden||!textual()){trail=[];return;}
+    if(current.review){parallel.schedule();trail=[];return;}
     // 面板开着时接着看，关上就能从头算，不多等。
     if($('panel').open||companion.active){trail=[];return arm();}
+    parallel.schedule();
     const {lines,first,top,bottom}=onScreen(),low=Math.min(bottom,tutor.top?.()??Infinity),now=performance.now(),parts=new Map(),done=[];
     for(let i=first;i<lines.length&&lines[i].getBoundingClientRect().top<low;i++)parts.set(i,shown(lines[i],top,low));
     const key=[first,...parts.values()].join();
@@ -269,6 +290,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   function exit(restore=true){
     clearPoint();
     if(restore)remember();
+    parallel.reset(true);
     clearTimeout(timer);
     clearTimeout(reflow);
     clearTimeout(watch);
@@ -321,6 +343,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   async function go(index,offset=0,explicit=true,paragraph=null){
     if(!current||!Number.isInteger(index)||!current.doc.chapters[index])return;
     if(current.doc.renderPage)remember();
+    parallel.reset();
+    $('translate').hidden=!textual();
+    text.dataset.tone=prefs.tone;
     // 本人翻章、拖进度条，算翻动过。
     if(explicit)parked=null;
     if(index!==current.index)passed(Math.sign(index-current.index));
@@ -376,6 +401,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       if(index===total-1)text.append(button('读完本书',completion,'line end'));
     }else{
       renderChapter(doc.chapters[index],index,total);
+      if(parallel.enabled())parallel.prepare();
       if(!offset&&paragraph===null)bars.top();
     }
     view.scrollTo(0,offset*Math.max(0,view.scrollHeight-view.clientHeight));
@@ -527,9 +553,9 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
   // 指定句子时记到那一行，不指定时记这一屏的开头。多枚书签分开取消。
   let marking=false,spotFrame=0,tall=0;
   function letter(line,at=0){
-    const node=line.firstChild;
-    if(node?.nodeType!==3)return line.getBoundingClientRect();
-    const range=document.createRange(),from=Math.max(0,Math.min(at,node.length-1));
+    if(!line.textContent)return line.getBoundingClientRect();
+    const [node,from]=textPoint(line,Math.max(0,Math.min(at,line.textContent.length-1)));
+    const range=document.createRange();
     range.setStart(node,from);
     range.setEnd(node,from+1);
     return range.getClientRects()[0]||line.getBoundingClientRect();
@@ -574,18 +600,20 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     }
     return place({paragraph,start,quote:short(words.slice(start))});
   }
-  function showRange(source,scroll=false,ms=2700){
+  function showRange(source,scroll=false,ms=0){
     const ranges=locateQuote(text,source);
     if(!ranges.length)return;
     const range=ranges[0],at=range.getBoundingClientRect(),{top,bottom}=bars.pane();
     if(scroll){
-      const target=source.focus?letter(range.startContainer.parentNode,range.startOffset+source.focus):at;
+      const target=source.focus?letter(range.startContainer.parentElement.closest('p'),paragraphOffset(range)+source.focus):at;
       moveTo(view.scrollTop+target.top-top-Math.min(110,(bottom-top)*.18));
       chosenLine={...source,focus:source.focus||0,restored:true};
     }
     paint({pin:ranges});
     clearTimeout(flashTimer);
-    flashTimer=setTimeout(()=>erase('pin'),ms);
+    // 「读到这里」等读者点正文再收起。小书童临时指句时，结束后恢复书签。
+    if(!ms)resumePin={source,ranges};
+    else flashTimer=setTimeout(()=>paint({pin:resumePin?.ranges||[]}),ms);
   }
   async function precise(pick){
     if(marking||!current?.ready||!textual()||!Number.isInteger(pick.paragraph))return;
@@ -621,7 +649,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
         try{
           for(const note of group)await notebook.remove(note);
           if(active!==current)return;
-          if(chosenLine?.restored)clearPoint();
+          if(resumePin&&group.some(n=>n.source.paragraph===resumePin.source.paragraph&&n.source.start===resumePin.source.start))clearPoint();
           active.spots=(active.spots||[]).filter(note=>!group.some(old=>old.id===note.id));
           showSpot();
           $('panel').close();notify('已取消这枚书签');
@@ -639,6 +667,34 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     }catch(error){notify(error.message);}
     finally{marking=false;if(current)showSpot();}
   }
+  const parallel=inlineTranslation({
+    chat,text,button:$('translate'),notify,
+    screen(){
+      if(!current?.ready||!textual()||document.hidden||app.dataset.paused||app.dataset.tutor||$('panel').open||chapterRange(text))return;
+      return onScreen();
+    },
+    context:()=>({title:current.book.title.slice(0,300),chapterTitle:current.doc.chapters[current.index].title.slice(0,300)}),
+    layout(change,wrapped){
+      hold(change,true);
+      current.top=view.scrollTop;
+      tall=view.scrollHeight;
+      if(wrapped){
+        void decorate();
+        if(resumePin)showRange(resumePin.source);
+      }
+      trail=[];
+      meter();
+      arm();
+    }
+  });
+  function switchTranslation(){
+    if(!current?.ready||!textual())return;
+    clearRange(text);
+    menu.hide();
+    parallel.toggle();
+  }
+  $('translate').onclick=switchTranslation;
+  signal.addEventListener('abort',()=>parallel.reset(true),{once:true});
   function configure(){
     const pdf=!!current.doc.renderPage;
     const controls=el('div',null,'options');
@@ -654,6 +710,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
           if(!own)prefs[key]=val;
           else if(val===undefined||key!=='theme'&&val===plain[key])delete chosen[key];
           else chosen[key]=val;
+          if(key==='tone')text.dataset.tone=val;
           if(key==='script'){
             try {await prepare(active.controller.signal);}
             catch {
@@ -686,6 +743,20 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
       row('字号','size',sizeChoices(phone.matches));
       row('行距','line',spacings);
       row('文字','script',[['original','原文'],['cn','简体']]);
+      if(textual()){
+        const group=el('div',null,'option-row');
+        group.append(el('span','逐句翻译'));
+        for(const [enabled,name] of [[false,'关'],[true,'开']]){
+          const toggle=button(name,()=>{
+            $('panel').close();
+            if(enabled!==parallel.enabled())switchTranslation();
+          });
+          toggle.setAttribute('aria-pressed',String(enabled===parallel.enabled()));
+          group.append(toggle);
+        }
+        controls.append(group);
+        row('译文颜色','tone',[['jade','松绿'],['blue','靛蓝'],['ochre','赭石']]);
+      }
     }
     panel('阅读设置',controls);
   }
@@ -872,7 +943,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     const lines=Array.from(text.querySelectorAll('p')),first=hit.ranges[0];
     const paragraph=lines.findIndex(p=>p.contains(first.startContainer));
     const plain=bare(hit.note);
-    menu.show({quote:hit.quote,paragraph,start:first.startOffset,ranges:hit.ranges,note:hit.note,sentence:hit.quote,
+    menu.show({quote:hit.quote,paragraph,start:paragraphOffset(first),ranges:hit.ranges,note:hit.note,sentence:hit.quote,
       context:lines[paragraph]?.textContent||''},()=>hit.ranges.flatMap(range=>Array.from(range.getClientRects())),
       ['ask','copy',...(plain?['unmark']:hit.away?['mark']:[]),'think','keep','word']);
   });
@@ -924,6 +995,7 @@ export function createReader({ui,sync,settings,leave,back,saveSettings,companion
     tall=view.scrollHeight;
     current.top=view.scrollTop;
     spotSoon();
+    parallel.schedule();
     meter();
     schedule();
     arm();
