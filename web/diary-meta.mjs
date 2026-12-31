@@ -167,23 +167,6 @@ export async function readMeta(date, signal, {within = 0} = {}) {
   void keepCopy();
 }
 
-// 只在打开统计时取总表。复用日历已知的分数和版本保护，失败时不按月扫一遍历史。
-export async function readScoreTable(signal) {
-  const mark = who();
-  let partial = false;
-  try {
-    const data = await api('/daily-scores?all=1', {signal});
-    if (mark !== who() || signal.aborted) return;
-    if (!Array.isArray(data?.items)) throw new Error('未收到打分列表');
-    for (const item of data.items) takeScore(item.date, item);
-  } catch {
-    if (mark !== who() || signal.aborted) return;
-    partial = true;
-  }
-  const items = [...mine()].filter(([,row]) => row.scoreRead && row.score != null).map(([date,row]) => ({date,score:row.score}));
-  return {items,partial};
-}
-
 // 列表要的一个月的分：一个月一次，存在手机里。本月和上个月 10 分钟内不重读，更早的一天最多读一次。
 const monthsAsked = new Map();
 export async function readMonthScores(month, today, signal) {

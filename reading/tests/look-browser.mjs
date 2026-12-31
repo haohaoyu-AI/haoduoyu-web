@@ -94,7 +94,7 @@ async function look(browser,width,height,mobile){
   assert.equal(look.all,'第一章 退潮');
   await shot('打开');
 
-  // 左边放得下时按钮是一列圆的，放不下收进顶栏，最窄时「目录」在底栏。每个都在屏幕里，也都有名字。
+  // 右边放得下时按钮是一列圆的，放不下收进顶栏，最窄时「目录」在底栏。每个都在屏幕里，也都有名字。
   const tools=()=>page.evaluate(()=>[...document.querySelectorAll('#toc,#mark-spot,#reader-notes,#reader-tutor,#tune')].map(n=>{
     const r=n.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
     return {id:n.id,x:Math.round(r.left),y:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height),on:n.contains(hit),name:!!(n.getAttribute('aria-label')||n.textContent.trim())};
@@ -104,9 +104,9 @@ async function look(browser,width,height,mobile){
   assert.ok(all.every(t=>t.on&&t.name&&t.w>=38&&t.h>=42),JSON.stringify(all));
   if(wide){
     const rail=all.filter(t=>t.id!=='reader-tutor'),cat=all.find(t=>t.id==='reader-tutor');
-    assert.ok(rail.every(t=>t.x===rail[0].x&&t.x>=0&&t.w===t.h&&t.x+t.w<=look.middle-500),JSON.stringify(all));
+    assert.ok(rail.every(t=>t.x===rail[0].x&&t.x>=look.middle+500&&t.w===t.h&&t.x+t.w<=width),JSON.stringify(all));
     assert.deepEqual(rail.map(t=>t.y),rail.map(t=>t.y).sort((a,b)=>a-b));
-    assert.ok(cat.x>=0&&cat.x+cat.w<=look.middle-500&&rail.every(t=>t.y>=cat.y+cat.h||t.y+t.h<=cat.y),JSON.stringify(all));
+    assert.ok(cat.x>=look.middle+500&&cat.x+cat.w<=width&&rail.every(t=>t.y>=cat.y+cat.h||t.y+t.h<=cat.y),JSON.stringify(all));
   }else assert.equal(await page.locator('#toc').evaluate(n=>!!n.closest('.pager')),narrow);
 
   // 键盘走得到每个按钮，走到时看得见。
@@ -188,7 +188,7 @@ async function look(browser,width,height,mobile){
       if(wide){
         await page.locator('#tune').hover();
         await page.waitForTimeout(400);
-        assert.deepEqual(await bars(page),{head:true,foot:false},'去点左边最下面的按钮，不叫出进度条');
+        assert.deepEqual(await bars(page),{head:true,foot:false},'去点右边最下面的按钮，不叫出进度条');
         await page.mouse.move(width/2,height/2);
       }
       // 从正文往下拖着选字，拖到底部不冒出来挡着。

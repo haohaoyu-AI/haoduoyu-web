@@ -88,8 +88,6 @@ export function createChat({scope,check,signal}){
   // 正排着队要接着取的，别当成没人看的停掉。
   const wanted=new Set();
   try{preferred=localStorage.getItem(preference)||'';}catch{/* 只在本次选择 */}
-  // 旧版选过的 Claude 在订阅停用后不再作为启动模型。设置里仍能手工切换。
-  if(['cli-sonnet','cli-opus'].includes(preferred))preferred='';
   // 回执只记编号、模型和时间，不存原文和问题。
   const receipt={
     read(key){try{return JSON.parse(localStorage.getItem(receipts+key)||'null');}catch{return null;}},
@@ -108,7 +106,7 @@ export function createChat({scope,check,signal}){
     await loading;
     return models;
   }
-  const model=()=>models.includes(preferred)?preferred:models.includes('cli-astra')?'cli-astra':models[0]||'';
+  const model=()=>models.includes(preferred)?preferred:models[0]||'';
   function choose(key){
     preferred=key;
     try{localStorage.setItem(preference,key);}catch{/* 只在本次生效 */}

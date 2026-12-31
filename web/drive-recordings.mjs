@@ -142,12 +142,11 @@ export function withAudio(detail, row) {
       seq > 0 && numbers.indexOf(seq) === numbers.lastIndexOf(seq) ? original.find(seg => seg.seq === seq) : null;
     const timed = Number.isSafeInteger(part?.duration_ms) && part.duration_ms > 0;
     const whole = pure ? wholeDuration(row,files) : null;
-    // 播放序号会重排，下载时单独保留网站原序号和校验信息。
-    return {seq:i+1, original:part, fileSeq:seq || null, url:file.url, sourceStart:timed ? part.start_ms : whole && 0,
+    return {seq:i+1, url:file.url, sourceStart:timed ? part.start_ms : whole && 0,
       duration_ms:timed ? part.duration_ms : whole,
       extension:name.match(/\.(mp3|m4a|mp4|webm|ogg|wav|aac|opus)$/i)?.[0] || ''};
   });
-  const result = {...detail, segments, driveAudio:!!segments.length, originalDuration:detail.duration_ms};
+  const result = {...detail, segments, driveAudio:!!segments.length};
   if (pure) {
     result.audio = files;
     result.audio_count = files.length;

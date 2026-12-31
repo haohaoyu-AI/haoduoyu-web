@@ -1,21 +1,10 @@
 import {diaryBookmark} from './diary-bookmarks.mjs';
 import {shiftDate} from './diary-data.mjs';
 import {e} from './core/dom.mjs';
-import {pickDayScore, validScore, scoreText} from './diary-score-stats.mjs';
+import {validScore, scoreText, scoreTone} from './diary-score-stats.mjs';
 
 const chosen = on => `aria-pressed="${on}"`;
 const button = (value, text, attrs = '') => `<button type="button" data-dj="calendar" data-value="${value}" ${attrs}>${text}</button>`;
-
-export function calendarHeader(today, tab, {loading, recent} = {}) {
-  const stats = tab === 'stats';
-  const action = recent ? '<button type="button" data-dj="scores" data-value="current" aria-label="只看所选月份的走势">按月</button>' :
-    `<button type="button" data-dj="scores" data-value="latest" aria-label="回到最近有分的日期" ${loading ? 'disabled' : ''}>最近</button>`;
-  return `<header class="dj-calendar-tabs"><button type="button" data-dj="unpick" aria-label="关闭日历与统计">×</button>
-    <div role="group" aria-label="日记视图">
-      ${button('month','月历',chosen(tab === 'month'))}${button('year','全年',chosen(tab === 'year'))}
-      <button type="button" data-dj="scores" data-value="stats" ${chosen(stats)}>统计</button>
-    </div>${stats ? action : button(today,'今天')}</header>`;
-}
 
 function scoreSummary(rated, title) {
   if (!rated.length) return '';
@@ -63,7 +52,7 @@ export function calendarGrid(rows, month, yearView, today, selected,
     if (!date?.startsWith(year + '-')) continue;
     totals[Number(date.slice(5,7)) - 1]++;
     days.add(date);
-    if (validScore(score) && !scores.has(date)) scores.set(date,score);
+    if (score != null && !scores.has(date)) scores.set(date,score);
   }
   const heart = new Set(heartDates);
   const count = n => rows ? n + ' 篇' : '目录未就绪';
@@ -87,12 +76,12 @@ export function calendarGrid(rows, month, yearView, today, selected,
       const has = days.has(date), hasHeart = heart.has(date);
       const availability = date === today ? 'aria-current="date"' : date > today || !has && !hasHeart && !canOpenEmpty ? 'disabled' : '';
       // 和列表、详情取同一份分数。单日接口返回 null 表示从没单独打过分。
-      const score = pickDayScore(scores.get(date),scoreFor(date));
+      const score = scoreFor(date) ?? scores.get(date);
       const valid = date <= today && validScore(score);
       if (valid) rated.push([date,score]);
       const badge = valid ? `<b class="dj-rating">${scoreText(score)}</b>` : `<i>${has || hasHeart ? '●' : '·'}</i>`;
       const label = date + (has ? ' 有日记' : hasHeart ? ' 有心灵交流' : '') + (valid ? ' ' + scoreText(score) + '分' : '');
-      const tone = valid ? `data-points="${score}" data-tone="${Math.round(score)}"` : '';
+      const tone = valid ? `data-points="${score}" style="--dj-p:${scoreTone(score)}"` : '';
       const day = button(date,`<span>${i}</span>` + badge,`${chosen(date === selected)} aria-label="${label}"
         class="${has || hasHeart ? 'has-entry' : ''}" ${tone} ${availability}`);
       const remaining = (7 - (offset+i)%7)%7;
@@ -108,10 +97,12 @@ export function calendarGrid(rows, month, yearView, today, selected,
       `class="dj-calendar-title" aria-label="${title}，选择${yearView ? '年份' : '月份'}"`);
   const summary = scoreSummary(rated,title);
   const body = decade ? 'dj-months dj-decade' : yearView ? 'dj-months' : 'dj-days';
+  const tabs = button('month','月历',chosen(!yearView)) + button('year','全年',chosen(Boolean(yearView)));
   const failed = [!yearView && weekStatus === '未读到' && '周小结',monthFailed && '月小结'].filter(Boolean);
   const warning = failed.length ? `<p class="dj-week-error" role="status">${failed.join('、')}暂未读到，请重新打开日历。</p>` : '';
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
-    ${calendarHeader(today,yearView ? 'year' : 'month')}
+    <header><button data-dj="unpick" aria-label="关闭日历">×</button>
+      <div>${tabs}</div>${button(today,'今天')}</header>
     <header class="dj-period">${button('prev','‹','aria-label="上一页"')}
       <strong aria-live="polite">${heading}${yearView ? '' : monthTag(month,monthlies)}</strong>
       ${button('next','›','aria-label="下一页"')}</header>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {state} from '../web/core/state.mjs';
 import {localCopies} from '../web/core/local-first.mjs';
 import {metaOf, onMetaChange, readMeta, readMonthScores, saveScore, saveTitle, titleProblem, watchShown, knownScore, knownTitle, knownTitles,
-  retryWaiting, waiting, readScoreTable} from '../web/diary-meta.mjs';
+  retryWaiting, waiting} from '../web/diary-meta.mjs';
 
 // 2026-12-16：打分和小标题从碎碎念今日页挪到日记页，还是同一张表、同一个接口。
 // #391 的保护跟着搬过来：点哪天存哪天、按这天的版本存、一次只发一个、换了日子照样存完、没存上的再点一次用同一个保存编号重存。
@@ -32,7 +32,6 @@ function fakeSite(start = {}) {
       return Response.json({error:{code:'X', message:'暂时不行'}}, {status});
     }
     const ok = data => Response.json({data});
-    if (path === '/daily-scores?all=1') return ok({items:[...scores].map(([date,row])=>({date,...row}))});
     if (path.startsWith('/daily-scores?month=')) {
       const month = path.split('=')[1];
       return ok({month, items:[...scores].filter(([date]) => date.startsWith(month)).map(([date, row]) => ({date, ...row}))});
@@ -385,36 +384,4 @@ test('关页、目录 404、主人暂时无法核实和撤销后，只有原主�
   assert.deepEqual(site.puts().slice(2).map(r=>r.body.save_id),first);
   assert.equal((await localCopies.get(pending)).length,0);
   enter(null,false);
-});
-
-test('日历与统计共用已读分数，总表旧版本不覆盖新分数。失败只读缓存，不按月重试',async()=>{
-  fresh();
-  const date='2025-01-31', signal=new AbortController().signal;
-  const site=fakeSite({[date]:{score:8,version:5}});
-  await readMeta(date,signal);
-  site.scores.set(date,{score:3,version:4});
-  site.scores.set('2025-02-01',{score:7,version:1});
-  const items=[{date,score:8},{date:'2025-02-01',score:7}];
-  assert.deepEqual(await readScoreTable(signal),{items,partial:false});
-  assert.equal(knownScore('2025-02-01'),7);
-  site.fail.set('GET /daily-scores?all=1',503);
-  assert.deepEqual(await readScoreTable(signal),{items,partial:true});
-  assert.equal(site.calls.filter(c=>c.path.includes('?month=')).length,0);
-  assert.equal(site.puts().length,0);
-});
-
-test('统计迟到的回执在关闭页面或切换用户后丢弃',async()=>{
-  for (const change of ['abort','account']) {
-    fresh();
-    const date='2025-01-31', controller=new AbortController();
-    const site=fakeSite({[date]:{score:7,version:1}});
-    const release=site.hold('GET /daily-scores?all=1');
-    const load=readScoreTable(controller.signal);
-    await until(()=>site.calls.length);
-    if (change==='abort') controller.abort();
-    else fresh();
-    release();
-    assert.equal(await load,undefined);
-    assert.equal(knownScore(date),undefined);
-  }
 });

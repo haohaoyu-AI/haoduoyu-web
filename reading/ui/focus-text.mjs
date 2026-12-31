@@ -1,30 +1,28 @@
-import {textPoint} from './reader-selection.mjs';
 import {sentenceStart,sentenceEnd} from './known.mjs';
 
 // 浏览器在 ShadowRoot 内不一定能从坐标给出光标。按这一段的文字矩形找最近的字，不依赖字号和行数。
 function character(line,x,y){
-  const value=line.textContent;
-  if(!value.length)return;
+  const node=line.firstChild;
+  if(node?.nodeType!==3||!node.length)return;
   const cursor=document.createRange();
   const rect=i=>{
-    const [node,at]=textPoint(line,i);
-    cursor.setStart(node,at);cursor.setEnd(node,at+1);
+    cursor.setStart(node,i);cursor.setEnd(node,i+1);
     return cursor.getBoundingClientRect();
   };
-  let lo=0,hi=value.length-1;
+  let lo=0,hi=node.length-1;
   while(lo<hi){
     const mid=(lo+hi)>>1,box=rect(mid);
     if(box.bottom<y||box.top<=y&&box.right<x)lo=mid+1;
     else hi=mid;
   }
   let best=lo,distance=Infinity;
-  for(let n=Math.max(0,lo-1);n<=Math.min(value.length-1,lo+1);n++){
+  for(let n=Math.max(0,lo-1);n<=Math.min(node.length-1,lo+1);n++){
     const box=rect(n);
     const delta=Math.max(0,box.left-x,x-box.right)+Math.max(0,box.top-y,y-box.bottom)*2;
     if(delta<distance){best=n;distance=delta;}
   }
   if(distance>28)return;
-  return best&&/[\udc00-\udfff]/u.test(value[best])?best-1:best;
+  return best&&/[\udc00-\udfff]/u.test(node.data[best])?best-1:best;
 }
 function point(line,paragraph,at){
   const value=line.textContent;
