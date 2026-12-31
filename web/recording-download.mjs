@@ -16,10 +16,12 @@ export function offerPartDownloads(detail) {
   const [first] = detail.segments;
   if (!first) return false;
   if (detail.segments.length > 1 || first.fileSeq || detail.segment_count > 1 || detail.final_count > 1) return true;
+  if (detail.audio_complete === false || detail.final_count === null) return true;
+  // 桌面单文件归档没有分段表。播放器测出的时长可能比登记值少几毫秒。
+  if (detail.driveAudio && !detail.segment_count && !first.original) return false;
   const part = first.original ?? first;
   const total = detail.driveAudio ? detail.originalDuration : detail.duration_ms;
-  return detail.audio_complete === false || detail.final_count === null || part.seq !== 1 ||
-    part.start_ms > 0 || total > part.duration_ms;
+  return part.seq !== 1 || part.start_ms > 0 || total > part.duration_ms;
 }
 
 function orderedParts(detail, parts) {

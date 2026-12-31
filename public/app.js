@@ -16600,9 +16600,11 @@ function offerPartDownloads(detail2) {
   const [first] = detail2.segments;
   if (!first) return false;
   if (detail2.segments.length > 1 || first.fileSeq || detail2.segment_count > 1 || detail2.final_count > 1) return true;
+  if (detail2.audio_complete === false || detail2.final_count === null) return true;
+  if (detail2.driveAudio && !detail2.segment_count && !first.original) return false;
   const part = first.original ?? first;
   const total = detail2.driveAudio ? detail2.originalDuration : detail2.duration_ms;
-  return detail2.audio_complete === false || detail2.final_count === null || part.seq !== 1 || part.start_ms > 0 || total > part.duration_ms;
+  return part.seq !== 1 || part.start_ms > 0 || total > part.duration_ms;
 }
 function orderedParts(detail2, parts2) {
   const count3 = detail2.final_count ?? (detail2.driveAudio && !detail2.segment_count ? parts2.length : detail2.segment_count ?? parts2.length);
