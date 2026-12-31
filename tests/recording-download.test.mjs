@@ -95,6 +95,39 @@ test('现有行数不等于应有段数，缺中间、连续缺尾、重复、�
   assert.equal(fetch.mock.callCount(),0);
 });
 
+test('只剩一段时整条下载不发请求，单独保存保留原编号、地址和内容',async t=>{
+  const {files,detail}=sample(), calls=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    calls.push(url);
+    return reply(files[Number(url.split('/').at(-2))-1]);
+  });
+  for (const seq of [1,2,14]) {
+    const remaining={...detail,id:'site',audio_store:'buffer',segments:[detail.segments[seq-1]],segment_count:1};
+    const download=index=>prepareAudio(remaining,'合成',audioSource,index,()=>{});
+    await assert.rejects(download(),/缺少第/);
+    const {blob,filename}=await download(0);
+    assert.equal(filename,'合成-2026-12-31-第'+seq+'段.mp3');
+    assert.deepEqual(Buffer.from(await blob.arrayBuffer()),files[seq-1]);
+  }
+  assert.deepEqual(calls,[1,2,14].map(seq=>'/api/v1/recordings/site/segments/'+seq+'/audio'));
+});
+
+test('只剩一段的云盘单文件按原始清单编号保存，不使用播放时重排的编号',async t=>{
+  const {files,detail}=sample();
+  const site={...detail,id:'one',source:'app',mode:'long',status:'done',archive_id:'sample',audio_store:'drive',
+    drive_state:'done',segment_count:1,segments:[detail.segments[13]]};
+  const url='/api/v1/drive-archive/recordings/sample/audio/10000000-0000-4000-8000-000000000014';
+  const drive=withAudio(site,{source:'haoduoyu',category:'02-长录音',id:'sample',audio:[{name:'音频.mp3',url}]});
+  assert.equal(drive.segments[0].seq,1);
+  const fetch=t.mock.method(globalThis,'fetch',async source=>{assert.equal(source,url);return reply(files[13]);});
+  const download=index=>prepareAudio(drive,'合成',audioSource,index,()=>{});
+  await assert.rejects(download(),/缺少第 1、2/);
+  const {blob,filename}=await download(0);
+  assert.equal(filename,'合成-2026-12-31-第14段.mp3');
+  assert.deepEqual(Buffer.from(await blob.arrayBuffer()),files[13]);
+  assert.equal(fetch.mock.callCount(),1);
+});
+
 test('截断、错段等长替换、范围重叠或突然改为全量响应均不交付',async t=>{
   const {files,detail} = sample();
   const fetch = t.mock.method(globalThis,'fetch',async()=>reply(files[0].subarray(1)));

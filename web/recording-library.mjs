@@ -13,7 +13,7 @@ import { isRequestAbort } from './core/requests.mjs';
 import { parseRetryAfter } from './core/retry-after.mjs';
 import { announceSlow, archiveCategory, archiveMarkdown, archiveRows, combineRecordings, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
   recordingGroups, recordingMessage, resolveRecording, resolveRecordingAudio, sourceOf, transcriptMs } from './drive-recordings.mjs';
-import {downloadParts, prepareAudio, saveAudio, wholeAudio} from './recording-download.mjs';
+import {downloadParts, offerPartDownloads, prepareAudio, saveAudio, wholeAudio} from './recording-download.mjs';
 import { previewMs, wireSeek } from './audio-seek.mjs';
 import { recordingKinds } from './core/constants.mjs';
 import { runtime, state } from './core/state.mjs';
@@ -1066,7 +1066,7 @@ function paintPane() {
         : failed && !detail.confirmation ? '' : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除</button>`}`}
     </div>
-    ${audio && (detail.segments.length > 1 || detail.segments[0].fileSeq || detail.segment_count > 1 || detail.audio_complete === false) ?
+    ${audio && offerPartDownloads(detail) ?
       `<details><summary class="btn text">下载原始分段</summary><div class="rl-actions">${downloadParts(detail).map(part =>
         `<button type="button" class="btn" data-rl-action="download"
           data-part="${part.index}">第 ${Number(part.seq)} 段</button>`).join('')}</div></details>` : ''}

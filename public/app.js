@@ -16591,10 +16591,18 @@ var init_recording_webm = __esm({
 function downloadParts(detail2) {
   return detail2.segments.map((part, index) => ({
     ...part.original || part,
-    seq: part.fileSeq ?? part.seq,
+    seq: part.fileSeq ?? part.original?.seq ?? part.seq,
     index,
     extension: part.extension
   }));
+}
+function offerPartDownloads(detail2) {
+  const [first] = detail2.segments;
+  if (!first) return false;
+  if (detail2.segments.length > 1 || first.fileSeq || detail2.segment_count > 1 || detail2.final_count > 1) return true;
+  const part = first.original ?? first;
+  const total = detail2.driveAudio ? detail2.originalDuration : detail2.duration_ms;
+  return detail2.audio_complete === false || detail2.final_count === null || part.seq !== 1 || part.start_ms > 0 || total > part.duration_ms;
 }
 function orderedParts(detail2, parts2) {
   const count3 = detail2.final_count ?? (detail2.driveAudio && !detail2.segment_count ? parts2.length : detail2.segment_count ?? parts2.length);
@@ -20073,7 +20081,7 @@ function paintPane() {
       ${detail2.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail2.id)}">找回</button>` : failed && !detail2.confirmation ? "" : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail2.id)}">${icon2("trash", 16)}删除</button>`}`}
     </div>
-    ${audio && (detail2.segments.length > 1 || detail2.segments[0].fileSeq || detail2.segment_count > 1 || detail2.audio_complete === false) ? `<details><summary class="btn text">下载原始分段</summary><div class="rl-actions">${downloadParts(detail2).map((part) => `<button type="button" class="btn" data-rl-action="download"
+    ${audio && offerPartDownloads(detail2) ? `<details><summary class="btn text">下载原始分段</summary><div class="rl-actions">${downloadParts(detail2).map((part) => `<button type="button" class="btn" data-rl-action="download"
           data-part="${part.index}">第 ${Number(part.seq)} 段</button>`).join("")}</div></details>` : ""}
     <div class="rl-todos"></div>
   </section>

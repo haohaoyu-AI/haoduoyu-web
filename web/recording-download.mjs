@@ -7,9 +7,21 @@ const failDownload = message => { throw new Error(message); };
 export function downloadParts(detail) {
   return detail.segments.map((part,index) => ({
     ...(part.original || part),
-    seq:part.fileSeq ?? part.seq, index, extension:part.extension
+    seq:part.fileSeq ?? part.original?.seq ?? part.seq, index, extension:part.extension
   }));
 }
+
+// 播放会把能听的文件从 1 重新编号。是否需要逐段入口，要和录音收尾时的清单比。
+export function offerPartDownloads(detail) {
+  const [first] = detail.segments;
+  if (!first) return false;
+  if (detail.segments.length > 1 || first.fileSeq || detail.segment_count > 1 || detail.final_count > 1) return true;
+  const part = first.original ?? first;
+  const total = detail.driveAudio ? detail.originalDuration : detail.duration_ms;
+  return detail.audio_complete === false || detail.final_count === null || part.seq !== 1 ||
+    part.start_ms > 0 || total > part.duration_ms;
+}
+
 function orderedParts(detail, parts) {
   const count = detail.final_count ?? (detail.driveAudio && !detail.segment_count ? parts.length : detail.segment_count ?? parts.length);
   if (!Number.isSafeInteger(count) || count < 1 || count > 64 || !parts.length) failDownload('无法确认原声总段数');

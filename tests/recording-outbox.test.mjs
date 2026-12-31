@@ -409,6 +409,20 @@ async function playback(source) {
   return {run,shared};
 }
 
+test('只剩一段时详情保留按原段号下载的入口，完整单文件不重复', async () => {
+  const {run} = await playback('haoduoyu');
+  run(`const only=(seq,count,total)=>show({id:'site',mode:'long',title:'合成',started_at:1,status:'done',source:'app',
+    audio_store:'buffer',duration_ms:total,segment_count:1,audio_complete:true,final_count:count,
+    segments:[{seq,start_ms:(seq-1)*5000,duration_ms:5000,status:'done'}]});`);
+  assert.doesNotMatch(run('only(1,1,5000)'),/下载原始分段/);
+  for (const [seq,count,total] of [[1,14,5000],[2,1,5000],[14,14,70000],[1,undefined,70000]]) {
+    const html=run('only('+seq+','+count+','+total+')');
+    assert.match(html,/下载音频/);
+    assert.ok(html.includes('下载原始分段') && html.includes('data-part="0">第 '+seq+' 段</button>'),
+      '应能单独保存原第 '+seq+' 段，应有段数 '+count);
+  }
+});
+
 test('录音列表播放、暂停和续播共用详情播放器，已删除的录音不显示播放键', async () => {
   const {run, shared} = await playback('haoduoyu');
   run(`const sample = withAudio(archiveCard(row),row);
