@@ -3383,3 +3383,6 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 }
 .shell[data-sidebar-expanded=false] .sidebar-bottom > .is-synced { font-size:0; }
 .shell[data-sidebar-expanded=false] .sidebar-bottom > .is-synced::before { content:"✓"; font-size:18px; color:var(--color-success); }
+#buddy-front-model:empty { display:none; }
+#buddy-front-model { flex:none; align-self:center; max-width:100%; padding:0 8px 4px; }
+#buddy-front-model .buddy-model-pick { min-height:36px; max-width:100%; font-size:14px; }
