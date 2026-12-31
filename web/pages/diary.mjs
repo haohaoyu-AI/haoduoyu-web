@@ -1,4 +1,3 @@
-import {recordingCopy} from '../recording-copy.mjs';
 import {noteScope} from '../note-workspace-api.mjs';
 // 日记页（2026-12-16 照得到大脑的排版思路重排）：顶上「2026年12月 ⌄」点开从底部弹出年、月两个滚轮；
 // 下面这个月每天一条，当月最上面一条「今天」，能直接打分、起标题。点进某天只看正文：按时间分段，
@@ -380,8 +379,8 @@ export function dayLineRow(line) {
 // 一天有好几篇时，和当天标题同名的那篇不重复写小标题，所以改标题也可能动到这里。
 export function dayRest(view, data) {
   const now = view.date === view.today;
-  const copies = (data.recordings || []).map((row,i) => recordingCopy(row.recording_copy,row.title || '录音 ' + (i+1))).join('');
-  const content = copies + orderedDayBody(view, data, data.parts || daySegments(data, now)) + heartDialogue(data.heart);
+  // 日记只保留原来的录音总结、原文和回听，不另开助理稿。
+  const content = orderedDayBody(view, data, data.parts || daySegments(data, now)) + heartDialogue(data.heart);
   const emptyMessage = data.pending ? `<p class="muted hdy-wait">${now ? '正在看今天写过的内容…' : '正在看这天有没有内容…'}</p>` :
     `<p class="dj-empty">${now ? '今天还没录' : '这天还没有日记'}</p>`;
   // 一句话先到、录音还在路上：照样说「正在看」，免得像是这天只有这一句。

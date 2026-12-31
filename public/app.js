@@ -43110,8 +43110,7 @@ function dayLineRow(line) {
 }
 function dayRest(view5, data2) {
   const now = view5.date === view5.today;
-  const copies = (data2.recordings || []).map((row, i) => recordingCopy(row.recording_copy, row.title || "录音 " + (i + 1))).join("");
-  const content3 = copies + orderedDayBody(view5, data2, data2.parts || daySegments(data2, now)) + heartDialogue(data2.heart);
+  const content3 = orderedDayBody(view5, data2, data2.parts || daySegments(data2, now)) + heartDialogue(data2.heart);
   const emptyMessage = data2.pending ? `<p class="muted hdy-wait">${now ? "正在看今天写过的内容…" : "正在看这天有没有内容…"}</p>` : `<p class="dj-empty">${now ? "今天还没录" : "这天还没有日记"}</p>`;
   const empty3 = !content3.trim() && (data2.pending || !dayLineBlock(data2.line)) && !data2.heartUnavailable && !data2.warnings?.length ? emptyMessage : "";
   const player = (data2.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : "";
@@ -43163,7 +43162,6 @@ function pickerSheet({ years, year, month, hasUndated }) {
 var week, dayLabel, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, djVoiceMark, djWeekDay, NOTES_META, withVoices, voiceSource, startMs, plainTime, voiceTexts, archiveText, writtenMemo, heading2;
 var init_diary = __esm({
   "web/pages/diary.mjs"() {
-    init_recording_copy();
     init_note_workspace_api();
     init_dom();
     init_summary_markdown();
