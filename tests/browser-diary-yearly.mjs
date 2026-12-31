@@ -93,7 +93,7 @@ async function walk(browser,{origin,today},width,height,offset) {
     await el('.shell[data-user]').waitFor();
     await write('monthly',{month:prior+'-12',markdown:'合成月小结',version:0});
     await write('yearly',{year:prior,markdown:sample,version:0});
-    await el('[data-nav=diary]:visible').first().click();
+    await use(mobile?'.mobile-nav [data-nav=diary]':'.nav-list [data-nav=diary]');
     await el('.dj-top [data-dj=calendar]').waitFor();
     await use('.dj-top [data-dj=calendar]');
     await el('.dj-days').waitFor();

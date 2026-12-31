@@ -53,9 +53,11 @@ try {
   };
   const monthly=month=>el('.dj-month-summary[data-month="'+month+'"]');
   for(const [day,manual] of [['05',false],['01',false],['05',true]]){
-    await page.goto(origin+'/?page=diary');
+    // 刷新会恢复上次的月份，返回列表时可能复用页面刚打开就发出的九月请求。
     const release=Promise.withResolvers();
     pause=release.promise;
+    const waiting=page.waitForRequest(request=>new URL(request.url()).searchParams.get('dates')?.includes('2025-09-05'));
+    await page.goto(origin+'/?page=diary');
     await el('.dj-top [data-dj=calendar]').click();
     await el('.dj-calendar-title').click();
     await el('.dj-calendar-title').click();
@@ -64,7 +66,6 @@ try {
     await el('.dj-months [data-value="9"]').click();
     await el('.dj-days [data-value="2025-09-'+day+'"]').click();
     await el('.dj-read').getByText(/仿真日记/).first().waitFor();
-    const waiting=page.waitForRequest(request=>new URL(request.url()).searchParams.get('dates')?.includes('2025-09-05'));
     await page.goBack();
     await el('.dj-calendar [data-dj=unpick]').click();
     await row(day).getByText(/湖边有风/).waitFor();
