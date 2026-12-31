@@ -33208,16 +33208,8 @@ function buddyChatStatus(message2, name, now = Date.now()) {
   const state2 = message2?.state, stop = message2?.kind === "stop";
   if (message2?.want && message2.state === "failed" && BUDDY_HAND_WHY[message2.why])
     return { tone: "bad", text: "没转给" + BUDDY_CHAT_PEOPLE[message2.want].name + "：" + BUDDY_HAND_WHY[message2.why] + "。这件事还没人办。", hand: [message2.want] };
-  if (message2?.front && state2 === "failed") {
-    const reason = {
-      "cli-quota": "的额度用完了，这句没有答，也没有改用收费的。可在上方换模型。",
-      "cli-login": "的模型登录失效，请在上方换模型或稍后再试。",
-      "cli-unavailable": "的模型暂时连不上，请在上方换模型或稍后再试。",
-      timeout: "等回复超时了。请先核对回执，避免重复办事。",
-      crashed: "的快聊中断了。请先核对回执，避免重复办事。"
-    };
-    if (Object.hasOwn(reason, message2.why)) return { tone: "bad", text: name + reason[message2.why], refresh: true };
-  }
+  if (message2?.front && message2.state === "failed" && ["cli-quota", "cli-login", "cli-unavailable", "timeout", "crashed"].includes(message2.why))
+    return { tone: "bad", text: message2.why === "cli-quota" ? name + "的额度用完了，这句没有答，也没有改用收费的。等恢复后再说，或者直接转给主聊天。" : name + "这句没答上来。可以再说一遍，或者直接转给主聊天。", hand: true };
   if (state2 === "draft") return { tone: "wait", text: "草稿已单独保留，放回时会保留正在写的另一份。", drop: true };
   if (state2 === "sending") return { tone: "wait", text: "发送中…", open: true };
   if (state2 === "unsent") return { tone: "bad", text: message2.problem || "不确定这句存没存上。", open: true, check: true };
@@ -33253,7 +33245,7 @@ function buddyHandLine(row, who2) {
   if (!row?.via || row.role !== "me" || row.kind === "stop") return "";
   const name = BUDDY_CHAT_PEOPLE[row.via].name, from = row.by && row.by !== who2 ? "从" + BUDDY_CHAT_PEOPLE[row.by].name + "那里转来 · " : "";
   if (row.state === "queued") return from + (row.by ? "已转给" + name + "，等它接单" : "等" + name + "接单");
-  if (row.state === "taken") return from + buddyChatStage(row.stage, name) + "，进度和回复会显示在这里";
+  if (row.state === "taken") return from + buddyChatStage(row.stage, name);
   return from ? from.slice(0, -3) : "";
 }
 function buddyHomeSnapshot(data2, previous) {
@@ -33296,19 +33288,6 @@ function buddyHomeTimeline(rows2, recent) {
   }
   return buddyChatMerge(rows2, extra);
 }
-function buddyKeepReceipts(previous, messages) {
-  const keep = /* @__PURE__ */ new Set();
-  for (const row of previous) {
-    if (!row.cli || row.role !== "me" || !["done", "failed", "cancelled"].includes(row.state)) continue;
-    const next = messages.find((item) => item.id === row.id);
-    if (next ? next.cli && !next.via && ["queued", "taken"].includes(next.state) : row.receipt) {
-      keep.add(row.id);
-      keep.add(row.id + ":answer");
-    }
-  }
-  if (!keep.size) return messages;
-  return buddyChatMerge(messages.filter((row) => !keep.has(row.id)), previous.filter((row) => keep.has(row.id)));
-}
 function buddyChatApply(view5, data2, seq) {
   if (!(seq > view5.applied) || !data2?.chats) return false;
   const now = Date.parse(data2.now);
@@ -33330,11 +33309,7 @@ function buddyChatApply(view5, data2, seq) {
       view5.older[who2] = [];
       view5.olderMore[who2] = null;
     }
-    const rows2 = Array.isArray(chat.messages) ? chat.messages : [];
-    const same3 = buddyAgent(who2) && view5.grant && view5.grant === data2.grant && before.epoch === (chat.epoch || 0);
-    const messages = same3 ? buddyKeepReceipts(before.messages, rows2) : rows2;
-    if (messages !== rows2) view5.tag = "";
-    view5.chats[who2] = { epoch: chat.epoch || 0, more: chat.more === true, messages };
+    view5.chats[who2] = { epoch: chat.epoch || 0, more: chat.more === true, messages: Array.isArray(chat.messages) ? chat.messages : [] };
     view5.can[who2] = typeof data2.can?.[who2] === "string" ? data2.can[who2] : "silent";
     view5.outbox[who2] = buddyChatSettled(view5.chats[who2].messages, view5.outbox[who2]);
   }
@@ -33787,7 +33762,7 @@ function buddyChatMine(row, who2, list2, now) {
   if (trouble) {
     const autoOpen = row.cli || row.via || row.state === "unsent" || row.state === "draft" || staleQueued;
     const open2 = autoOpen ? !view5.collapsed.has(row.id) : view5.inspected === row.id;
-    const act2 = status.check ? buddyChatButton("buddy-chat-retry", row.id, "核对这句") : status.drop ? buddyChatButton("buddy-chat-drop", row.id, "放回输入框") : staleQueued ? buddyChatButton("buddy-chat-reload", row.id, "刷新核对") : status.refresh ? buddyChatButton("buddy-chat-reload", row.id, "核对回执") : status.hand && front ? buddyHandButtons(row, who2, status.hand) : "";
+    const act2 = status.check ? buddyChatButton("buddy-chat-retry", row.id, "核对这句") : status.drop ? buddyChatButton("buddy-chat-drop", row.id, "放回输入框") : staleQueued ? buddyChatButton("buddy-chat-reload", row.id, "刷新核对") : status.hand && front ? buddyHandButtons(row, who2, status.hand) : "";
     const detail2 = open2 ? `<p class="buddy-chat-detail" data-tone="${e(status.tone)}">${e(status.text)}${act2}</p>` : "";
     return `<div class="buddy-chat-msg me is-trouble" data-id="${e(row.id)}" data-state="${e(row.state)}"><div class="buddy-chat-me-line"><button type="button" class="buddy-chat-bang" data-action="buddy-chat-inspect" data-id="${e(row.id)}" aria-label="查看状态" aria-expanded="${open2}">!</button><div class="buddy-chat-bubble">${e(row.text)}</div></div>${detail2}</div>`;
   }
@@ -33796,8 +33771,8 @@ function buddyChatMine(row, who2, list2, now) {
   const open = tappable && view5.inspected === row.id;
   const inline3 = open ? `<div class="buddy-chat-inline-acts">${hand ? buddyHandButtons(row, who2, true) : status.cancel ? buddyChatButton("buddy-chat-cancel", row.id, "撤回这句") : stopping ? '<span class="buddy-chat-sub">已请求停下</span>' : buddyChatButton("buddy-chat-stop", row.id, "请求停止")}</div>` : "";
   const sub = row.state === "cancelled" ? '<p class="buddy-chat-sub">已撤回</p>' : row.state === "failed" && row.why === "stopped" ? '<p class="buddy-chat-sub">已停下</p>' : "";
-  const hint2 = hand ? "点一下可交办，结果回到这里" : status.cancel ? "点一下可撤回" : "点一下可请求停止";
-  const where = row.receipt && row.to ? "已转给" + buddyChatName(row.to) + "，正在核对进度" : buddyAgent(who2) ? buddyHandLine(row, who2) : "";
+  const hint2 = hand ? "点一下可转给主聊天去办" : status.cancel ? "点一下可撤回" : "点一下可请求停止";
+  const where = buddyAgent(who2) ? buddyHandLine(row, who2) : "";
   const line = (where ? `<p class="buddy-chat-sub buddy-chat-hand">${e(where)}</p>` : "") + (row.book ? `<p class="buddy-chat-sub">在书房问的 ·《${e(row.book)}》</p>` : "");
   const tap = tappable ? ` role="button" tabindex="0" aria-expanded="${open}" data-action="buddy-chat-inspect" data-id="${e(row.id)}" title="${hint2}"` : "";
   return `<div class="buddy-chat-msg me" data-id="${e(row.id)}" data-state="${e(row.state)}"><div class="buddy-chat-bubble${tappable ? " is-tappable" : ""}"${tap}>${e(row.text)}</div>${inline3}${sub}${line}</div>`;
@@ -33805,8 +33780,8 @@ function buddyChatMine(row, who2, list2, now) {
 function buddyHandButtons(row, who2, to) {
   const homes = Array.isArray(to) ? to : BUDDY_CHAT_WHO.includes(buddyPerson(who2)) ? [buddyPerson(who2)] : BUDDY_CHAT_WHO;
   const word = Array.isArray(to) ? "再转一次" : "";
-  const say2 = (home2) => word || (home2 === buddyPerson(who2) ? "交给" + buddyChatName(home2) + "办，回这里看结果" : "转给" + buddyChatName(home2) + "去办");
-  return homes.map((home2) => buddyChatView.mains?.[home2]?.can !== "" ? `<span class="buddy-chat-sub">${buddyChatName(home2)}暂时不能接办，快聊仍可用</span>` : `<button type="button" class="buddy-chat-act" data-action="buddy-chat-hand" data-id="${e(row.id)}" data-to="${home2}"${buddyChatView.acting.has(row.id) ? " disabled" : ""}>${say2(home2)}</button>`).join("");
+  const say2 = (home2) => word || (home2 === buddyPerson(who2) ? "转给主聊天去办" : "转给" + buddyChatName(home2) + "去办");
+  return homes.map((home2) => `<button type="button" class="buddy-chat-act" data-action="buddy-chat-hand" data-id="${e(row.id)}" data-to="${home2}"${buddyChatView.acting.has(row.id) ? " disabled" : ""}>${say2(home2)}</button>`).join("");
 }
 function buddyFindCard(find) {
   if (find.gone) return '<div class="buddy-chat-find"><p>这次找到的单子已经过期清掉了。</p></div>';
@@ -33941,7 +33916,7 @@ function buddyHomeSelect(who2, info) {
 function buddyModelSelect() {
   const view5 = buddyChatView, who2 = view5.who;
   if (!buddyChatReady()) return "";
-  if (!buddyFrontHere() && who2 === "agent-shutong") return "";
+  if (buddyFrontHere() || who2 === "agent-shutong") return "";
   if (view5.home[who2]) return buddyHomeSelect(who2, view5.home[who2]);
   if (!buddyAgent(who2)) {
     if (!BUDDY_CLI[who2] && buddyMain(who2) !== who2) {
@@ -33958,7 +33933,7 @@ function buddyModelSelect() {
     const value = buddyChoiceKey(pair);
     return `<option value="${value}"${key === value ? " selected" : ""}>${e(BUDDY_CLI[pair.model])} · ${BUDDY_EFFORT[pair.effort]}强度</option>`;
   }).join("");
-  return `<label class="buddy-model-pick" data-active="true" title="切换${buddyChatName(who2)}的模型和强度，下一条生效"><span>${buddyFrontHere() ? "快聊模型 · " : view5.home[buddyPerson(who2)] ? "固定 · " : ""}${e(label)}</span><select id="buddy-model-select" aria-label="${buddyChatName(who2)}下一条消息的模型和强度">${valid3 ? "" : '<option selected disabled value="">重新选择</option>'}${choices}</select></label>`;
+  return `<label class="buddy-model-pick" data-active="true" title="切换${buddyChatName(who2)}的模型和强度，下一条生效"><span>${view5.home[buddyPerson(who2)] ? "固定 · " : ""}${e(label)}</span><select id="buddy-model-select" aria-label="${buddyChatName(who2)}下一条消息的模型和强度">${valid3 ? "" : '<option selected disabled value="">重新选择</option>'}${choices}</select></label>`;
 }
 function buddyHistorySelect() {
   const view5 = buddyChatView, front = buddyFront(view5.agents);
@@ -34085,9 +34060,7 @@ function renderBuddyChat({ enter = false } = {}) {
 <div class="buddy-chat-tabs" id="buddy-chat-tabs" role="tablist" aria-label="和谁聊">${buddyChatTabs()}</div>
 <button type="button" class="buddy-chat-more-btn" id="buddy-chat-more" data-action="buddy-chat-menu" aria-label="更多" aria-haspopup="menu" aria-expanded="${view5.menuOpen}" aria-controls="buddy-chat-menu">⋯${dot}</button>
 <div class="buddy-chat-popover" id="buddy-chat-menu" role="menu" aria-label="聊天选项"${view5.menuOpen ? "" : " hidden"}>
-${buddyChatTools()}<div id="buddy-model">${buddyFrontHere() ? "" : buddyModelSelect()}</div>
-<div id="buddy-chat-options">${buddyChatMenuHtml()}</div></div></div>
-<div id="buddy-front-model">${buddyFrontHere() ? buddyModelSelect() : ""}</div>
+${buddyChatTools()}<div id="buddy-model">${buddyModelSelect()}</div><div id="buddy-chat-options">${buddyChatMenuHtml()}</div></div></div>
 <div class="buddy-chat-banner-wrap" id="buddy-chat-banner">${buddyChatBannerHtml()}</div>
 <div class="buddy-chat-log" id="buddy-chat-log" role="log" aria-live="polite" aria-relevant="additions" aria-labelledby="${buddyTabId(who2)}" tabindex="0">${buddyChatLog()}</div>
 <form id="buddy-chat-form" class="buddy-chat-compose" data-who="${who2}" novalidate${usable2 ? "" : " hidden"}>
@@ -34114,8 +34087,7 @@ function buddyChatSet(root2, id2, html) {
 function buddyChatPaintTop(root2) {
   const view5 = buddyChatView;
   buddyChatSet(root2, "buddy-chat-tabs", buddyChatTabs());
-  buddyChatSet(root2, "buddy-model", buddyFrontHere() ? "" : buddyModelSelect());
-  buddyChatSet(root2, "buddy-front-model", buddyFrontHere() ? buddyModelSelect() : "");
+  buddyChatSet(root2, "buddy-model", buddyModelSelect());
   const more2 = root2.querySelector("#buddy-chat-more");
   if (more2) {
     more2.setAttribute?.("aria-expanded", String(view5.menuOpen));
@@ -34647,23 +34619,12 @@ async function buddyFlowRun(who2, id2) {
       continue;
     }
     if (!here()) break;
-    if (!data2?.found || data2.id !== id2) {
+    if (!data2?.found) {
       view5.strangers.add(id2);
       break;
     }
-    const messages = view5.chats[who2].messages, row = messages.find((item) => item.id === id2 && item.cli);
-    if (!row || !["queued", "taken"].includes(row.state)) break;
-    if (!["queued", "taken"].includes(data2.state)) {
-      if (["done", "failed", "cancelled"].includes(data2.state)) {
-        Object.assign(row, { state: data2.state, why: data2.why, receipt: true });
-        if (BUDDY_CHAT_WHO.includes(data2.to)) row.to = data2.to;
-        if (data2.state === "done" && typeof data2.answer === "string" && data2.answer && !data2.to && !messages.some((item) => item.id === id2 + ":answer"))
-          messages.push({ id: id2 + ":answer", to: id2, role: "buddy", tag: "said", text: data2.answer, at: data2.at || row.at });
-        view5.tag = "";
-        buddyChatPaint();
-      }
-      break;
-    }
+    const row = view5.chats[who2].messages.find((item) => item.id === id2 && item.cli);
+    if (!["queued", "taken"].includes(data2.state)) break;
     const moved2 = row && row.state !== data2.state;
     if (moved2) Object.assign(row, { state: data2.state, ...data2.state === "taken" ? { stage: "working" } : {} });
     const more2 = typeof data2.partial === "string" && data2.partial.length > flow.text.length;
@@ -34992,7 +34953,7 @@ async function buddyChatDeliver(who2, row) {
     }
     if (row.kind === "stop") view5.outbox[who2].splice(mine2, 1);
     else buddyChatRestore(who2, row);
-    view5.problem[who2] = row.kind === "stop" ? "停止请求可能没转达，事情可能还在办。" : buddyChatDenied(done3) ? "上一条发送时未获授权，原稿已保留。" : done3.code === "CHAT_BUSY" && buddyFrontHere(who2) ? "这句没发出，已保留草稿。上一句可能还在回复，或对话已变化。请核对后再发，不会自动重发。" : done3.code === "CHAT_BUSY" ? "原稿已保留。上次发送时网站提示“" + done3.problem + "”。" : done3.problem;
+    view5.problem[who2] = row.kind === "stop" ? "停止请求可能没转达，事情可能还在办。" : buddyChatDenied(done3) ? "上一条发送时未获授权，原稿已保留。" : done3.code === "CHAT_BUSY" ? "原稿已保留。上次发送时网站提示“" + done3.problem + "”。" : done3.problem;
     if (buddyChatDenied(done3)) {
       buddyChatPaint({ draft: who2 === view5.who });
       buddyChatClose();
@@ -35002,7 +34963,7 @@ async function buddyChatDeliver(who2, row) {
   buddyChatRemember();
   buddyChatPaint({ bottom: who2 === view5.who && done3.sent, draft: who2 === view5.who && !done3.sent && !done3.keep });
   if (done3.sent && buddyAgent(who2) && who2 === view5.who) void buddyFlowRun(who2, row.id);
-  else if (done3.sent || !done3.keep || buddyFrontHere(who2) && who2 === view5.who) void loadBuddyChat().catch(() => {
+  else if (done3.sent || !done3.keep) void loadBuddyChat().catch(() => {
   });
   else buddyChatWatch();
 }
@@ -35453,7 +35414,7 @@ var init_fish_buddy_chat2 = __esm({
     buddyTargets = [...BUDDY_CHAT_WHO, ...Object.keys(BUDDY_AGENTS), ...Object.keys(BUDDY_CLI)];
     buddyPerson = (who2) => BUDDY_AGENTS[who2] || who2;
     buddyChoiceKey = ({ model, effort }) => model + ":" + effort;
-    buddyOptions = (who2) => buddyAgentOptions(buddyChatView.agents, who2).filter((pair) => !buddyFront(buddyChatView.agents) || ["cli-astra", "cli-sol"].includes(pair.model));
+    buddyOptions = (who2) => buddyAgentOptions(buddyChatView.agents, who2);
     buddyFrontHere = (who2 = buddyChatView.who) => buddyAgent(who2) && buddyFront(buddyChatView.agents);
     buddyFields = (make) => Object.fromEntries(buddyTargets.map((who2) => [who2, make()]));
     buddyChatBlank = () => buddyFields(() => ({ epoch: 0, more: false, messages: [] }));
