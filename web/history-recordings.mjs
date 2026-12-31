@@ -251,7 +251,7 @@ export function historyHeading(row) {
   return {title,date,source};
 }
 
-function historyPlayer(card, row, list, active, {toast,wholeAudio,saveAudio,progress}) {
+function historyPlayer(card, row, list, active, {toast,wholeAudio,progress}) {
   const audio = document.createElement('audio'), play = document.createElement('button'), download = document.createElement('button');
   audio.controls = true;
   audio.hidden = true;
@@ -309,9 +309,12 @@ function historyPlayer(card, row, list, active, {toast,wholeAudio,saveAudio,prog
     download.disabled = true;
     download.textContent = '正在下载…';
     try {
-      const blob = await wholeAudio(audio.src);
-      if (active() && download.isConnected) await saveAudio(blob,(row.download_title || row.title) + row.extension);
-    } catch (error) { if (active()) toast(error?.message || '原声没有下载完，请稍后重试', true); }
+      const link = document.createElement('a');
+      link.href = await wholeAudio(audio.src);
+      link.download = (row.download_title || row.title) + row.extension;
+      if (active() && download.isConnected) link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    } catch { if (active()) toast('原声没有下载完，请稍后重试', true); }
     finally { download.disabled = false; download.textContent = '下载原件'; }
   };
   card.querySelector('.rl-history-actions').append(play,download);

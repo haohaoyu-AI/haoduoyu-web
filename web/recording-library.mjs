@@ -13,7 +13,6 @@ import { isRequestAbort } from './core/requests.mjs';
 import { parseRetryAfter } from './core/retry-after.mjs';
 import { announceSlow, archiveCategory, archiveMarkdown, archiveRows, combineRecordings, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
   recordingGroups, recordingMessage, resolveRecording, resolveRecordingAudio, sourceOf, transcriptMs } from './drive-recordings.mjs';
-import {downloadParts, prepareAudio, saveAudio, wholeAudio} from './recording-download.mjs';
 import { previewMs, wireSeek } from './audio-seek.mjs';
 import { recordingKinds } from './core/constants.mjs';
 import { runtime, state } from './core/state.mjs';
@@ -711,7 +710,7 @@ function paintList(withDetail = true) {
     if (history.hidden) closeHistory(history,true);
     else {
       const owner = voiceOwner(), epoch = runtime.sessionEpoch;
-      showHistory(history, {api, esc, recClock, wholeAudio, saveAudio, toast, allowed: () =>
+      showHistory(history, {api, esc, recClock, wholeAudio, toast, allowed: () =>
         state.historyRecordings && state.diaryPage && owner && owner === voiceOwner() && epoch === runtime.sessionEpoch});
     }
   }
@@ -1066,10 +1065,6 @@ function paintPane() {
         : failed && !detail.confirmation ? '' : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除</button>`}`}
     </div>
-    ${audio && (detail.segments.length > 1 || detail.segments[0].fileSeq || detail.segment_count > 1 || detail.audio_complete === false) ?
-      `<details><summary class="btn text">下载原始分段</summary><div class="rl-actions">${downloadParts(detail).map(part =>
-        `<button type="button" class="btn" data-rl-action="download"
-          data-part="${part.index}">第 ${Number(part.seq)} 段</button>`).join('')}</div></details>` : ''}
     <div class="rl-todos"></div>
   </section>
   ${audio ? '<audio id="rl-audio" crossorigin="anonymous" preload="none"></audio>' : ''}`;
@@ -3937,7 +3932,7 @@ function onClick(event) {
     if (detail && (!urls.length||urls.some(url=>!url))) { toast('原声不完整，请先核对录音库。',true); return; }
     openLocalTranscription({title:detail?itemTitle(detail):'',urls});return;
   }
-  if (action === 'download') { void downloadAudio(target); return; }
+  if (action === 'download') { downloadAudio(); return; }
   if (action === 'rename') { void rename(id); return; }
 }
 function audioNode() {
@@ -3989,30 +3984,45 @@ async function copyDetail() {
   try { await navigator.clipboard.writeText(text); toast('已复制'); }
   catch { toast('没有复制成功', true); }
 }
-let downloading = false;
-async function downloadAudio(button) {
-  const detail = ui.detail, owner = recordingOwner();
-  if (!canPlay(detail)) return toast('暂无原声',true);
-  if (downloading) return toast('已有原声在下载，请稍等');
-  const label = button.innerHTML;
-  const index = button.dataset.part == null ? null : Number(button.dataset.part);
-  downloading = button.disabled = true;
-  try {
-    // 改名、重试等写入回执不带摘要。只在缺少只读清单或页面打开时尚未传完时补查。
-    const current = index == null && !detail.readOnly && !detail.audio_complete
-      ? await resolveRecording(detail,{headers:authHeaders()}) : detail;
-    if (!canPlay(current)) return toast('原声暂不可用，请重新打开录音',true);
-    const {blob,filename} = await prepareAudio(current,itemTitle(current),audioSource,index,message => {
-      if (owner !== recordingOwner()) throw new Error('登录状态已变化');
-      button.textContent = message;
-    });
-    if (owner !== recordingOwner()) return;
-    if (await saveAudio(blob,filename) === false) toast('已取消下载');
-  } catch (error) {
-    if (owner === recordingOwner()) toast(error?.message || '下载没有完成，请重试',true,true);
-  } finally {
-    downloading = button.disabled = false;
-    button.innerHTML = label;
+// 归档的原声一次只给一小块，逐块取齐再存成文件。
+async function wholeAudio(url) {
+  const parts = [];
+  let size = 0, total = 1, type = '';
+  while (size < total) {
+    const response = await fetch(url, {headers:{Range:'bytes=' + size + '-'}, cache:'no-store'});
+    if (![200,206].includes(response.status)) throw new Error('原声没有下载完，请稍后重试');
+    const part = await response.arrayBuffer();
+    type = response.headers.get('Content-Type') || '';
+    total = response.status === 200 ? size + part.byteLength : Number(/\/(\d+)$/.exec(response.headers.get('Content-Range') || '')?.[1]);
+    if (!part.byteLength || !total) throw new Error('原声没有下载完，请稍后重试');
+    parts.push(part);
+    size += part.byteLength;
+  }
+  return URL.createObjectURL(new Blob(parts,{type}));
+}
+async function downloadAudio() {
+  const detail = ui.detail;
+  if (!canPlay(detail)) {
+    toast('暂无原声', true);
+    return;
+  }
+  const segments = detail.segments;
+  const ext = {'audio/mp4':'.m4a', 'audio/mpeg':'.mp3', 'audio/wav':'.wav', 'audio/ogg':'.ogg'}[detail.audio_type] || '.webm';
+  for (const seg of segments) {
+    const link = document.createElement('a');
+    const many = segments.length > 1;
+    link.href = audioSource(detail,seg);
+    if (detail.driveAudio) {
+      toast('正在下载原声');
+      try { link.href = await wholeAudio(link.href); }
+      catch (error) { toast(error?.message || '原声没有下载完，请稍后重试', true); return; }
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    }
+    const at = many && !detail.unknownTiming ? '-' + recClock(seg.start_ms).replaceAll(':','-') : '';
+    link.download = (itemTitle(detail) || '录音') + at + (detail.driveAudio ? seg.extension : ext);
+    document.body.append(link);
+    link.click();
+    link.remove();
   }
 }
 async function rename(id) {
@@ -4209,7 +4219,7 @@ export async function openNoteRecording(id) {
   await openItem(id);
   return {opened:ui.detail?.id === id && scope === catalogScope()};
 }
-export async function openRecording({id, download = false} = {}) {
+export async function openRecording({id} = {}) {
   const scope = catalogScope();
   await recordingIndex();
   const row = (await desktopCache?.job)?.rows.find(item => item.id === id);
@@ -4217,11 +4227,5 @@ export async function openRecording({id, download = false} = {}) {
   await openRecordingTools();
   if (scope !== catalogScope()) throw new Error('身份已变化');
   await openItem(id,row);
-  const opened = ui.detail?.id === id && scope === catalogScope();
-  if (opened && download === true) {
-    const button = libraryRoot()?.querySelector('.rl-pane [data-rl-action="download"]:not([data-part])');
-    if (button) void downloadAudio(button);
-    else toast('暂无原声，请等上传完成后重试',true);
-  }
-  return {opened};
+  return {opened:ui.detail?.id === id && scope === catalogScope()};
 }

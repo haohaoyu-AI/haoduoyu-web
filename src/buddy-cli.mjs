@@ -216,7 +216,7 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
   }
   const {model:engine,effort,...message}=body;
   if(reader){
-    const {pace,location,...fields}=body;
+    const {pace,...fields}=body;
     if(Object.keys(fields).sort().join()!=='chapterTitle,id,model,question,quote,title'||!models.includes(engine)||
       ('pace' in body&&!paces.includes(pace)))throw bad();
     details.engine=engine;

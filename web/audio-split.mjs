@@ -118,12 +118,11 @@ const bytesOf = (...items) => {
   for (const item of items) { out.set(item, at); at += item.length; }
   return out;
 };
-const numbers = values => {
+const num = (...values) => {
   const view = new DataView(new ArrayBuffer(values.length * 4));
   values.forEach((value, i) => view.setUint32(i * 4, value));
   return new Uint8Array(view.buffer);
 };
-const num = (...values) => numbers(values);
 const named = (name, ...items) => {
   const body = bytesOf(...items);
   return bytesOf(num(body.length + 8), Uint8Array.from(name, char => char.charCodeAt(0)), body);
@@ -132,8 +131,8 @@ const MATRIX = num(0x10000,0,0, 0,0x10000,0, 0,0,0x40000000);
 function movie(frames, scale, stsd, offset) {
   const ticks = frames.reduce((sum, frame) => sum + frame.delta, 0), times = [];
   for (const {delta} of frames) if (times.at(-1)?.[1] === delta) times.at(-1)[0]++; else times.push([1, delta]);
-  const stbl = named('stbl', stsd, named('stts', num(0, times.length), numbers(times.flat())), named('stsc', num(0, 1, 1, frames.length, 1)),
-    named('stsz', num(0, 0, frames.length), numbers(frames.map(frame => frame.size))), named('stco', num(0, 1, offset)));
+  const stbl = named('stbl', stsd, named('stts', num(0, times.length, ...times.flat())), named('stsc', num(0, 1, 1, frames.length, 1)),
+    named('stsz', num(0, 0, frames.length), num(...frames.map(frame => frame.size))), named('stco', num(0, 1, offset)));
   const minf = named('minf', named('smhd', num(0, 0)), named('dinf', named('dref', num(0, 1), named('url ', num(1)))), stbl);
   const mdia = named('mdia', named('mdhd', num(0, 0, 0, scale, ticks, 0x55c40000)),
     named('hdlr', num(0, 0, 0x736f756e, 0, 0, 0), new Uint8Array(1)), minf);
@@ -141,7 +140,7 @@ function movie(frames, scale, stsd, offset) {
   return named('moov', named('mvhd', num(0, 0, 0, scale, ticks, 0x10000, 0x01000000, 0, 0), MATRIX, num(0, 0, 0, 0, 0, 0, 2)), trak);
 }
 const FTYP = named('ftyp', Uint8Array.from('M4A ', char => char.charCodeAt(0)), num(0), Uint8Array.from('M4A mp42isom', char => char.charCodeAt(0)));
-async function readM4a(file) {
+async function splitM4a(file) {
   const view = await movieBox(file), moov = view && [...boxes(view)][0];
   const track = moov && [...boxes(view, moov.body, moov.end)].filter(box => box.name === 'trak').find(box => {
     const hdlr = dig(view, box, 'mdia', 'hdlr');
@@ -152,12 +151,6 @@ async function readM4a(file) {
   const frames = stsd && scale ? trackFrames(view, stbl) : [];
   if (!frames.length || frames.some(frame => !frame.size || frame.at + frame.size > file.size)) return null;
   const table = new Uint8Array(view.buffer, stsd.at, stsd.end - stsd.at);
-  return {view, track, frames, table, scale, stbl};
-}
-async function splitM4a(file) {
-  const info = await readM4a(file);
-  if (!info) return null;
-  const {frames, table, scale} = info;
   let first = 0;
   return groupUnits(frames.map(({at, size, delta}) => ({at, size, ms:delta * 1000 / scale}))).map(part => {
     const own = frames.slice(first, first += part.count), size = movie(own, scale, table, 0).length;
@@ -202,71 +195,4 @@ export async function splitAudio(file, decode = decodeToWav) {
   if (last.startMs + last.durationMs > IMPORT_MAX_MS) throw problem('录音超过 3 小时，请分开再导入');
   if (parts.length > MAX_PARTS) throw problem('这段录音太大，请转成小一点的 mp3 或 m4a 再导入');
   return parts;
-}
-
-// 复用导入时的 MP4 样本表。不同段的平均码率可变，解码参数必须相同。
-function aacConfig(table) {
-  const view = new DataView(table.buffer, table.byteOffset, table.length);
-  if (view.getUint32(12) !== 1 || tag(view,20) !== 'mp4a') return;
-  const esds = [...boxes(view,52)].find(box => box.name === 'esds');
-  if (!esds) return;
-  let at = esds.body + 4;
-  function descriptor(id) {
-    if (view.getUint8(at++) !== id) return 0;
-    let size = 0;
-    for (let n = 0; n < 4; n++) {
-      const byte = view.getUint8(at++);
-      size = size * 128 + (byte & 127);
-      if (byte < 128) return at + size <= esds.end ? size : 0;
-    }
-  }
-  if (!descriptor(3) || view.getUint8(at+2) & 224) return;
-  at += 3;
-  if (!descriptor(4) || view.getUint8(at) !== 0x40) return;
-  at += 13;
-  const size = descriptor(5);
-  if (size) return String(table.slice(at, at+size));
-}
-
-export async function joinM4a(files, verify) {
-  const samples = [], data = [];
-  let config, scale, table, bytes = 0;
-  for (const [index,file] of files.entries()) {
-    const info = await readM4a(file);
-    if (!info) return;
-    const {view, track, frames, stbl} = info;
-    const codec = aacConfig(info.table);
-    if (!codec || config && (codec !== config || scale !== info.scale)) return;
-    config = codec;
-    scale = info.scale;
-    table ||= info.table;
-    const sizes = dig(view, stbl, 'stsz');
-    if (frames.length !== view.getUint32(sizes.body+8) || frames.some(frame => !frame.delta)) return;
-    // 部分编码器用编辑列表跳过开头的预热帧。只有边界正好落在整帧时才能直接去掉。
-    const edit = dig(view, track, 'edts', 'elst');
-    let first = 0;
-    if (edit) {
-      if (view.getUint8(edit.body) || view.getUint32(edit.body+4) !== 1) return;
-      let skip = view.getInt32(edit.body+12);
-      while (skip > 0 && first < frames.length) skip -= frames[first++].delta;
-      if (skip || first === frames.length) return;
-    }
-    let start, end, ticks = 0;
-    for (const frame of frames.slice(first)) {
-      ticks += frame.delta;
-      if (frame.at < end) return;
-      if (frame.at !== end) {
-        if (end) data.push(file.slice(start,end));
-        start = frame.at;
-      }
-      end = frame.at + frame.size;
-      samples.push(frame);
-      bytes += frame.size;
-    }
-    data.push(file.slice(start,end));
-    verify(index,ticks*1000/scale);
-  }
-  if (bytes + 8 >= 2 ** 32 || samples.reduce((n,f) => n + f.delta, 0) >= 2 ** 32) return;
-  const offset = FTYP.length + movie(samples, scale, table, 0).length + 8;
-  return new Blob([FTYP, movie(samples, scale, table, offset), num(bytes+8,0x6d646174), ...data], {type:'audio/mp4'});
 }

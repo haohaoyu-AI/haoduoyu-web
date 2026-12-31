@@ -1276,24 +1276,18 @@ test('书房边写边出：开着书才长等待，半截按序号交、只给�
   assert.deepEqual(open.data,{items:[],warm:{model}});assert.ok(held>=400&&held<1500,held+'ms');
   // 等着的时候来了问题，马上回；换模型也马上回。
   const id=randomUUID(),turn=randomUUID(),key={id,model,turn};
-  const location='local-'+'a'.repeat(64)+' 2';
-  for(const bad of [null,12,'book 2',location+'\n章节：尾声',location+'x']){
-    assert.equal((await ask(randomUUID(),{location:bad})).status,400);
-  }
   const waiting=timed(poll(5));
   await new Promise(done=>setTimeout(done,300));
-  assert.equal((await ask(id,{location})).status,200);
+  assert.equal((await ask(id)).status,200);
   const [found,took]=await waiting;
   assert.deepEqual(found.data.items,[{id,model,reader:true,pace:'quick'}]);assert.ok(took<2500,took+'ms');
   assert.deepEqual((await poll()).data.items,[{id,model}]);
-  assert.equal((await ask(id,{location})).data.message.id,id,'同一编号重复提交还是那一句');
+  assert.equal((await ask(id)).data.message.id,id,'同一编号重复提交还是那一句');
   assert.equal((await ask(randomUUID())).code,'CHAT_BUSY');
   assert.equal((await ask(randomUUID(),{pace:'fast'})).status,400);
   const part=(seq,text,more={})=>s.desk({op:'cliPart',...key,seq,text,...more});
   assert.equal((await part(1,'太早')).status,409,'还没认领的不收');
-  const located=(await s.desk({op:'cliTake',...key})).data;
-  assert.deepEqual(located.history,[]);
-  assert.ok(located.text.includes('\n定位：'+location+'\n章节：第二章'));
+  assert.deepEqual((await s.desk({op:'cliTake',...key})).data.history,[]);
   for(const bad of [{seq:0},{seq:1.5},{text:''},{text:'  '},{text:'字'.repeat(24001)},{text:'a\u202eb'},{more:1}])assert.equal((await part(1,'x',bad)).status,400);
   assert.equal((await part(1,'别人的',{turn:randomUUID()})).status,409);
   assert.deepEqual((await part(2,'潮水')).data,{active:true,saved:true});

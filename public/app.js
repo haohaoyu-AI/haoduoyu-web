@@ -1660,11 +1660,11 @@ function assertOfflineData(value) {
   if (!value || typeof value !== "object" || ![Object.prototype, Array.prototype, null].includes(Object.getPrototypeOf(value))) {
     throw new TypeError("Offline storage accepts plain data only");
   }
-  for (const [key, child2] of Object.entries(value)) {
+  for (const [key, child] of Object.entries(value)) {
     if (/^(?:authorization|cookie|headers|csrf[_-]?token|access[_-]?token|token|password|__proto__|constructor|prototype)$/i.test(key)) {
       throw new TypeError("Credentials cannot be persisted in the offline database");
     }
-    assertOfflineData(child2);
+    assertOfflineData(child);
   }
 }
 function idbRequest(request2) {
@@ -2612,13 +2612,13 @@ async function recordResolutionAck(tx, operation2, remote, time3) {
   await tx.put("conflicts", next);
   if (complete) await finishParents(tx, next, time3);
 }
-async function recordResolutionConflict(tx, operation2, child2) {
-  if (!operation2.resolution_id) return child2;
+async function recordResolutionConflict(tx, operation2, child) {
+  if (!operation2.resolution_id) return child;
   const parent = resolutionParent(await tx.getAll("conflicts"), operation2);
-  if (!parent || parent.resolved_at !== null) return child2;
-  const keys = [.../* @__PURE__ */ new Set([...parent.resolution.conflict_keys || [], child2.key])];
+  if (!parent || parent.resolved_at !== null) return child;
+  const keys = [.../* @__PURE__ */ new Set([...parent.resolution.conflict_keys || [], child.key])];
   await tx.put("conflicts", { ...parent, resolution: { ...parent.resolution, state: "conflict", conflict_keys: keys } });
-  return { ...child2, resolution_parent: parent.key };
+  return { ...child, resolution_parent: parent.key };
 }
 async function recordResolutionFailure(tx, operation2, fields4) {
   if (!operation2.resolution_id) return;
@@ -5245,9 +5245,9 @@ function handwritten(record, submitted = false) {
   const row = record?.data;
   return row && record.draft_kind === "note_entry" && !record.confirmed_put && saveIdPattern.test(record.write_id) && record.key === entityKey(record.scope, "draft:note_entry:" + row.id + ":" + record.draft_owner) && row.dirty === true && !row.localBacked && !row.localQueued && !row.remote && !row.deleted && row.localVersion === row.version && row.labelKnown === true && (eligible(row) && ["dirty", "error", "oversize"].includes(row.phase) || uncertainPut(row) && (submitted || row.draft !== row.pending.text));
 }
-function follows(child2, parent) {
-  const next = child2.data, previous = parent?.data;
-  if (child2.scope !== parent?.scope || child2.key === parent.key || !handwritten(parent) || !handwritten(child2, true) || next.id !== previous.id || next.category !== previous.category || next.date !== previous.date) return false;
+function follows(child, parent) {
+  const next = child.data, previous = parent?.data;
+  if (child.scope !== parent?.scope || child.key === parent.key || !handwritten(parent) || !handwritten(child, true) || next.id !== previous.id || next.category !== previous.category || next.date !== previous.date) return false;
   if (next.version < previous.version || next.version === previous.version && (next.contentHash !== previous.contentHash || next.serverText !== previous.serverText)) return false;
   if (next.pending) {
     if (!pendingContinuation(previous)) return false;
@@ -5261,13 +5261,13 @@ async function verifiedAncestors(actor, source, rows2) {
   const byKey = new Map(rows2.map((row) => [row.key, row]));
   if (JSON.stringify(byKey.get(source.key)) !== JSON.stringify(source)) return [];
   const seen = /* @__PURE__ */ new Set([source.key]), stamps = [];
-  let child2 = source;
-  while (child2.recovered_from) {
-    const link = child2.recovered_from, parent = byKey.get(link.key);
-    if (!parent || seen.has(parent.key) || parent.write_id !== link.write_id || !follows(child2, parent) || !validStamp(link.stamp) || link.stamp !== await linkStamp(actor, child2, parent)) break;
+  let child = source;
+  while (child.recovered_from) {
+    const link = child.recovered_from, parent = byKey.get(link.key);
+    if (!parent || seen.has(parent.key) || parent.write_id !== link.write_id || !follows(child, parent) || !validStamp(link.stamp) || link.stamp !== await linkStamp(actor, child, parent)) break;
     seen.add(parent.key);
     stamps.push(await sourceStamp(actor, parent));
-    child2 = parent;
+    child = parent;
   }
   return stamps;
 }
@@ -5608,7 +5608,7 @@ var init_drafts = __esm({
     eligible = (row) => row.kind === "note_entry" && Array.isArray(row.labels) && Number.isSafeInteger(row.version) && row.version >= 0 && !row.pending && !row.remote && !row.localQueued && (!Number.isSafeInteger(row.localVersion) || row.localVersion <= row.version) && row.labelKnown !== false && !["unknown", "conflict"].includes(row.phase);
     uncertainPut = (row) => row.phase === "unknown" && row.pending?.kind === "put" && row.pending.uncertain === true && saveIdPattern.test(row.pending.saveId) && typeof row.pending.text === "string" && Array.isArray(row.labels) && Number.isSafeInteger(row.pending.version) && row.pending.version >= 0 && (row.version === row.pending.version || row.version === row.pending.version + 1);
     pendingContinuation = (row) => uncertainPut(row) && row.draft !== row.pending.text;
-    linkStamp = (actor, child2, parent) => digest2(JSON.stringify(["recovered_from", actor, child2.scope, child2.key, child2.write_id, child2.data, parent]));
+    linkStamp = (actor, child, parent) => digest2(JSON.stringify(["recovered_from", actor, child.scope, child.key, child.write_id, child.data, parent]));
     OWNER_LOCK = "haoduoyu-notes-draft:";
   }
 });
@@ -16392,7 +16392,7 @@ function historyHeading(row) {
   ].filter(Boolean);
   return { title, date: date2, source };
 }
-function historyPlayer(card4, row, list2, active6, { toast: toast3, wholeAudio: wholeAudio2, saveAudio: saveAudio2, progress }) {
+function historyPlayer(card4, row, list2, active6, { toast: toast3, wholeAudio: wholeAudio2, progress }) {
   const audio = document.createElement("audio"), play = document.createElement("button"), download = document.createElement("button");
   audio.controls = true;
   audio.hidden = true;
@@ -16462,10 +16462,13 @@ function historyPlayer(card4, row, list2, active6, { toast: toast3, wholeAudio: 
     download.disabled = true;
     download.textContent = "正在下载…";
     try {
-      const blob = await wholeAudio2(audio.src);
-      if (active6() && download.isConnected) await saveAudio2(blob, (row.download_title || row.title) + row.extension);
-    } catch (error2) {
-      if (active6()) toast3(error2?.message || "原声没有下载完，请稍后重试", true);
+      const link = document.createElement("a");
+      link.href = await wholeAudio2(audio.src);
+      link.download = (row.download_title || row.title) + row.extension;
+      if (active6() && download.isConnected) link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 6e4);
+    } catch {
+      if (active6()) toast3("原声没有下载完，请稍后重试", true);
     } finally {
       download.disabled = false;
       download.textContent = "下载原件";
@@ -17071,24 +17074,22 @@ function withAudio(detail2, row) {
   const valid3 = pure ? row?.id === detail2.archiveId && row.source === detail2.source : linkedFolder(detail2) && row?.id === detail2.archive_id && paired(detail2, row);
   const files = valid3 ? playableFiles(row) : [];
   const original = detail2.segments || [];
-  const numbers2 = files.map((file) => Number(/^音频-(\d+)\./.exec(file.name)?.[1]));
+  const numbers = files.map((file) => Number(/^音频-(\d+)\./.exec(file.name)?.[1]));
   const segments = files.map((file, i) => {
     const name = String(file.name || "");
-    const seq = numbers2[i];
-    const part = files.length === 1 && original.length === 1 && /^音频\./.test(name) ? original[0] : seq > 0 && numbers2.indexOf(seq) === numbers2.lastIndexOf(seq) ? original.find((seg) => seg.seq === seq) : null;
+    const seq = numbers[i];
+    const part = files.length === 1 && original.length === 1 && /^音频\./.test(name) ? original[0] : seq > 0 && numbers.indexOf(seq) === numbers.lastIndexOf(seq) ? original.find((seg) => seg.seq === seq) : null;
     const timed = Number.isSafeInteger(part?.duration_ms) && part.duration_ms > 0;
     const whole = pure ? wholeDuration(row, files) : null;
     return {
       seq: i + 1,
-      original: part,
-      fileSeq: seq || null,
       url: file.url,
       sourceStart: timed ? part.start_ms : whole && 0,
       duration_ms: timed ? part.duration_ms : whole,
       extension: name.match(/\.(mp3|m4a|mp4|webm|ogg|wav|aac|opus)$/i)?.[0] || ""
     };
   });
-  const result = { ...detail2, segments, driveAudio: !!segments.length, originalDuration: detail2.duration_ms };
+  const result = { ...detail2, segments, driveAudio: !!segments.length };
   if (pure) {
     result.audio = files;
     result.audio_count = files.length;
@@ -17168,649 +17169,6 @@ var init_drive_recordings = __esm({
     watched = /* @__PURE__ */ new WeakSet();
     canPlay = (item) => !!audioSource(item, item?.segments?.[0]);
     recordingMessage = (value) => String(value || "").replace(/正在转文字\s*\d+\s*段/g, "正在转文字").replace(/第\s*\d+\s*段|分段|这一?段(?:录音)?/g, "录音");
-  }
-});
-
-// web/audio-split.mjs
-function importType(file) {
-  const ext = /\.([a-z0-9]+)$/i.exec(file.name || "")?.[1]?.toLowerCase() || "", mime = String(file.type || "").split(";")[0].toLowerCase();
-  return FILE_TYPES[ext] || { "audio/mp3": "audio/mpeg", "audio/x-m4a": "audio/mp4", "video/mp4": "audio/mp4", "audio/x-wav": "audio/wav" }[mime] || (Object.values(FILE_TYPES).includes(mime) ? mime : "");
-}
-function groupUnits(units) {
-  const parts2 = [];
-  let part = null, start = 0;
-  for (const { at: at2, size, ms } of units) {
-    if (!part || part.ms + ms > PART_MS || part.bytes + size > PART_BYTES) {
-      if (part) start += part.ms;
-      parts2.push(part = { startMs: start, ms: 0, bytes: 0, runs: [], count: 0 });
-    }
-    const last2 = part.runs.at(-1);
-    if (last2 && last2[1] === at2) last2[1] = at2 + size;
-    else part.runs.push([at2, at2 + size]);
-    part.ms += ms;
-    part.bytes += size;
-    part.count++;
-  }
-  return parts2;
-}
-function placed(part, blob) {
-  const startMs2 = Math.round(part.startMs);
-  return { blob, startMs: startMs2, durationMs: Math.max(1, Math.round(part.startMs + part.ms) - startMs2) };
-}
-function mp3Frame(view5, at2) {
-  if (at2 + 4 > view5.byteLength) return null;
-  const head = view5.getUint32(at2);
-  const version2 = head >>> 19 & 3, layer = head >>> 17 & 3, bits = head >>> 12 & 15, rate3 = head >>> 10 & 3;
-  if (head >>> 21 !== 2047 || version2 === 1 || layer !== 1 || !bits || bits === 15 || rate3 === 3) return null;
-  const mpeg1 = version2 === 3, hz = MP3_RATES[version2][rate3], kbps = MP3_BITS[mpeg1 ? 1 : 2][bits];
-  return {
-    size: Math.floor((mpeg1 ? 144e3 : 72e3) * kbps / hz) + (head >>> 9 & 1),
-    ms: (mpeg1 ? 1152 : 576) * 1e3 / hz,
-    side: mpeg1 ? (head >>> 6 & 3) === 3 ? 17 : 32 : (head >>> 6 & 3) === 3 ? 9 : 17
-  };
-}
-async function splitMp3(file) {
-  const view5 = new DataView(await file.arrayBuffer()), units = [];
-  let at2 = 0;
-  if (view5.byteLength > 10 && tag(view5, 0).startsWith("ID3"))
-    at2 = 10 + [6, 7, 8, 9].reduce((sum, i) => sum * 128 + (view5.getUint8(i) & 127), 0) + (view5.getUint8(5) & 16 ? 10 : 0);
-  while (at2 < view5.byteLength - 4) {
-    const frame = mp3Frame(view5, at2);
-    if (!frame || !units.length && at2 + frame.size + 4 < view5.byteLength && !mp3Frame(view5, at2 + frame.size)) {
-      at2++;
-      continue;
-    }
-    if (at2 + frame.size > view5.byteLength) break;
-    const info = !units.length && frame.size > frame.side + 8 && ["Xing", "Info"].includes(tag(view5, at2 + 4 + frame.side));
-    if (!info) units.push({ at: at2, size: frame.size, ms: frame.ms });
-    at2 += frame.size;
-  }
-  if (units.length < 10) throw problem("这个 mp3 读不出来");
-  return groupUnits(units).map((part) => placed(part, new Blob(part.runs.map(([from, to]) => file.slice(from, to)), { type: "audio/mpeg" })));
-}
-function* boxes(view5, from = 0, to = view5.byteLength) {
-  for (let at2 = from; at2 + 8 <= to; ) {
-    let size = view5.getUint32(at2), head = 8;
-    if (size === 1) {
-      size = Number(view5.getBigUint64(at2 + 8));
-      head = 16;
-    }
-    if (!size) size = to - at2;
-    if (size < head || at2 + size > to) return;
-    yield { name: tag(view5, at2 + 4), at: at2, body: at2 + head, end: at2 + size };
-    at2 += size;
-  }
-}
-function dig(view5, box, ...names2) {
-  let found = box;
-  for (const name of names2) {
-    found = [...boxes(view5, found.body, found.end)].find((item) => item.name === name);
-    if (!found) return null;
-  }
-  return found;
-}
-async function movieBox(file) {
-  for (let at2 = 0; at2 + 8 <= file.size; ) {
-    const head = await read2(file, at2, 16), short3 = head.getUint32(0);
-    const size = short3 === 1 && head.byteLength === 16 ? Number(head.getBigUint64(8)) : short3 || file.size - at2;
-    if (size < 8) break;
-    if (tag(head, 4) === "moov") return size > 64 * 1024 * 1024 ? null : read2(file, at2, size);
-    at2 += size;
-  }
-  return null;
-}
-function trackFrames(view5, stbl) {
-  const table2 = (name) => dig(view5, stbl, name), stts = table2("stts"), stsc = table2("stsc"), stsz = table2("stsz");
-  const wide2 = table2("co64"), chunks = wide2 || table2("stco");
-  if (!stts || !stsc || !stsz || !chunks) return [];
-  const u32 = (at2) => view5.getUint32(at2), same3 = u32(stsz.body + 4), count3 = u32(stsz.body + 8), frames = [];
-  let run = 0, left = 0, delta2 = 0, rule = 0, index = 0;
-  const rules2 = u32(stsc.body + 4), total = u32(chunks.body + 4), runs = u32(stts.body + 4);
-  for (let chunk = 1; chunk <= total && index < count3; chunk++) {
-    while (rule + 1 < rules2 && u32(stsc.body + 8 + (rule + 1) * 12) <= chunk) rule++;
-    let at2 = wide2 ? Number(view5.getBigUint64(chunks.body + 8 + (chunk - 1) * 8)) : u32(chunks.body + 8 + (chunk - 1) * 4);
-    for (let n = u32(stsc.body + 12 + rule * 12); n && index < count3; n--, index++) {
-      while (!left && run < runs) {
-        left = u32(stts.body + 8 + run * 8);
-        delta2 = u32(stts.body + 12 + run * 8);
-        run++;
-      }
-      if (left) left--;
-      const size = same3 || u32(stsz.body + 12 + index * 4);
-      frames.push({ at: at2, size, delta: delta2 });
-      at2 += size;
-    }
-  }
-  return frames;
-}
-function movie(frames, scale2, stsd, offset) {
-  const ticks = frames.reduce((sum, frame) => sum + frame.delta, 0), times = [];
-  for (const { delta: delta2 } of frames) if (times.at(-1)?.[1] === delta2) times.at(-1)[0]++;
-  else times.push([1, delta2]);
-  const stbl = named(
-    "stbl",
-    stsd,
-    named("stts", num2(0, times.length), numbers(times.flat())),
-    named("stsc", num2(0, 1, 1, frames.length, 1)),
-    named("stsz", num2(0, 0, frames.length), numbers(frames.map((frame) => frame.size))),
-    named("stco", num2(0, 1, offset))
-  );
-  const minf = named("minf", named("smhd", num2(0, 0)), named("dinf", named("dref", num2(0, 1), named("url ", num2(1)))), stbl);
-  const mdia = named(
-    "mdia",
-    named("mdhd", num2(0, 0, 0, scale2, ticks, 1438908416)),
-    named("hdlr", num2(0, 0, 1936684398, 0, 0, 0), new Uint8Array(1)),
-    minf
-  );
-  const trak = named("trak", named("tkhd", num2(7, 0, 0, 1, 0, ticks, 0, 0, 0, 16777216), MATRIX, num2(0, 0)), mdia);
-  return named("moov", named("mvhd", num2(0, 0, 0, scale2, ticks, 65536, 16777216, 0, 0), MATRIX, num2(0, 0, 0, 0, 0, 0, 2)), trak);
-}
-async function readM4a(file) {
-  const view5 = await movieBox(file), moov = view5 && [...boxes(view5)][0];
-  const track = moov && [...boxes(view5, moov.body, moov.end)].filter((box) => box.name === "trak").find((box) => {
-    const hdlr = dig(view5, box, "mdia", "hdlr");
-    return hdlr && tag(view5, hdlr.body + 8) === "soun";
-  });
-  const mdhd = track && dig(view5, track, "mdia", "mdhd"), stbl = track && dig(view5, track, "mdia", "minf", "stbl"), stsd = stbl && dig(view5, stbl, "stsd");
-  const scale2 = mdhd ? view5.getUint32(mdhd.body + (view5.getUint8(mdhd.body) === 1 ? 20 : 12)) : 0;
-  const frames = stsd && scale2 ? trackFrames(view5, stbl) : [];
-  if (!frames.length || frames.some((frame) => !frame.size || frame.at + frame.size > file.size)) return null;
-  const table2 = new Uint8Array(view5.buffer, stsd.at, stsd.end - stsd.at);
-  return { view: view5, track, frames, table: table2, scale: scale2, stbl };
-}
-async function splitM4a(file) {
-  const info = await readM4a(file);
-  if (!info) return null;
-  const { frames, table: table2, scale: scale2 } = info;
-  let first = 0;
-  return groupUnits(frames.map(({ at: at2, size, delta: delta2 }) => ({ at: at2, size, ms: delta2 * 1e3 / scale2 }))).map((part) => {
-    const own3 = frames.slice(first, first += part.count), size = movie(own3, scale2, table2, 0).length;
-    const head = bytesOf(FTYP, movie(own3, scale2, table2, FTYP.length + size + 8), num2(part.bytes + 8), Uint8Array.from("mdat", (char) => char.charCodeAt(0)));
-    return placed(part, new Blob([head, ...part.runs.map(([from, to]) => file.slice(from, to))], { type: "audio/mp4" }));
-  });
-}
-function wavBlob(samples) {
-  const view5 = new DataView(new ArrayBuffer(44 + samples.length * 2));
-  const text = (at2, value) => [...value].forEach((c, i) => view5.setUint8(at2 + i, c.charCodeAt(0)));
-  text(0, "RIFF");
-  view5.setUint32(4, 36 + samples.length * 2, true);
-  text(8, "WAVEfmt ");
-  [[16, 16], [24, WAV_RATE], [28, WAV_RATE * 2], [40, samples.length * 2]].forEach(([at2, value]) => view5.setUint32(at2, value, true));
-  [[20, 1], [22, 1], [32, 2], [34, 16]].forEach(([at2, value]) => view5.setUint16(at2, value, true));
-  text(36, "data");
-  samples.forEach((value, i) => view5.setInt16(44 + i * 2, Math.max(-1, Math.min(1, value)) * 32767, true));
-  return new Blob([view5], { type: "audio/wav" });
-}
-async function decodeToWav(file) {
-  if (file.size > 80 * 1024 * 1024) throw problem("这种格式的文件太大，请先转成 mp3 或 m4a 再导入");
-  let audio;
-  try {
-    audio = await new OfflineAudioContext(1, 1, WAV_RATE).decodeAudioData(await file.arrayBuffer());
-  } catch {
-    throw problem("这个文件打不开，请转成 mp3 或 m4a 再导入");
-  }
-  const step = WAV_RATE * WAV_PART_MS / 1e3, tracks = Array.from({ length: audio.numberOfChannels }, (_2, i) => audio.getChannelData(i)), parts2 = [];
-  for (let at2 = 0; at2 < audio.length; at2 += step) {
-    const mixed = new Float32Array(Math.min(step, audio.length - at2));
-    for (const track of tracks) for (let i = 0; i < mixed.length; i++) mixed[i] += track[at2 + i] / tracks.length;
-    parts2.push({ blob: wavBlob(mixed), startMs: at2 * 1e3 / WAV_RATE, durationMs: Math.max(1, Math.round(mixed.length * 1e3 / WAV_RATE)) });
-  }
-  return parts2;
-}
-async function splitAudio(file, decode = decodeToWav) {
-  if (!file.size) throw problem("这个文件是空的");
-  if (file.size > 400 * 1024 * 1024) throw problem("文件超过 400 MB，请先压缩或分开再导入");
-  const type = importType(file);
-  let parts2 = type === "audio/mpeg" ? await splitMp3(file) : type === "audio/mp4" ? await splitM4a(file) : null;
-  parts2 ||= await decode(file);
-  const last2 = parts2.at(-1);
-  if (!last2) throw problem("这个文件里没有声音");
-  if (last2.startMs + last2.durationMs > IMPORT_MAX_MS) throw problem("录音超过 3 小时，请分开再导入");
-  if (parts2.length > MAX_PARTS) throw problem("这段录音太大，请转成小一点的 mp3 或 m4a 再导入");
-  return parts2;
-}
-function aacConfig(table2) {
-  const view5 = new DataView(table2.buffer, table2.byteOffset, table2.length);
-  if (view5.getUint32(12) !== 1 || tag(view5, 20) !== "mp4a") return;
-  const esds = [...boxes(view5, 52)].find((box) => box.name === "esds");
-  if (!esds) return;
-  let at2 = esds.body + 4;
-  function descriptor(id2) {
-    if (view5.getUint8(at2++) !== id2) return 0;
-    let size2 = 0;
-    for (let n = 0; n < 4; n++) {
-      const byte = view5.getUint8(at2++);
-      size2 = size2 * 128 + (byte & 127);
-      if (byte < 128) return at2 + size2 <= esds.end ? size2 : 0;
-    }
-  }
-  if (!descriptor(3) || view5.getUint8(at2 + 2) & 224) return;
-  at2 += 3;
-  if (!descriptor(4) || view5.getUint8(at2) !== 64) return;
-  at2 += 13;
-  const size = descriptor(5);
-  if (size) return String(table2.slice(at2, at2 + size));
-}
-async function joinM4a(files, verify) {
-  const samples = [], data2 = [];
-  let config, scale2, table2, bytes2 = 0;
-  for (const [index, file] of files.entries()) {
-    const info = await readM4a(file);
-    if (!info) return;
-    const { view: view5, track, frames, stbl } = info;
-    const codec = aacConfig(info.table);
-    if (!codec || config && (codec !== config || scale2 !== info.scale)) return;
-    config = codec;
-    scale2 = info.scale;
-    table2 ||= info.table;
-    const sizes = dig(view5, stbl, "stsz");
-    if (frames.length !== view5.getUint32(sizes.body + 8) || frames.some((frame) => !frame.delta)) return;
-    const edit = dig(view5, track, "edts", "elst");
-    let first = 0;
-    if (edit) {
-      if (view5.getUint8(edit.body) || view5.getUint32(edit.body + 4) !== 1) return;
-      let skip = view5.getInt32(edit.body + 12);
-      while (skip > 0 && first < frames.length) skip -= frames[first++].delta;
-      if (skip || first === frames.length) return;
-    }
-    let start, end, ticks = 0;
-    for (const frame of frames.slice(first)) {
-      ticks += frame.delta;
-      if (frame.at < end) return;
-      if (frame.at !== end) {
-        if (end) data2.push(file.slice(start, end));
-        start = frame.at;
-      }
-      end = frame.at + frame.size;
-      samples.push(frame);
-      bytes2 += frame.size;
-    }
-    data2.push(file.slice(start, end));
-    verify(index, ticks * 1e3 / scale2);
-  }
-  if (bytes2 + 8 >= 2 ** 32 || samples.reduce((n, f) => n + f.delta, 0) >= 2 ** 32) return;
-  const offset = FTYP.length + movie(samples, scale2, table2, 0).length + 8;
-  return new Blob([FTYP, movie(samples, scale2, table2, offset), num2(bytes2 + 8, 1835295092), ...data2], { type: "audio/mp4" });
-}
-var PART_MS, PART_BYTES, MAX_PARTS, WAV_RATE, WAV_PART_MS, IMPORT_MAX_MS, FILE_TYPES, problem, read2, tag, MP3_RATES, MP3_BITS, bytesOf, numbers, num2, named, MATRIX, FTYP;
-var init_audio_split = __esm({
-  "web/audio-split.mjs"() {
-    PART_MS = 6e5, PART_BYTES = 11.5 * 1024 * 1024, MAX_PARTS = 24, WAV_RATE = 16e3, WAV_PART_MS = 3e5;
-    IMPORT_MAX_MS = 180 * 60 * 1e3;
-    FILE_TYPES = {
-      mp3: "audio/mpeg",
-      m4a: "audio/mp4",
-      mp4: "audio/mp4",
-      webm: "audio/webm",
-      ogg: "audio/ogg",
-      oga: "audio/ogg",
-      opus: "audio/ogg",
-      wav: "audio/wav",
-      wave: "audio/wav"
-    };
-    problem = (message2) => Object.assign(new Error(message2), { importProblem: true });
-    read2 = async (file, at2, size) => new DataView(await file.slice(at2, at2 + size).arrayBuffer());
-    tag = (view5, at2) => String.fromCharCode(view5.getUint8(at2), view5.getUint8(at2 + 1), view5.getUint8(at2 + 2), view5.getUint8(at2 + 3));
-    MP3_RATES = { 3: [44100, 48e3, 32e3], 2: [22050, 24e3, 16e3], 0: [11025, 12e3, 8e3] };
-    MP3_BITS = { 1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], 2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160] };
-    bytesOf = (...items) => {
-      const out = new Uint8Array(items.reduce((sum, item) => sum + item.length, 0));
-      let at2 = 0;
-      for (const item of items) {
-        out.set(item, at2);
-        at2 += item.length;
-      }
-      return out;
-    };
-    numbers = (values) => {
-      const view5 = new DataView(new ArrayBuffer(values.length * 4));
-      values.forEach((value, i) => view5.setUint32(i * 4, value));
-      return new Uint8Array(view5.buffer);
-    };
-    num2 = (...values) => numbers(values);
-    named = (name, ...items) => {
-      const body4 = bytesOf(...items);
-      return bytesOf(num2(body4.length + 8), Uint8Array.from(name, (char) => char.charCodeAt(0)), body4);
-    };
-    MATRIX = num2(65536, 0, 0, 0, 65536, 0, 0, 0, 1073741824);
-    FTYP = named("ftyp", Uint8Array.from("M4A ", (char) => char.charCodeAt(0)), num2(0), Uint8Array.from("M4A mp42isom", (char) => char.charCodeAt(0)));
-  }
-});
-
-// web/recording-webm.mjs
-function element(data2, at2) {
-  function vint(id3) {
-    const width2 = Math.clz32(data2[at2]) - 23;
-    if (width2 > (id3 ? 4 : 8) || at2 + width2 > data2.length) throw new Error();
-    let value = data2[at2++] & (id3 ? 255 : 255 >> width2);
-    for (let i = 1; i < width2; i++) value = value * 256 + data2[at2++];
-    return value;
-  }
-  const id2 = vint(true), width = Math.clz32(data2[at2]) - 23, size = vint(false);
-  const unknown2 = size === 2 ** (7 * width) - 1;
-  if (unknown2 && ![408125543, 524531317].includes(id2) || !unknown2 && at2 + size > data2.length) throw new Error();
-  return { id: id2, body: at2, end: unknown2 ? data2.length : at2 + size };
-}
-function child(data2, parent, id2) {
-  for (let at2 = parent.body; at2 < parent.end; ) {
-    const item = element(data2, at2);
-    if (item.end > parent.end) throw new Error();
-    if (item.id === id2) return item;
-    at2 = item.end;
-  }
-}
-function opusMs(data2, at2) {
-  const toc = data2[at2], config = toc >> 3;
-  const ms = config < 12 ? [10, 20, 40, 60][config & 3] : config < 16 ? [10, 20][config & 1] : 2.5 * 2 ** (config & 3);
-  const duration3 = ms * [1, 2, 2, data2[at2 + 1] & 63][toc & 3];
-  if (!duration3 || duration3 > 120) throw new Error();
-  return duration3;
-}
-function uint(value) {
-  const view5 = new DataView(new ArrayBuffer(4));
-  view5.setUint32(0, value);
-  return new Uint8Array(view5.buffer);
-}
-async function joinWebm(files, verify) {
-  let header, tracks, config, elapsed3 = 0;
-  const clusters = [];
-  for (const [index, file] of files.entries()) {
-    const before = elapsed3;
-    const data2 = new Uint8Array(await file.arrayBuffer()), view5 = new DataView(data2.buffer);
-    const ebml = element(data2, 0), segment = element(data2, ebml.end);
-    if (ebml.id !== 440786851 || segment.id !== 408125543 || segment.end !== data2.length) return;
-    const list2 = child(data2, segment, 374648427), track = child(data2, list2, 174);
-    const codec = child(data2, track, 25506);
-    if (!codec || child(data2, { ...list2, body: track.end }, 174)) return;
-    const info = data2.subarray(codec.body, codec.end);
-    if (String.fromCharCode(...info.slice(0, 8)) !== "OpusHead" || config && config !== String(info)) return;
-    config = String(info);
-    header ||= data2.slice(0, ebml.end);
-    tracks ||= data2.slice(list2.body, list2.end);
-    let packets = 0, base = 0, start = 0, end = 0;
-    const flush = () => {
-      if (end > start) {
-        clusters.push(uint(524531317), uint(268435456 + 6 + end - start), Uint8Array.of(231, 132), uint(base), data2.subarray(start, end));
-      }
-    };
-    for (let at2 = segment.body; at2 < segment.end; ) {
-      const item = element(data2, at2);
-      if (item.id === 524531317) {
-        at2 = item.body;
-        continue;
-      }
-      if (item.id === 163 || item.id === 160) {
-        const block2 = item.id === 163 ? item : child(data2, item, 161);
-        if (!block2 || block2.body + 4 >= block2.end || data2[block2.body] !== 129 || data2[block2.body + 3] & 6) return;
-        if (at2 !== end || elapsed3 - base >= 3e4) {
-          flush();
-          start = at2;
-          base = Math.round(elapsed3);
-        }
-        view5.setInt16(block2.body + 1, Math.round(elapsed3) - base);
-        end = item.end;
-        elapsed3 += opusMs(data2, block2.body + 4);
-        if (item.id === 160) {
-          const pad = child(data2, item, 30114);
-          if (pad) {
-            let ns = 0;
-            for (const byte of data2.subarray(pad.body, pad.end)) ns = ns * 256 + byte;
-            if (ns > 12e7) return;
-            elapsed3 -= ns / 1e6;
-          }
-        }
-        packets++;
-      }
-      at2 = item.end;
-    }
-    if (!packets) return;
-    verify(index, elapsed3 - before);
-    flush();
-  }
-  const duration3 = new DataView(new ArrayBuffer(8));
-  duration3.setFloat64(0, elapsed3);
-  return new Blob([
-    header,
-    uint(408125543),
-    Uint8Array.of(1, 255, 255, 255, 255, 255, 255, 255),
-    uint(357149030),
-    Uint8Array.of(
-      156,
-      42,
-      215,
-      177,
-      131,
-      15,
-      66,
-      64,
-      77,
-      128,
-      130,
-      72,
-      68,
-      87,
-      65,
-      130,
-      72,
-      68,
-      68,
-      137,
-      136
-    ),
-    duration3,
-    uint(374648427),
-    uint(268435456 + tracks.length),
-    tracks,
-    ...clusters
-  ], { type: "audio/webm" });
-}
-var init_recording_webm = __esm({
-  "web/recording-webm.mjs"() {
-  }
-});
-
-// web/recording-download.mjs
-function downloadParts(detail2) {
-  return detail2.segments.map((part, index) => ({
-    ...part.original || part,
-    seq: part.fileSeq ?? part.seq,
-    index,
-    extension: part.extension
-  }));
-}
-function orderedParts(detail2, parts2) {
-  const count3 = detail2.final_count ?? (detail2.driveAudio && !detail2.segment_count ? parts2.length : detail2.segment_count ?? parts2.length);
-  if (!Number.isSafeInteger(count3) || count3 < 1 || count3 > 64 || !parts2.length) failDownload("无法确认原声总段数");
-  parts2.sort((a3, b) => a3.seq - b.seq);
-  const found = new Set(parts2.map((p) => p.seq));
-  if (found.size !== parts2.length) failDownload("原声段号重复，请核对分段");
-  const missing4 = Array.from({ length: Math.max(count3, parts2.length) }, (_2, i) => i + 1).filter((n) => !found.has(n));
-  if (missing4.length) failDownload("缺少第 " + missing4.join("、") + " 段，暂不能完整下载");
-  if (count3 !== parts2.length || detail2.audio_complete === false || detail2.final_count === null || detail2.audio_complete == null && !["done", "failed", "organizing"].includes(detail2.status))
-    failDownload("录音还未确认传完，当前有 " + parts2.length + " 段，请稍后重新打开");
-  if (detail2.driveAudio && !detail2.segment_count) {
-    if (parts2.length !== 1 || detail2.segments[0].fileSeq) failDownload("归档缺少原始分段清单，请逐段下载");
-    return parts2;
-  }
-  let end = 0;
-  for (const part of parts2) {
-    if (detail2.driveAudio && !detail2.segments[part.index].original) failDownload("第 " + part.seq + " 段与归档不匹配");
-    if (part.status === "recording" || part.bytes === 0) failDownload("第 " + part.seq + " 段尚未传完");
-    if (!Number.isSafeInteger(part.start_ms) || part.start_ms < end || !Number.isSafeInteger(part.duration_ms) || part.duration_ms <= 0)
-      failDownload("第 " + part.seq + " 段的时间不匹配");
-    if (part.start_ms - end > (detail2.final_count ? 0 : 2e3))
-      failDownload("第 " + part.seq + " 段之前缺少原声，请检查分段时间");
-    end = part.start_ms + part.duration_ms;
-  }
-  if (end !== (detail2.driveAudio ? detail2.originalDuration : detail2.duration_ms))
-    failDownload("原声总时长不符，请检查第 " + parts2.length + " 段和末尾是否缺失");
-  return parts2;
-}
-async function fetchRange(url, start) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const response = await fetch(url, {
-        headers: { Range: "bytes=" + start + "-" },
-        cache: "no-store",
-        redirect: "error",
-        signal: globalThis.AbortSignal?.timeout?.(6e4)
-      });
-      if (response.status >= 500) throw new Error();
-      return { response, data: await response.blob() };
-    } catch {
-      if (attempt >= 2) failDownload("网络中断，请联网后重试");
-      await new Promise((resolve) => setTimeout(resolve, 1e3 * (attempt + 1)));
-    }
-  }
-}
-async function wholeAudio(url, expected) {
-  if (!url) failDownload("找不到原声");
-  const chunks = [];
-  let size = 0, total = expected, type;
-  do {
-    const { response, data: data2 } = await fetchRange(url, size);
-    const mime = data2.type.split(";")[0];
-    const range2 = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("Content-Range"));
-    if (response.status === 404) failDownload("找不到原声，请重新打开录音");
-    if (!data2.size || !mime.startsWith("audio/") && mime !== "application/octet-stream" || type && mime !== type)
-      failDownload("未取得有效音频");
-    if (response.headers.has("Content-Length") && Number(response.headers.get("Content-Length")) !== data2.size)
-      failDownload("原声没有下载完");
-    type = mime;
-    if (response.status === 206 && range2 && +range2[1] === size && +range2[2] === size + data2.size - 1) {
-      total ??= +range2[3];
-      if (total !== +range2[3]) failDownload("原声大小不符");
-    } else if (response.status === 200 && !size && !range2) {
-      total ??= data2.size;
-      if (total !== data2.size) failDownload("原声没有下载完");
-    } else failDownload("原声读取范围不完整");
-    chunks.push(data2);
-    size += data2.size;
-    if (!Number.isSafeInteger(total) || size > total) failDownload("原声大小不符");
-  } while (size < total);
-  return new Blob(chunks, { type });
-}
-async function joinFrames(files, type, verify) {
-  if (type === "audio/mp4") return joinM4a(files, verify);
-  if (type === "audio/webm") return joinWebm(files, verify);
-  if (type === "audio/mpeg") {
-    for (const [i, file] of files.entries()) {
-      const view5 = new DataView(await file.arrayBuffer());
-      let duration3 = 0;
-      for (let at2 = 0; at2 < file.size; ) {
-        const frame = mp3Frame(view5, at2);
-        if (!frame || at2 + frame.size > file.size) return;
-        at2 += frame.size;
-        duration3 += frame.ms;
-      }
-      verify(i, duration3);
-    }
-    return new Blob(files, { type });
-  }
-  if (type === "audio/wav") {
-    const header = new DataView(await files[0].slice(0, 44).arrayBuffer());
-    const bodies = [];
-    for (const file of files) {
-      const view5 = new DataView(await file.slice(0, 44).arrayBuffer());
-      if (view5.getUint32(0) !== 1380533830 || view5.getUint32(36) !== 1684108385 || view5.getUint32(40, true) !== file.size - 44 || [8, 12, 16, 20, 24, 28, 32].some((i) => view5.getUint32(i) !== header.getUint32(i))) return;
-      verify(bodies.length, (file.size - 44) * 1e3 / view5.getUint32(28, true));
-      bodies.push(file.slice(44));
-    }
-    const size = bodies.reduce((sum, f) => sum + f.size, 0);
-    header.setUint32(4, size + 36, true);
-    header.setUint32(40, size, true);
-    return new Blob([header, ...bodies], { type });
-  }
-}
-async function pcmAudio(files, parts2) {
-  const chunks = [];
-  let rate3, channels, bytes2 = 0;
-  for (const [i, file] of files.entries()) {
-    const audio = await new OfflineAudioContext(1, 1, 48e3).decodeAudioData(await file.arrayBuffer());
-    rate3 = audio.sampleRate;
-    channels ||= audio.numberOfChannels;
-    if (channels !== audio.numberOfChannels || !audio.length || Math.abs(audio.duration * 1e3 - parts2[i].duration_ms) > 2e3) return;
-    const samples = new Int16Array(audio.length * channels);
-    for (let c = 0; c < channels; c++) {
-      const data2 = audio.getChannelData(c);
-      for (let at2 = 0; at2 < data2.length; at2++) samples[at2 * channels + c] = Math.max(-1, Math.min(1, data2[at2])) * 32767;
-    }
-    chunks.push(new Blob([samples]));
-    bytes2 += samples.byteLength;
-  }
-  const header = new DataView(new ArrayBuffer(44));
-  for (const [at2, value] of [[0, 1380533830], [8, 1463899717], [12, 1718449184], [36, 1684108385]]) header.setUint32(at2, value);
-  for (const [at2, value] of [[4, 36 + bytes2], [16, 16], [24, rate3], [28, rate3 * channels * 2], [40, bytes2]]) header.setUint32(at2, value, true);
-  for (const [at2, value] of [[20, 1], [22, channels], [32, channels * 2], [34, 16]]) header.setUint16(at2, value, true);
-  return new Blob([header, ...chunks], { type: "audio/wav" });
-}
-async function prepareAudio(detail2, title, source, index, progress) {
-  const all = downloadParts(detail2), single = index != null;
-  const parts2 = single ? [all[index]] : orderedParts(detail2, all);
-  const files = [], seen = /* @__PURE__ */ new Set();
-  for (const part of parts2) {
-    progress("正在核对第 " + part.seq + " 段");
-    try {
-      const url = source(detail2, detail2.segments[part.index]);
-      if (seen.has(url)) failDownload("原声地址重复");
-      seen.add(url);
-      const blob2 = await wholeAudio(url, part.bytes);
-      if (part.sha256) {
-        const digest3 = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob2.arrayBuffer()));
-        if (Array.from(digest3, (b) => b.toString(16).padStart(2, "0")).join("") !== part.sha256)
-          failDownload("原声校验不符");
-      }
-      files.push(blob2);
-    } catch (error2) {
-      failDownload("第 " + part.seq + " 段：" + error2.message);
-    }
-  }
-  if (!single && detail2.audio_bytes && files.reduce((n, f) => n + f.size, 0) !== detail2.audio_bytes)
-    failDownload("原声总大小不符，请检查末尾是否缺段");
-  let blob = files[0];
-  if (files.length > 1) {
-    progress("正在合并原声…");
-    const type = blob.type;
-    if (!files.every((file) => file.type === type)) failDownload("分段格式不一致，请逐段下载");
-    let mismatch;
-    const verify = (i, ms) => {
-      if (!Number.isFinite(ms) || Math.abs(parts2[i].duration_ms - ms) > 2e3) mismatch = parts2[i].seq;
-    };
-    try {
-      blob = await joinFrames(files, type, verify) || await pcmAudio(files, parts2);
-    } catch {
-      blob = null;
-    }
-    if (mismatch) failDownload("第 " + mismatch + " 段实际时长不符，请检查原声");
-    if (!blob) failDownload("无法安全合并这些原声，请下载原始分段");
-  }
-  const ext = files.length === 1 && parts2[0].extension || extensions[blob.type] || extensions[detail2.audio_type] || ".audio";
-  const name = (title || "录音").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 60);
-  const date2 = detail2.started_at ? new Date(detail2.started_at + 288e5).toISOString().slice(0, 10) : detail2.business_day;
-  return { blob, filename: [name, date2, single && "第" + parts2[0].seq + "段"].filter(Boolean).join("-") + ext };
-}
-async function saveAudio(blob, filename) {
-  const app = window.HaoduoyuApp;
-  if (app?.audioDownload === true && typeof app.saveAudio === "function") return app.saveAudio(blob, filename);
-  if (app?.version && !window.chrome?.webview) failDownload("请更新安卓 App，或用浏览器打开网站下载");
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 6e4);
-  return true;
-}
-var extensions, failDownload;
-var init_recording_download = __esm({
-  "web/recording-download.mjs"() {
-    init_audio_split();
-    init_recording_webm();
-    extensions = { "audio/mp4": ".m4a", "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/ogg": ".ogg", "audio/webm": ".webm", "audio/aac": ".aac" };
-    failDownload = (message2) => {
-      throw new Error(message2);
-    };
   }
 });
 
@@ -18045,6 +17403,242 @@ var init_recording_organizer = __esm({
     organizePause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     organizePath = (id2) => "/recordings/" + encodeURIComponent(id2) + "/organize";
     unanswered = (error2) => !error2?.status || error2.status >= 500;
+  }
+});
+
+// web/audio-split.mjs
+function importType(file) {
+  const ext = /\.([a-z0-9]+)$/i.exec(file.name || "")?.[1]?.toLowerCase() || "", mime = String(file.type || "").split(";")[0].toLowerCase();
+  return FILE_TYPES[ext] || { "audio/mp3": "audio/mpeg", "audio/x-m4a": "audio/mp4", "video/mp4": "audio/mp4", "audio/x-wav": "audio/wav" }[mime] || (Object.values(FILE_TYPES).includes(mime) ? mime : "");
+}
+function groupUnits(units) {
+  const parts2 = [];
+  let part = null, start = 0;
+  for (const { at: at2, size, ms } of units) {
+    if (!part || part.ms + ms > PART_MS || part.bytes + size > PART_BYTES) {
+      if (part) start += part.ms;
+      parts2.push(part = { startMs: start, ms: 0, bytes: 0, runs: [], count: 0 });
+    }
+    const last2 = part.runs.at(-1);
+    if (last2 && last2[1] === at2) last2[1] = at2 + size;
+    else part.runs.push([at2, at2 + size]);
+    part.ms += ms;
+    part.bytes += size;
+    part.count++;
+  }
+  return parts2;
+}
+function placed(part, blob) {
+  const startMs2 = Math.round(part.startMs);
+  return { blob, startMs: startMs2, durationMs: Math.max(1, Math.round(part.startMs + part.ms) - startMs2) };
+}
+function mp3Frame(view5, at2) {
+  if (at2 + 4 > view5.byteLength) return null;
+  const head = view5.getUint32(at2);
+  const version2 = head >>> 19 & 3, layer = head >>> 17 & 3, bits = head >>> 12 & 15, rate3 = head >>> 10 & 3;
+  if (head >>> 21 !== 2047 || version2 === 1 || layer !== 1 || !bits || bits === 15 || rate3 === 3) return null;
+  const mpeg1 = version2 === 3, hz = MP3_RATES[version2][rate3], kbps = MP3_BITS[mpeg1 ? 1 : 2][bits];
+  return {
+    size: Math.floor((mpeg1 ? 144e3 : 72e3) * kbps / hz) + (head >>> 9 & 1),
+    ms: (mpeg1 ? 1152 : 576) * 1e3 / hz,
+    side: mpeg1 ? (head >>> 6 & 3) === 3 ? 17 : 32 : (head >>> 6 & 3) === 3 ? 9 : 17
+  };
+}
+async function splitMp3(file) {
+  const view5 = new DataView(await file.arrayBuffer()), units = [];
+  let at2 = 0;
+  if (view5.byteLength > 10 && tag(view5, 0).startsWith("ID3"))
+    at2 = 10 + [6, 7, 8, 9].reduce((sum, i) => sum * 128 + (view5.getUint8(i) & 127), 0) + (view5.getUint8(5) & 16 ? 10 : 0);
+  while (at2 < view5.byteLength - 4) {
+    const frame = mp3Frame(view5, at2);
+    if (!frame || !units.length && at2 + frame.size + 4 < view5.byteLength && !mp3Frame(view5, at2 + frame.size)) {
+      at2++;
+      continue;
+    }
+    if (at2 + frame.size > view5.byteLength) break;
+    const info = !units.length && frame.size > frame.side + 8 && ["Xing", "Info"].includes(tag(view5, at2 + 4 + frame.side));
+    if (!info) units.push({ at: at2, size: frame.size, ms: frame.ms });
+    at2 += frame.size;
+  }
+  if (units.length < 10) throw problem("这个 mp3 读不出来");
+  return groupUnits(units).map((part) => placed(part, new Blob(part.runs.map(([from, to]) => file.slice(from, to)), { type: "audio/mpeg" })));
+}
+function* boxes(view5, from = 0, to = view5.byteLength) {
+  for (let at2 = from; at2 + 8 <= to; ) {
+    let size = view5.getUint32(at2), head = 8;
+    if (size === 1) {
+      size = Number(view5.getBigUint64(at2 + 8));
+      head = 16;
+    }
+    if (!size) size = to - at2;
+    if (size < head || at2 + size > to) return;
+    yield { name: tag(view5, at2 + 4), at: at2, body: at2 + head, end: at2 + size };
+    at2 += size;
+  }
+}
+function dig(view5, box, ...names2) {
+  let found = box;
+  for (const name of names2) {
+    found = [...boxes(view5, found.body, found.end)].find((item) => item.name === name);
+    if (!found) return null;
+  }
+  return found;
+}
+async function movieBox(file) {
+  for (let at2 = 0; at2 + 8 <= file.size; ) {
+    const head = await read2(file, at2, 16), short3 = head.getUint32(0);
+    const size = short3 === 1 && head.byteLength === 16 ? Number(head.getBigUint64(8)) : short3 || file.size - at2;
+    if (size < 8) break;
+    if (tag(head, 4) === "moov") return size > 64 * 1024 * 1024 ? null : read2(file, at2, size);
+    at2 += size;
+  }
+  return null;
+}
+function trackFrames(view5, stbl) {
+  const table2 = (name) => dig(view5, stbl, name), stts = table2("stts"), stsc = table2("stsc"), stsz = table2("stsz");
+  const wide2 = table2("co64"), chunks = wide2 || table2("stco");
+  if (!stts || !stsc || !stsz || !chunks) return [];
+  const u32 = (at2) => view5.getUint32(at2), same3 = u32(stsz.body + 4), count3 = u32(stsz.body + 8), frames = [];
+  let run = 0, left = 0, delta2 = 0, rule = 0, index = 0;
+  const rules2 = u32(stsc.body + 4), total = u32(chunks.body + 4), runs = u32(stts.body + 4);
+  for (let chunk = 1; chunk <= total && index < count3; chunk++) {
+    while (rule + 1 < rules2 && u32(stsc.body + 8 + (rule + 1) * 12) <= chunk) rule++;
+    let at2 = wide2 ? Number(view5.getBigUint64(chunks.body + 8 + (chunk - 1) * 8)) : u32(chunks.body + 8 + (chunk - 1) * 4);
+    for (let n = u32(stsc.body + 12 + rule * 12); n && index < count3; n--, index++) {
+      while (!left && run < runs) {
+        left = u32(stts.body + 8 + run * 8);
+        delta2 = u32(stts.body + 12 + run * 8);
+        run++;
+      }
+      if (left) left--;
+      const size = same3 || u32(stsz.body + 12 + index * 4);
+      frames.push({ at: at2, size, delta: delta2 });
+      at2 += size;
+    }
+  }
+  return frames;
+}
+function movie(frames, scale2, stsd, offset) {
+  const ticks = frames.reduce((sum, frame) => sum + frame.delta, 0), times = [];
+  for (const { delta: delta2 } of frames) if (times.at(-1)?.[1] === delta2) times.at(-1)[0]++;
+  else times.push([1, delta2]);
+  const stbl = named(
+    "stbl",
+    stsd,
+    named("stts", num2(0, times.length, ...times.flat())),
+    named("stsc", num2(0, 1, 1, frames.length, 1)),
+    named("stsz", num2(0, 0, frames.length), num2(...frames.map((frame) => frame.size))),
+    named("stco", num2(0, 1, offset))
+  );
+  const minf = named("minf", named("smhd", num2(0, 0)), named("dinf", named("dref", num2(0, 1), named("url ", num2(1)))), stbl);
+  const mdia = named(
+    "mdia",
+    named("mdhd", num2(0, 0, 0, scale2, ticks, 1438908416)),
+    named("hdlr", num2(0, 0, 1936684398, 0, 0, 0), new Uint8Array(1)),
+    minf
+  );
+  const trak = named("trak", named("tkhd", num2(7, 0, 0, 1, 0, ticks, 0, 0, 0, 16777216), MATRIX, num2(0, 0)), mdia);
+  return named("moov", named("mvhd", num2(0, 0, 0, scale2, ticks, 65536, 16777216, 0, 0), MATRIX, num2(0, 0, 0, 0, 0, 0, 2)), trak);
+}
+async function splitM4a(file) {
+  const view5 = await movieBox(file), moov = view5 && [...boxes(view5)][0];
+  const track = moov && [...boxes(view5, moov.body, moov.end)].filter((box) => box.name === "trak").find((box) => {
+    const hdlr = dig(view5, box, "mdia", "hdlr");
+    return hdlr && tag(view5, hdlr.body + 8) === "soun";
+  });
+  const mdhd = track && dig(view5, track, "mdia", "mdhd"), stbl = track && dig(view5, track, "mdia", "minf", "stbl"), stsd = stbl && dig(view5, stbl, "stsd");
+  const scale2 = mdhd ? view5.getUint32(mdhd.body + (view5.getUint8(mdhd.body) === 1 ? 20 : 12)) : 0;
+  const frames = stsd && scale2 ? trackFrames(view5, stbl) : [];
+  if (!frames.length || frames.some((frame) => !frame.size || frame.at + frame.size > file.size)) return null;
+  const table2 = new Uint8Array(view5.buffer, stsd.at, stsd.end - stsd.at);
+  let first = 0;
+  return groupUnits(frames.map(({ at: at2, size, delta: delta2 }) => ({ at: at2, size, ms: delta2 * 1e3 / scale2 }))).map((part) => {
+    const own3 = frames.slice(first, first += part.count), size = movie(own3, scale2, table2, 0).length;
+    const head = bytesOf(FTYP, movie(own3, scale2, table2, FTYP.length + size + 8), num2(part.bytes + 8), Uint8Array.from("mdat", (char) => char.charCodeAt(0)));
+    return placed(part, new Blob([head, ...part.runs.map(([from, to]) => file.slice(from, to))], { type: "audio/mp4" }));
+  });
+}
+function wavBlob(samples) {
+  const view5 = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const text = (at2, value) => [...value].forEach((c, i) => view5.setUint8(at2 + i, c.charCodeAt(0)));
+  text(0, "RIFF");
+  view5.setUint32(4, 36 + samples.length * 2, true);
+  text(8, "WAVEfmt ");
+  [[16, 16], [24, WAV_RATE], [28, WAV_RATE * 2], [40, samples.length * 2]].forEach(([at2, value]) => view5.setUint32(at2, value, true));
+  [[20, 1], [22, 1], [32, 2], [34, 16]].forEach(([at2, value]) => view5.setUint16(at2, value, true));
+  text(36, "data");
+  samples.forEach((value, i) => view5.setInt16(44 + i * 2, Math.max(-1, Math.min(1, value)) * 32767, true));
+  return new Blob([view5], { type: "audio/wav" });
+}
+async function decodeToWav(file) {
+  if (file.size > 80 * 1024 * 1024) throw problem("这种格式的文件太大，请先转成 mp3 或 m4a 再导入");
+  let audio;
+  try {
+    audio = await new OfflineAudioContext(1, 1, WAV_RATE).decodeAudioData(await file.arrayBuffer());
+  } catch {
+    throw problem("这个文件打不开，请转成 mp3 或 m4a 再导入");
+  }
+  const step = WAV_RATE * WAV_PART_MS / 1e3, tracks = Array.from({ length: audio.numberOfChannels }, (_2, i) => audio.getChannelData(i)), parts2 = [];
+  for (let at2 = 0; at2 < audio.length; at2 += step) {
+    const mixed = new Float32Array(Math.min(step, audio.length - at2));
+    for (const track of tracks) for (let i = 0; i < mixed.length; i++) mixed[i] += track[at2 + i] / tracks.length;
+    parts2.push({ blob: wavBlob(mixed), startMs: at2 * 1e3 / WAV_RATE, durationMs: Math.max(1, Math.round(mixed.length * 1e3 / WAV_RATE)) });
+  }
+  return parts2;
+}
+async function splitAudio(file, decode = decodeToWav) {
+  if (!file.size) throw problem("这个文件是空的");
+  if (file.size > 400 * 1024 * 1024) throw problem("文件超过 400 MB，请先压缩或分开再导入");
+  const type = importType(file);
+  let parts2 = type === "audio/mpeg" ? await splitMp3(file) : type === "audio/mp4" ? await splitM4a(file) : null;
+  parts2 ||= await decode(file);
+  const last2 = parts2.at(-1);
+  if (!last2) throw problem("这个文件里没有声音");
+  if (last2.startMs + last2.durationMs > IMPORT_MAX_MS) throw problem("录音超过 3 小时，请分开再导入");
+  if (parts2.length > MAX_PARTS) throw problem("这段录音太大，请转成小一点的 mp3 或 m4a 再导入");
+  return parts2;
+}
+var PART_MS, PART_BYTES, MAX_PARTS, WAV_RATE, WAV_PART_MS, IMPORT_MAX_MS, FILE_TYPES, problem, read2, tag, MP3_RATES, MP3_BITS, bytesOf, num2, named, MATRIX, FTYP;
+var init_audio_split = __esm({
+  "web/audio-split.mjs"() {
+    PART_MS = 6e5, PART_BYTES = 11.5 * 1024 * 1024, MAX_PARTS = 24, WAV_RATE = 16e3, WAV_PART_MS = 3e5;
+    IMPORT_MAX_MS = 180 * 60 * 1e3;
+    FILE_TYPES = {
+      mp3: "audio/mpeg",
+      m4a: "audio/mp4",
+      mp4: "audio/mp4",
+      webm: "audio/webm",
+      ogg: "audio/ogg",
+      oga: "audio/ogg",
+      opus: "audio/ogg",
+      wav: "audio/wav",
+      wave: "audio/wav"
+    };
+    problem = (message2) => Object.assign(new Error(message2), { importProblem: true });
+    read2 = async (file, at2, size) => new DataView(await file.slice(at2, at2 + size).arrayBuffer());
+    tag = (view5, at2) => String.fromCharCode(view5.getUint8(at2), view5.getUint8(at2 + 1), view5.getUint8(at2 + 2), view5.getUint8(at2 + 3));
+    MP3_RATES = { 3: [44100, 48e3, 32e3], 2: [22050, 24e3, 16e3], 0: [11025, 12e3, 8e3] };
+    MP3_BITS = { 1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], 2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160] };
+    bytesOf = (...items) => {
+      const out = new Uint8Array(items.reduce((sum, item) => sum + item.length, 0));
+      let at2 = 0;
+      for (const item of items) {
+        out.set(item, at2);
+        at2 += item.length;
+      }
+      return out;
+    };
+    num2 = (...values) => {
+      const view5 = new DataView(new ArrayBuffer(values.length * 4));
+      values.forEach((value, i) => view5.setUint32(i * 4, value));
+      return new Uint8Array(view5.buffer);
+    };
+    named = (name, ...items) => {
+      const body4 = bytesOf(...items);
+      return bytesOf(num2(body4.length + 8), Uint8Array.from(name, (char) => char.charCodeAt(0)), body4);
+    };
+    MATRIX = num2(65536, 0, 0, 0, 65536, 0, 0, 0, 1073741824);
+    FTYP = named("ftyp", Uint8Array.from("M4A ", (char) => char.charCodeAt(0)), num2(0), Uint8Array.from("M4A mp42isom", (char) => char.charCodeAt(0)));
   }
 });
 
@@ -19710,7 +19304,7 @@ function paintList(withDetail = true) {
     if (history2.hidden) closeHistory(history2, true);
     else {
       const owner3 = voiceOwner(), epoch2 = runtime.sessionEpoch;
-      showHistory(history2, { api, esc, recClock, wholeAudio, saveAudio, toast: toast2, allowed: () => state.historyRecordings && state.diaryPage && owner3 && owner3 === voiceOwner() && epoch2 === runtime.sessionEpoch });
+      showHistory(history2, { api, esc, recClock, wholeAudio, toast: toast2, allowed: () => state.historyRecordings && state.diaryPage && owner3 && owner3 === voiceOwner() && epoch2 === runtime.sessionEpoch });
     }
   }
   root2.querySelectorAll(".rl-kind-tabs [data-mode]").forEach((button3) => {
@@ -20048,8 +19642,6 @@ function paintPane() {
       ${detail2.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail2.id)}">找回</button>` : failed && !detail2.confirmation ? "" : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail2.id)}">${icon2("trash", 16)}删除</button>`}`}
     </div>
-    ${audio && (detail2.segments.length > 1 || detail2.segments[0].fileSeq || detail2.segment_count > 1 || detail2.audio_complete === false) ? `<details><summary class="btn text">下载原始分段</summary><div class="rl-actions">${downloadParts(detail2).map((part) => `<button type="button" class="btn" data-rl-action="download"
-          data-part="${part.index}">第 ${Number(part.seq)} 段</button>`).join("")}</div></details>` : ""}
     <div class="rl-todos"></div>
   </section>
   ${audio ? '<audio id="rl-audio" crossorigin="anonymous" preload="none"></audio>' : ""}`;
@@ -23251,7 +22843,7 @@ function onClick(event) {
     return;
   }
   if (action2 === "download") {
-    void downloadAudio(target);
+    downloadAudio();
     return;
   }
   if (action2 === "rename") {
@@ -23322,27 +22914,48 @@ async function copyDetail() {
     toast2("没有复制成功", true);
   }
 }
-async function downloadAudio(button3) {
-  const detail2 = ui.detail, owner3 = recordingOwner();
-  if (!canPlay(detail2)) return toast2("暂无原声", true);
-  if (downloading) return toast2("已有原声在下载，请稍等");
-  const label = button3.innerHTML;
-  const index = button3.dataset.part == null ? null : Number(button3.dataset.part);
-  downloading = button3.disabled = true;
-  try {
-    const current4 = index == null && !detail2.readOnly && !detail2.audio_complete ? await resolveRecording(detail2, { headers: authHeaders() }) : detail2;
-    if (!canPlay(current4)) return toast2("原声暂不可用，请重新打开录音", true);
-    const { blob, filename } = await prepareAudio(current4, itemTitle(current4), audioSource, index, (message2) => {
-      if (owner3 !== recordingOwner()) throw new Error("登录状态已变化");
-      button3.textContent = message2;
-    });
-    if (owner3 !== recordingOwner()) return;
-    if (await saveAudio(blob, filename) === false) toast2("已取消下载");
-  } catch (error2) {
-    if (owner3 === recordingOwner()) toast2(error2?.message || "下载没有完成，请重试", true, true);
-  } finally {
-    downloading = button3.disabled = false;
-    button3.innerHTML = label;
+async function wholeAudio(url) {
+  const parts2 = [];
+  let size = 0, total = 1, type = "";
+  while (size < total) {
+    const response = await fetch(url, { headers: { Range: "bytes=" + size + "-" }, cache: "no-store" });
+    if (![200, 206].includes(response.status)) throw new Error("原声没有下载完，请稍后重试");
+    const part = await response.arrayBuffer();
+    type = response.headers.get("Content-Type") || "";
+    total = response.status === 200 ? size + part.byteLength : Number(/\/(\d+)$/.exec(response.headers.get("Content-Range") || "")?.[1]);
+    if (!part.byteLength || !total) throw new Error("原声没有下载完，请稍后重试");
+    parts2.push(part);
+    size += part.byteLength;
+  }
+  return URL.createObjectURL(new Blob(parts2, { type }));
+}
+async function downloadAudio() {
+  const detail2 = ui.detail;
+  if (!canPlay(detail2)) {
+    toast2("暂无原声", true);
+    return;
+  }
+  const segments = detail2.segments;
+  const ext = { "audio/mp4": ".m4a", "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/ogg": ".ogg" }[detail2.audio_type] || ".webm";
+  for (const seg of segments) {
+    const link = document.createElement("a");
+    const many = segments.length > 1;
+    link.href = audioSource(detail2, seg);
+    if (detail2.driveAudio) {
+      toast2("正在下载原声");
+      try {
+        link.href = await wholeAudio(link.href);
+      } catch (error2) {
+        toast2(error2?.message || "原声没有下载完，请稍后重试", true);
+        return;
+      }
+      setTimeout(() => URL.revokeObjectURL(link.href), 6e4);
+    }
+    const at2 = many && !detail2.unknownTiming ? "-" + recClock(seg.start_ms).replaceAll(":", "-") : "";
+    link.download = (itemTitle(detail2) || "录音") + at2 + (detail2.driveAudio ? seg.extension : ext);
+    document.body.append(link);
+    link.click();
+    link.remove();
   }
 }
 async function rename(id2) {
@@ -23595,7 +23208,7 @@ async function openNoteRecording(id2) {
   await openItem(id2);
   return { opened: ui.detail?.id === id2 && scope3 === catalogScope() };
 }
-async function openRecording({ id: id2, download = false } = {}) {
+async function openRecording({ id: id2 } = {}) {
   const scope3 = catalogScope();
   await recordingIndex();
   const row = (await desktopCache?.job)?.rows.find((item) => item.id === id2);
@@ -23603,15 +23216,9 @@ async function openRecording({ id: id2, download = false } = {}) {
   await openRecordingTools();
   if (scope3 !== catalogScope()) throw new Error("身份已变化");
   await openItem(id2, row);
-  const opened2 = ui.detail?.id === id2 && scope3 === catalogScope();
-  if (opened2 && download === true) {
-    const button3 = libraryRoot()?.querySelector('.rl-pane [data-rl-action="download"]:not([data-part])');
-    if (button3) void downloadAudio(button3);
-    else toast2("暂无原声，请等上传完成后重试", true);
-  }
-  return { opened: opened2 };
+  return { opened: ui.detail?.id === id2 && scope3 === catalogScope() };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, listPlayback, KIND_TABS, libraryTabs, historyEntry, kindFilters, importButton, localPlayer, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, downloading, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, listPlayback, KIND_TABS, libraryTabs, historyEntry, kindFilters, importButton, localPlayer, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_local_transcription_pref();
@@ -23627,7 +23234,6 @@ var init_recording_library = __esm({
     init_requests();
     init_retry_after();
     init_drive_recordings();
-    init_recording_download();
     init_audio_seek();
     init_constants();
     init_state();
@@ -23789,7 +23395,6 @@ var init_recording_library = __esm({
     BUSY_STALE_MS = 10.5 * 60 * 1e3;
     busySince = /* @__PURE__ */ new Map();
     waitingFinish = /* @__PURE__ */ new Set();
-    downloading = false;
   }
 });
 
@@ -26455,10 +26060,10 @@ function dayLine(date2, count3) {
   const score2 = scoreByDate.get(date2);
   return [dayTitle(date2), count3 ? count3 + " 条" : "", score2 ? "打分 " + score2 : ""].filter(Boolean).join(" · ");
 }
-function markUnlabel(element2, row, date2) {
+function markUnlabel(element, row, date2) {
   if (row.source !== "note_entry" || !cardLabels(row).length) return;
-  element2.dataset.unlabelId = row.entity_id;
-  element2.dataset.unlabelDate = date2;
+  element.dataset.unlabelId = row.entity_id;
+  element.dataset.unlabelDate = date2;
 }
 function historyCard2(row, date2, preview3 = false) {
   const article = node("article", "notes-read-entry");
@@ -36317,8 +35922,8 @@ var init_review_traffic_card = __esm({
       return n === null ? "—" : `¥${n.toFixed(2)}`;
     };
     scaleOf = (values) => {
-      const numbers2 = values.map(finiteNumber2).filter((n) => n !== null && n >= 0);
-      return numbers2.length && numbers2.every((n) => n <= 1) ? 100 : 1;
+      const numbers = values.map(finiteNumber2).filter((n) => n !== null && n >= 0);
+      return numbers.length && numbers.every((n) => n <= 1) ? 100 : 1;
     };
     pct = (value, scale2) => {
       const n = finiteNumber2(value);
@@ -39169,7 +38774,7 @@ function paintContentReviewPage() {
   }
   syncReviewFullscreen();
   const dialog = node3.querySelector('[role="dialog"]');
-  for (const child2 of node3.children) if (child2 !== dialog?.parentElement && dialog) child2.inert = true;
+  for (const child of node3.children) if (child !== dialog?.parentElement && dialog) child.inert = true;
   if (dialog) dialog.querySelector(".review-drawer-close")?.focus({ preventScroll: true });
 }
 function placeOf2(scope3, el3, extra) {
@@ -39919,7 +39524,7 @@ function renderShell() {
   }
   $("#app").innerHTML = `<div class="shell" data-session="${runtime.sessionEpoch}" data-user="${e(state.me.id)}"><aside id="site-nav" class="sidebar" aria-label="主要导航"><div class="sidebar-brand"><a href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}" class="brand" data-nav="review"><span class="brand-mark" aria-hidden="true"></span><span class="brand-title">好多鱼工作台</span></a><button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
     "close"
-  )}</button><button class="icon-button sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><button type="button" class="sync-status" data-action="sync-time"></button>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}${readingEntry()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
+  )}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><button type="button" class="sync-status" data-action="sync-time"></button>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}${buddyEntry()}${readingEntry()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
   resumeReading();
   paintSyncStatus();

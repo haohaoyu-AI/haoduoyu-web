@@ -1,4 +1,4 @@
-// 阅读页的顶栏、底部进度条和左边那列按钮。都浮在正文上面，出现和收起时正文一动不动。
+// 阅读页的顶栏、底部进度条和右边那列按钮。都浮在正文上面，出现和收起时正文一动不动。
 // 手机和小窗：往下读就收起，往上滑一点或点一下正文中间再出来。电脑上顶栏一直在，进度条平时收着。
 // 收起只是看不见，键盘和读屏照样走得到，走到就露出来。
 const narrow=860,sided=1063;
@@ -24,9 +24,9 @@ export function createBars({$,root,view,signal,changed}){
     if(!near&&rest>0)timer=setTimeout(tick,rest+10);
   }
   function linger(ms){until=Math.max(until,performance.now()+ms);tick();}
-  // 按钮在不在左边那一列，正文的宽窄跟着差一点。
+  // 按钮在不在右边那一列，正文的宽窄跟着差一点。
   const rail=()=>root.toggleAttribute('data-rail',root.clientWidth>=sided&&flat);
-  // 左边放得下就竖着放一列，放不下收进顶栏。最窄时顶栏也放不下「目录」，它留在底栏。
+  // 右边放得下就竖着放一列，放不下收进顶栏。最窄时顶栏也放不下「目录」，它留在底栏。
   function fit(zoomed=!flat){
     flat=!zoomed;
     const width=root.clientWidth;
@@ -84,7 +84,7 @@ export function createBars({$,root,view,signal,changed}){
   },options);
   function hover(event){
     if(event.pointerType!=='mouse'||event.buttons)return;
-    // 只算正文这一栏的底部。去点左边最下面那个圆按钮，不叫出进度条。
+    // 只算正文这一栏的底部。去点右边最下面那个圆按钮，不叫出进度条。
     const box=view.getBoundingClientRect(),{left,right}=foot.getBoundingClientRect(),low=box.bottom-event.clientY,inside=event.clientX>=left&&event.clientX<=right;
     // 电脑上贴着底边才叫出来，不然想选最下面一两行字，鼠标刚过去就被它盖住。已经亮着的，鼠标在它上面就不收。
     const now=inside&&(small()?low<44||event.clientY-box.top<44:low<(lit()?90:36));
