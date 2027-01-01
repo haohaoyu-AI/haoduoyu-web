@@ -63,8 +63,3 @@
 .desk-book>span>b{display:flex;flex-direction:column;align-items:center;width:22px;flex:none;color:white;font:600 17px/20px var(--serif)}
 .desk-book>span>b>span{display:block;width:22px;height:20px;text-align:center}
 .desk-book .desk-count{white-space:nowrap}
-.guide-manager summary{cursor:pointer;color:var(--accent);font-weight:600}
-.guide-manager label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
-.guide-manager select{max-width:100%;min-width:0;min-height:36px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:4px}
-.guide-manager label select{max-width:62%}
-.answers .mind-item button{padding:4px 8px;min-height:40px}

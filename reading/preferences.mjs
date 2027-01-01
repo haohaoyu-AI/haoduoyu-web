@@ -4,17 +4,10 @@ const token=/^[\w-]{8,64}$/;
 const simple=(value,max)=>typeof value==='string'&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value);
 const only=(o,keys)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).every(k=>keys.includes(k));
 const flag=v=>typeof v==='boolean';
-export const guideTopics=Object.freeze({
-  sound:'生僻字注音',translation:'文言翻译',explain:'段落讲解',history:'历史背景',people:'人物关系',
-  thought:'思考启发',frequency:'总体频率',song:'宋代官职',plain:'简单白话讲解',stories:'历史典故'
-});
-export const guideAmounts=['减少','按需','增加'];
 export function legalPreference(key,value){
   if(typeof key!=='string'||key.length>125)return false;
   const [area,id,extra]=key.split(':');
   if(extra!==undefined)return false;
-  if(area.startsWith('guide-'))return !!id&&(id==='all'||bookCode.test(id))&&
-    Object.hasOwn(guideTopics,area.slice(6))&&(value===null||guideAmounts.includes(value));
   if(area==='state'||area==='series'){
     if(typeof id!=='string'||!bookCode.test(id))return false;
     if(value===null)return true;
