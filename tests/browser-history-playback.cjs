@@ -41,6 +41,11 @@ const server=createServer((req,res)=>{
     return res.end(html);
   }
   if(path==='/test.mjs'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(script);}
+  // 独立播放器用例不打开助理稿，避免无关工作台登录与离线模块启动；意外调用即失败。
+  if(path==='/web/recording-copy.mjs'){
+    res.writeHead(200,{'Content-Type':'text/javascript'});
+    return res.end("export function recordingCopy(){throw Error('unexpected recording-copy call in playback test');}");
+  }
   if(path.startsWith('/web/')||path==='/public/workbench.css'){
     const file=resolve(root,'.'+path);
     if(relative(root,file).startsWith('..')){res.writeHead(404);return res.end();}
@@ -59,9 +64,12 @@ const server=createServer((req,res)=>{
     for(const [name,viewport]of [['desktop',{width:1280,height:720}],['phone',{width:390,height:844}]]){
       requests.length=0;
       const page=await browser.newPage({viewport,isMobile:name==='phone',hasTouch:name==='phone'});
-      const errors=[];page.on('pageerror',error=>errors.push(String(error)));
+      const errors=[];page.on('pageerror',error=>{errors.push(String(error));console.error('Browser page error:',error);});
+      page.on('console',message=>{if(message.type()==='error') console.error('Browser console:',message.text());});
       await page.goto('http://127.0.0.1:'+server.address().port);
       const first=page.locator('article').nth(0),second=page.locator('article').nth(1);
+      await first.getByRole('button',{name:'回听',exact:true}).waitFor({timeout:10000});
+      assert.deepEqual(errors,[]);
       await first.getByRole('button',{name:'回听',exact:true}).click();
       await page.waitForFunction(()=>document.querySelector('article audio').currentTime>0.2);
       assert.equal(await first.locator('audio').evaluate(a=>a.src.startsWith('blob:')&&!a.paused&&a.duration>2),true);
