@@ -581,6 +581,21 @@ test('小书童转交逐句核对原话：书房挤掉旧请求也不带出，�
 
 test('两入口的联网确认绑定原话和编号，旧客户端、旧接单方及重放不能触发',async t=>{
   const s=await frontSite(t),model='cli-sol',who='agent-shutong';
+  const {guideQuestion,guideSettings}=await import('../reading/ui/reading-guide.mjs');
+  const custom='联网搜一下 合成偏好',normal='只讲水边植物';
+  const ordinary=guideQuestion(guideSettings({mode:'自定义',custom:normal}));
+  assert.ok(ordinary.includes(normal));
+  for(const question of [guideQuestion(guideSettings()),ordinary,guideQuestion(guideSettings({mode:'自定义',custom})),'逐句翻译。每行一句。']){
+    const id=randomUUID(),ref={id,model,turn:randomUUID()};
+    const body={id,model,title:'合成书',chapterTitle:'一',quote:'【1】联网查 选文不作请求',question};
+    assert.equal((await s.me.chat('POST','/reader',body)).status,200);
+    const got=await s.desk({op:'cliTake',...ref,webProtocol:1});
+    assert.equal(got.status,200);
+    assert.ok(got.data.text.endsWith(question)&&!got.data.text.includes(custom));
+    assert.equal(got.data.webQuery,undefined);
+    assert.equal(got.data.webOnce,undefined);
+    await s.desk({op:'cliFinish',...ref,answer:'合成回答'});
+  }
   await s.poll({agents:{[who]:{[model]:['low']}}});
   for(const reader of [true,false]){
     const id=randomUUID(),ref={id,model:reader?model:who,turn:randomUUID()},words='我与地坛 创作背景';

@@ -893,3 +893,32 @@ html[data-reading-tools] #reader#reader[data-bars=off]>.reader-bar:first-child #
  #library .shelf-actions{gap:3px}
 }
 @media(max-width:359px){#library #heading small{display:none}}
+
+.reading-title{flex:1;min-width:0}
+#study-status{display:block;font:400 12px/18px var(--sans);color:var(--muted);white-space:nowrap}
+@container(max-width:510px){
+ #reader>.reader-bar,#review-location,.contents-return,#viewport,#text{--top:calc(70px + env(safe-area-inset-top))}
+ #reader>.reader-bar{position:relative;padding-bottom:17px}
+ .reading-title{position:absolute;left:14px;right:14px;bottom:3px;display:flex;align-items:center;gap:8px}
+ #reader .reading-title #current,#reader .reading-title #current[data-short]::before{font-size:14px}
+ #reader .reading-title #current[data-short]{font-size:0}
+ #reader .reading-title+.to-desk{margin-left:auto}
+}
+/* 随文注释仍用伪元素，正文偏移、复制和笔记只认原字。 */
+:is(#text .sentence[data-kind=译],.guide-options [data-legend=译]){--gloss:#315f9f}
+:is(#text .sentence[data-kind=引],.guide-options [data-legend=引]){--gloss:#984d15}
+:is(#text .sentence[data-kind=理],.guide-options [data-legend=理]){--gloss:#76509d}
+:is(#text .sentence[data-kind=思],.guide-options [data-legend=思]){--gloss:#217355}
+[data-theme=night] :is(#text .sentence[data-kind=译],.guide-options [data-legend=译]){--gloss:#9cc5ff}
+[data-theme=night] :is(#text .sentence[data-kind=引],.guide-options [data-legend=引]){--gloss:#ffbc83}
+[data-theme=night] :is(#text .sentence[data-kind=理],.guide-options [data-legend=理]){--gloss:#d4b6ff}
+[data-theme=night] :is(#text .sentence[data-kind=思],.guide-options [data-legend=思]){--gloss:#89d3b7}
+#translate{touch-action:manipulation;-webkit-touch-callout:none;user-select:none}
+#translate[data-paused] b::after{content:'Ⅱ';font-size:10px}
+.guide-options{border-top:1px solid var(--line);padding:4px 0 10px}
+.guide-options .guide-modes{display:grid;grid-template-columns:44px repeat(3,1fr)}
+.guide-modes span{grid-row:span 2}
+.guide-options textarea{width:100%;min-height:76px;resize:vertical;padding:10px;border:1px solid var(--line);border-radius:var(--nook);font:inherit;background:var(--paper);color:inherit}
+.guide-options [data-legend]{color:var(--gloss);white-space:nowrap}
+.guide-options small{display:flex;justify-content:space-between;flex-wrap:wrap;font-size:13px;line-height:1.7}
+.guide-options .option-row[hidden]{display:none}

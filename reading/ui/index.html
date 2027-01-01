@@ -58,14 +58,14 @@
   <section id="reader" hidden aria-label="正在阅读">
     <header class="reader-bar">
       <button id="back" class="control" aria-label="返回书房" title="返回书房"><i data-icon="back"></i></button>
-      <div id="current"></div>
+      <div class="reading-title"><div id="current"></div><small id="study-status"></small></div>
       <button class="to-desk control" aria-label="切换到工作台">工作台</button>
       <div class="controls">
         <button id="mark-spot" class="control" aria-label="书签" aria-pressed="false"><i data-icon="mark"></i></button>
         <button id="reader-notes" class="control" aria-haspopup="dialog" aria-label="这本书的笔记"><i data-icon="note"></i></button>
         <button id="reader-tutor" class="control" aria-label="小书童"><i data-icon="tutor"></i></button>
         <button id="timer" class="control" aria-label="定时" aria-haspopup="dialog" hidden></button>
-        <button id="translate" class="control" aria-label="逐句翻译" aria-pressed="false" aria-keyshortcuts="T" title="逐句翻译（T）" hidden><b>译</b></button>
+        <button id="translate" class="control" aria-label="陪读" aria-pressed="false" aria-keyshortcuts="T" title="陪读（T）· 长按选模式" hidden><b>伴</b></button>
         <button id="tune" class="control" aria-label="阅读设置" aria-haspopup="dialog"><b>Aa</b></button>
       </div>
     </header>

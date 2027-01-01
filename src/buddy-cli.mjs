@@ -123,8 +123,35 @@ async function page(db,owner,model,url,device,now) {
 }
 // 书房只列可用模型或按本次设备的编号查一条回执，不提供跨设备聊天历史。stream 告诉页面这里认得边写边出的那几样。
 const readerDesk=(desk,device,now)=>({grant:device.tag,models:models.filter(model=>modelReady(desk,model,device,now)),stream:true});
+const edition=/^local-[a-f0-9]{64}$/;
+function validStudy(map){
+  if(!map||typeof map!=='object'||Array.isArray(map)||Object.keys(map).length>500)return false;
+  return Object.entries(map).every(([id,value])=>{
+    if(!edition.test(id)||!value||Object.keys(value).sort().join()!=='read,state,total')return false;
+    const {state,read,total}=value;
+    if(state==='waiting')return read===0&&total===0;
+    return Number.isInteger(total)&&total>0&&total<=999999&&Number.isInteger(read)&&read>=0&&
+      (state==='complete'?read===total:state==='partial'&&read<total);
+  });
+}
+const studyLifetime=95000;
+export function studyMap(desk,device,now=Date.now()){
+  if(!live(desk,now)||!desk.text)return {};
+  try{
+    const {generation,studyAt}=rowMeta(desk);
+    if(generation!==device.generation||!Number.isSafeInteger(studyAt)||now-studyAt>=studyLifetime)return {};
+    const map=JSON.parse(desk.text);
+    return validStudy(map)?map:{};
+  }catch{return {};}
+}
 async function readerPage(db,owner,request,device){
   const query=new URL(request.url).searchParams;
+  if(query.has('study')){
+    const id=query.get('study');
+    if(query.size!==1||!edition.test(id))throw bad();
+    const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)).first();
+    return reply({study:studyMap(desk,device)[id]??{state:'unknown',read:0,total:0}});
+  }
   if(!query.size){
     const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)).first();
     return reply(readerDesk(desk,device,Date.now()));
@@ -273,7 +300,7 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
 // 带 wait 的是新东京程序：在这一次请求里等，有新问题马上回。know 是它上次听到的情形：空的是没人在书房，shelf 是在看书架，其余是开着书选中的模型。
 // 和现在的情形对不上也马上回，两次取话之间变的不会漏。没带 know 的，只在开着书时才等。
 async function cliPull(db,owner,input,env,stamp) {
-  const {agents,instance,...plain}=input,waits='wait' in input,front=agents!==undefined;
+  const {agents,instance,study,studyRef,studyAt,...plain}=input,waits='wait' in input,front=agents!==undefined;
   // 主人在看鱼搭子时，know 后面多一个 +front。只有会当前台的东京程序才收到，老的照旧。
   const near=front&&input.know?.endsWith('+front'),know=near?input.know.slice(0,-6):input.know;
   if(front){
@@ -283,7 +310,17 @@ async function cliPull(db,owner,input,env,stamp) {
   if(Object.keys(plain).sort().join()!==(waits?know===undefined?'models,op,wait':'know,models,op,wait':'models,op')||!Array.isArray(input.models)||input.models.length>models.length||
     input.models.some(m=>!models.includes(m))||(waits&&(!Number.isInteger(input.wait)||input.wait<1||input.wait>READER_LIVE.desk))||
     (know!==undefined&&!['','shelf',...models].includes(know)))throw bad();
-  const at=iso(stamp),generation=chatGeneration(env),info=JSON.stringify({models:input.models,generation,...(front?{agents,instance}:{})}),from=Date.now();
+  // 取件时间不代表核验时间。只有带同一份快照编号的本机复核才能续用原表。
+  const at=iso(stamp),generation=chatGeneration(env),confirmed=studyRef!==undefined||studyAt!==undefined;
+  if((confirmed&&(!front||typeof studyRef!=='string'||!uuid.test(studyRef)||!Number.isSafeInteger(studyAt)||
+      studyAt>stamp||stamp-studyAt>=studyLifetime))||(study!==undefined&&(!front||!validStudy(study)))){
+    // 拒收时只撤销同一进程的旧表，不让迟到的请求覆盖新进度。
+    if(front)await buddyBatch(db,[db.prepare("UPDATE matrix_buddy_chat SET text='' WHERE id=? AND updated_at<? AND json_extract(meta_json,'$.instance')=? AND text<>''")
+      .bind(deskId(owner),at,instance)]);
+    throw bad();
+  }
+  const proof=confirmed?{studyRef,studyAt}:study!==undefined?{studyAt:stamp}:{};
+  const info=JSON.stringify({models:input.models,generation,...proof,...(front?{agents,instance}:{})}),from=Date.now();
   const look=()=>db.prepare(`SELECT * FROM (SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND created_at>?
     AND state ${front?"IN ('cli-queued','agent-queued','agent-taken')":"='cli-queued'"} ORDER BY created_at LIMIT 8) UNION ALL SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE id=?`)
     .bind(owner,recent(Date.now()),warmId(owner));
@@ -304,13 +341,16 @@ async function cliPull(db,owner,input,env,stamp) {
       }
       else if(input.models.includes(model))items.push({id:row.id.slice(4),model,...(waits&&reader?{reader,...(m.pace?{pace:m.pace}:{})}:{})});
     }
-    return {items,warm,...(front?{front:here}:{})};
+    return {items,warm,...(front?{front:here}:{}),...reset};
   };
-  const [,first]=await buddyBatch(db,[
-    db.prepare(stampSql+" VALUES(?,?,'-',0,'state','cli-live','',?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json "+
-      'WHERE updated_at<excluded.updated_at AND (updated_at<? OR meta_json<>excluded.meta_json)')
-      // 长等待的来得稀，早一点续，免得漏一次就被当成不在线。
-      .bind(deskId(owner),owner,info,at,at,iso(stamp-(waits?30000:40000))),look()]);
+  const [saved,first]=await buddyBatch(db,[
+    // 只在版本进度变化时捎带字典。保留同一接单进程的上次快照，换进程即清空。
+    db.prepare(stampSql+" VALUES(?,?,'-',0,'state','cli-live',?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json,"+
+      "text=CASE WHEN excluded.text<>'' THEN excluded.text WHEN json_extract(meta_json,'$.studyRef')=json_extract(excluded.meta_json,'$.studyRef') AND json_extract(meta_json,'$.instance')=json_extract(excluded.meta_json,'$.instance') AND json_extract(meta_json,'$.generation')=json_extract(excluded.meta_json,'$.generation') THEN text ELSE '' END "+
+      "WHERE updated_at<excluded.updated_at AND (updated_at<? OR meta_json<>excluded.meta_json OR (excluded.text<>'' AND text<>excluded.text)) RETURNING text='' AS missing")
+      .bind(deskId(owner),owner,study===undefined?'':JSON.stringify(study),info,at,at,iso(stamp-(waits?30000:40000))),look()]);
+  // 授权变更或行丢失时，只请求一次重传，不随日常取件重复上送。
+  const reset=confirmed&&saved.results?.[0]?.missing?{studyReset:true}:{};
   let found=sort(first);
   // 上一个东京程序写到一半没了：那几句不会再有下文，马上算没答完，主人好接着说。
   if(lost.length)await buddyBatch(db,lost.map(id=>db.prepare("UPDATE matrix_buddy_chat SET state='agent-failed',updated_at=?,meta_json=json_set("+settled+
