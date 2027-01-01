@@ -154,6 +154,7 @@ export async function receipt(db,owner,model,request,query,device){
     if(now!==at)row=await read();
   }
   if(!row)return reply({id,found:false});
+  if(row.role==='mark'&&row.state==='cli-cancelled')return reply({id,found:true,state:'cancelled',why:'stopped'});
   const [message,answer]=visible(row,Date.now()),{partial}=rowMeta(row);
   if(partial&&message.state==='failed')await db.prepare('UPDATE matrix_buddy_chat SET meta_json='+settled+' WHERE id=?').bind(key).run();
   return reply({id,found:true,model:message.model,state:message.state,why:message.why,
@@ -167,14 +168,18 @@ async function readerReady(db,owner,body,device,at){
     db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner))]);
   return reply(readerDesk(desk.results[0],device,Date.now()));
 }
-// 停下自己这台设备问的那一句。还没取走的算撤回，已经在写的算停止。已经结束的不动。
+// 停下自己这台设备问的那一句。还没取走的算撤回，已经在写的算停止。先于入队到达的也记下取消意图，阻止迟到的同编号入队。已经结束的不动。
 async function readerStop(db,owner,body,device,at){
   if(Object.keys(body).join()!=='id'||!uuid.test(body.id))throw bad();
-  const result=await db.prepare("UPDATE matrix_buddy_chat SET state=CASE state WHEN 'cli-queued' THEN 'cli-cancelled' ELSE 'cli-failed' END,updated_at=?,"+
-    "meta_json=json_set("+settled+",'$.why','stopped') WHERE "+thread+" AND id=? AND state IN ('cli-queued','cli-taken')"+
-    " AND json_extract(meta_json,'$.device')=? AND json_extract(meta_json,'$.grant')=? AND "+chatGrantGuard)
-    .bind(at,owner,'reader','cli:'+body.id,device.id,device.grant,...chatGrantArgs(device,owner)).run();
-  return reply({cancelled:!!result.meta.changes});
+  const id='cli:'+body.id,grant=chatGrantArgs(device,owner);
+  const [updated,marked]=await buddyBatch(db,[
+    db.prepare("UPDATE matrix_buddy_chat SET state=CASE state WHEN 'cli-queued' THEN 'cli-cancelled' ELSE 'cli-failed' END,updated_at=?,"+
+      "meta_json=json_set("+settled+",'$.why','stopped') WHERE "+thread+" AND id=? AND state IN ('cli-queued','cli-taken')"+
+      " AND json_extract(meta_json,'$.device')=? AND json_extract(meta_json,'$.grant')=? AND "+chatGrantGuard)
+      .bind(at,owner,'reader',id,device.id,device.grant,...grant),
+    db.prepare(stampSql+" SELECT ?,?,'-',0,'mark','cli-cancelled','',?,?,? WHERE "+chatGrantGuard+" ON CONFLICT(id) DO NOTHING")
+      .bind(id,owner,JSON.stringify({model:'reader',device:device.id,grant:device.grant,why:'stopped'}),at,at,...grant)]);
+  return reply({cancelled:!!(updated.meta.changes||marked.meta.changes)});
 }
 
 export async function cliChat(db,request,owner,model,action,device,sayInput) {

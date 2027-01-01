@@ -70,7 +70,7 @@ async function walk(width,height,mobile){
   assert.equal(await first(),'查词');
   await shot('选一个字');
   await act('word');
-  await tutorBox.getByRole('button',{name:'存笔记'}).waitFor();
+  await tutorBox.getByRole('button',{name:'回答操作'}).waitFor();
   await shot('查词');
   await shut();
   await pick(page,'潮平两岸阔，风正一帆悬');
@@ -78,12 +78,13 @@ async function walk(width,height,mobile){
   assert.equal(await first(),'问书童');
   await shot('选一句');
   await act('ask');
-  await tutorBox.getByRole('button',{name:'存笔记'}).waitFor();
+  await tutorBox.getByRole('button',{name:'回答操作'}).waitFor();
   assert.equal(tutor.asked.length,2);
   await shot('问书童');
   await tutorBox.getByRole('button',{name:'本章概括'}).click();
-  await page.waitForFunction(()=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存笔记').length>=2);
+  await page.waitForFunction(()=>document.querySelectorAll('.tutor .answer-tools button[aria-expanded]').length>=2);
   assert.match(tutor.asked[2].body.quote,/老周把船拴好/);
+  await tutorBox.getByRole('button',{name:'回答操作'}).first().click();
   await tutorBox.getByRole('button',{name:'存笔记'}).first().click();
   await tutorBox.getByText('已存，标明是 AI 写的').waitFor();
   await shut();
@@ -150,7 +151,7 @@ async function walk(width,height,mobile){
   await page.locator('#record-view').getByText('人不必急着给每一天都找到用处。').click();
   await act('ask');
   await tutorBox.getByText(/只看过你的划线/).waitFor();
-  await tutorBox.getByRole('button',{name:'存笔记'}).waitFor();
+  await tutorBox.getByRole('button',{name:'回答操作'}).waitFor();
   assert.equal(await tutorBox.getByRole('button',{name:'本章概括'}).count(),0);
   await shot('划线问书童');
   await tutorBox.getByRole('button',{name:'关闭小书童'}).click();

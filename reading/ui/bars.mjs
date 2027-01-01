@@ -25,7 +25,7 @@ export function createBars({$,root,view,signal,changed}){
   }
   function linger(ms){until=Math.max(until,performance.now()+ms);tick();}
   // 按钮在不在左边那一列，正文的宽窄跟着差一点。
-  const rail=()=>root.toggleAttribute('data-rail',root.clientWidth>=sided&&flat);
+  const rail=()=>root.toggleAttribute('data-rail',root.clientWidth>=sided&&root.clientHeight>400&&flat);
   // 左边放得下就竖着放一列，放不下收进顶栏。最窄时顶栏也放不下「目录」，它留在底栏。
   function fit(zoomed=!flat){
     flat=!zoomed;

@@ -179,8 +179,10 @@ html[data-reading-settled][data-skin=night] .reading-surface[data-theme]:not([da
  font:400 max(.76em,14px)/1.7 var(--sans);color:var(--gloss);text-align:start;white-space:pre-wrap;overflow-wrap:anywhere;margin:1px 0 .6em}
 #reader .controls #translate[aria-pressed=true]{background:var(--accent);color:var(--on)}
 #reader #translate[aria-busy] b{border-bottom:2px dotted currentColor}
-@container (max-width:370px){#reader .controls #translate{display:none}}
-@media(max-height:432px){#reader[data-rail] .controls #translate{display:none}}
+@container (max-width:370px){
+ #reader .controls{gap:0}
+ #reader .reader-bar .control:not(.to-desk){min-width:36px;padding-inline:3px}
+}
 #text[data-picked] ::selection{background-color:transparent}
 #text .end{display:flex;margin:1.4em auto 0;min-width:180px;font:16px var(--sans)}
 #text.pdf .pdf-page{position:relative;margin:auto;width:max-content}
@@ -789,6 +791,14 @@ html[data-reading-tools] #reader#reader[data-bars=off]>.reader-bar:first-child #
 .awake-cat{width:42px;flex:none}
 @media(min-width:861px){.tutor .awake-cat{width:56px;margin-left:-4px}}
 .tutor header>.control{min-width:36px;min-height:38px}
+.lecture-toggle{min-height:36px;padding:0 12px;border-radius:18px;color:var(--accent);background:var(--pale);font-size:14px;white-space:nowrap}
+.lecture-toggle[aria-pressed=true]{color:var(--on);background:var(--accent)}
+.tutor .answer-tools{align-items:center;gap:0 12px;margin:0}
+.tutor .answer-tools>button[aria-expanded]{margin-left:auto;width:42px;min-height:36px;font-size:22px;line-height:1;border-radius:10px}
+.tutor .answer-tools>button[aria-expanded=true]{background:var(--pale)}
+.tutor .answer-origin{font-size:13px;min-height:36px}
+.tutor .answer-more{border-radius:12px;background:var(--fill);padding:2px 12px 10px;gap:0 12px}
+.tutor .answer-rest p{margin:5px 0}
 .tutor-settings{position:relative;color:var(--muted)}
 .tutor-settings>summary{cursor:pointer;list-style:none;padding:9px;letter-spacing:2px;line-height:1}
 .tutor-settings>summary::-webkit-details-marker{display:none}
