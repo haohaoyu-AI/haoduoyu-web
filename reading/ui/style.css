@@ -946,7 +946,7 @@ dialog:has(.reader-desk){width:min(590px,95vw)}
  #section-count,#timer .icon:has(+.timer-label:not(:empty)){display:none}
  #timer .timer-label{font-size:12px}
 }
-@media(min-width:861px){
+@container(min-width:861px){
  #reader:not([data-auto-hide])[data-bars=off] .pager{opacity:1;clip-path:none;pointer-events:auto}
  #reader[data-auto-hide][data-bars=off]>header:not(:has(:focus-visible)){opacity:0;pointer-events:none}
 }
@@ -1011,4 +1011,10 @@ dialog:has(.reader-desk){width:min(590px,95vw)}
  .room-options section{padding:10px 14px}
  .room-options .option-row button,.room-segments button{padding:7px 5px;font-size:13px}
  .room-options .option-row{gap:1px}
+}
+
+@container(max-width:360px){
+ #reader .reader-bar .controls .control{min-width:32px;padding-inline:2px}
+ #reader .reader-bar .controls #guide-options{min-width:22px}
+ #reader .pager{gap:4px;padding-inline:8px}
 }

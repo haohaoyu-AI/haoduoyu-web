@@ -131,17 +131,23 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
       const study=data.study?.[current.id],n=chapter(current.id);
       const valid=Number.isInteger(study?.total)&&study.total>0&&Number.isInteger(study.read)&&study.read>=0&&study.read<=study.total;
       const spine=el('span');
-      spine.append(el('b',title));
+      const letters=Array.from(title.replace(/\s+/gu,''));
+      const lettering=el('b');
+      for(const ch of letters.length>6?[...letters.slice(0,5),'…']:letters)lettering.append(el('span',ch));
+      spine.append(lettering);
       spine.setAttribute('aria-hidden','true');
-      info.append(el('small','你正在读的书'),el('strong',title),
-        line('小书童预读 · '+label(status,study?.state)+(valid?' · '+study.read+' / '+study.total+' 节':''),''));
+      const reading=line('小书童预读 · '+label(status,study?.state),'');
+      if(valid)reading.append(' · ',el('span',study.read+' / '+study.total+' 节','desk-count'));
+      info.append(el('small','你正在读的书'),el('strong',title),reading);
       if(valid){
         const meter=el('progress');
         meter.max=study.total;meter.value=study.read;
         meter.setAttribute('aria-label','小书童预读');
         info.append(meter);
       }
-      info.append(line('你的阅读位置 · '+(current.now?.at&&Number.isInteger(n)&&n>=0?'第 '+(n+1)+' 节':'暂无记录')));
+      const location=line('你的阅读位置 · ');
+      location.append(el('span',current.now?.at&&Number.isInteger(n)&&n>=0?'第 '+(n+1)+' 节':'暂无记录','desk-count'));
+      info.append(location);
       card.append(spine,info);body.append(card);
     }
     const plan=group();

@@ -91,6 +91,27 @@ try{
     const card=p.locator('.desk-book');
     assert.match(await card.innerText(),/潮汐笔记[\s\S]*小书童预读 · 已读部分 · 5 \/ 8 节[\s\S]*你的阅读位置 · 第 1 节/);
     assert.equal(await card.locator('progress').getAttribute('max'),'8');
+    // 验证四个字分别有可见白色笔画，不能只检查 DOM 里的书名。
+    async function checkCover(){
+      const glyphs=card.locator(':scope > span > b > span');
+      assert.deepEqual(await glyphs.allTextContents(),Array.from('潮汐笔记'));
+      for(const glyph of await glyphs.all()){
+        const png=await glyph.screenshot();
+        const painted=await p.evaluate(async encoded=>{
+          const image=new Image();
+          image.src='data:image/png;base64,'+encoded;
+          await image.decode();
+          const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+          ctx.drawImage(image,0,0);
+          const pixels=ctx.getImageData(0,0,image.width,image.height).data;
+          return pixels.filter((v,i)=>i%4===0&&v>185).length;
+        },png.toString('base64'));
+        assert.ok(painted>10,'书名每字都应有清晰笔画 '+painted);
+      }
+      for(const count of await card.locator('.desk-count').all())assert.equal(await count.evaluate(n=>n.getClientRects().length),1);
+      console.log(p.viewportSize().width,'封面四字均有可见笔画，节数完整');
+    }
+    await checkCover();
     await shot('desk');
     await btn('书籍').click();await p.locator('.reader-desk summary').filter({hasText:'归舟'}).click();
     await p.getByText(/1\/3 章/).first().waitFor();await shot('books');
@@ -140,6 +161,7 @@ try{
       await p.click('#shelf-cat');await event('补读 · 已读完');
       assert.equal(await p.locator('#panel').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
       assert.equal(await p.getByText(/查看近况 ·/).count(),0);
+      await checkCover();
       await p.screenshot({path:dir+'/320-desk.png',animations:'disabled'});
     }
     await browser.close();

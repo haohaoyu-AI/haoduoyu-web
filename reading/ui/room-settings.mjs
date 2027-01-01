@@ -1,7 +1,7 @@
 import {button,el} from './common.mjs';
 
 const names=['外观与布局','阅读排版','翻页与计时','书架与同步','小书童'];
-export function roomSettings({ui,prefs,tab,configure,apply,preview,layout,guide,manage,clock,syncState}){
+export function roomSettings({ui,prefs,tab,configure,apply,preview,layout,guide,manage,clock,syncState,compact}){
   const {panel,$}=ui,box=el('div',null,'room-options'),nav=el('nav'),page=el('section');
   const select=i=>configure(false,i);
   names.forEach((label,i)=>{
@@ -42,7 +42,7 @@ export function roomSettings({ui,prefs,tab,configure,apply,preview,layout,guide,
     toggle('跟随工作台','followDesk');
     if(prefs.followDesk===false)group('界面主题','skin',[['auto','跟随系统'],['light','浅色'],['dark','深色']]);
     group('侧边工具','labels',[[true,'图标和文字'],[false,'仅图标']]);
-    toggle('阅读时自动隐藏工具栏','autoHide',false);
+    toggle('阅读时自动隐藏工具栏','autoHide',compact);
     page.append(preview);
   }else if(tab===1){
     page.append(preview,layout);

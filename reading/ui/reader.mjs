@@ -761,6 +761,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     app.toggleAttribute('data-hide-study',prefs.prestudy===false);
     root.toggleAttribute('data-icons',prefs.labels===false);
     root.toggleAttribute('data-auto-hide',!!prefs.autoHide);
+    root.toggleAttribute('data-keep-bars',prefs.autoHide===false);
     root.toggleAttribute('data-no-meter',prefs.meter===false);
     if(key==='progressSync')sync.setEnabled(prefs.progressSync);
     if(current){dress();bars.start();}
@@ -849,7 +850,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
       row('文字','script',[['original','原文'],['cn','简体']]);
     }
     layout.append(button('恢复默认排版',()=>update('reset'),'text-button'));
-    roomSettings({ui,prefs,tab,configure,apply:applyRoom,preview,layout,clock:clock(),syncState,
+    roomSettings({ui,prefs,tab,configure,apply:applyRoom,preview,layout,clock:clock(),syncState,compact:current?bars.small():innerWidth<=860,
       guide:current&&textual()?()=>configure(true):null,manage:()=>mind.manage({bookId:current?.book.id||''})});
   }
   const selection=()=>current?.ready&&excerpt(text,chapterRange(text));

@@ -57,7 +57,7 @@ export function createBars({$,root,view,signal,changed}){
     const box=view.getBoundingClientRect();
     // 画着才算盖住。Windows 阅读小窗平时把两条栏整个隐去，位置还在。
     const over=bar=>getComputedStyle(bar).opacity!=='0';
-    const covered=!small()&&!root.hasAttribute('data-auto-hide')||small()?over(foot):lit()||reached(foot);
+    const covered=small()||!root.hasAttribute('data-auto-hide')?over(foot):lit()||reached(foot);
     // 浮在底栏上面的「回到刚才」这类小按钮，占着的那一条也不算露出来。
     const floats=beside?[]:Array.from(root.querySelectorAll('#review-location,.contents-return'),n=>n.getBoundingClientRect()).filter(r=>r.height).map(r=>r.top);
     return {top:Math.max(box.top+safe,over(head)?head.getBoundingClientRect().bottom:0),
@@ -76,7 +76,7 @@ export function createBars({$,root,view,signal,changed}){
     last=at;
     if(now-hand>400){travel=0;return;}
     hand=now;
-    if(!small()||!by)return;
+    if(!small()||!by||root.hasAttribute('data-keep-bars'))return;
     if(at<=head.offsetHeight)return set(true);
     travel=Math.sign(by)===Math.sign(travel)?travel+by:by;
     if(travel>24&&!near)set(false);
