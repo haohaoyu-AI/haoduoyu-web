@@ -1,6 +1,5 @@
 import {webRequest} from '../web-request.mjs';
-import {guideQuestion} from './reading-guide.mjs';
-import {numbered,decodeRow,quoteFor,rowKeys,cacheRows} from './inline-results.mjs';
+import {guideQuestion,guideRows,selectedRows} from './reading-guide.mjs';
 import {el} from './common.mjs';
 import {sentences} from './translation.mjs';
 
@@ -21,15 +20,15 @@ export function translations(text,count,final=true){
 }
 const idleTitle='陪读（T）· 长按选模式',busyTitle='正在陪读，点一下或按 T 关闭';
 // 只处理屏幕里停下来的句子。切章节、关掉或离开书时，旧的应答不能再动页面。
-export function inlineTranslation({chat,text,button,notify,screen,layout,context,settings,enrich,follow,attend,cacheScope}){
-  let restoring=false,paused=false,active=false,controller,timer,pending=[],attempts=new WeakMap();
-
+export function inlineTranslation({chat,text,button,notify,screen,layout,context,settings,enrich,follow,attend}){
+  let paused=false,active=false,controller,timer,busy=false,failed=false;
+  const bad=new Set();
   function reset(leave=false){
     clearTimeout(timer);
     controller?.abort();
     controller=null;
-    pending=[];
-    if(leave){restoring=paused=false;active=false;}
+    busy=failed=false;
+    if(leave){paused=false;active=false;bad.clear();}
     attend(active);
     button.setAttribute('aria-pressed',String(active));
     button.removeAttribute('aria-busy');
@@ -37,7 +36,6 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     button.toggleAttribute('data-paused',paused);
   }
   function prepare(){
-    attempts=new WeakMap();
     for(const p of text.querySelectorAll('p')){
       if(!active){p.textContent=p.textContent;continue;}
       const spans=sentences(p.textContent).map(s=>el('span',s,'sentence'));
@@ -45,7 +43,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     }
   }
   function schedule(delay=320){
-    if(!active||paused)return;
+    if(!active||paused||failed||busy)return;
     clearTimeout(timer);
     timer=setTimeout(request,delay);
   }
@@ -56,7 +54,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     let size=0;
     for(let i=first;i<lines.length&&lines[i].getBoundingClientRect().top<bottom;i++){
       for(const span of lines[i].children){
-        if(attempts.get(span)>=2||span.hasAttribute('data-covered')||!span.textContent.trim())continue;
+        if(span.hasAttribute('data-covered')||!span.textContent.trim())continue;
         const rect=span.getBoundingClientRect();
         if(rect.top>=bottom)return batch;
         if(rect.bottom<=top)continue;
@@ -67,44 +65,46 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     }
     return batch;
   }
-  function retry(){
-    attempts=new WeakMap();
-    schedule(0);
-  }
   async function request(){
-    if(!active||paused)return;
-    const scope=cacheScope?.();
-    if(cacheScope&&!scope){
-      reset(true);
-      layout(prepare,true);
-      return;
-    }
-    const visibleRows=visible();
-    const retries=visibleRows.filter(span=>attempts.has(span));
-    const batch=retries.length?retries:visibleRows;
-    if(controller){
-      if(batch.some(span=>pending.includes(span)))return;
-      reset();
-    }
+    if(!active||paused||busy||failed)return;
+    const batch=visible();
     if(!batch.length)return;
-    pending=batch;
     const prefs=settings(),pure=prefs.mode==='自选'&&prefs.chosen.length===1&&prefs.chosen[0]==='逐句翻译';
-    const base={...context(pure),question:pure?question+translationPreference(prefs):guideQuestion(prefs)};
+    let quote=batch.map((span,i)=>{
+      const marked='【'+(i+1)+'】'+span.textContent.trim();
+      if(pure)return marked;
+      return (span.previousElementSibling?'':'段首 ')+marked+(span.nextElementSibling?'':' （段末）');
+    }).join('\n');
+    // 补上前两段及本段已读的句尾，免得跨屏后只看到转折的后半句。绝不附后文。
+    if(!pure){
+      const first=batch[0],p=first.parentElement,prev=p.previousElementSibling;
+      const lead=[prev?.previousElementSibling,prev].filter(node=>node?.matches('p')).map(node=>node.textContent);
+      let prefix='';
+      for(let node=first.previousElementSibling;node&&prefix.length<400;node=node.previousElementSibling)prefix=node.textContent+prefix;
+      const before=[...lead,prefix].join(' ').trim().slice(-400).replace(/[【】]/gu,'');
+      if(before)quote='前文（仅供理解）：'+before+'\n'+quote;
+    }
+    if(quote.length>4000){failed=true;return notify('这句过长，请选一小段问书童');}
     const mine=controller=new AbortController(),{signal}=mine;
+    busy=true;
     button.setAttribute('aria-busy','true');
     button.title=busyTitle;
-    const model=chat.model();
-    const valid=()=>active&&controller===mine&&!signal.aborted&&text.contains(batch[0])&&
-      (!model||chat.model()===model)&&JSON.stringify(scope)===JSON.stringify(cacheScope?.());
-    function render(results){
-      if(!results.length||!valid())return;
+    const fields={...context(pure),quote,question:pure?question+translationPreference(prefs):guideQuestion(prefs)};
+    const cacheKey=JSON.stringify(fields);
+    let shown=[];
+    function render(rows){
+      if(!active||!rows||signal.aborted||controller!==mine||!text.contains(batch[0]))return;
+      if(rows.length===shown.length&&rows.every((v,i)=>v===shown[i]))return;
       layout(()=>{
-        results.forEach(([span,row])=>{
-          span.setAttribute('data-covered','');
-          if(row===null)return;
-          const items=pure?[{kind:'译',text:row}]:[row].flat();
+        batch.forEach((span,i)=>{
+          span.toggleAttribute('data-covered',i<rows.length);
+          for(const old of span.querySelectorAll('.guide-note'))old.remove();
+          delete span.dataset.gloss;
+          delete span.dataset.kind;
+          if(!rows[i])return;
+          const items=pure?[{kind:'译',text:rows[i]}]:[rows[i]].flat();
           if(!pure)span.dataset.kind=items[0].kind;
-          span.dataset.gloss=pure?row:items.map(item=>item.kind+' · '+item.text).join('｜');
+          span.dataset.gloss=pure?rows[i]:items.map(item=>item.kind+' · '+item.text).join('｜');
           // 只在属性里放讲解，保持正文选区和位置不变。
           for(const {kind,text:content} of items){
             const note=el('button',null,'guide-note');
@@ -127,116 +127,42 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
             span.append(note);
           }
         });
+        shown=rows;
       });
-    }
-    let missing=batch,deadline,delay=320,preview=[];
-    function clearPreview(){
-      for(const span of preview){
-        span.querySelector('.guide-note')?.remove();
-        delete span.dataset.gloss;
-      }
-      preview=[];
-    }
-    function grow(part){
-      if(!pure||!valid())return;
-      const rows=translations(part,batch.length,false);
-      if(!rows||rows.some(row=>row==='略'||/【\d+】/u.test(row))){
-        if(preview.length)layout(clearPreview);
-        return;
-      }
-      if(rows.length===preview.length)return;
-      layout(()=>{
-        clearPreview();
-        preview=batch.slice(0,rows.length);
-        preview.forEach((span,i)=>{
-          const note=el('button',null,'guide-note');
-          note.disabled=true;
-          note.dataset.label='译';
-          note.dataset.note=span.dataset.gloss=rows[i];
-          span.append(note);
-        });
-      });
-    }
-    signal.addEventListener('abort',clearPreview,{once:true});
-    function fail(){
-      let skipped=false;
-      for(const span of missing){
-        const n=(attempts.get(span)||0)+1;
-        attempts.set(span,n);
-        if(n>=2)skipped=true;
-      }
-      if(skipped)notify('部分陪读暂时跳过，重新开启可重试');
-      else delay=700;
     }
     try{
-      const personal=!pure&&['cli-astra','cli-sol'].includes(model);
-      const fields={...base,quote:quoteFor(batch,pure)};
-      const own=personal&&enrich(fields);
-      const keys=own?[]:await rowKeys(scope,model,base,prefs,batch);
-      if(!valid())return;
-      if(keys.length){
-        const cache=cacheRows(),hits=[];
-        missing=batch.filter((span,i)=>{
-          const row=decodeRow(cache.get(keys[i]),pure,prefs,!span.nextElementSibling);
-          if(row===undefined)return true;
-          hits.push([span,row]);
-          return false;
-        });
-        render(hits);
-        if(hits.length)return; // 讲解撑高正文后重新量视口。
+      const own=!pure&&['cli-astra','cli-sol'].includes(chat.model())&&enrich(fields);
+      const answer=await chat.ask(own?.fields||fields,{stop:signal,fresh:bad.has(cacheKey),
+        cancelOnAbort:!pure,privateAnswer:!!own,consent:own?.consent,
+        grow:part=>{if(pure)render(translations(part,batch.length,false));}});
+      if(!active||signal.aborted||controller!==mine)return;
+      const parsed=translations(answer.text,batch.length);
+      const rows=pure?parsed:prefs.mode==='智能'?guideRows(parsed):
+        selectedRows(parsed,prefs.chosen,batch.map(span=>!span.nextElementSibling));
+      if(!rows){
+        bad.add(cacheKey);
+        throw new Error('回答和原句没对齐，请重开陪读');
       }
-      if(restoring){delay=null;return;}
-      if(fields.quote.length>4000){
-        attempts.set(batch[0],2);
-        notify('这句过长，请选一小段问书童');
-        return;
-      }
-      const timeout=new Promise((_,reject)=>{
-        signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
-        deadline=setTimeout(()=>reject(new Error('陪读超时')),45000);
-      });
-      const answer=await Promise.race([chat.ask(own?.fields||fields,{stop:signal,grow,fresh:true,
-        cancelOnAbort:true,privateAnswer:!!own,consent:own?.consent}),timeout]);
-      if(!valid())return;
-      if(preview.length)layout(clearPreview);
-      if(own?.consent&&!own.consent.valid()||model&&answer.model&&answer.model!==model)return fail();
-      const values=numbered(answer.text,batch.length),results=[],entries=[];
-      missing=batch.filter((span,i)=>{
-        const value=values.get(i),row=decodeRow(value,pure,prefs,!span.nextElementSibling);
-        if(row===undefined)return true;
-        results.push([span,row]);
-        if(keys[i])entries.push([keys[i],value]);
-        return false;
-      });
-      render(results);
-      if(entries.length&&valid())cacheRows(entries);
-      if(missing.length)fail();
-    }catch{
-      if(valid())fail();
-      mine.abort();
+      bad.delete(cacheKey);
+      render(rows);
+    }catch(error){
+      if(!active||signal.aborted||controller!==mine)return;
+      render([]);
+      failed=true;
+      notify(error.message||'陪读中断，请重开陪读');
     }finally{
-      clearTimeout(deadline);
-      clearPreview();
       if(controller===mine){
         controller=null;
-        pending=[];
-        button.removeAttribute('aria-busy');
-        button.title=paused?'已暂停 · 长按继续':idleTitle;
-        if(delay!==null)schedule(delay);
+        if(!signal.aborted){
+          button.removeAttribute('aria-busy');
+          button.title=idleTitle;
+          busy=false;
+          if(active)schedule();
+        }
       }
     }
   }
-  function restore(){
-    active=restoring=true;
-    paused=false;
-  }
-  function resumeOnScroll(){
-    if(!active||!restoring)return;
-    restoring=false;
-    schedule();
-  }
   function toggle(){
-    restoring=false;
     paused=false;
     active=!active;
     reset();
@@ -250,10 +176,9 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     schedule();
   }
   function pause(){
-    restoring=false;
     paused=!paused;
     reset();
     schedule();
   }
-  return {restore,resumeOnScroll,retry,reset,prepare,schedule,toggle,refresh,pause,paused:()=>paused,enabled:()=>active};
+  return {reset,prepare,schedule,toggle,refresh,pause,paused:()=>paused,enabled:()=>active};
 }

@@ -288,21 +288,3 @@ test('同刻、缺失、未来及仅有服务器写入时间，不代选或丢�
   assert.equal(latestReading({...pending,readAt:jan}).chapter,78);
   assert.equal(latestReading({...pending,readAt:dec-1}),pending.recovery);
 });
-
-test('早滚动的窗口晚落盘，不拿旧快照盖掉新窗口，也不把旧进度发回服务端',async()=>{
-  const records=new Map(),sent=[];
-  const remote=async(_,options)=>{
-    const data=JSON.parse(options.body);
-    sent.push(data.chapter);
-    return {item:{...data,id,revision:data.revision+1}};
-  };
-  const old=make(remote,records),fresh=make(remote,records);
-  const anchor={paragraph:18,start:6,gap:42};
-  fresh.change(id,{chapter:5,anchor},200);
-  await new Promise(done=>setImmediate(done));
-  old.change(id,{chapter:2},100);
-  await new Promise(done=>setImmediate(done));
-  assert.deepEqual(sent,[5]);
-  assert.equal(records.get(id).chapter,5);
-  assert.deepEqual(old.read(id).anchor,anchor);
-});

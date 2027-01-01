@@ -1,4 +1,3 @@
-import {openGuide} from './open-guide.mjs';
 // 合成书双端（桌面 1440 + 手机 360 触屏）验证书童讲书开启、自动续讲、暂停、追问、出处跳回及与逐句翻译并用。
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -32,14 +31,14 @@ try{
       await page.waitForTimeout(300);
 
       // 与逐句翻译并用
-      await openGuide(page);
+      await page.locator('#guide-options').click();
       for(const name of ['自选内容','逐句翻译','段落讲解','知识拓展'])await page.getByRole('button',{name,exact:true}).click();
       await page.keyboard.press('Escape');
       await page.locator('#translate').click();
       await page.locator('#text p').first().locator('[data-gloss]').first().waitFor();
 
       // 打开小书童并开启讲书
-      await openGuide(page);
+      await page.locator('#guide-options').click();
       await page.getByRole('button',{name:'跟段详讲'}).click();
       const box=page.locator('.tutor:not([hidden])');
       await box.waitFor();
@@ -116,7 +115,7 @@ try{
       await page.waitForTimeout(300);
 
       const startLen=tutor.asked.length;
-      await openGuide(page);
+      await page.locator('#guide-options').click();
       await page.getByRole('button',{name:'跟段详讲'}).click();
       const box=page.locator('.tutor:not([hidden])');
       await box.waitFor();
@@ -130,7 +129,7 @@ try{
 
       // 关窗取消不影响独立逐句翻译照常工作
       holdLecture=false;
-      await openGuide(page);
+      await page.locator('#guide-options').click();
       for(const name of ['自选内容','逐句翻译','段落讲解','知识拓展'])await page.getByRole('button',{name,exact:true}).click();
       await page.keyboard.press('Escape');
       await page.locator('#translate').click();
@@ -168,7 +167,7 @@ try{
       await page.waitForTimeout(300);
 
       const beforeRapid=tutor.asked.length;
-      await openGuide(page);
+      await page.locator('#guide-options').click();
       await page.getByRole('button',{name:'跟段详讲'}).click();
       const box=page.locator('.tutor:not([hidden])');
       await box.waitFor();
@@ -181,7 +180,7 @@ try{
       // 立即重开同段并开讲（此时上一次取消仍在 900ms 延迟中）
       holdLecture=false;
       const beforeReopen=tutor.asked.length;
-      await openGuide(page);
+      await page.locator('#guide-options').click();
       await page.getByRole('button',{name:'跟段详讲'}).click();
       await box.waitFor();
       for(let i=0;i<60&&tutor.asked.length===beforeReopen;i++)await page.waitForTimeout(50);
