@@ -945,3 +945,8 @@ dialog:has(.reader-desk){width:min(590px,95vw)}
 .guide-options [data-legend]{color:var(--gloss);white-space:nowrap}
 .guide-options small{display:flex;justify-content:space-between;flex-wrap:wrap;font-size:13px;line-height:1.7}
 .guide-options .option-row[hidden]{display:none}
+.reader-desk .desk-note{margin:10px 0}
+.reader-desk .desk-note button{width:100%;padding:10px 12px;font-size:14px;justify-content:space-between;text-align:left}
+.reader-desk .desk-note button::after{content:'＋';color:var(--muted)}
+.reader-desk .desk-note button[aria-expanded=true]{margin-bottom:12px;background:var(--pale)}
+.reader-desk .desk-note button[aria-expanded=true]::after{content:'−'}

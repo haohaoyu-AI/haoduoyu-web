@@ -16,12 +16,18 @@ try{
     p.setDefaultTimeout(8000);
     p.on('pageerror',e=>errors.push(e.message));
     p.on('dialog',d=>d.accept());
-    let id;
+    let id,revoked=false;
+    const entry='12345678-1111-2222-3333-123456789000';
     const date=new Date(Date.now()+28800000).toISOString().slice(0,8)+'01';
     await p.route('**/buddy/chat/reader**',async route=>{
       const req=route.request(),url=new URL(req.url());
       if(url.pathname.endsWith('/desk')){
         const cmd=req.postDataJSON();
+        if(cmd.action==='claim'&&actions.at(-1).action==='noteDetails'){
+          assert.equal(cmd.id,actions.at(-1).id);
+          if(revoked)return route.fulfill({status:409,json:{error:{code:'DESK_CHANGED'}}});
+          return route.fulfill({json:{data:{details:{entry,version:3,preview:'今早在河边看到一群白鸟。',ideas:['你喜欢沿着河岸观鸟。'],questions:['还看到了哪些鸟？']}}}});
+        }
         if(cmd.action==='claim')return route.fulfill({json:{data:{details:{date,read:['第一章 · 海湾'],ideas:['潮水决定了小船回港的时间。'],questions:['你更喜欢哪一段？']}}}});
         actions.push(cmd);
         if(['pause','resume'].includes(cmd.action)){
@@ -33,15 +39,16 @@ try{
           if(duplicate)activity.shift();
           activity.unshift({at:date,action:cmd.action,state:'queued',duplicate});
         }
-        return route.fulfill({json:{data:{state:'pending',id:cmd.id,secret:cmd.action==='journalDetails'?'fixture':undefined}}});
+        return route.fulfill({json:{data:{state:'pending',id:cmd.id,secret:['journalDetails','noteDetails'].includes(cmd.action)?'fixture':undefined}}});
       }
       if(!url.searchParams.has('desk'))return route.continue();
       const last=actions.at(-1);
-      const snapshot={at:date,state,current:id,actions:'refresh journalDetails pause resume read priority pauseBook reread settings forbid backfill update'.split(' '),
+      const snapshot={at:date,state,current:id,actions:'refresh noteDetails journalDetails pause resume read priority pauseBook reread settings forbid backfill update'.split(' '),
         diary:['organized','pending','unread','forbidden','read'].map((state,i)=>({id:'a'.repeat(32),date:date.slice(0,9)+(i+1),state})),
-        notes:[{date,state:'organized',memory:['已整理 1 条']}],books:{[id]:{notes:['小船归港。']}},
+        notes:state==='paused'||revoked?[]:['read','organized','unknown'].map((state,i)=>({
+          id:i?entry.slice(0,-1)+i:entry,date,created_at:date+'T0'+(3-i)+':24:00Z',state,version:3,category:i===1?'work':'life'})),books:{[id]:{notes:['小船归港。']}},
         journal:[{date,read:['第一章 · 海湾'],ideas:['已整理 1 条'],questions:[]}],
-        settings:{books:true,diary:false,notes:false,time:'08:30',amount:24000,model:'cli-astra'}};
+        settings:{books:true,diary:false,notes:true,time:'08:30',amount:24000,model:'cli-astra'}};
       return route.fulfill({json:{data:{activity,available:true,base:last?.id||'',grant:'fixture',study:{[id]:{state:'partial',read:1,total:3}},
         ...(last?{receipt:{at:date,state:'done',action:last.action},snapshot}:{})}}});
     });
@@ -67,11 +74,11 @@ try{
       await refresh();await event('暂停 · 已暂停');await shot('pause');
       await p.click('#close');await p.click('#shelf-cat');await event('暂停 · 已暂停');
     }else if(width===390){
-      await event('暂停 · 已暂停');await btn('恢复').click();await event('恢复 · 已恢复');await shot('resume');
+      await event('暂停 · 已暂停');await btn('恢复').click();await btn('暂停').waitFor();await event('恢复 · 已恢复');await shot('resume');
       for(let i=0;i<2;i++){
         await btn('日记').click();
         for(const input of await p.locator('.reader-desk input[type=date]').all())await input.fill('2026-12-18');
-        await btn('补读').click();await event('补读 · 等待调度');await btn('近况').click();
+        await btn('补读').click();await p.getByText('等待书童回执…').waitFor({state:'hidden'});await event('补读 · 等待调度');await btn('近况').click();
       }
       await event('沿用原任务');await shot('queued');
       for(const [stage,title] of [['unknown','未确认'],['partial','部分完成'],['failed','执行失败'],['complete','已读完']]){
@@ -83,7 +90,22 @@ try{
     await btn('书籍').click();await p.locator('.reader-desk summary').filter({hasText:'归舟'}).click();
     await p.getByText(/1\/3 章/).first().waitFor();await shot('books');
     await btn('日记').click();await p.locator('.desk-days button').first().click();await shot('calendar');
-    await btn('碎碎念').click();await p.locator('.reader-desk summary').click();await p.getByText('已整理 1 条').waitFor();
+    if(width===1280){await btn('近况').click();await btn('恢复').click();await btn('暂停').waitFor();await event('恢复 · 已恢复');}
+    await btn('碎碎念').click();
+    assert.equal(await p.getByText(/今早在河边/).count(),0);
+    await p.getByText(/工作 · 仅整理/).waitFor();await p.getByText(/生活 · 无法确认/).waitFor();
+    await p.getByRole('button',{name:/生活 · 已读/}).click();
+    await p.getByText('你喜欢沿着河岸观鸟。').waitFor();
+    assert.deepEqual([actions.at(-1).entry,actions.at(-1).version],[entry,3]);
+    await shot('note');
+    await p.getByRole('button',{name:/生活 · 已读/}).click();
+    assert.equal(await p.getByText(/今早在河边/).count(),0);
+    revoked=true;
+    await p.getByRole('button',{name:/生活 · 已读/}).click();
+    await p.getByText(/未取得有效详情/).waitFor();
+    assert.equal(await p.getByText(/今早在河边|你喜欢沿着河岸/).count(),0);
+    revoked=false;
+    if(width===1280){await btn('近况').click();await btn('暂停').click();await btn('恢复').waitFor();}
     await btn('学习日记').click();await p.locator('.reader-desk summary').click();await btn('查看当天详情').click();await p.getByText('你更喜欢哪一段？').waitFor();await shot('journal');
     await btn('安排').click();await shot('settings');
     const web=p.getByLabel('允许逐次确认后联网'),guide=p.getByLabel('允许随文陪读和逐句翻译');
@@ -106,6 +128,6 @@ try{
     }
     await browser.close();
   }
-  assert.deepEqual(errors,[]);assert.deepEqual(actions.filter(x=>!['refresh','journalDetails'].includes(x.action)).map(x=>x.action),['pause','resume','backfill','backfill']);
+  assert.deepEqual(errors,[]);assert.deepEqual(actions.filter(x=>!['refresh','journalDetails','noteDetails'].includes(x.action)).map(x=>x.action),['pause','resume','pause','resume','backfill','backfill']);
 }finally{await browser?.close();await close();}
 

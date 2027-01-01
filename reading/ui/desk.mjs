@@ -1,8 +1,8 @@
 import {button,el} from './common.mjs';
 import {readerRequest} from './chat.mjs';
 
-const names={bookDetails:'查看章节笔记',journalDetails:'查看当天详情',refresh:'查看近况',pause:'暂停',resume:'恢复',update:'立即更新',priority:'优先读',read:'立即读',pauseBook:'暂停这本',resumeBook:'恢复这本',reread:'重读',backfill:'补读',forbid:'禁止读这篇',settings:'保存安排'};
-const status={paused:'已暂停',running:'正在工作',idle:'空闲',failed:'执行失败',pending:'待处理',read:'已读',organized:'已整理',unread:'未读',forbidden:'禁读',waiting:'等待读取',partial:'已读部分',complete:'已读完'};
+const names={noteDetails:'查看这条',bookDetails:'查看章节笔记',journalDetails:'查看当天详情',refresh:'查看近况',pause:'暂停',resume:'恢复',update:'立即更新',priority:'优先读',read:'立即读',pauseBook:'暂停这本',resumeBook:'恢复这本',reread:'重读',backfill:'补读',forbid:'禁止读这篇',settings:'保存安排'};
+const status={paused:'已暂停',running:'正在工作',idle:'空闲',failed:'执行失败',pending:'待处理',read:'已读',organized:'仅整理',unknown:'无法确认',unread:'未读',forbidden:'禁读',waiting:'等待读取',partial:'已读部分',complete:'已读完'};
 const results={pending:'等待回执',unknown:'未确认',paused:'已暂停',resumed:'已恢复',applied:'已生效',registered:'已登记，进度未确认',queued:'等待调度',running:'处理中',partial:'部分完成',failed:'执行失败'};
 function result(item){
   const text=item.state==='complete'?(item.action==='backfill'?'已读完':'处理完成'):results[item.state]||'未确认';
@@ -34,16 +34,30 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
   const books=new Map(shelf.map(b=>[b.id,b.title]));
   const bookName=id=>books.get(id)||'书名未知';
   let tab='近况',month=today().slice(0,7),data={},snap={},busy=false,detail;
-  dialog.addEventListener('close',()=>controller.abort(),{once:true});
+  let detailTimer,view=0;
+  function clearDetail(){
+    view++;
+    clearTimeout(detailTimer);
+    detail=null;
+  }
+  function conceal(){
+    const redraw=!!detail;
+    clearDetail();
+    if(redraw&&active())draw();
+  }
+  dialog.addEventListener('close',()=>{clearDetail();controller.abort();},{once:true});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)conceal();},{signal});
   message.setAttribute('role','status');
-  head.append(button('问小书童',()=>{dialog.close();ask();},'line'),button('性格与记忆',()=>mind.manage({bookId:''}),'line'));
+  head.append(button('问小书童',()=>{dialog.close();ask();},'line'),button('性格与记忆',()=>{clearDetail();mind.manage({bookId:''});},'line'));
   root.append(head,tabs,message,body);
   ui.panel('小书童的书桌',root);
 
   const request=(path,body)=>readerRequest(signal,data.grant,path,body);
   async function load(action,args={}){
     if(busy||!active())return;
-    busy=true;message.hidden=false;detail=null;
+    conceal();
+    const issued=view;
+    busy=true;message.hidden=false;
     let ticket;
     message.textContent=action?'正在提交…':'正在查看近况…';
     try{
@@ -66,10 +80,13 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
         data=await request('?desk=1'+(ticket?'&receipt='+ticket.id:''));
       }
       if(!active())return;
-      if(ticket?.secret&&data.base===ticket.id&&data.receipt?.state==='done'){
+      if(issued===view&&!document.hidden&&ticket?.secret&&data.base===ticket.id&&data.receipt?.state==='done'){
         try{
           const result=await request('/desk',{action:'claim',id:ticket.id,secret:ticket.secret});
-          if(active())detail=result.details;
+          if(active()&&issued===view&&!document.hidden){
+            detail=result.details;
+            detailTimer=setTimeout(conceal,30000);
+          }
         }catch{/* 旧资料、已领取或已撤权，不保留正文 */}
       }
       snap=data.snapshot||{};
@@ -174,21 +191,39 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
   function history(){
     const journal=tab==='学习日记',items=[...(journal?snap.journal||[]:snap.notes||[])];
     if(!items.length)body.append(line('暂无可核对的记录'));
+    if(!journal&&items.length)body.append(line('点一条查看原文片段和关联记忆。30 秒后自动收起。'));
     const stamp=x=>x.created_at||x.date||'';
     for(const item of items.sort((a,b)=>stamp(b).localeCompare(stamp(a)))){
-      const row=el('details');
-      row.append(el('summary',(item.created_at?date(item.created_at):item.date)+(journal?'':' · '+label(status,item.state))));
-      if(journal){
-        const full=detail?.date===item.date?detail:null;
-        if(full)row.open=true;
-        list(row,full?.read||item.read,'读过');
-        if(full){list(row,full.ideas,'新的认识');list(row,full.questions,'想和你聊');}
-        else {
-          list(row,item.ideas,'整理进度');
-          control(row,'journalDetails',{entry:item.date});
-          if(!snap.actions?.includes('journalDetails'))row.append(line('具体认识和问题未知'));
+      if(!journal){
+        const row=el('div',null,'desk-note');
+        const opened=detail?.entry===item.id&&detail.version===item.version;
+        const heading=date(item.created_at)+' · '+(item.category==='life'?'生活':'工作')+' · '+label(status,item.state);
+        if(item.state==='unknown')row.append(line(heading));
+        else if(snap.actions?.includes('noteDetails')){
+          const pick=button(heading,()=>opened?conceal():load('noteDetails',{entry:item.id,version:item.version}),'line');
+          pick.setAttribute('aria-expanded',String(opened));
+          row.append(pick);
+        }else row.append(line(heading),line('单条详情暂未接通'));
+        if(opened){
+          row.append(el('strong','碎碎念片段'),line(detail.preview||'无法确认',''));
+          if(item.journalDate)row.append(line('学习日期 · '+item.journalDate));
+          list(row,detail.ideas,'关联记忆');
+          if(detail.questions?.length)list(row,detail.questions,'想和你聊');
         }
-      }else list(row,item.memory,'关联记忆整理情况');
+        body.append(row);
+        continue;
+      }
+      const row=el('details');
+      row.append(el('summary',item.date));
+      const full=detail?.date===item.date?detail:null;
+      if(full)row.open=true;
+      list(row,full?.read||item.read,'读过');
+      if(full){list(row,full.ideas,'新的认识');list(row,full.questions,'想和你聊');}
+      else {
+        list(row,item.ideas,'整理进度');
+        control(row,'journalDetails',{entry:item.date});
+        if(!snap.actions?.includes('journalDetails'))row.append(line('具体认识和问题未知'));
+      }
       body.append(row);
     }
   }
@@ -235,7 +270,7 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
   function draw(){
     tabs.replaceChildren();body.replaceChildren();
     for(const [name,render] of Object.entries({'近况':overview,'书籍':library,'日记':calendar,'碎碎念':history,'学习日记':history,'安排':settings})){
-      const pick=button(name,()=>{detail=null;tab=name;draw();});
+      const pick=button(name,()=>{clearDetail();tab=name;draw();});
       pick.setAttribute('aria-pressed',String(name===tab));tabs.append(pick);
       if(name===tab)render();
     }
