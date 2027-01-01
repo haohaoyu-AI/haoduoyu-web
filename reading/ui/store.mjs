@@ -71,9 +71,9 @@ export function createSync({store,remote,notify,redraw,cloud=true,enabled=true,m
     const now=items.get(id);
     if(!old)return now;
     const seen=joinSeen(now.seen,old.seen),reach=furthest(now.reach,old.reach),more={...(seen?{seen}:{}),...(reach?{reach}:{})};
-    if(!turned&&old.updatedAt>now.updatedAt)return {...old,...more};
+    if((!turned&&old.updatedAt>now.updatedAt)||(turned&&old.readAt>now.readAt&&old.updatedAt>=now.updatedAt))return {...old,...more};
     const met=old.from&&old.from!==now.from?{from:old.from,
-      ...(apart(old,now)?{other:{chapter:old.chapter,offset:old.offset,progress:old.progress,at:old.readAt??old.updatedAt,stamp:old.from}}:{})}:{};
+      ...(apart(old,now)?{other:{...(old.anchor?{anchor:old.anchor}:{}),chapter:old.chapter,offset:old.offset,progress:old.progress,at:old.readAt??old.updatedAt,stamp:old.from}}:{})}:{};
     // 别的设备钟走得快时，也要排在它后面。
     const next={...now,...more,...met,updatedAt:Math.max(now.updatedAt,turned?old.updatedAt+1:0)};
     items.set(id,next);
@@ -98,7 +98,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,enabled=true,m
   }
   function conflict(row,local){
     const prior=local.recovery||local;
-    const recovery={...payload(prior),readAt:prior.readAt};
+    const recovery={...payload(prior),anchor:prior.anchor,readAt:prior.readAt};
     accept({...row,recovery});
     notify('另一台设备已更新，重新打开这本书时可选择进度');
     redraw();
@@ -138,7 +138,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,enabled=true,m
       if(stopped)return;
       const latest=read(id);
       if(result.conflict&&!wasApplied(result.item,attempt))return conflict(result.item,latest);
-      if(wasApplied(result.item,payload(latest)))accept(result.item);
+      if(wasApplied(result.item,payload(latest)))accept({...result.item,anchor:latest.anchor});
       else accept({...latest,revision:result.item.revision,attempt:null});
     }
   }
@@ -150,14 +150,14 @@ export function createSync({store,remote,notify,redraw,cloud=true,enabled=true,m
     sending.set(id,work);
     return work;
   }
-  function change(id,values) {
+  function change(id,values,readAt=Date.now()) {
     if(stopped)return false;
     if(read(id).recovery){
       notify('进度有变化，请重新打开这本书选择进度');
       return false;
     }
     // 后翻的总排在后面：别的设备钟走得快，也不会把眼前这一下当成旧的。
-    const readAt=Date.now();
+
     accept({...read(id),...values,readAt,updatedAt:Math.max(readAt,read(id).updatedAt+1),pending:true},'turned');
     void flush(id);
     moved(id);
@@ -179,10 +179,10 @@ export function createSync({store,remote,notify,redraw,cloud=true,enabled=true,m
   function hold(){
     if(!scope)return;
     for(const id of loose.keys()){
-      const {chapter,offset,progress,updatedAt,readAt,reach}=items.get(id);
+      const {chapter,offset,progress,updatedAt,readAt,anchor,reach}=items.get(id);
       try{
         const held=parse(localStorage.getItem(last+id)),far=furthest(reach,held?.reach);
-        if(!(held?.updatedAt>updatedAt))localStorage.setItem(last+id,JSON.stringify({id,chapter,offset,progress,updatedAt,readAt,...(far?{reach:far}:{})}));
+        if(!(held?.updatedAt>updatedAt))localStorage.setItem(last+id,JSON.stringify({id,chapter,offset,progress,updatedAt,readAt,anchor,...(far?{reach:far}:{})}));
       }catch{/* 记不下就靠数据库那份 */}
     }
   }
@@ -235,10 +235,10 @@ export function createSync({store,remote,notify,redraw,cloud=true,enabled=true,m
       const before=old.readAt??old.updatedAt;
       if(old.updatedAt<=at&&(before<place.updatedAt||before===place.updatedAt&&(!apart(old,place)||place.other))){
         const {other:_,...rest}=old;
-        return {...rest,...place,...both,readAt:place.updatedAt,saved:true,pending:false};
+        return {...rest,anchor:null,...place,...both,readAt:place.updatedAt,saved:true,pending:false};
       }
       return {...old,...both,...(place.from?{from:place.from}:{}),
-        ...(place.from&&place.from!==old.from&&apart(old,place)?{other:{chapter:place.chapter,offset:place.offset,progress:place.progress,at:place.updatedAt,stamp:place.from}}:{})};
+        ...(place.from&&place.from!==old.from&&apart(old,place)?{other:{...(place.anchor?{anchor:place.anchor}:{}),chapter:place.chapter,offset:place.offset,progress:place.progress,at:place.updatedAt,stamp:place.from}}:{})};
     };
     accept(merge(read(id)),'kept',old=>{const next=merge(old);items.set(id,next);return next;});
     return true;
