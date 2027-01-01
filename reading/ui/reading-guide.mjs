@@ -145,9 +145,10 @@ export function guideControls({settings,save,parallel,ask,close,tone,allowed=tru
   row('提前准备下一章',['开启','关闭'],v=>(v==='开启')===state.preload,v=>patch({preload:v==='开启'}));
   box.append(el('small','读到 70% 后只提前一章，使用现有订阅额度。'));
   if(parallel.enabled()&&parallel.progress?.()){
-    const status=el('div',null,'guide-actions');
+    const status=el('div',null,'guide-actions guide-progress');
     status.append(el('small',parallel.progress()),button('重新生成本章',()=>{close();void parallel.clear(true);}),button('清除本章陪读',()=>{if(confirm('清除已保存的本章译注？')){close();void parallel.clear(false);}}));
-    box.append(status,el('small','更改偏好后保留已有译注，重生成后应用到全章。'));
+    status.append(el('small','更改偏好保留旧稿。涉及个人记忆的回答仅本次阅读可用。'));
+    box.prepend(status);
   }
   const actions=el('div',null,'guide-actions');
   actions.append(el('small','仅对这本书生效'));

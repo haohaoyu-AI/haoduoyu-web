@@ -71,3 +71,7 @@
 .guide-tabs button:first-child{flex-basis:100%}
 #text .guide-note[data-category=音]{color:#65469a}
 [data-theme=night] #text .guide-note[data-category=音]{color:#cfb4ff}
+.guide-progress{padding:12px;border-radius:12px;background:var(--fill)}
+.guide-progress small:first-child{width:100%;color:var(--accent);font-weight:600;font-size:14px}
+.guide-progress button{flex:1;padding-inline:4px;background:var(--paper);font-size:14px}
+.guide-progress small:last-child{line-height:1.55}

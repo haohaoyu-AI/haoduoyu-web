@@ -25,17 +25,35 @@ export function chapterGuide(root,scope,archive){
     }
     return list;
   }
-  async function reserve(list,read,prefs,replace){
+  async function reserve(list,read,prefs,replace,privateRows,consent){
     const id=await chapter;
     const mode=[prefs.mode,prefs.mode==='智能'?[]:prefs.chosen];
     const keys=await Promise.all(list.map(span=>digest([id,mode,indices.get(span),span.textContent])));
+    // 授权联系个人资料的结果只活在本次阅读内，重新检查每一批的授权。
+    if(privateRows){
+      const hits=keys.map(key=>{
+        const saved=privateRows.get(key);
+        return !replace&&saved?.valid()?saved.row:null;
+      });
+      if(read||hits.some(Boolean))return {hits};
+      return {finish(rows){
+        rows.forEach((row,i)=>{if(!row||!consent?.valid())return;
+          privateRows.set(keys[i],{row,valid:consent.valid});
+          if(privateRows.size>2048)privateRows.delete(privateRows.keys().next().value);});
+        return {ok:true};
+      }};
+    }
     const call=data=>archive({chapter:id,keys,...data});
     const result=await call({action:read?'read':replace?'replace':'claim'});
     return {...result,finish:result.token?rows=>call({action:'finish',token:result.token,rows}):null};
   }
   return {root,batch,reserve,retry:()=>{cursor=0;},
     clear:async()=>archive({chapter:await chapter,action:'clear'}),
-    progress:()=>spans.filter(s=>s.hasAttribute('data-covered')).length+'/'+spans.length};
+    progress(){
+      const n=spans.filter(s=>s.hasAttribute('data-covered')).length;
+      return Math.floor(100*n/(spans.length||1))+'% · '+n+'/'+spans.length+' 句';
+    }};
+
 }
 
 export function detachedChapter(paragraphs){

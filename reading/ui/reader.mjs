@@ -735,6 +735,7 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
   let appliedBias='';
   const bias=()=>preferences&&current&&guide().mode!=='自选'?guideBias(preferences,current.book.id):'';
   function preferencesChanged(){
+    parallel.invalidate();
     if(!current?.ready||!parallel.enabled()||guide().mode==='自选')return;
     const next=bias();
     if(next===appliedBias)return;
@@ -1236,7 +1237,7 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
   },{signal});
   $('panel').addEventListener('close',()=>{parallel.schedule();followPage?.();},{signal});
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden){remember();sync.hold();}
+    if(document.hidden){parallel.reset();remember();sync.hold();}
     else {arm();followPage?.();parallel.schedule();}
   },{signal});
   window.addEventListener('pagehide',()=>{remember();sync.hold();},{signal});
