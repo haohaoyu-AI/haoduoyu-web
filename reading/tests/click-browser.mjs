@@ -58,9 +58,15 @@ async function walk(touch){
   await page.waitForTimeout(400);
   if(touch&&await page.locator('#reader').getAttribute('data-bars')==='off'){await page.mouse.wheel(0,-1);await page.evaluate(()=>{document.querySelector('#reader').dataset.bars='on';});}
   await page.click('#reader-tutor');
-  await page.locator('.tutor-quote').getByText('第4段').waitFor();
-  assert.equal(await page.locator('.tutor-quote small').textContent(),'这一段');
-  assert.deepEqual(await page.evaluate(()=>window.tinted),[],'打开小书童也不涂色');
+  await page.locator('.tutor-quote').getByText('第一章 退潮').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.tinted),[],"打开小书童也不涂色");
+  const requests=tutor.asked.length;
+  const input=page.getByLabel('接着问',{exact:true});
+  await input.fill('这一段是什么意思？');
+  await input.press('Enter');
+  for(let i=0;i<60&&tutor.asked.length===requests;i++)await page.waitForTimeout(100);
+  assert.ok(tutor.asked.slice(requests).some(r=>r.body.quote?.includes('第4段')));
+  console.log('第4段已进入追问请求');
   await page.getByRole('button',{name:'关闭小书童'}).click();
   // 双击选词、选中一句，照旧出菜单。
   if(!touch){
@@ -72,11 +78,16 @@ async function walk(touch){
     // 真的按住拖一段。
     const box=await page.locator('#text p').nth(5).evaluate(el=>{const r=document.createRange(),at=i=>{r.setStart(el.firstChild,i);r.setEnd(el.firstChild,i+1);const b=r.getBoundingClientRect();return {x:b.x,y:b.y+b.height/2};};return [at(0),at(8)];});
     await page.mouse.move(box[0].x+1,box[0].y);await page.mouse.down();await page.mouse.move(box[1].x,box[1].y,{steps:6});await page.mouse.up();
-  }else await page.locator('#text p').nth(5).evaluate(el=>getSelection().setBaseAndExtent(el.firstChild,0,el.firstChild,8));
+  }else{
+    const sixth=page.locator('#text p').nth(5);
+    await sixth.evaluate(p=>p.scrollIntoView({block:'center'}));
+    await page.waitForTimeout(700);
+    await sixth.evaluate(el=>getSelection().setBaseAndExtent(el.firstChild,0,el.firstChild,8));
+  }
   await page.locator('.pick-menu:not([hidden])').waitFor();
   const chosen=await page.evaluate(()=>String(getSelection()));
   assert.match(chosen,/^第6段/);
-  await page.locator('#mark-spot').click();
+  await page.locator('.pick-menu').getByText('读到这里',{exact:true}).click();
   await page.getByText(/^已记住这句话/).waitFor();
   const saved=(await notes(page)).find(n=>n.precise);
   assert.equal(saved.quote,chosen,'选中了才记那一句');

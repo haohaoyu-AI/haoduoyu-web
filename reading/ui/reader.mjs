@@ -135,7 +135,8 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     const movedAt=current.movedAt;
     current.movedAt=null;
     const old=sync.read(current.book.id);
-    if(old.chapter===next.chapter&&Math.abs(old.offset-next.offset)<=.00001&&old.anchor?.paragraph===anchor?.paragraph&&old.anchor?.start===anchor?.start)return;
+    if(old.chapter===next.chapter&&Math.abs(old.offset-next.offset)<=.00001&&
+      (!read||old.anchor?.paragraph===anchor?.paragraph&&old.anchor?.start===anchor?.start))return;
     // 读到过的最远处单独记，往回翻不会变小。以后「只讲读过的部分」都以它为准。
     const far=old.reach,further=!far||read&&(next.chapter>far.chapter||next.chapter===far.chapter&&next.offset>far.offset);
     sync.change(current.book.id,{...next,anchor,saved:true,reach:further?{chapter:next.chapter,offset:next.offset}:far},movedAt??Date.now());
@@ -273,6 +274,8 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
   }
   // 照现在的排法马上记一次。一屏就放得下的章没有位置可算，读完了就还是读完了。正在回看别处的不记。
   function jot({fits}){
+    // 收起小书童或重排造成的滚动事件不算本人翻页，短章也要同步基准。
+    current.top=view.scrollTop;
     if(fits)return;
     meter();
     if(current.review)return;
