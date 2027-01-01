@@ -241,3 +241,16 @@ test('没答成时说清原因；切到后台不查，回来马上接着看',asy
   chat.choose('cli-sol');await delay(5);
   assert.equal(r.tutor.warmed.at(-1).model,'cli-sol');
 });
+
+test('携带记忆必须选择订阅，切换到 Sol 送出版本，暂停后普通问题不携带版本',async t=>{
+  const r=rig(t),chat=r.open(),versions=[['tutor','version-1']];
+  const opts={privateAnswer:true,consent:{versions,valid:()=>true}};
+  await chat.load();
+  await assert.rejects(chat.ask(fields('合成偏好'),opts),/Codex/);
+  assert.equal(r.posts().length,0);
+  chat.choose('cli-sol');await chat.ask(fields('合成偏好'),opts);
+  assert.equal(r.posts()[0].body.memory,JSON.stringify(versions));
+  assert.equal(r.posts()[0].body.model,'cli-sol');
+  await chat.ask(fields('普通问题'));
+  assert.equal(r.posts()[1].body.memory,undefined);
+});

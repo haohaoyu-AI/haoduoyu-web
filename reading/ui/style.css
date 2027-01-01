@@ -859,6 +859,9 @@ html[data-reading-tools] #reader#reader[data-bars=off]>.reader-bar:first-child #
 }
 
 .mind-button{padding:9px 0 4px;border-top:1px solid var(--line);text-align:left;color:var(--accent);font-size:14px}
+#panel:has(.memory-preferences){background:var(--paper,var(--page,#fff));color:var(--ink,var(--page-ink,#202e29));
+ --accent:var(--skin-accent,var(--color-primary,#266652));--line:var(--skin-line,var(--color-divider,#82948955));
+ --fill:var(--skin-field,var(--color-surface-muted,#80958912));--muted:var(--skin-muted,var(--color-text-secondary,var(--page-muted,#545f59)))}
 .memory-preferences,.mind-form{display:grid;gap:13px;font-size:14px}
 .mind-form .muted,.mind-form .primary,.series-form .primary{margin:0}
 .series-form .primary{width:auto;flex:none}
