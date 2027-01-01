@@ -7,7 +7,7 @@ import {createView,halfway,tidy} from './answer-view.mjs';
 import {createLecture} from './lecture.mjs';
 import {pointTo} from './point-to.mjs';
 import {illustrated,pictureHint,drawCards,spoken} from './illustrations.mjs';
-import {locationPattern} from '../question.mjs';
+import {locationPattern,webRequest} from '../question.mjs';
 import {verifiedCitations} from '../citations.mjs';
 import {kitten} from './cat.mjs';
 import {nearby} from './known.mjs';
@@ -62,7 +62,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
   // 接着问时带上前面最近两次问答。以前打开时概括过整章的那条不带，对着整本书时只带这次问的。前一句还没写完就接着问的，带上已经看到的那截。
   const past=id=>{
     const at=now.items.findIndex(i=>i.id===id);
-    return now.items.slice(0,at<0?undefined:at).filter(i=>!i.personal&&(i.text||i.part)&&!(i.old&&(now.whole||i.kind==='chapter'))).slice(-2)
+    return now.items.slice(0,at<0?undefined:at).filter(i=>!i.personal&&!webRequest(i.mine||i.label)&&!(i.text||'').startsWith('搜到的公开网页摘要')&&(i.text||i.part)&&!(i.old&&(now.whole||i.kind==='chapter'))).slice(-2)
       .map(i=>'问：'+i.label+'\n答'+(i.text?'：'+i.text.slice(0,1200):'（没有写完）：'+i.part.slice(0,1200))).join('\n');
   };
   // 刚点出来的那张卡露全。只在本人点了以后动一次，写字的过程中不滚。
@@ -75,7 +75,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
    * spec：id、kind、label（存笔记和追问时叫什么）、title（卡上的标题，可以没有）、mine（本人写的问题）、shape、pace、build、below、keep、after；loose 是不记进这一处的问答。
    * held 是以前答过的，直接放出来，不提问。near 是紧跟在哪张卡后面。
    */
-  function card(spec,{held,near,into=list,show=false,mend=''}={}){
+  function card(spec,{held,near,into=list,show=false,mend='',newFollow=false}={}){
     const {signal}=spec.lesson?.controller||session,here=now,{id,kind,label,title='',mine='',shape='core',pace='quick',below,keep:instead,after}=spec;
     // 再打开时有的已经没法重新备料（别处划过的那条），就照当时发出去的原样。
     const build=spec.build||(held?.sending&&(()=>held.sending));
@@ -203,6 +203,9 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
     async function run(fresh=false,back=false){
       if(busy)return;
       busy=true;
+      // 仅本人刚提交的首轮有效，重答、讲深、断线重取和恢复旧卡都不继承。
+      const webOnce=newFollow&&!fresh&&!back&&webRequest(mine);
+      newFollow=false;
       const own=new AbortController(),quit=()=>own.abort(),stopped=own.signal;
       let sent=false,shown='';
       const writing=()=>shown?'正在写…':'正在想…';
@@ -236,7 +239,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
         if(mend&&!back)store.keep(thread,{...item,...last,mended:true,sending:fields});
         stopped.throwIfAborted();
         const {location:unusedLocation,...old}=fields;
-        let answer=fresh||item.personal?null:await store.recall([fields,...(unusedLocation?[old]:[]),
+        let answer=webOnce||fresh||item.personal?null:await store.recall([fields,...(unusedLocation?[old]:[]),
           ...(recent?[{...old,question:fields.question.replace(made.question,()=>recent)}]:[]),...(was?[{...old,question:was}]:[]),
           ...(before?[{...old,question:fields.question.replace(made.question,()=>before)}]:[])]);
         stopped.throwIfAborted();
@@ -252,7 +255,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
           say('正在想…');
           pet?.mood('think');
           once();
-          answer=await chat.ask(fields,{stop:stopped,fresh,pace,only:back,privateAnswer:item.personal,
+          answer=await chat.ask(fields,{stop:stopped,fresh,pace,webOnce,only:back,privateAnswer:item.personal,
             consent:item.personal?contextual.consent:null,cancelOnAbort:!!spec.lesson,
             tell:message=>{
               if(stopped.aborted)return;
@@ -495,7 +498,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
         if(place)store.draft.write(place,'');
         // 手机上收起键盘，让出地方看回答。
         if(coarse.matches)input.blur();
-        card(make.follow(question,undefined,point),{show:true});
+        card(make.follow(question,undefined,point),{show:true,newFollow:true});
         mind?.learn(question);
       };
       const discussing=lecture?.point();

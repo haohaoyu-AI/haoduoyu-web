@@ -935,3 +935,25 @@ test('选中的原文只占一行，点一下看全；话题最多先露三个�
   assert.ok(await button('上次读到哪').isEnabled());
   assert.equal((await asked()).length,3);
 });
+
+test('新手写联网标记只随第一次提交，重答、讲深和普通追问均不继承',async t=>{
+  const s=service(['原文回答','搜到的公开网页摘要（未核对全文）\n\n「合成网页」\nhttps://sample.org/','重答提示','加深提示','普通回答','再次手写'].map(done));
+  const {box,open}=await setup(t,s);
+  await open();
+  await box.getByText('原文回答').waitFor();
+  const ask=async value=>{await box.getByLabel('接着问').fill(value);await box.getByLabel('接着问').press('Enter');};
+  await ask('联网查《春日》的写作背景');
+  await box.getByText(/合成网页/).first().waitFor();
+  const last=box.locator('.answer').last(),click=name=>last.getByRole('button',{name,exact:true}).click();
+  await click('回答操作');await click('重新回答');
+  await box.getByText('重答提示').waitFor();
+  await click('回答操作');await click('讲深一点');
+  await box.getByText('加深提示').waitFor();
+  await ask('搜索一下这本书里的原文');
+  await box.getByText('普通回答').waitFor();
+  assert.deepEqual(s.sent.map(q=>q.webOnce),[undefined,true,undefined,undefined,undefined]);
+  assert.doesNotMatch(s.sent.at(-1).quote,/合成网页|sample.org|联网查|重答提示|加深提示/);
+  await ask('联网查《春日》的写作背景');
+  await box.getByText('再次手写').waitFor();
+  assert.equal(s.sent.at(-1).webOnce,true);
+});
