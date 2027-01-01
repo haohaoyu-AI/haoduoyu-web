@@ -36,7 +36,7 @@ export function watchBuddyCitations(log, rich) {
       const texts = [...new Set(visible.map(node => node.textContent))].filter(text => !cache.has(text));
       if (texts.length) {
         const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 30000);
-        const path = "/reading/app.js?v=414";
+        const path = "/reading/app.js?v=416";
         const checked = import(path).then(mod => mod.checkBookCitations(texts, controller.signal))
           .catch(() => new Map()).finally(() => clearTimeout(timer));
         for (const text of texts) cache.set(text, checked.then(result => result.get(text)));

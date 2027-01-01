@@ -24,7 +24,6 @@ const idleTitle='陪读（T）· 长按选模式',busyTitle='正在陪读，点�
 // 先处理视口，再补齐本章。切章节、关掉或离开书时，旧的应答不能再动页面。
 export function inlineTranslation({chat,text,button,notify,screen,layout,context,settings,enrich,follow,attend,cacheScope,archive,ahead}){
   let chapter,nextChapter,replacing;
-  const privateRows=new Map();
   let restoring=false,paused=false,active=false,controller,timer,pending=[],attempts=new WeakMap();
 
   function reset(leave=false){
@@ -32,7 +31,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     controller?.abort();
     controller=null;
     pending=[];
-    if(leave){privateRows.clear();chapter=nextChapter=replacing=null;restoring=paused=false;active=false;}
+    if(leave){chapter=nextChapter=replacing=null;restoring=paused=false;active=false;}
     attend(active);
     button.setAttribute('aria-pressed',String(active));
     button.removeAttribute('aria-busy');
@@ -202,9 +201,10 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     try{
       const personal=!pure&&['cli-astra','cli-sol'].includes(model);
       const fields={...base,quote:quoteFor(batch,pure)};
-      const own=personal&&enrich(fields);
+      // 整章任务只发送书中原文。授权的个人联想留在主动追问中。
+      const own=!target&&personal&&enrich(fields);
       if(target){
-        lease=await target.reserve(batch,restoring,prefs,target===replacing,own&&privateRows,own?.consent);
+        lease=await target.reserve(batch,restoring,prefs,target===replacing);
         if(!valid()||own?.consent&&!own.consent.valid())return;
         if(lease.disabled){reset(true);layout(prepare,true);return;}
         if(lease.hits){
@@ -261,7 +261,9 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
         });
         const saved=await lease.finish(rows);
         lease=null;
-        if(!valid()||!saved.ok)return;
+        if(!valid())return;
+        if(saved.disabled){reset(true);layout(prepare,true);return;}
+        if(!saved.ok){delay=null;return;}
       }
       render(results);
       if(entries.length&&valid())cacheRows(entries);
@@ -295,7 +297,6 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     restoring=false;
     paused=false;
     active=!active;
-    if(!active)privateRows.clear();
     reset();
     layout(prepare,true);
     if(active){notify('陪读使用小书童的订阅额度 · 长按「伴」可设置');schedule();}
@@ -323,7 +324,6 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
   }
   async function clear(regenerate){
     const old=chapter;
-    privateRows.clear();
     if(!old)return;
     restoring=false;
     if(regenerate){
@@ -343,12 +343,5 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     }catch{if(old===chapter)notify('清除失败，请稍后再试');}
   }
   const progress=()=>chapter?'本章 '+chapter.progress()+(nextChapter?' · 下章 '+nextChapter.progress():''):'';
-  function invalidate(){
-    if(!active)return;
-    if([...privateRows.values()].some(entry=>!entry.valid())){
-      privateRows.clear();
-      refresh();
-    }
-  }
-  return {invalidate,annotations,clear,progress,restore,resumeOnScroll,retry,reset,prepare,schedule,toggle,refresh,pause,paused:()=>paused,enabled:()=>active};
+  return {annotations,clear,progress,restore,resumeOnScroll,retry,reset,prepare,schedule,toggle,refresh,pause,paused:()=>paused,enabled:()=>active};
 }

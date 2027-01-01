@@ -41,3 +41,35 @@ test('整章陪读绑定会话，跨端互斥，拒绝过期答案、越权和�
   env.DB.raw.prepare("INSERT INTO matrix_idempotency VALUES(?,?,?, ?,200,?)").run('reading-prefs:'+env.DAILY_NOTES_OWNER_ID,'deskControls','v',JSON.stringify({guide:false}),new Date().toISOString());
   assert.equal((await b('claim')).disabled,true);
 });
+
+test('断网只读已保存的普通稿，偏好沿用、模式分开、撤销与清章优先',async t=>{
+  const {chapterGuide}=await import('../ui/chapter-guide.mjs');
+  const storage=new Map();
+  globalThis.localStorage={getItem:key=>storage.get(key),setItem:(key,v)=>storage.set(key,v)};
+  t.after(()=>delete globalThis.localStorage);
+  const span={textContent:'合成原句。'},root={querySelectorAll:()=>[span]};
+  const scope={scope:'synthetic',bookId:'only',chapter:0};
+  let response={token:'lease'},online=true;
+  const archive=async data=>{
+    if(!online)throw Object.assign(new Error('断网'),{offline:true});
+    return data.action==='finish'||data.action==='clear'?{ok:true}:response;
+  };
+  const guide=chapterGuide(root,scope,archive),prefs={mode:'智能',level:'清淡'};
+  const write=async()=>{const job=await guide.reserve([span],false,prefs);await job.finish([[]]);};
+  await write();
+  online=false;
+  assert.deepEqual((await guide.reserve([span],true,{...prefs,level:'深入'})).hits,[[]]);
+  await assert.rejects(guide.reserve([span],true,{mode:'自选',chosen:['逐句翻译']}));
+  await assert.rejects(chapterGuide(root,{...scope,scope:'other'},archive).reserve([span],true,prefs));
+  online=true;
+  response={disabled:true};
+  await guide.reserve([span],true,prefs);
+  online=false;
+  await assert.rejects(guide.reserve([span],true,prefs));
+  online=true;
+  response={token:'lease'};
+  await write();
+  await guide.clear();
+  online=false;
+  await assert.rejects(guide.reserve([span],true,prefs));
+});

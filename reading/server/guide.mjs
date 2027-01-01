@@ -24,6 +24,8 @@ export async function guide(request,env,owner){
     const control=await store.get('SELECT response_json FROM idempotency WHERE actor=? AND key=?','reading-prefs:'+owner,'deskControls');
     if(control&&JSON.parse(control.response_json)?.guide===false)return {disabled:true,replayed:true};
     if(action==='finish'){
+      const owned=await store.get('SELECT count(*) AS n FROM idempotency WHERE actor=? AND status=202 AND request_hash=? AND key IN ('+keys.map(()=>'?').join(',')+')',actor,token,...keys);
+      if(owned.n!==keys.length)return {stale:true,replayed:true};
       keys.forEach((key,i)=>{
         if(rows[i]===null){
           store.queue("DELETE FROM idempotency WHERE actor=? AND key=? AND request_hash=? AND status=202 AND response_json='null'",actor,key,token);

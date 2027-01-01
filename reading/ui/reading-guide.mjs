@@ -147,7 +147,7 @@ export function guideControls({settings,save,parallel,ask,close,tone,allowed=tru
   if(parallel.enabled()&&parallel.progress?.()){
     const status=el('div',null,'guide-actions guide-progress');
     status.append(el('small',parallel.progress()),button('重新生成本章',()=>{close();void parallel.clear(true);}),button('清除本章陪读',()=>{if(confirm('清除已保存的本章译注？')){close();void parallel.clear(false);}}));
-    status.append(el('small','更改偏好保留旧稿。涉及个人记忆的回答仅本次阅读可用。'));
+    status.append(el('small','更改偏好保留旧稿。整章陪读不使用个人记忆。'));
     box.prepend(status);
   }
   const actions=el('div',null,'guide-actions');
