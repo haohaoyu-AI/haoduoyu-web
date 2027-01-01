@@ -46,7 +46,7 @@ export function guideManager(prefs,book,books=[]){
     option.value=id;scope.append(option);
   }
   scope.value=book||'all';
-  scope.style.maxWidth='100%';
+  box.classList.add('guide-manager');
   box.append(el('summary','我的陪读偏好'),el('p','只影响智能陪读。每项单独保存，本书未设置的项目跟随所有书籍。'),scope,message,rows);
   function render(){
     rows.replaceChildren();
@@ -57,6 +57,7 @@ export function guideManager(prefs,book,books=[]){
       const empty=el('option',id==='all'?'清除（默认按需）':'跟随通用（'+inherited+'）');
       empty.value='';select.append(empty);
       for(const amount of guideAmounts)select.append(el('option',amount));
+      select.setAttribute('aria-label',label);
       select.value=choice.previous||'';
       select.onchange=async()=>{
         for(const input of box.querySelectorAll('select'))input.disabled=true;
@@ -67,7 +68,7 @@ export function guideManager(prefs,book,books=[]){
         }catch(error){message.textContent='未写入。'+error.message;}
         finally{scope.disabled=false;render();}
       };
-      row.style.display='flex';row.style.justifyContent='space-between';
+
       row.append(el('span',label),select);rows.append(row);
     }
   }

@@ -755,7 +755,7 @@ async function bootstrap(){
   }
   notebook=createNotebook({scope:session.scope,signal:ui.signal});
   notebook.watch(()=>{void countOwn().then(draw);if(!settling)cloud?.soon();});
-  mind=createMind({ui,preferences,remote,store});
+  mind=createMind({ui,preferences,remote,store,books:()=>shelf});
   chat=createChat({scope:session.scope,check,signal:ui.signal});
   tutor=createTutor({ui,desk:()=>{tutor.close();$('shelf-cat').click();},chat,mind,notebook,scope:session.scope,library:elsewhere,
     currentBook:()=>({book:reader?.book(),chapters:reader?.chapters()}),jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
