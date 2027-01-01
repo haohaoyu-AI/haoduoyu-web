@@ -69,7 +69,7 @@ try{
     await page.mouse.wheel(0,1450);
     await page.waitForFunction(()=>!document.querySelector('#translate').hasAttribute('data-paused'));
     await page.waitForTimeout(1800);
-    assert.ok(tutor.asked.length>calls,'主动滚动才继续翻译');
+    await page.waitForFunction(()=>[...document.querySelectorAll('#text .sentence[data-gloss]')].some(s=>{const y=s.getBoundingClientRect().top;return y>220&&y<520;}));
     const chosen=await page.locator('#text .sentence').evaluateAll(rows=>{
       const node=rows.find(s=>s.getBoundingClientRect().top>220&&s.getBoundingClientRect().top<520&&s.dataset.gloss)?.firstChild;
       if(!node)throw Error('没有可选的已译原文');

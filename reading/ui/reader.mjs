@@ -30,7 +30,7 @@ export function canLocate(doc,{chapter,paragraph,offset}){
     (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
 }
 
-export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,settings,preferences,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
+export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,sync,settings,preferences,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const {rest,look:chosen}=readLook(settings),prefs={zoom:100,script:'original',tone:'jade',...rest};
@@ -739,7 +739,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     const next=bias();
     if(next===appliedBias)return;
     appliedBias=next;
-    parallel.refresh();
+    parallel.schedule();
   }
   function cacheScope(){
     const scope=owner?.();
@@ -750,7 +750,8 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     return info&&'hdy-reading-guide:'+JSON.stringify([info.scope,info.bookId]);
   }
   const parallel=inlineTranslation({
-    cacheScope,
+    cacheScope,archive,
+    ahead:()=>position().offset>=.7&&current.doc.chapters[current.index+1]?.paragraphs.map(show),
     attend,
     chat,text,follow:pick=>openBook('',pick),button:$('translate'),notify,
     screen(){
@@ -764,8 +765,8 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
       return {...guide(),bias:appliedBias};
     },
     enrich:fields=>mind?.guide(fields,current.book.id),
-    context(pure){
-      const {book,index,doc}=current,location=book.id+' '+index;
+    context(pure,next=false){
+      const {book,doc}=current,index=current.index+Number(next),location=book.id+' '+index;
       return {title:book.title.slice(0,300),chapterTitle:doc.chapters[index].title.slice(0,300),
         ...(!pure&&locationPattern.test(location)?{location}:{})};
     },
@@ -852,12 +853,12 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
       if(!current||!textual())return;
       const book=current.book,settings=guide();
       let changed=false;
-      const options=guideControls({settings,allowed:preferences?.get('deskControls')?.guide!==false,parallel:{...parallel,pause(){parallel.pause();saveGuide();}},tone:prefs.tone,toggle:switchTranslation,ask:openBook,close:()=>$('panel').close(),
+      const options=guideControls({settings,allowed:preferences?.get('deskControls')?.guide!==false,parallel:{...parallel,async clear(regenerate){changed=false;await parallel.clear(regenerate);if(current?.book===book)saveGuide();},pause(){parallel.pause();saveGuide();}},tone:prefs.tone,toggle:switchTranslation,ask:openBook,close:()=>$('panel').close(),
         save:patch=>{
           const next={...guide(),...patch};
           prefs.guides={...prefs.guides,[book.id]:next};
           if(patch.tone){text.dataset.tone=patch.tone;text.toggleAttribute('data-personal',true);}
-          changed=JSON.stringify(settings)!==JSON.stringify(next);
+          changed=settings.mode!==next.mode||JSON.stringify(settings.chosen)!==JSON.stringify(next.chosen)||settings.preload!==next.preload;
           keep();
         }});
       $('panel').addEventListener('close',()=>{
