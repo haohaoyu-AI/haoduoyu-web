@@ -134,7 +134,7 @@ try{
   await b.until(four.filter(x=>x!==(four.find(y=>y.includes('电脑上改的')))),'删掉的一起没有');
   console.log('✓ 删除也同步');
 
-  // 进度：接着读；两边各读各的，按时间续读。
+  // 进度：接着读；两边各读各的，打开时问一次。
   await a.read();
   await a.page.click('#next');await a.page.getByRole('heading',{name:'第二章 灯塔'}).waitFor();
   await a.page.waitForTimeout(1000);
@@ -157,15 +157,17 @@ try{
   await desk();
   await a.home();await a.page.waitForTimeout(600);
   await a.page.locator('#books').getByRole('button',{name:'阅读《潮汐笔记》',exact:true}).click();
-  await a.page.getByRole('heading',{name:'第三章 旧网'}).waitFor();
-  await a.page.click('#back');await a.page.waitForTimeout(1000);
+  await a.page.getByText('两台设备都读过这本，位置不一样。').waitFor();
+  await a.page.locator('#panel-body').getByRole('button',{name:/^第 1 节/}).click();
+  await a.page.getByRole('heading',{name:'第一章 退潮'}).waitFor();
+  up=a.sent();await a.page.click('#back');await up;
   await b.home();await b.page.waitForTimeout(600);
   await b.page.locator('#books').getByRole('button',{name:'阅读《潮汐笔记》',exact:true}).click();
-  await b.page.getByRole('heading',{name:'第三章 旧网'}).waitFor();
-  console.log('✓ 进度接着读；两边都读过时直接接着最后一次读');
+  await b.page.getByRole('heading',{name:'第一章 退潮'}).waitFor();
+  console.log('✓ 进度接着读；两边都读过时问一次，选过就不再问');
   await a.context.close();await b.context.close();
 
-  // 书一直开着没退出，另一台接着读到更后面，东京也合并过了：再翻几页，那一处和最远处都还在，回读按时间续读。
+  // 书一直开着没退出，另一台接着读到更后面，东京也合并过了：再翻几页，那一处和最远处都还在，打开时会问。
   const e=await device(390,844),f=await device(1100,800);
   const pass=async x=>{await x.page.evaluate(()=>dispatchEvent(new Event('online')));await x.page.waitForTimeout(1900);};
   const turn=async(x,to,id='#next')=>{
@@ -185,11 +187,13 @@ try{
   assert.deepEqual([place.other?.chapter,place.reach?.chapter],[5,5],'另一台读到的第六章还记着');
   await f.home();await f.page.waitForTimeout(600);
   await f.page.locator('#books').getByRole('button',{name:'阅读《潮汐笔记》',exact:true}).click();
-  await f.page.getByRole('heading',{name:'第五章 远行'}).waitFor();
-  await f.page.click('#back');await pass(f);await desk();
+  await f.page.getByText('两台设备都读过这本，位置不一样。').waitFor();
+  await f.page.locator('#panel-body').getByRole('button',{name:/^第 6 节/}).click();
+  await f.page.getByRole('heading',{name:'第六章 归港'}).waitFor();
+  up=f.sent();await f.page.click('#back');await up;await desk();
   await e.home();await e.page.waitForTimeout(600);await e.read();
-  await e.page.getByRole('heading',{name:'第五章 远行'}).waitFor();
-  assert.equal(await e.page.getByText('两台设备都读过这本').isVisible(),false,'直接接着读');
+  await e.page.getByRole('heading',{name:'第六章 归港'}).waitFor();
+  assert.equal(await e.page.getByText('两台设备都读过这本').isVisible(),false,'选过就不再问');
   console.log('✓ 书一直开着，也盖不掉另一台读到的地方');
 
   // 正在上传时删掉划线：不会自己回来。
