@@ -13,7 +13,7 @@ export function kitten(holder,{signal,sits=false,near=90,idle=240000}={}){
   const home=sits?'sit':'nap';
   holder.innerHTML=cat(home);
   const node=holder.firstElementChild,still=matchMedia('(prefers-reduced-motion:reduce)');
-  let timer,mood='rest',seen=false,close=false,asleep=!sits,moved=Date.now(),yawned=false,over=!signal||signal.aborted;
+  let timer,reading=false,mood='rest',seen=false,close=false,asleep=!sits,moved=Date.now(),yawned=false,over=!signal||signal.aborted;
   const awake=()=>!over&&seen&&!document.hidden&&!still.matches;
   const pose=name=>{if(node.dataset.pose!==name)node.dataset.pose=name;};
   // 一个动作一个动作往下排：[样子, 停多久]，排完接着做 then。
@@ -27,6 +27,7 @@ export function kitten(holder,{signal,sits=false,near=90,idle=240000}={}){
   }
   function settle(){
     clearTimeout(timer);
+    if(reading)return pose('sit');
     if(mood==='think'){
       if(awake())play([['sit',between(500,1100)],['lift',420],['turn',between(900,1500)]],settle);
       else pose('sit');
@@ -61,14 +62,14 @@ export function kitten(holder,{signal,sits=false,near=90,idle=240000}={}){
       if(!at.width)return;
       const far=Math.hypot(Math.max(at.left-event.clientX,0,event.clientX-at.right),Math.max(at.top-event.clientY,0,event.clientY-at.bottom));
       const now=far<=(close?near*1.5:near);
-      if(now===close||mood!=='rest')return void(close=now);
+      if(reading||now===close||mood!=='rest')return void(close=now);
       close=now;
       if(now)asleep?play([['wake',170]],settle):settle();
       else asleep?play([['sit',900],['wake',350]],settle):settle();
     },options);
     signal.addEventListener('abort',()=>{over=true;clearTimeout(timer);watch?.disconnect();},{once:true});
   }
-  return {node,mood(next){
+  return {node,attend(on){reading=on;settle();},mood(next){
     const was=mood;
     mood=next==='think'?'think':'rest';
     moved=Date.now();

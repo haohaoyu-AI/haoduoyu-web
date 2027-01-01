@@ -964,11 +964,11 @@ dialog:has(.reader-desk){width:min(590px,95vw)}
 #reader[data-rail]:not([data-icons]) .controls #reader-notes::after{content:"笔记"}
 #reader[data-rail]:not([data-icons]) .controls #tune::after{content:"排版"}
 #reader[data-icons] #timer[data-state=idle] .timer-label{display:none}
-#reader[data-rail] .controls #reader-tutor.control,#reader[data-rail] .controls :is(#translate,#guide-options){position:absolute;left:calc(100cqw - (100cqw - var(--column))/2 - 1px);margin:0;transform:translateX(-50%)}
-#reader[data-rail] .controls #reader-tutor.control{top:0;width:70px;height:88px;display:flex;flex-direction:column;gap:2px}
+#reader[data-rail] .controls #reader-tutor.control,#reader[data-rail] .controls :is(#translate,#guide-options){position:absolute;left:calc(50% + (100cqw + var(--column))/2 - 1px);margin:0;transform:translateX(-50%)}
+#reader[data-rail] .controls #reader-tutor.control{top:0;width:64px;height:88px;display:flex;flex-direction:column;gap:2px}
 #reader[data-rail]:not([data-icons]) #reader-tutor::after{content:"小书童";font-size:13px}
 #reader[data-rail] .controls :is(#translate,#guide-options){top:100px;background:var(--paper);height:44px;border:1px solid var(--edge);color:var(--accent)}
-#reader[data-rail] .controls #translate{transform:translateX(-85%);border-radius:24px 0 0 24px;width:50px;border-right:0}
+#reader[data-rail] .controls #translate{transform:translateX(-43px);border-radius:24px 0 0 24px;width:50px;border-right:0}
 #reader[data-rail] .controls #guide-options{transform:translateX(7px);width:36px;border-radius:0 24px 24px 0}
 #reader[data-rail] .controls #translate[aria-pressed=true],#reader[data-rail] .controls #translate[aria-pressed=true]+#guide-options{background:var(--accent);color:var(--on)}
 #reader[data-rail] #text h1{align-items:center;gap:16px;color:var(--page-ink)}

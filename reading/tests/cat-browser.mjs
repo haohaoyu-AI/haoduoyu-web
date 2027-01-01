@@ -67,6 +67,7 @@ async function asks(){
   await did();
   await page.getByLabel('接着问').press('Enter');
   await page.waitForFunction(()=>did.includes('lift')&&did.includes('turn'));
+  await page.locator('.tutor').getByRole('button',{name:'回答操作'}).last().click();
   await page.locator('.tutor').getByRole('button',{name:'存笔记'}).last().waitFor();
   await page.waitForFunction(()=>did.includes('nod')&&did.at(-1)==='sit');
   await context.close();
@@ -91,7 +92,21 @@ async function still(){
   console.log('✓ 减少动态时不动，手机大小不变');
 }
 try{
-  await Promise.all([moves(),still()]);
+  await moves();
+  await still();
   await asks();
+  const {page,context,pose,did}=await enter();
+  await page.mouse.move(720,300);
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('t');
+  assert.equal(await pose(),'sit');
+  await did();
+  await page.clock.runFor(420000);
+  assert.equal(await pose(),'sit');
+  assert.deepEqual(await did(),[]);
+  await page.keyboard.press('t');
+  assert.equal(await pose(),'nap');
+  await context.close();
+  console.log('✓ T 开启陪读后空闲七分钟仍睁眼，关闭可打盹');
   assert.deepEqual(errors,[]);
 }finally{await browser.close();close();}

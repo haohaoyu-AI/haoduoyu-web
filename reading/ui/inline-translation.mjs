@@ -1,5 +1,5 @@
 import {webRequest} from '../web-request.mjs';
-import {guideQuestion,guideRows} from './reading-guide.mjs';
+import {guideQuestion,guideRows,selectedRows} from './reading-guide.mjs';
 import {el} from './common.mjs';
 import {sentences} from './translation.mjs';
 
@@ -20,7 +20,7 @@ export function translations(text,count,final=true){
 }
 const idleTitle='陪读（T）· 长按选模式',busyTitle='正在陪读，点一下或按 T 关闭';
 // 只处理屏幕里停下来的句子。切章节、关掉或离开书时，旧的应答不能再动页面。
-export function inlineTranslation({chat,text,button,notify,screen,layout,context,settings,enrich,follow}){
+export function inlineTranslation({chat,text,button,notify,screen,layout,context,settings,enrich,follow,attend}){
   let paused=false,active=false,controller,timer,busy=false,failed=false;
   const bad=new Set();
   function reset(leave=false){
@@ -29,6 +29,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     controller=null;
     busy=failed=false;
     if(leave){paused=false;active=false;bad.clear();}
+    attend(active);
     button.setAttribute('aria-pressed',String(active));
     button.removeAttribute('aria-busy');
     button.title=paused?'已暂停 · 长按继续':idleTitle;
@@ -88,6 +89,8 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     busy=true;
     button.setAttribute('aria-busy','true');
     button.title=busyTitle;
+    const fields={...context(pure),quote,question:pure?question+translationPreference(prefs):guideQuestion(prefs)};
+    const cacheKey=JSON.stringify(fields);
     let shown=[];
     function render(rows){
       if(!active||!rows||signal.aborted||controller!==mine||!text.contains(batch[0]))return;
@@ -95,47 +98,52 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
       layout(()=>{
         batch.forEach((span,i)=>{
           span.toggleAttribute('data-covered',i<rows.length);
-          span.querySelector('.guide-note')?.remove();
-          if(!rows[i]){delete span.dataset.gloss;delete span.dataset.kind;return;}
-          if(pure)span.dataset.gloss=rows[i];
-          else{
-            span.dataset.kind=rows[i].kind;
-            span.dataset.gloss=rows[i].kind+' · '+rows[i].text;
+          for(const old of span.querySelectorAll('.guide-note'))old.remove();
+          delete span.dataset.gloss;
+          delete span.dataset.kind;
+          if(!rows[i])return;
+          const items=pure?[{kind:'译',text:rows[i]}]:[rows[i]].flat();
+          if(!pure)span.dataset.kind=items[0].kind;
+          span.dataset.gloss=pure?rows[i]:items.map(item=>item.kind+' · '+item.text).join('｜');
+          // 只在属性里放讲解，保持正文选区和位置不变。
+          for(const {kind,text:content} of items){
+            const note=el('button',null,'guide-note');
+            note.append(el('i'));
+            note.dataset.label=kind;
+            if(!pure&&prefs.mode==='自选')note.dataset.category=kind;
+            note.type='button';
+            note.dataset.heading=({译:'逐句翻译',解:'段落讲解',拓:'知识拓展',引:'知识拓展',理:'段落讲解',思:'启发'})[kind]||'逐句翻译';
+            note.dataset.note=content;
+            note.setAttribute('aria-label','追问 · '+note.dataset.heading+' · '+note.dataset.note);
+            note.onclick=event=>{
+              event.stopPropagation();
+              const p=span.parentElement;
+              let start=0;
+              for(let node=span.previousElementSibling;node;node=node.previousElementSibling)start+=node.textContent.length;
+              const {chapterTitle}=context(pure);
+              follow({paragraph:Array.prototype.indexOf.call(text.querySelectorAll('p'),p),start,
+                quote:span.textContent,gloss:pure?content:kind+' · '+content,chapterTitle});
+            };
+            span.append(note);
           }
-          // 正文的 textContent 用于定位、划线和续读。讲解只通过伪元素显示。
-          const note=el('button',null,'guide-note');
-          note.type='button';
-          note.dataset.heading=({译:'逐句翻译',引:'知识拓展',理:'段落讲解',思:'启发'})[span.dataset.kind]||'逐句翻译';
-          note.dataset.note=pure?rows[i]:rows[i].text;
-          note.setAttribute('aria-label','追问 · '+note.dataset.heading+' · '+note.dataset.note);
-          note.onclick=event=>{
-            event.stopPropagation();
-            const p=span.parentElement;
-            let start=0;
-            for(let node=span.previousElementSibling;node;node=node.previousElementSibling)start+=node.textContent.length;
-            const {chapterTitle}=context(pure);
-            follow({paragraph:Array.prototype.indexOf.call(text.querySelectorAll('p'),p),start,
-              quote:span.textContent,gloss:span.dataset.gloss,chapterTitle});
-          };
-          span.append(note);
         });
         shown=rows;
       });
     }
     try{
-      const fields={...context(pure),quote,question:pure?question+translationPreference(prefs):guideQuestion(prefs)};
       const own=!pure&&['cli-astra','cli-sol'].includes(chat.model())&&enrich(fields);
-      const answer=await chat.ask(own?.fields||fields,{stop:signal,fresh:bad.has(quote),
+      const answer=await chat.ask(own?.fields||fields,{stop:signal,fresh:bad.has(cacheKey),
         cancelOnAbort:!pure,privateAnswer:!!own,consent:own?.consent,
         grow:part=>{if(pure)render(translations(part,batch.length,false));}});
       if(!active||signal.aborted||controller!==mine)return;
       const parsed=translations(answer.text,batch.length);
-      const rows=pure?parsed:guideRows(parsed);
+      const rows=pure?parsed:prefs.mode==='智能'?guideRows(parsed):
+        selectedRows(parsed,prefs.chosen,batch.map(span=>!span.nextElementSibling));
       if(!rows){
-        bad.add(quote);
+        bad.add(cacheKey);
         throw new Error('回答和原句没对齐，请重开陪读');
       }
-      bad.delete(quote);
+      bad.delete(cacheKey);
       render(rows);
     }catch(error){
       if(!active||signal.aborted||controller!==mine)return;
