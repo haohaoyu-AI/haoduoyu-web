@@ -1,4 +1,3 @@
-import {addSpot,removeSpot} from './bookmark-actions.mjs';
 // node tests/place-browser.mjs [换字号|其余]  不带就全走，PART=1/2 只跑一半。小书童把正文往上推的时候，进度照本人停的地方算；换字号、转屏幕、自己翻动都不乱。先 node build.mjs。全是合成的。
 import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
@@ -169,7 +168,7 @@ const spots=page=>page.evaluate(async id=>{
   const out=[];for(const {name} of await indexedDB.databases()){const db=await new Promise(done=>{indexedDB.open(name).onsuccess=e=>done(e.target.result);});
     for(const s of db.objectStoreNames)for(const r of await new Promise(done=>{db.transaction(s).objectStore(s).getAll().onsuccess=e=>done(e.target.result);}))if(r?.spot&&!r.deleted&&r.source.bookId===id)out.push([r.source.paragraph,r.source.start,+r.source.offset.toFixed(4)]);db.close();}
   return out;},page.book);
-const hit=async page=>{if(await lit(page)==='true')await removeSpot(page);else await addSpot(page);await page.waitForTimeout(500);},lit=page=>page.locator('#mark-spot').getAttribute('aria-pressed');
+const hit=async page=>{await page.locator('#mark-spot').click();await page.waitForTimeout(500);},lit=page=>page.locator('#mark-spot').getAttribute('aria-pressed');
 cases.push(
   async is=>{
     // 末章很短，一屏放得下，开着小书童点读完、拖进度条都要记下来。

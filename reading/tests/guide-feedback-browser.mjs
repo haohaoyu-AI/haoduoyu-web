@@ -1,4 +1,3 @@
-import {openGuide} from './open-guide.mjs';
 // 仅本地合成书、临时账号和模拟订阅。用真实请求正文核对偏好，不依赖模型措辞。
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
@@ -58,11 +57,6 @@ async function request(p,name){
   const before=tutor.asked.length;
   await p.click('#translate');
   await p.locator('[data-covered]').first().waitFor();
-  if(tutor.asked.length===before){
-    await openGuide(p);
-    await btn(p,'重新生成本章').click();
-    await p.locator('[data-covered]').first().waitFor();
-  }
   const body=tutor.asked[before]?.body;
   assert.ok(body,name);
   assert.equal(body.webOnce,undefined);

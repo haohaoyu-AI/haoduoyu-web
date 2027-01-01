@@ -1,4 +1,3 @@
-import {guide} from './guide.mjs';
 import {json, missing} from './http.mjs';
 import {handleCover} from './cover.mjs';
 import {handleDrive} from './drive.mjs';
@@ -88,7 +87,6 @@ export async function handleReading(request, env, context) {
   if (typeof owner !== 'string' || !owner.trim() || owner.includes('\0'))
     return json({error: 'OWNER_REQUIRED'}, 403);
   const {pathname, search} = new URL(request.url);
-  if(pathname==='/api/reading/guide'&&!search)return guide(request,env,owner);
   const route = /^\/api\/reading\/(state|drive|weread|covers|quotes|records|sync|wishes|preferences|catalog|nearby|cover)(?:\/([A-Za-z0-9_-]{1,300}))?$/.exec(pathname);
   if (!route || search) return missing();
   const [, area, id] = route;

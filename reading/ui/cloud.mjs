@@ -17,7 +17,7 @@ async function mark(data){
   if(!data)return 'gone';
   const {updated:_,...rest}=data;
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(rest,Object.keys(rest).sort().concat(
-    'quote','bookId','title','author','chapter','chapterTitle','offset','paragraph','gap','start','length','device','history','simplified','from','progress','at'))));
+    'quote','bookId','title','author','chapter','chapterTitle','offset','paragraph','gap','start','simplified','from','progress','at'))));
   return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
 }
 const usable=data=>data&&typeof data==='object'&&data.source&&typeof data.source.bookId==='string'&&typeof data.source.title==='string'&&
@@ -88,9 +88,7 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
         const kept=!same&&drive&&!record&&row?.mark===item.mark&&!row.sent;          // 云盘那份不见了，把原来那版补回去
         // 旧窗口补传进度时，不能冒充接着新位置翻过，也不能把时间抬到新位置之后。
         const stale=!isNote(id)&&item.at<=row?.at;
-        const pending=!isNote(id)&&changedPlaces.get(id.slice(2));
-        const leaving=pending?.event;
-        const event=same||(leaving&&leaving.at===item.at&&JSON.stringify(leaving.data)===JSON.stringify(item.data)?leaving:null)||{id,stamp:kept?row.stamp:uuid(),past:kept||stale?[]:[...new Set([...(row?[...(row.past||[]),row.stamp]:[]),
+        const event=same||{id,stamp:kept?row.stamp:uuid(),past:kept||stale?[]:[...new Set([...(row?[...(row.past||[]),row.stamp]:[]),
           ...(row?.sent?[...row.sent.event.past,row.sent.event.stamp]:[])].filter(Boolean))].slice(-80),at:kept?row.at||item.at:!isNote(id)?item.at:Math.max(item.at||1,(row?.at||0)+1),data:item.data};
         if(JSON.stringify(event).length>200000||!validEvent(event)){left.add(id);long++;continue;}   // 传不了的留在本机，也不拿旧的盖它
         rows.set(id,{...(row||{id,stamp:event.stamp,at:0,mark:''}),sent:{event,mark:item.mark}});
@@ -113,7 +111,6 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
         try{await call('sync',{events:batch});sent.push(...batch);}catch(error){problem=error;}
       }
       if(signal.aborted)return;
-      for(const e of sent)if(!isNote(e.id)&&changedPlaces.get(e.id.slice(2))?.at===e.at)changedPlaces.delete(e.id.slice(2));
       foldAll(table,sent);
       for(const event of outgoing.slice(sent.length))left.add(event.id);
       const moved=await adopt(db,table,rows,items,removed,left,drive);
@@ -194,35 +191,10 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
     due=when;
     timer=setTimeout(()=>{due=0;void run();},ms);
   }
-  // 连续滚动先写本机，停下约一秒就送出。关书或切后台仍走立即同步。
-  let idle;
-  // 关窗事件里不能等云盘扫描和本机事务。只投递本页确实翻过的那一条，
-  // 与常规同步复用同一个事件编号，本机记录仍保留供断线重试。
-  const changedPlaces=new Map();
-  function sendLast(){
-    if(signal.aborted||places.enabled?.()===false)return;
-    const jobs=[];
-    for(const [id,pending] of changedPlaces){
-      const row=places.read(id);
-      if(!row||row.readAt!==pending.at||row.recovery)continue;
-      const event=pending.event??={id:'p:'+id,stamp:uuid(),at:row.readAt,past:row.from?[row.from]:[],data:packPlace(row)};
-      if(!validEvent(event)||new TextEncoder().encode(JSON.stringify(event)).length>58000)continue;
-      pending.job??=call('sync',{events:[event]},true).catch(()=>{pending.job=null;});
-      jobs.push(pending.job);
-    }
-    return Promise.all(jobs);
-  }
-  function progress(id){
-    if(id)changedPlaces.set(id,{at:places.read(id).readAt});
-    clearTimeout(idle);
-    soon(document.hidden?0:90000);
-    if(!document.hidden)idle=setTimeout(()=>{if(due)soon(0);},1050);
-  }
-  signal.addEventListener('abort',()=>clearTimeout(idle),{once:true});
   window.addEventListener('online',()=>soon(800),{signal});
   signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
   // 要离开页面时，有没传的就马上传。
-  return {run,soon,progress,sendLast,pending:()=>running,flush:()=>{if(due)void run();},state:()=>({...state}),
+  return {run,soon,flush:()=>{if(due)void run();},state:()=>({...state}),
     // 回到书房时看一眼别的设备有没有新的；二十秒内不重复问。
     look:()=>{if(Date.now()-last>20000)return run();}};
 }

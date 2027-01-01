@@ -1,4 +1,3 @@
-import {addSpot,removeSpot} from './bookmark-actions.mjs';
 // node tests/contents-browser.mjs [截图目录]  目录、书签、划线、笔记面板，跳走再回来。先 node build.mjs。书、划线和云盘全是现编的。
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
@@ -162,7 +161,7 @@ async function walk(width,height,mobile){
 
   // 书签：一按加上，翻走就不亮，翻回来又亮，再按取消。
   await scroll(.5);
-  await addSpot(page);
+  await mark.click();
   assert.equal(await lit(),'true');
   await page.locator('#toast').getByText('已加书签').waitFor();
   await shot('加了书签');
@@ -171,23 +170,25 @@ async function walk(width,height,mobile){
   assert.equal(await lit(),'false');
   await scroll(-1.2);
   await page.waitForFunction(()=>document.querySelector('#mark-spot').getAttribute('aria-pressed')==='true');
-  await removeSpot(page);
+  await mark.click();
+  await page.locator('#toast').getByText('已取消书签').waitFor();
   assert.equal((await stored('notes')).length,0);
-  await addSpot(page);
+  await mark.click();
   await page.locator('#toast').getByText('已加书签').waitFor();
   const [saved]=await stored('notes');
   assert.deepEqual([saved.kind,saved.spot,saved.thought,saved.ai],['mark',true,'','']);
   assert.ok(saved.source.quote.length>=8&&saved.source.quote.length<=40,saved.source.quote);
   assert.equal(await page.evaluate(()=>CSS.highlights.get('hdy-mark')?.size||0),0,'书签不画线');
   await page.click('#prev');await title('第二十六章 聽雨');
-  await addSpot(page);
+  await mark.click();
   await page.locator('#toast').getByText('已加书签').waitFor();
   await pick('海不会跑','mark');
   await page.locator('#toast').getByText('已划线').waitFor();
   await pick('读书也要看月亮','keep');
   await page.locator('#toast').getByText('已摘抄').waitFor();
   await page.waitForFunction(()=>CSS.highlights.get('hdy-mark')?.size===2);
-  await mark.click();
+  await toc();
+  await tab('书签').click();
   await list.locator('.contents-off').nth(1).waitFor();
   assert.deepEqual((await list.locator('.contents-go b').allTextContents()),['第二十六章 聽雨','第二十七章 夜航'],'按书里的先后');
   await shot('书签');
@@ -195,7 +196,7 @@ async function walk(width,height,mobile){
   await list.getByRole('button',{name:'取消书签'}).first().click();
   await list.getByRole('button',{name:'放回书签'}).waitFor();
   assert.equal((await stored('notes')).filter(n=>n.spot).length,1);
-  assert.equal(await list.locator('.contents-off[aria-pressed=true]').count(),1);
+  assert.match(await tab('书签').innerText(),/1$/);
   await list.getByRole('button',{name:'放回书签'}).click();
   await page.waitForFunction(()=>document.querySelectorAll('#panel .contents-off[aria-pressed=true]').length===2);
   assert.equal((await stored('notes')).filter(n=>n.spot).length,2);
@@ -227,14 +228,10 @@ async function walk(width,height,mobile){
   await notes.getByText('读书也要看月亮').waitFor();
   assert.equal(await notes.locator('article').count(),2,'书签不混进笔记面板');
   await notes.getByRole('button',{name:'关闭',exact:true}).click();
-  // 搜索后临时跳章不覆盖阅读进度，明确留在这里才记。
-  const beforeJump=(await stored('progress')).find(p=>p.saved);
+  // 跳着翻不算读过；跳到哪，进度就记到哪。
   await toc();await panel.getByPlaceholder('输入标题或序号').fill('70');await panel.getByPlaceholder('输入标题或序号').press('Enter');
   await page.waitForTimeout(150);
   await page.click('#prev');
-  await page.waitForTimeout(1000);
-  assert.equal((await stored('progress')).find(p=>p.saved)?.readAt,beforeJump?.readAt);
-  await page.getByRole('button',{name:'不用回去'}).click();
   await page.waitForTimeout(1000);
   const place=(await stored('progress')).find(p=>p.chapter===68);
   assert.ok(place,'跳到的地方记成进度');
@@ -274,7 +271,7 @@ async function walk(width,height,mobile){
   assert.deepEqual(await list.locator('.contents-row[data-level="0"] .contents-go').allTextContents(),['第上卷','第下卷']);
   await row('第 5 话').click();
   await at(21);
-  await addSpot(page);
+  await mark.click();
   await page.waitForFunction(()=>document.querySelector('#mark-spot').getAttribute('aria-pressed')==='true');
   await page.locator('#toast').getByText('已加书签').waitFor();
   await page.click('#next');await at(22);
@@ -283,7 +280,8 @@ async function walk(width,height,mobile){
   await panel.getByPlaceholder('输入页码').fill('9');
   await panel.getByPlaceholder('输入页码').press('Enter');
   await at(9);
-  await mark.click();
+  await toc();
+  await tab('书签').click();
   assert.equal(await list.locator('.contents-go').innerText(),'第 21 页');
   await shot('图片书的书签');
   await list.locator('.contents-go').click();
@@ -306,15 +304,15 @@ async function walk(width,height,mobile){
   await row('第 88 页').click();
   await at(88);
   await page.waitForFunction(()=>document.querySelector('.textLayer span')?.textContent);
-  await addSpot(page);
-  await page.locator('#toast').getByText('已加书签').waitFor();
   await mark.click();
+  await page.locator('#toast').getByText('已加书签').waitFor();
+  await toc();await tab('书签').click();
   assert.match(await list.locator('.contents-go').innerText(),/^第 88 页\nHarbour atlas, page 88 Boats/);
   await page.click('#close');
   await page.click('#tune');await page.getByRole('button',{name:'夜间',exact:true}).click();await page.click('#close');
   await page.click('#back');
   await read('海上長卷');
-  await mark.click();await list.locator('.contents-go').first().waitFor();
+  await toc();await tab('书签').click();await list.locator('.contents-go').first().waitFor();
   await shot('夜间');
   assert.deepEqual(errors,[]);
   await context.close();

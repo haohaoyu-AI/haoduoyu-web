@@ -1,4 +1,3 @@
-import {addSpot,removeSpot} from './bookmark-actions.mjs';
 // [OLD=旧版的 dist] node tests/marks-browser.mjs  书签跟着现有的同步走：两台设备加、取消、同时动。先 node build.mjs。书和云盘全是现编的。
 // 给了 OLD（例如网站 346 的 reading/dist），再验一遍退回旧版：旧页面打开同一个本机库，书签只当普通划线，不报错。
 import assert from 'node:assert/strict';
@@ -38,8 +37,6 @@ async function device(width,height,context){
     await page.click('#toc');
     await page.locator('#panel').getByText(name).click();
     await page.getByRole('heading',{name}).waitFor();
-    const stay=page.getByRole('button',{name:'不用回去'});
-    if(await stay.isVisible())await stay.click();
     await page.waitForTimeout(200);
   };
   const lit=()=>page.locator('#mark-spot').getAttribute('aria-pressed');
@@ -54,13 +51,14 @@ async function device(width,height,context){
     return all.map(n=>[n.spot?'签':'线',n.source.chapterTitle,n.thought].filter(Boolean).join(' ')).sort();
   });
   const list=async()=>{
-    await page.click('#mark-spot');
+    await page.click('#toc');
+    await page.locator('#panel').getByRole('tab',{name:/^书签/}).click();
     await page.waitForTimeout(300);
     const all=await page.locator('#panel .contents-go b').allTextContents();
     await page.click('#close');
     return all;
   };
-  const press=async()=>{const was=await lit();if(was==='true')await removeSpot(page,(await page.locator('#text h1').innerText()).trim().split(/\s+/).at(-1));else await addSpot(page);await page.waitForFunction(was=>document.querySelector('#mark-spot').getAttribute('aria-pressed')!==was,was);await page.waitForTimeout(250);};
+  const press=async()=>{const was=await lit();await page.click('#mark-spot');await page.waitForFunction(was=>document.querySelector('#mark-spot').getAttribute('aria-pressed')!==was,was);await page.waitForTimeout(250);};
   return {page,context,home,read,turn,lit,pass,notes,list,press};
 }
 // 同一个浏览器换上旧版页面：本机库、登录都不变。

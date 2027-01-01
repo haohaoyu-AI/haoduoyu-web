@@ -11,7 +11,7 @@ const glyph={
   word:'M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0M15.2 15.2 20.5 20.5',
   ask:'M7 10.2V8.5a5 5 0 0 1 10 0v1.7M10.3 8.7v.6M13.7 8.7v.6M3 11.8c3.5 0 6.3.7 9 2.2 2.7-1.5 5.5-2.2 9-2.2V19c-3.5 0-6.3.7-9 2.2-2.7-1.5-5.5-2.2-9-2.2zM12 14v7'
 };
-const labels={star:'收藏',pin:'续读',copy:'复制',mark:'划线',unmark:'删划线',think:'写想法',keep:'摘抄',word:'查词',ask:'问书童'};
+const labels={pin:'读到这里',copy:'复制',mark:'划线',unmark:'删划线',think:'写想法',keep:'摘抄',word:'查词',ask:'问书童'};
 export function order(quote){
   return isWord(quote)?['word','ask','copy','mark','think','keep']:['ask','copy','mark','think','keep','word'];
 }
@@ -93,7 +93,7 @@ export function createPickMenu({ui,text,scroller,pick,act,enabled=()=>true,pane=
     bar.replaceChildren(...names.map(name=>{
       const item=button('',()=>{const chosen=current;hide();if(chosen)act(name,chosen);});
       item.dataset.act=name;
-      item.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+glyph[name==='unmark'?'mark':name==='star'?'pin':name]+'"/></svg><span></span>';
+      item.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+glyph[name==='unmark'?'mark':name]+'"/></svg><span></span>';
       item.lastChild.textContent=labels[name];
       return item;
     }));
@@ -115,7 +115,7 @@ export function createPickMenu({ui,text,scroller,pick,act,enabled=()=>true,pane=
     // 拖动手柄时选区节点一直在变，用克隆定位，手松开后再重算。
     const fixed=range.cloneRange();
     const names=order(value.quote);
-    if(text.id==='text'&&Number.isInteger(value.paragraph))names.splice(2,0,'pin','star');
+    if(text.id==='text'&&Number.isInteger(value.paragraph))names.splice(3,0,'pin');
     show(value,()=>fixed.getClientRects(),names);
   }
   const later=ms=>{clearTimeout(timer);timer=setTimeout(check,ms);};
