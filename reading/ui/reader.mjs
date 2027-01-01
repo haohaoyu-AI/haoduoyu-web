@@ -1041,7 +1041,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
         signal.addEventListener('abort',()=>{clearTimeout(delay);followPage=null;},{once:true});
       }
     }:null;
-    beside(()=>hold(()=>tutor.open({kind:'book',guidePick:pick,source,start,tools,location,background:()=>recent(3000)}),true));
+    beside(()=>hold(()=>tutor.open({kind:'book',guidePick:pick,source,start,tools,location,annotations:()=>parallel.annotations?.()||[],prevChapterTitle:index>0?chapters[index-1]?.title||'':'',background:()=>recent(3000)}),true));
     still=view.scrollTop;
   }
   // 打开侧栏会改变排版宽度。以选中的这句为准，前后停在同一处，手机上露在面板上方。
