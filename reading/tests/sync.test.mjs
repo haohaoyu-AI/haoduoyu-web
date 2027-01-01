@@ -108,6 +108,8 @@ test('正在读的书不挪位置，但记下另一台读到哪、最远处和�
   assert.equal(sync.read(id).other,null);
   sync.reading(null);
   assert.equal(sync.adopt(id,{...place,chapter:5},true),true);
+  assert.equal(sync.read(id).chapter,2,'旧回包不能覆盖刚翻的位置');
+  sync.adopt(id,{...place,chapter:5,updatedAt:Date.now()+1000},true);
   assert.equal(sync.read(id).chapter,5);
 });
 // 同一个浏览器的两个窗口：旧窗口开着书停在第 2 章，新窗口收下另一台读到的第 6 章。
@@ -253,4 +255,36 @@ test('书架上再打开时先看一眼本机：另一页刚读到的算数',asy
   two.change(id,{chapter:9});await 0;
   one.reading(id);await one.look(id);
   assert.equal(one.read(id).chapter,8,'正读着的不跳');
+});
+
+import {latestReading} from '../ui/store.mjs';
+import {fold} from '../merge.mjs';
+const dec=Date.parse('2026-12-28T18:19:00+08:00'),jan=Date.parse('2027-01-01T13:36:00+08:00');
+test('跨年离线回放，两端顺序相反，回读也按实际时间，保留另一处和阅读证据',t=>{
+  t.mock.timers.enable({apis:['Date'],now:jan+1000});
+  const event=(chapter,at)=>({id:'p:'+id,stamp:'stamp-'+chapter,past:[],at,
+    data:{chapter,offset:.2,progress:chapter,seen:chapter+':1-4',reach:{chapter,offset:.2}}});
+  for(const [first,last] of [[70,78],[78,70]]){
+    const a=event(first,dec),b=event(last,jan);
+    for(const [one,two] of [[a,b],[b,a]]){
+      let {record}=fold(one,two);
+      for(let n=0;n<90;n++)({record}=fold(record,a));
+      const saved={...record.data,updatedAt:record.at};
+      assert.equal(latestReading(saved).chapter,last);
+      assert.equal(saved.other.chapter,first);
+      assert.equal(saved.reach.chapter,78);
+      assert.equal(saved.seen,'70:1-4;78:1-4');
+      assert.equal(latestReading({...saved,updatedAt:dec,other:{...saved.other,at:jan}}).chapter,first);
+    }
+  }
+});
+test('同刻、缺失、未来及仅有服务器写入时间，不代选或丢弃待同步进度',t=>{
+  t.mock.timers.enable({apis:['Date'],now:jan});
+  for(const at of [jan,undefined,NaN,0,jan+1,'2026-12-28']){
+    assert.equal(latestReading({updatedAt:jan,other:{at}}),null);
+  }
+  const pending={chapter:78,updatedAt:jan,recovery:{chapter:70,readAt:dec}};
+  assert.equal(latestReading(pending),null);
+  assert.equal(latestReading({...pending,readAt:jan}).chapter,78);
+  assert.equal(latestReading({...pending,readAt:dec-1}),pending.recovery);
 });

@@ -1,3 +1,4 @@
+import {latestReading} from './store.mjs';
 import {showStudy} from './chat.mjs';
 import {el,button} from './common.mjs';
 import {kitten} from './cat.mjs';
@@ -456,7 +457,9 @@ export function createReader({ui,chat,mind,sync,settings,preferences,leave,back,
     const previous=current&&source?bookmark():null;
     if(current){remember();exit(false);}
     sync.reading(book.id);
-    const state=sync.read(book.id);
+    // 只改变打开位置。没有翻页就不生成新事件，也不删除另一台的历史。
+    const row=sync.read(book.id),latest=!row.recovery&&latestReading(row);
+    const state=latest===row.other&&latest?{...row,...latest,updatedAt:latest.at}:row;
     current={book,doc,controller,index:0,ready:false,changed:false};
     // 屏幕上只画短书名。文字仍是完整的：Windows 小窗拿它去书架上找同一本。
     const brief=book.short||shortTitle(book.title);

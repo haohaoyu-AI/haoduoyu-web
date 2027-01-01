@@ -52,6 +52,15 @@ function wasApplied(item,attempt){
   return attempt && item.revision===attempt.revision+1 &&
     ['chapter','offset','progress','saved'].every(k=>item[k]===attempt[k]);
 }
+// 云盘的 updatedAt 来自阅读事件。旧 state 接口的 updatedAt 只是服务器写入时间。
+export function latestReading(row){
+  const local=row.recovery||row.other;
+  if(!local)return row;
+  const a=row.readAt??(row.recovery?undefined:row.updatedAt),b=row.recovery?local.readAt:local.at;
+  const reliable=t=>Number.isSafeInteger(t)&&t>0&&t<=Date.now();
+  if(!reliable(a)||!reliable(b)||a===b)return null;
+  return a>b?row:local;
+}
 export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},scope=''}){
   const items=new Map(), sending=new Map();
   let active=null, stopped=false;
@@ -64,7 +73,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
     const seen=joinSeen(now.seen,old.seen),reach=furthest(now.reach,old.reach),more={...(seen?{seen}:{}),...(reach?{reach}:{})};
     if(!turned&&old.updatedAt>now.updatedAt)return {...old,...more};
     const met=old.from&&old.from!==now.from?{from:old.from,
-      ...(apart(old,now)?{other:{chapter:old.chapter,offset:old.offset,progress:old.progress,at:old.updatedAt,stamp:old.from}}:{})}:{};
+      ...(apart(old,now)?{other:{chapter:old.chapter,offset:old.offset,progress:old.progress,at:old.readAt??old.updatedAt,stamp:old.from}}:{})}:{};
     // 别的设备钟走得快时，也要排在它后面。
     const next={...now,...more,...met,updatedAt:Math.max(now.updatedAt,turned?old.updatedAt+1:0)};
     items.set(id,next);
@@ -88,7 +97,8 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
     },()=>notify('设备空间不足，本机进度未保存'));
   }
   function conflict(row,local){
-    const recovery=payload(local.recovery||local);
+    const prior=local.recovery||local;
+    const recovery={...payload(prior),readAt:prior.readAt};
     accept({...row,recovery});
     notify('另一台设备已更新，重新打开这本书时可选择进度');
     redraw();
@@ -147,7 +157,8 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
       return false;
     }
     // 后翻的总排在后面：别的设备钟走得快，也不会把眼前这一下当成旧的。
-    accept({...read(id),...values,updatedAt:Math.max(Date.now(),read(id).updatedAt+1),pending:true},'turned');
+    const readAt=Date.now();
+    accept({...read(id),...values,readAt,updatedAt:Math.max(readAt,read(id).updatedAt+1),pending:true},'turned');
     void flush(id);
     moved(id);
     return true;
@@ -168,10 +179,10 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
   function hold(){
     if(!scope)return;
     for(const id of loose.keys()){
-      const {chapter,offset,progress,updatedAt,reach}=items.get(id);
+      const {chapter,offset,progress,updatedAt,readAt,reach}=items.get(id);
       try{
         const held=parse(localStorage.getItem(last+id)),far=furthest(reach,held?.reach);
-        if(!(held?.updatedAt>updatedAt))localStorage.setItem(last+id,JSON.stringify({id,chapter,offset,progress,updatedAt,...(far?{reach:far}:{})}));
+        if(!(held?.updatedAt>updatedAt))localStorage.setItem(last+id,JSON.stringify({id,chapter,offset,progress,updatedAt,readAt,...(far?{reach:far}:{})}));
       }catch{/* 记不下就靠数据库那份 */}
     }
   }
@@ -182,7 +193,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
       await Promise.all(keys.map(async key=>{
         const text=localStorage.getItem(key),held=parse(text),now=held&&read(held.id);
         // 写进数据库了才划掉。数据库里已经有更新的，accept 不会拿这份盖它。
-        const kept=held?.updatedAt>now?.updatedAt&&!now.recovery?await accept({...now,...held,reach:furthest(held.reach,now.reach),saved:true,pending:true},'kept'):true;
+        const kept=held?.updatedAt>now?.updatedAt&&!now.recovery?await accept({...now,...held,readAt:held.readAt??held.updatedAt,reach:furthest(held.reach,now.reach),saved:true,pending:true},'kept'):true;
         if(kept&&localStorage.getItem(key)===text)localStorage.removeItem(key);
       }));
     }catch{/* 认不出就不用 */}
@@ -221,7 +232,11 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
     }
     const merge=(old=empty(id))=>{
       const seen=joinSeen(old.seen,place.seen),reach=furthest(old.reach,place.reach),both={...(seen?{seen}:{}),...(reach?{reach}:{})};
-      if(old.updatedAt<=at){const {other:_,...rest}=old;return {...rest,...place,...both,saved:true,pending:false};}
+      const before=old.readAt??old.updatedAt;
+      if(old.updatedAt<=at&&(before<place.updatedAt||before===place.updatedAt&&(!apart(old,place)||place.other))){
+        const {other:_,...rest}=old;
+        return {...rest,...place,...both,readAt:place.updatedAt,saved:true,pending:false};
+      }
       return {...old,...both,...(place.from?{from:place.from}:{}),
         ...(place.from&&place.from!==old.from&&apart(old,place)?{other:{chapter:place.chapter,offset:place.offset,progress:place.progress,at:place.updatedAt,stamp:place.from}}:{})};
     };
