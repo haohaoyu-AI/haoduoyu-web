@@ -829,7 +829,7 @@ async function bootstrap(){
   napper.onclick=()=>{
     if(tutor.close())return;
     const current=shelf.find(b=>category(b)==='在读'&&b.now.progress>0&&b.now.progress<100&&b.now.at);
-    openDesk({ui,mind,shelf,current,ask,check});
+    openDesk({ui,mind,shelf,current,ask,check,chapter:id=>sync.read(id).chapter,preferences});
   };
   function ask(){
     if(tutor.close())return;

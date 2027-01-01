@@ -1,9 +1,9 @@
 import {button,el} from './common.mjs';
 import {readerRequest} from './chat.mjs';
 
-const names={refresh:'查看近况',pause:'暂停',resume:'恢复',update:'立即更新',priority:'优先读',read:'立即读',pauseBook:'暂停这本',resumeBook:'恢复这本',reread:'重读',backfill:'补读',forbid:'禁止读这篇',settings:'保存安排'};
+const names={bookDetails:'查看章节笔记',journalDetails:'查看当天详情',refresh:'查看近况',pause:'暂停',resume:'恢复',update:'立即更新',priority:'优先读',read:'立即读',pauseBook:'暂停这本',resumeBook:'恢复这本',reread:'重读',backfill:'补读',forbid:'禁止读这篇',settings:'保存安排'};
 const status={paused:'已暂停',running:'正在工作',idle:'空闲',failed:'执行失败',done:'已应用或排队',pending:'待处理',read:'已读',organized:'已整理',unread:'未读',forbidden:'禁读',waiting:'等待读取',partial:'已读部分',complete:'已读完'};
-const reasons={invalid:'参数不适用',paused:'已暂停',disabled:'未开启或未授权',missing:'找不到资料',busy:'正在处理其他任务',failed:'处理失败',quota:'额度不足','cli-quota':'模型额度不足','cli-login':'模型需要重新登录'};
+const reasons={'等待调度':'等待调度','日记版本未核实':'日记版本未核实','上次更新未完成':'上次更新未完成',invalid:'参数不适用',paused:'已暂停',disabled:'未开启或未授权',missing:'找不到资料',busy:'正在处理其他任务',failed:'处理失败',quota:'额度不足','cli-quota':'模型额度不足','cli-login':'模型需要重新登录'};
 const label=(map,k)=>Object.hasOwn(map,k)?map[k]:'未知';
 const date=t=>Number.isFinite(new Date(t).getTime())&&t?new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'时间未知';
 const today=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
@@ -22,13 +22,13 @@ function list(parent,items,title){
   for(const s of items||[])if(typeof s==='string')parent.append(line(s,''));
   if(!items?.length)parent.append(line('暂无记录'));
 }
-export function openDesk({ui,mind,shelf,current,ask,check}){
+export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
   const dialog=ui.$('panel'),root=el('section',null,'reader-desk'),head=group(),tabs=group(),body=el('div'),message=line('');
   const controller=new AbortController(),signal=AbortSignal.any([controller.signal,ui.signal]);
   const active=()=>!signal.aborted&&dialog.open&&root.isConnected;
   const books=new Map(shelf.map(b=>[b.id,b.title]));
   const bookName=id=>books.get(id)||'书名未知';
-  let tab='近况',month=today().slice(0,7),data={},snap={},busy=false;
+  let tab='近况',month=today().slice(0,7),data={},snap={},busy=false,detail;
   dialog.addEventListener('close',()=>controller.abort(),{once:true});
   message.setAttribute('role','status');
   head.append(button('问小书童',()=>{dialog.close();ask();},'line'),button('性格与记忆',()=>mind.manage({bookId:''}),'line'));
@@ -38,17 +38,18 @@ export function openDesk({ui,mind,shelf,current,ask,check}){
   const request=(path,body)=>readerRequest(signal,data.grant,path,body);
   async function load(action,args={}){
     if(busy||!active())return;
-    busy=true;message.hidden=false;
+    busy=true;message.hidden=false;detail=null;
+    let ticket;
     message.textContent=action?'正在提交…':'正在查看近况…';
     try{
       if(await check(signal)!==true||!active())throw Error();
       if(!action){
         data=await request('?desk=1');
-        if(data.available&&data.receipt?.state!=='pending'&&!data.snapshot)action='refresh';
+        if(data.available&&data.receipt?.state!=='pending')action='refresh';
       }
       if(action&&active()){
         const id=crypto.randomUUID();
-        await request('/desk',{base:data.base,id,action,...args});
+        ticket=await request('/desk',{base:data.base,id,action,...args});
         data={...data,base:id,receipt:{action,state:'pending',at:Date.now()},snapshot:null};
       }
       // 仅打开或操作后的短暂等待，关闭即停止，网络失败不自动重发。
@@ -57,11 +58,17 @@ export function openDesk({ui,mind,shelf,current,ask,check}){
         message.textContent='等待书童回执…';
         await new Promise(resolve=>setTimeout(resolve,wait));
         if(!active())return;
-        data=await request('?desk=1');
+        data=await request('?desk=1'+(ticket?'&receipt='+ticket.id:''));
       }
       if(!active())return;
+      if(ticket?.secret&&data.base===ticket.id&&data.receipt?.state==='done'){
+        try{
+          const result=await request('/desk',{action:'claim',id:ticket.id,secret:ticket.secret});
+          if(active())detail=result.details;
+        }catch{/* 旧资料、已领取或已撤权，不保留正文 */}
+      }
       snap=data.snapshot||{};
-      message.textContent=!data.available?'工作状态未知，暂未接通书桌。':!data.snapshot?'暂无最新记录，请稍后再查看。':'';
+      message.textContent=ticket?.secret&&!detail?'未取得有效详情，请重新查看。':data.receipt?.state==='failed'?'未执行 · '+label(reasons,data.receipt.why):!data.available?'工作状态未知，暂未接通书桌。':!data.snapshot?'暂无最新记录，请稍后再查看。':'';
     }catch(e){
       data={};snap={};
       message.textContent=e.code==='CHAT_DEVICE'?'请先开通这台设备的鱼搭子聊天。':action?'结果未知，请重新查看，未自动重试。':'暂时无法查看，工作状态未知。';
@@ -86,13 +93,13 @@ export function openDesk({ui,mind,shelf,current,ask,check}){
     const row=group(),r=data.receipt;
     body.append(el('h3','工作状态 · '+label(status,snap.state)));
     if(snap.at)body.append(line(date(snap.at)+' · 北京时间'));
-    if(snap.current)body.append(line('正在读《'+bookName(snap.current)+'》',''));
+    body.append(line('当前在读 · '+(snap.current?'《'+bookName(snap.current)+'》':'未知'),''));
     if(snap.why)body.append(line('原因 · '+label(reasons,snap.why)));
     control(row,snap.state==='paused'?'resume':'pause');
     control(row,'update');
-    row.append(button('重新查看',()=>load(),'line'));
+    row.append(button('重新查看',()=>load(data.available&&data.receipt?.state!=='pending'?'refresh':undefined),'line'));
     body.append(row);
-    if(current){
+    if(current&&/^local-[a-f0-9]{64}$/.test(current.id)){
       const priority=group();
       control(priority,'priority',{book:current.id},'优先当前书');
       if(priority.childElementCount)body.append(line('最近在读《'+current.title+'》'),priority);
@@ -111,7 +118,11 @@ export function openDesk({ui,mind,shelf,current,ask,check}){
         const study=data.study?.[id],item=snap.books?.[id],details=el('details'),row=group();
         const progress=study?.total?' · '+study.read+'/'+study.total+' 章':'';
         details.append(el('summary',title+' · '+label(status,study?.state)+progress+(item?.paused?' · 已暂停':'')+(item?.priority?' · 优先':'')));
-        list(details,item?.notes,'书童笔记');
+        if(item?.notes?.length)list(details,item.notes,'整理进度');
+        const n=chapter(id);
+        if(n>0&&snap.actions?.includes('bookDetails'))control(row,'bookDetails',{book:id,chapter:n});
+        else details.append(line('暂无可查看的章节笔记'));
+        if(detail?.book===id){details.open=true;list(details,detail.notes,'已读章笔记');}
         if(/^local-[a-f0-9]{64}$/.test(id))for(const k of ['priority','read',item?.paused?'resumeBook':'pauseBook','reread'])control(row,k,{book:id});
         details.append(row.childElementCount?row:line('这本书暂未接通阅读安排'));
         results.append(details);
@@ -161,8 +172,16 @@ export function openDesk({ui,mind,shelf,current,ask,check}){
       const row=el('details');
       row.append(el('summary',(item.created_at?date(item.created_at):item.date)+(journal?'':' · '+label(status,item.state))));
       if(journal){
-        list(row,item.read,'读过');list(row,item.ideas,'新的认识');list(row,item.questions,'想和你聊');
-      }else list(row,item.memory,'关联记忆');
+        const full=detail?.date===item.date?detail:null;
+        if(full)row.open=true;
+        list(row,full?.read||item.read,'读过');
+        if(full){list(row,full.ideas,'新的认识');list(row,full.questions,'想和你聊');}
+        else {
+          list(row,item.ideas,'整理进度');
+          control(row,'journalDetails',{entry:item.date});
+          if(!snap.actions?.includes('journalDetails'))row.append(line('具体认识和问题未知'));
+        }
+      }else list(row,item.memory,'关联记忆整理情况');
       body.append(row);
     }
   }
@@ -190,12 +209,13 @@ export function openDesk({ui,mind,shelf,current,ask,check}){
   function draw(){
     tabs.replaceChildren();body.replaceChildren();
     for(const [name,render] of Object.entries({'近况':overview,'书籍':library,'日记':calendar,'碎碎念':history,'学习日记':history,'安排':settings})){
-      const pick=button(name,()=>{tab=name;draw();});
+      const pick=button(name,()=>{detail=null;tab=name;draw();});
       pick.setAttribute('aria-pressed',String(name===tab));tabs.append(pick);
       if(name===tab)render();
     }
     message.hidden=!message.textContent;
   }
+  dialog.addEventListener('close',()=>{root.replaceChildren();detail=null;},{once:true});
   draw();message.hidden=false;void load();
 }
 

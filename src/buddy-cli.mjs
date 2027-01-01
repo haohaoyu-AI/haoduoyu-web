@@ -143,9 +143,9 @@ export function studyMap(desk,device,now=Date.now()){
 }
 async function readerPage(db,owner,request,device){
   const query=new URL(request.url).searchParams;
-  if(query.size===1&&query.get('desk')==='1'){
+  if(query.get('desk')==='1'&&(query.size===1||query.size===2&&uuid.test(query.get('receipt')))){
     const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)).first();
-    return deskPage(db,owner,device,desk,studyMap(desk,device));
+    return deskPage(db,owner,device,desk,studyMap(desk,device),query.get('receipt'));
   }
   if(query.has('study')){
     const id=query.get('study');

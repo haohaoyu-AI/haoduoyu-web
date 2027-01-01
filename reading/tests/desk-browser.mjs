@@ -55,6 +55,6 @@ try{
     await btn('性格与记忆').click();await p.getByLabel('相处方式').waitFor();
     await p.click('#close');await p.close();
   }
-  assert.deepEqual(errors,[]);assert.deepEqual(actions.map(x=>x.action),['refresh','pause']);
+  assert.deepEqual(errors,[]);assert.deepEqual(actions.map(x=>x.action),['refresh','pause','refresh']);
 }finally{await browser.close();await close();}
 

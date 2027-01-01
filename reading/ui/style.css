@@ -909,7 +909,7 @@ dialog:has(.reader-desk){width:min(590px,95vw)}
 .reader-desk label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0}
 .reader-desk input,.reader-desk select{max-width:63%;min-width:0;padding:8px;color:inherit;font:inherit;background:var(--fill);border-radius:var(--nook)}
 .reader-desk input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}
-.reader-desk .desk-days{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;gap:4px;margin:16px 0}
+.reader-desk .desk-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;gap:4px;margin:16px 0}
 .reader-desk .desk-days button{border-radius:var(--nook);padding:5px 0;background:var(--fill)}
 .reader-desk .desk-days small{display:block;color:var(--muted);font-size:12px}
 .reader-desk .desk-days button:focus{outline:2px solid var(--accent)}
