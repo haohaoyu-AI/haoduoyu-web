@@ -86,5 +86,53 @@ try{
     }finally{close();}
     console.log('✓ '+width+' 书童讲书、自动续讲、暂停追问与回原文');
   }
+
+  // 生成中关窗：按讲解任务编号发送一次取消，不误停独立翻译，关闭后无迟到回填。
+  for(const [width,hasTouch] of [[1440,false],[360,true]]){
+    const cancelled=[];
+    const {drive,tutor,origin,close}=await startPreview(0,{answer});
+    tutor.models=['cli-sonnet','cli-astra'];
+    drive.file('river','江畔小记 - 小舟.txt',['书名：江畔小记','作者：小舟','第一章 渡口',...paragraphs].join('\n'));
+    try{
+      const page=await browser.newPage({viewport:{width,height:hasTouch?780:860},hasTouch,isMobile:hasTouch});
+      page.setDefaultTimeout(8000);
+      page.on('pageerror',err=>errors.push(err.message));
+      await page.route('**/api/v1/buddy/chat/reader/cancel',async route=>{
+        cancelled.push(route.request().postDataJSON()?.id||'');
+        await route.continue();
+      });
+      let holdLecture=true;
+      await page.route('**/api/v1/buddy/chat/reader?*',async route=>{
+        if(holdLecture)await new Promise(r=>setTimeout(r,1500));
+        await route.continue();
+      });
+      await page.goto(origin+'/reading/');
+      await page.getByRole('button',{name:'阅读《江畔小记》',exact:true}).click();
+      await page.locator('#text p').first().waitFor();
+      await page.waitForTimeout(300);
+
+      await page.locator('#reader-tutor').click();
+      const box=page.locator('.tutor:not([hidden])');
+      await box.waitFor();
+      await box.locator('.lecture-toggle').click();
+      const startLen=tutor.asked.length;
+      for(let i=0;i<30&&tutor.asked.length===startLen;i++)await page.waitForTimeout(50);
+      const lectureId=tutor.asked.at(-1).body.id;
+      await page.waitForTimeout(250);
+      await box.getByRole('button',{name:'关闭小书童'}).click();
+      await page.waitForTimeout(600);
+      assert.deepEqual(cancelled,[lectureId],'生成中关窗只按讲解任务编号发送一次取消');
+      assert.equal(await box.count(),0,'关窗后无讲解卡回填');
+
+      // 关窗取消不影响独立逐句翻译照常工作
+      holdLecture=false;
+      await page.locator('#translate').click();
+      await page.locator('#text p').first().locator('[data-gloss]').first().waitFor();
+      assert.deepEqual(cancelled,[lectureId],'独立逐句翻译未被误停');
+
+      await page.close();
+    }finally{close();}
+    console.log('✓ '+width+' 生成中关窗取消讲书且不误停独立翻译');
+  }
   assert.deepEqual(errors,[]);
 }finally{await browser.close();}

@@ -207,8 +207,9 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
       let sent=false,shown='';
       const writing=()=>shown?'正在写…':'正在想…';
       signal.addEventListener('abort',quit,{once:true});
+      spec.lesson?.controller.signal.addEventListener('abort',quit,{once:true});
       // 先不看了，再请网站把正在写的这一句停掉。还在排队的没有发出去，停下就不发。
-      stop=()=>{quit();if(sent)void Promise.resolve(chat.halt?.()).catch(()=>{});};
+      stop=()=>{quit();if(sent&&!spec.lesson)void Promise.resolve(chat.halt?.()).catch(()=>{});};
       if(spec.lesson)spec.lesson.stop=stop;
       node.setAttribute('aria-busy','true');
       try{
@@ -252,7 +253,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
           pet?.mood('think');
           once();
           answer=await chat.ask(fields,{stop:stopped,fresh,pace,only:back,privateAnswer:item.personal,
-            consent:item.personal?contextual.consent:null,
+            consent:item.personal?contextual.consent:null,cancelOnAbort:!!spec.lesson,
             tell:message=>{
               if(stopped.aborted)return;
               sent||=!message.startsWith('排队');
@@ -284,6 +285,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
         busy=false;
         if(spec.lesson)spec.lesson.stop=null;
         signal.removeEventListener('abort',quit);
+        spec.lesson?.controller.signal.removeEventListener('abort',quit);
         if(!signal.aborted)showModels();
       }
     }

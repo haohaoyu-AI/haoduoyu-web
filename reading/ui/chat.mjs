@@ -236,7 +236,7 @@ export function createChat({scope,check,signal}){
       if(age>=245000)pause=Math.min(pause*2,30000);
     }
   }
-  async function send(fields,text,key,{tell,stop,grow,pace,only,privateAnswer,consent}){
+  async function send(fields,text,key,{tell,stop,grow,pace,only,privateAnswer,consent,cancelOnAbort=false}){
     let entry=receipt.read(key);
     // 只是接着取的，轮到时回执已经没有了，就由本人决定，不替他再问。
     if(!entry&&only){
@@ -247,7 +247,10 @@ export function createChat({scope,check,signal}){
     const watch=()=>{
       const one={key,entry,watched:true};
       running.set(entry.id,one);
-      stop.addEventListener('abort',()=>{one.watched=false;},{once:true});
+      stop.addEventListener('abort',()=>{
+        one.watched=false;
+        if(cancelOnAbort&&live&&running.has(entry.id))void cancel(entry.id,key);
+      },{once:true});
     };
     try{
       if(!entry){
@@ -287,7 +290,7 @@ export function createChat({scope,check,signal}){
   }
   // fields：书名、章节、摘录、问题。再问同一句时优先用答过的；fresh 只在本人点「重新回答」时用。
   // grow(目前全文)：还没写完时反复调用。pace：quick 短问快答，deep 想深一点。
-  async function ask(raw,{stop=signal,tell=()=>{},fresh=false,grow=()=>{},pace='quick',only=false,privateAnswer=false,consent=null}={}){
+  async function ask(raw,{stop=signal,tell=()=>{},fresh=false,grow=()=>{},pace='quick',only=false,privateAnswer=false,consent=null,cancelOnAbort=false}={}){
     const fields=Object.fromEntries(Object.entries(raw).map(([name,value])=>[name,plain(value)]));
     const text=readingQuestion(fields);
     if(!text)throw fault('这段太长了，少选一点再问');
@@ -297,7 +300,7 @@ export function createChat({scope,check,signal}){
       if(old)return {...old,cached:true};
     }
     // 服务端同一时间只接一句，本页先排好队。取消这一句不影响后面的。
-    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,only,privateAnswer,consent,pace:pace==='deep'?'deep':'quick'});});
+    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,only,privateAnswer,consent,cancelOnAbort,pace:pace==='deep'?'deep':'quick'});});
     if(!receipt.read(key))tell('排队中…');
     else{
       const leave=()=>wanted.delete(key);
