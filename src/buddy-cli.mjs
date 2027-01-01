@@ -154,6 +154,7 @@ export async function receipt(db,owner,model,request,query,device){
     if(now!==at)row=await read();
   }
   if(!row)return reply({id,found:false});
+  if(row.role==='mark'&&row.state==='cli-cancelled')return reply({id,found:true,state:'cancelled',why:'stopped'});
   const [message,answer]=visible(row,Date.now()),{partial}=rowMeta(row);
   if(partial&&message.state==='failed')await db.prepare('UPDATE matrix_buddy_chat SET meta_json='+settled+' WHERE id=?').bind(key).run();
   return reply({id,found:true,model:message.model,state:message.state,why:message.why,

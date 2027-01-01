@@ -1333,9 +1333,11 @@ test('书房边写边出：开着书才长等待，半截按序号交、只给�
   assert.equal((await ask(queued)).status,200,'停下以后马上能问');
   assert.deepEqual((await me.chat('POST','/reader/cancel',{id:queued})).data,{cancelled:true});
   assert.equal((await read(queued)).data.state,'cancelled');
-  // 取消先于入队到达：记下取消意图，阻止迟到的同编号入队和接单台拉取。
+  // 取消先于入队到达：记下取消意图，阻止迟到的同编号入队和接单台拉取；同设备查回执返回明确终态 cancelled，跨设备仍隔离。
   const early=randomUUID();
   assert.deepEqual((await me.chat('POST','/reader/cancel',{id:early})).data,{cancelled:true});
+  assert.deepEqual((await read(early)).data,{id:early,found:true,state:'cancelled',why:'stopped'});
+  assert.deepEqual((await other.chat('GET','/reader?id='+early)).data,{id:early,found:false});
   assert.equal((await ask(early)).status,409);
   assert.deepEqual((await poll(1)).data.items,[]);
   // 书房在写的时候，直聊照常发、照常取，也不收半截。
