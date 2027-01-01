@@ -55,7 +55,7 @@ export function studyPreferences({store,remote,notify,signal,changed}){
     if(busy){repeat=true;return run;}
     return run=send();
   }
-  async function save(entries,resolve){
+  async function save(entries,resolve,guard){
     if(signal.aborted)return false;
     if(!entries.every(([key,value])=>legalPreference(key,value)))throw new Error('书房信息格式不正确');
     const before=state;
@@ -64,15 +64,20 @@ export function studyPreferences({store,remote,notify,signal,changed}){
       const map=new Map(data.pending.map(c=>[c.key,c]));
       for(const [key,value] of entries){
         const old=current(data,key),was=current(before,key);
+        if(guard&&old?.stamp!==guard.expected){stale=true;return data;}
         if(!resolve&&old?.stamp!==was?.stamp&&JSON.stringify(old?.value)!==JSON.stringify(was?.value)){
           stale=true;return data;
         }
-        map.set(key,{key,value,base:data.items[key]?.stamp||'',stamp:crypto.randomUUID()});
+        const stamp=crypto.randomUUID();
+        if(guard)guard.written=stamp;
+        map.set(key,{key,value,base:data.items[key]?.stamp||'',stamp});
       }
       return {...data,pending:[...map.values()],conflicts:data.conflicts.filter(c=>!resolve||c.stamp!==resolve)};
     });
+    if(signal.aborted)return false;
     if(stale)throw new Error('另一个窗口刚改过，请再确认一次');
-    void refresh();
+    if(guard)await refresh();
+    else void refresh();
     return true;
   }
   return {get,all,save,refresh,synced:key=>seen&&!state.pending.some(c=>c.key===key)&&!state.conflicts.some(c=>c.key===key),stamp:key=>current(state,key)?.stamp,verified:()=>seen&&!state.pending.some(c=>c.key==='tutor'),
