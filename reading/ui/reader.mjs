@@ -48,7 +48,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     }
   }
   const show=value=>prefs.script==='cn'&&converter?converter(value):value;
-  let current,rendering,timer,reflow,touch,followPage,marks=[];
+  let current,rendering,timer,reflow,touch,marks=[];
   // 最近一小会儿每次看到的是哪几段的哪一截。一直在屏幕上停够这么久的才算读过，一晃而过的不算。
   let watch=0,trail=[],chosenLine,hoverLine,hoverTimer,flashTimer,resumePin;
   function dismissPin(){
@@ -350,7 +350,6 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     if(!current||!Number.isInteger(index)||!current.doc.chapters[index])return;
     if(current.doc.renderPage)remember();
     parallel.reset();
-    followPage?.(true);
     $('translate').hidden=!textual();
     text.dataset.tone=prefs.tone;
     // 本人翻章、拖进度条，算翻动过。
@@ -431,8 +430,6 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     menu.look();
     void decorate();
     if(explicit||moved)schedule();
-    followPage?.();
-    parallel.schedule();
     arm();
     return true;
   }
@@ -676,21 +673,15 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     }catch(error){notify(error.message);}
     finally{marking=false;if(current)showSpot();}
   }
-  const canFollow=()=>current?.ready&&textual()&&!root.hidden&&!document.hidden&&!app.dataset.paused&&
-    !$('panel').open&&!companion.active&&!menu.open&&!chapterRange(text);
   const parallel=inlineTranslation({
     chat,text,button:$('translate'),notify,
     screen(){
-      if(!canFollow())return;
-      const area=onScreen();
-      area.bottom=Math.min(area.bottom,tutor.top?.()??Infinity);
-      return area;
+      if(!current?.ready||!textual()||document.hidden||app.dataset.paused||app.dataset.tutor||$('panel').open||chapterRange(text))return;
+      return onScreen();
     },
     context:()=>({title:current.book.title.slice(0,300),chapterTitle:current.doc.chapters[current.index].title.slice(0,300)}),
     layout(change,wrapped){
-      const still=unmoved();
       hold(change,true);
-      if(still)Object.assign(parked,{still:view.scrollTop,restyled:true});
       current.top=view.scrollTop;
       tall=view.scrollHeight;
       if(wrapped){
@@ -760,9 +751,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
       row('文字','script',[['original','原文'],['cn','简体']]);
       if(textual()){
         const group=el('div',null,'option-row');
-        const label=el('span','逐句翻译');
-        label.title='快捷键 T';
-        group.append(label);
+        group.append(el('span','逐句翻译'));
         for(const [enabled,name] of [[false,'关'],[true,'开']]){
           const toggle=button(name,()=>{
             $('panel').close();
@@ -848,7 +837,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     const pane=onScreen();
     pane.bottom=Math.min(pane.bottom,tutor.top?.()??Infinity);
     return onPage(pane,chosenLine,Date.now()-hoverLine?.at<15000?hoverLine:null,pins,shownFrom)
-      .map(p=>({...p,chapter:current.index,chapterTitle:current.doc.chapters[current.index].title,offset:position().offset}));
+      .map(p=>({...p,chapter:current.index,chapterTitle:current.doc.chapters[current.index].title}));
   }
   // 书里的「小书童」按钮：对着整本已经读过的部分。
   function openBook(start=''){
@@ -871,21 +860,18 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     let options=currentText(),delay;
     const location=textual()?{
       list:()=>options,
-      update:()=>{options=canFollow()?currentText():[];},
       light:choice=>{if(choice.chapter===current.index)showRange(choice,false,2900);},
       listen:(refresh,signal)=>{
-        // 真实滚动停稳后再换段。排入译文产生的滚动已由 layout 对齐，不算翻动。
-        followPage=(reset=false)=>{
+        const readAgain=()=>{
           clearTimeout(delay);
-          if(reset){options=[];refresh();return;}
           delay=setTimeout(()=>{
-            if(signal.aborted||!canFollow()||current.doc!==doc)return;
-            location.update();
-            refresh();
-          },480);
+            if(signal.aborted||!current?.ready||current.doc!==doc||app.dataset.paused)return;
+            options=currentText();refresh();
+          },240);
         };
-        text.addEventListener('click',()=>followPage(),{signal});
-        signal.addEventListener('abort',()=>{clearTimeout(delay);followPage=null;},{once:true});
+        view.addEventListener('scroll',()=>{if(current?.index!==index||view.scrollTop!==still)readAgain();},{signal,passive:true});
+        text.addEventListener('click',readAgain,{signal});
+        signal.addEventListener('abort',()=>clearTimeout(delay),{once:true});
       }
     }:null;
     beside(()=>hold(()=>tutor.open({kind:'book',source,start,tools,location,background:()=>recent(3000)}),true));
@@ -900,8 +886,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     const before=range?.getBoundingClientRect().top;
     const done=readSeen(sync.read(current.book.id).seen).get(current.index)||[],lines=Array.from(text.querySelectorAll('p'),p=>p.textContent);
     const context=pick.context&&contextOf(lines,pick,i=>done.some(([from,to])=>from<=i&&i<=to),unbroken);
-    tutor.open({source:place(pick),kind,sentence:pick.sentence,context:context||'',chapter:chapterText(),who:who(pick),
-      lectureFromPick:textual()?()=>{tutor.close();openBook('讲书');}:null});
+    tutor.open({source:place(pick),kind,sentence:pick.sentence,context:context||'',chapter:chapterText(),who:who(pick)});
     clearRange(text);
     if(!range)return;
     paint({pick:pick.ranges||[range]});
@@ -937,7 +922,6 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
   document.addEventListener('selectionchange',()=>{
     const range=current?.ready&&textual()&&supported()&&chapterRange(text);
     if(range)paint({sel:[range.cloneRange()]});else erase('sel');
-    if(!range&&text.hasAttribute('data-picked')){parallel.schedule();followPage?.();}
     text.toggleAttribute('data-picked',!!range);
   },{signal});
   const menu=createPickMenu({ui,text,scroller:view,act,pane:()=>bars.pane(true),pick:range=>excerpt(text,range),
@@ -1014,7 +998,6 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     if(!current?.ready||app.dataset.paused)return;
     if(!unmoved())parked=null;
     if(current.top===view.scrollTop)return;
-    followPage?.();
     // 换字号会带着位置跳，那不是读过去的。
     if(tall===view.scrollHeight){chosenLine=hoverLine=null;clearTimeout(hoverTimer);}
     if(tall===view.scrollHeight)passed((view.scrollTop-current.top)/(view.clientHeight||1));
@@ -1042,11 +1025,6 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     const noFocus=ui.root===document&&e.target===document.body&&!document.querySelector('dialog[open]');
     if(!current||root.hidden||(!root.contains(e.target)&&!noFocus)||$('panel').open||e.defaultPrevented||
       e.isComposing||e.metaKey||e.altKey||e.ctrlKey||e.shiftKey||e.target===seek)return;
-    if((e.key==='t'||e.key==='T')&&!e.repeat&&e.keyCode!==229&&!app.dataset.paused&&!companion.active&&
-      !e.target?.isContentEditable&&!e.target?.closest?.('input,textarea,select,[role=textbox],[contenteditable],dialog')&&canFollow()){
-      e.preventDefault();
-      switchTranslation();
-    }
     if(e.key==='Escape'&&!e.repeat){
       e.preventDefault();
       if(menu.open){menu.hide();clearRange(text);}
@@ -1062,11 +1040,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
       go(current.index+(e.key==='ArrowLeft'?-1:1)*(current.doc.rtl?-1:1));
     }
   },{signal});
-  $('panel').addEventListener('close',()=>{parallel.schedule();followPage?.();},{signal});
-  document.addEventListener('visibilitychange',()=>{
-    if(document.hidden)remember();
-    else {arm();followPage?.();parallel.schedule();}
-  },{signal});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();else arm();},{signal});
   window.addEventListener('pagehide',()=>{remember();sync.hold();},{signal});
   phone.addEventListener('change',()=>{if(current)restyle(false);},{signal});
   window.addEventListener('resize',()=>{
@@ -1081,7 +1055,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
       if(kept===parked){kept.still=view.scrollTop;meter();}
       else if(!parked)view.scrollTop=kept.at.offset*Math.max(0,view.scrollHeight-view.clientHeight);
     },150);
-    else if(current?.ready){meter();arm();parallel.schedule();}
+    else if(current?.ready){meter();arm();}
   },{signal});
   return {open,exit,prepare,locate,go,dress,undress,showBars:()=>bars.top(),active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
     // 小书童关上时排版宽度会变。盯住屏幕最上面那个字，变完停回原处，再去掉临时标出的那句。
@@ -1104,14 +1078,13 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
         current.top=view.scrollTop;
         current.paused=null;
       }
-      view.focus({preventScroll:true});arm();meter();followPage?.();parallel.schedule();
+      view.focus({preventScroll:true});arm();meter();
     },
     around(change){
       const back=current&&unmoved()?parked:null;
       if(back)remember();
       parked=null;
       hold(()=>{change();erase('pick');},true);
-      parallel.schedule();
       // 按页看的书认不出最上面是哪个字，照比例放。
       if(back&&!back.word)view.scrollTop=back.at.offset*Math.max(0,view.scrollHeight-view.clientHeight);
       else if(back&&!back.restyled&&view.clientWidth===back.width)view.scrollTop=back.top;

@@ -13,7 +13,6 @@ export function translations(text,count,final=true){
   }
   return final&&out.length!==count?null:out;
 }
-const idleTitle='逐句翻译（T）',busyTitle='正在逐句翻译，点一下或按 T 关闭';
 // 只译屏幕里停下来的句子。切章节、关掉或离开书时，旧的应答不能再动页面。
 export function inlineTranslation({chat,text,button,notify,screen,layout,context}){
   let active=false,controller,timer,busy=false,failed=false;
@@ -26,7 +25,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     if(leave){active=false;bad.clear();}
     button.setAttribute('aria-pressed',String(active));
     button.removeAttribute('aria-busy');
-    button.title=idleTitle;
+    button.title='逐句翻译';
   }
   function prepare(){
     for(const p of text.querySelectorAll('p')){
@@ -64,13 +63,13 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     if(!batch.length)return;
     const quote=batch.map((span,i)=>'【'+(i+1)+'】'+span.textContent.trim()).join('\n');
     if(quote.length>4000){failed=true;return notify('这句过长，请选一小段问书童');}
-    const mine=controller=new AbortController(),{signal}=mine;
+    const {signal}=controller=new AbortController();
     busy=true;
     button.setAttribute('aria-busy','true');
-    button.title=busyTitle;
+    button.title='正在逐句翻译，点一下关闭';
     let shown=0;
     function render(rows){
-      if(!active||!rows||signal.aborted||controller!==mine||!text.contains(batch[0]))return;
+      if(!rows||signal.aborted||!text.contains(batch[0]))return;
       if(rows.length===shown&&rows.every((v,i)=>batch[i].dataset.gloss===v))return;
       layout(()=>{
         rows.forEach((s,i)=>batch[i].dataset.gloss=s);
@@ -81,7 +80,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     try{
       const answer=await chat.ask({...context(),quote,question},{stop:signal,fresh:bad.has(quote),
         grow:part=>render(translations(part,batch.length,false))});
-      if(!active||signal.aborted||controller!==mine)return;
+      if(signal.aborted)return;
       const rows=translations(answer.text,batch.length);
       if(!rows){
         bad.add(quote);
@@ -90,19 +89,16 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
       bad.delete(quote);
       render(rows);
     }catch(error){
-      if(!active||signal.aborted||controller!==mine)return;
+      if(signal.aborted)return;
       render([]);
       failed=true;
       notify(error.message||'翻译中断，请重开逐句翻译');
     }finally{
-      if(controller===mine){
-        controller=null;
-        if(!signal.aborted){
-          button.removeAttribute('aria-busy');
-          button.title=idleTitle;
-          busy=false;
-          if(active)schedule();
-        }
+      if(!signal.aborted){
+        button.removeAttribute('aria-busy');
+        button.title='逐句翻译';
+        busy=false;
+        schedule();
       }
     }
   }

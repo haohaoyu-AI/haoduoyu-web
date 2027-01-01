@@ -69,7 +69,7 @@ async function read(p){
 async function ask(p,what,n){
   await p.locator('.tutor textarea').fill(what);
   await btn(p,'问').click();
-  await p.locator('.answer-tools button[aria-expanded]').nth(n-1).waitFor();
+  await p.locator('.answer-tools').getByText('存笔记',{exact:true}).nth(n-1).waitFor();
 }
 const measure=(p,fn)=>p.evaluate('('+fn+')(document.querySelector(".reading-host")?.shadowRoot||document)');
 const waitSync=async p=>{await p.evaluate(()=>dispatchEvent(new Event('online')));await p.waitForTimeout(1900);};
@@ -159,7 +159,7 @@ try{
   assert.equal(tutor.asked.length,0,'没选字且有多个候选时，先确认');
   await shot(p,'12-choose');
   await p.locator('.point-options button').filter({hasText:'苏轼和苏辙'}).click();
-  await p.locator('.answer-tools button[aria-expanded]').first().waitFor();
+  await p.locator('.answer-tools').getByText('存笔记',{exact:true}).first().waitFor();
   assert.match(tutor.asked.at(-1).body.quote,/苏轼和苏辙/);
   await btn(p,'关闭小书童').click();
   await clickLine(p,4);

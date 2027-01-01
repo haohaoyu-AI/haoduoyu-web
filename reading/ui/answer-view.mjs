@@ -1,4 +1,4 @@
-// 把回答排成一眼能看懂的样子：核心回答最醒目，要点紧跟，说明接在下面。
+// 把回答排成一眼能看懂的样子：核心回答最醒目，要点紧跟，其余收进「展开看看」。
 // 模型没按格式写时照常全部显示，不丢字。写的过程中反复调用，只补新写出来的字，不重画，正在选的字不会被冲掉。
 import {el} from './common.mjs';
 import {pairLines} from './translation.mjs';
@@ -32,7 +32,7 @@ const lead=line=>{
   return [[core.length>90?'core long':'core',core],...(more?[['line',more]]:[])];
 };
 /**
- * 看懂一段回答。blocks 是一眼要看到的，每块写成 [样子, 文字, 词条]；rest 是紧跟在后面的说明。
+ * 看懂一段回答。blocks 是一眼要看到的，每块写成 [样子, 文字, 词条]；rest 收起来，label 是那一行写什么。
  * shape：core 一句话加要点，或逐句的译文；word 读音和意思；list 每行一个；asks 都是问题；whole 整段照放。
  */
 export function readAnswer(text,shape='core'){
@@ -57,7 +57,7 @@ export function readAnswer(text,shape='core'){
     if(i<lines.length)blocks.push(...lead(lines[i++].trim()));
     return rest('平常的意思');
   }
-  // 选了文言或外文：译文一句一行，全部露出来，中间空了行也不算完。末尾「说明：」下面的单独排版。
+  // 选了文言或外文：译文一句一行，全部露出来，中间空了行也不算完。只有末尾「说明：」下面的才收起。
   const said=shape==='core'&&/^\s*译文\s*[：:]\s*(.*)$/u.exec(lines[i]);
   if(said){
     if(said[1])blocks.push(['said',said[1].trim()]);
@@ -92,12 +92,14 @@ function write(node,next){
   while(same<most&&old[same]===next[same])same++;
   if(same<old.length||same<next.length)node.replaceData(same,old.length-same,next.slice(same));
 }
-export function createView(shape){
-  const node=el('div',null,'answer-text'),rest=el('div',null,'answer-rest'),more=el('p'),lines=[];
-  more.append(document.createTextNode(''));
-  rest.append(more);
+export function createView(shape,{open=false}={}){
+  const node=el('div',null,'answer-text'),rest=el('details',null,'answer-rest'),label=el('summary',''),more=el('p',''),lines=[];
+  for(const part of [label,more])part.append(document.createTextNode(''));
+  rest.append(label,more);
   rest.hidden=true;
+  rest.open=open;
   node.append(rest);
+  // 回：是不是已经写到收起来的那部分了。
   // 只在回答完成后加链接。重新回答时还原文字节点，继续增量更新。
   let linked=false;
   function link(sources,jump){
@@ -129,11 +131,6 @@ export function createView(shape){
       more.replaceChildren(document.createTextNode(''));
       linked=false;
     }
-    // 选段已经在上面。只移除可以与原书核对上的整段复述，保留回答中的引用。
-    if(quote&&shape==='core'){
-      const plain=text.replace(/^(?:选段|原文)\s*[：:]\s*/u,'');
-      if(plain.startsWith(quote)&&/^\s*\n/u.test(plain.slice(quote.length)))text=plain.slice(quote.length).trimStart();
-    }
     const found=readAnswer(text,shape);
     if(quote&&found.blocks[0]?.[0]==='said')found.blocks=pairLines(found.blocks,quote);
     else if(quote&&shape==='core'){
@@ -142,7 +139,6 @@ export function createView(shape){
       const paired=pairLines(raw,quote,true);
       if(paired!==raw){found.blocks=paired;found.rest='';}
     }
-    if(quote)found.blocks=found.blocks.filter(([kind])=>kind!=='original');
     for(const [i,[kind,words,term='']] of found.blocks.entries()){
       if(!lines[i]){
         const line=el('p'),name=el('b');
@@ -159,8 +155,10 @@ export function createView(shape){
       write(line.lastChild,words);
     }
     for(const line of lines.splice(found.blocks.length))line.remove();
+    write(label.firstChild,found.label);
     write(more.firstChild,found.rest);
     rest.hidden=!found.rest;
+    return !!found.rest&&!rest.open;
   }
   return {node,paint,link};
 }
