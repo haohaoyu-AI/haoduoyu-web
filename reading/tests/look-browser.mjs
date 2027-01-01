@@ -72,7 +72,7 @@ async function look(browser,width,height,mobile){
   await open.click();
   await title('第一章 退潮').waitFor();
   assert.equal(await page.locator('#current').textContent(),long);
-  assert.match(await page.locator('#current').evaluate(n=>getComputedStyle(n,'::before').content),/^"潮汐观察"/);
+  assert.match(await page.locator('#current').evaluate(n=>getComputedStyle(n,'::before').content),/^"《潮汐观察》"/);
 
   // 默认样子：白、黑体，电脑 21、手机 19；一行放整数个字；章号在方块里。
   const small=width<=620,wide=width>=1063,narrow=width<=860;
@@ -89,8 +89,8 @@ async function look(browser,width,height,mobile){
   assert.match(look.font,/^"Source Han Sans SC"/);
   assert.ok(look.room&&(!look.whole||look.line%look.size<.6)&&Math.abs(look.left-look.right)<1.1,JSON.stringify(look));
   assert.ok(look.line<=798.1&&look.left>=22&&(!small||look.left<=32),'左右边距 '+look.left);
-  assert.ok(Math.abs(look.no[0])<.6&&Math.abs(look.no[1]-51/47)<.03&&look.no[2],'方块在最左，章名在右 '+look.no);
-  assert.match(look.drawn,/^"一"/);
+  if(!wide)assert.ok(Math.abs(look.no[0])<.6&&Math.abs(look.no[1]-51/47)<.03&&look.no[2],'方块在最左，章名在右 '+look.no);
+  if(wide)assert.equal(look.drawn,'none');else assert.match(look.drawn,/^"一"/);
   assert.equal(look.all,'第一章 退潮');
   await shot('打开');
 
@@ -104,9 +104,9 @@ async function look(browser,width,height,mobile){
   assert.ok(all.every(t=>t.on&&t.name&&t.w>=38&&t.h>=42),JSON.stringify(all));
   if(wide){
     const rail=all.filter(t=>t.id!=='reader-tutor'),cat=all.find(t=>t.id==='reader-tutor');
-    assert.ok(rail.every(t=>t.x===rail[0].x&&t.x>=0&&t.w===t.h&&t.x+t.w<=look.middle-500),JSON.stringify(all));
+    assert.ok(rail.every(t=>t.x===rail[0].x&&t.x>=0&&t.x+t.w<=look.middle-look.sheet/2),JSON.stringify(all));
     assert.deepEqual(rail.map(t=>t.y),rail.map(t=>t.y).sort((a,b)=>a-b));
-    assert.ok(cat.x>=0&&cat.x+cat.w<=look.middle-500&&rail.every(t=>t.y>=cat.y+cat.h||t.y+t.h<=cat.y),JSON.stringify(all));
+    assert.ok(cat.x>=look.middle+look.sheet/2&&cat.x+cat.w<=width,JSON.stringify(all));
   }else assert.equal(await page.locator('#toc').evaluate(n=>!!n.closest('.pager')),narrow);
 
   // 键盘走得到每个按钮，走到时看得见。
@@ -177,28 +177,11 @@ async function look(browser,width,height,mobile){
       await page.evaluate(()=>getSelection().removeAllRanges());
     }else{
       await settled(page);
-      assert.deepEqual(await bars(page),{head:true,foot:false},'电脑上顶栏一直在，进度条平时隐去');
+      assert.deepEqual(await bars(page),{head:true,foot:true},'电脑默认常显');
       const before=await mark(page);
       await page.mouse.move(width/2,height-20);
       await page.waitForTimeout(400);
-      assert.deepEqual(await bars(page),{head:true,foot:true},'鼠标到了底部就出来');
       assert.deepEqual([await place(page,before.at),(await mark(page)).scroll],[before.y,before.scroll]);
-      await page.mouse.move(width/2,height/2);
-      await settled(page);
-      if(wide){
-        await page.locator('#tune').hover();
-        await page.waitForTimeout(400);
-        assert.deepEqual(await bars(page),{head:true,foot:false},'去点左边最下面的按钮，不叫出进度条');
-        await page.mouse.move(width/2,height/2);
-      }
-      // 从正文往下拖着选字，拖到底部不冒出来挡着。
-      await page.mouse.down();
-      await page.mouse.move(width/2+30,height-15,{steps:6});
-      await page.waitForTimeout(300);
-      assert.deepEqual(await bars(page),{head:true,foot:false},'拖着选字时不出来');
-      await page.mouse.up();
-      await page.evaluate(()=>getSelection().removeAllRanges());
-      await page.mouse.move(width/2,height/2);
     }
     await page.click('#next');
     await title('第二章 旧网').waitFor();
@@ -350,10 +333,10 @@ async function look(browser,width,height,mobile){
 
   // 选回默认就不再单独记；选过的记住，上一版认得的三项同时写成老样子。
   const choose=(name,row)=>settings(panel=>panel.locator('.option-row',{hasText:row}).getByRole('button',{name,exact:true}).click());
-  await choose('28','字号');
+  await settings(async panel=>{for(let i=look.size;i<28;i++)await panel.getByLabel('增加字号').click();});
   const big=await page.evaluate(()=>[parseFloat(getComputedStyle(document.querySelector('#text p')).fontSize),document.querySelector('.chapter-no').getBoundingClientRect().height]);
   assert.equal(big[0],28);
-  assert.ok(big[1]>(small?48:60),'章号方块跟着字号变 '+big[1]);
+  if(!wide)assert.ok(big[1]>(small?48:60),'章号方块跟着字号变 '+big[1]);
   await choose('夜间','纸张');
   await choose('宋体','字体');
   assert.match(await page.locator('#text p').first().evaluate(n=>getComputedStyle(n).fontFamily),/^"Source Han Serif SC"/);
@@ -364,7 +347,7 @@ async function look(browser,width,height,mobile){
   await page.click('#close');
   const saved=await store(page,'hdy-reading-','prefs');
   assert.deepEqual([saved.theme,saved.size,saved.line,saved.look],['night',28,undefined,{theme:'night',size:28,font:'serif'}]);
-  await choose(/^默认/,'字号');
+  await settings(async panel=>{for(let i=28;i>look.size;i--)await panel.getByLabel('减小字号').click();});
   await choose('白','纸张');
   await choose('黑体','字体');
   assert.deepEqual((await store(page,'hdy-reading-','prefs')).look,{theme:'white'},'点了白就记白，换皮肤也不变');

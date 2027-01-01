@@ -11,5 +11,6 @@ export const watchEdges=page=>page.addInitScript(()=>{
 /** 电脑上进度条刚打开会露一会儿，等它收好，免得量的时候和点的时候不一样。 */
 export const settled=page=>page.waitForFunction(()=>{
   const root=document.querySelector('#reader');
-  return root.clientWidth<=860||root.dataset.bars==='off'&&getComputedStyle(root.querySelector('.pager')).opacity==='0';
+  const opacity=getComputedStyle(root.querySelector('.pager')).opacity;
+  return root.clientWidth<=860||(root.hasAttribute('data-auto-hide')?root.dataset.bars==='off'&&opacity==='0':opacity==='1');
 });

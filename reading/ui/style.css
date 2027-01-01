@@ -231,30 +231,7 @@ dialog input{width:100%;border-radius:var(--nook);padding:11px 13px;background:v
  flex-direction:column;gap:clamp(4px,(100vh - 490px)/8,24px)}
 #reader[data-rail] .controls>*{flex:none;width:48px;height:48px;min-width:0;min-height:0;padding:0;border-radius:50%;background:var(--fill);border:1px solid var(--line);box-shadow:var(--float)}
 #reader .controls #toc{font-size:0;gap:0}
-/* 定时：没开时是一块表；开着时一圈细线慢慢走完，中间是还剩几分钟。 */
 #timer{padding:0}
-.timer-ring{position:relative;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;font:500 14px/1 var(--sans);font-variant-numeric:tabular-nums;color:var(--ink)}
-.timer-ring::before{content:'';position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--accent) var(--done,0%),var(--line) 0);
- -webkit-mask:radial-gradient(closest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));mask:radial-gradient(closest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px))}
-#timer[data-state=paused] .timer-ring{color:var(--muted);opacity:.75}
-#timer[data-state=paused] .timer-ring::after{content:'';position:absolute;bottom:5px;width:5px;height:5px;border:solid var(--muted);border-width:0 1.5px}
-#timer[data-state=over] .timer-ring{font-size:12px;color:var(--on);background:var(--accent)}
-#timer[data-state=over] .timer-ring::before{display:none}
-#reader[data-rail] #timer .timer-ring{width:40px;height:40px;font-size:15px}
-#reader[data-rail] #timer[data-state=over] .timer-ring{font-size:13px}
-@media(prefers-reduced-motion:no-preference){#timer[data-state=over] .timer-ring{animation:timer-over 1.6s ease-in-out 3}}
-@keyframes timer-over{50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--accent) 24%,transparent)}}
-.timer-lengths{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.timer-lengths button{min-height:48px;border:1px solid var(--line);border-radius:var(--nook)}
-.timer-lengths [data-last]{border-color:var(--accent);color:var(--accent);background:var(--pale)}
-.timer-sheet p{margin:0;text-align:center}
-.timer-clock{font:300 46px/1.2 var(--sans);font-variant-numeric:tabular-nums}
-.timer-clock[data-paused]{color:var(--muted)}
-.timer-more,.timer-todo,.timer-said{color:var(--muted);font-size:14px}
-.timer-todo{padding-top:4px;overflow-wrap:anywhere}
-.timer-said:not(:empty){padding-top:14px}
-.timer-acts{display:flex;gap:10px;margin-top:18px}
-.timer-acts button{flex:1;width:auto;margin:0;min-height:46px}
 .unseen{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 [data-tutor] #reader-tutor.control,[data-tutor] #record-tutor.control{color:var(--accent)}
 @media(hover:hover) and (pointer:fine){
@@ -917,6 +894,7 @@ dialog:has(.reader-desk){width:min(590px,95vw)}
  .reader-desk button[aria-pressed]{padding:9px 5px;font-size:14px}
  .reader-desk .desk-days{gap:2px}
  .reader-desk .desk-days small{font-size:11px}
+}
 .reading-title{flex:1;min-width:0}
 #study-status{display:block;font:400 12px/18px var(--sans);color:var(--muted);white-space:nowrap}
 @container(max-width:510px){
@@ -950,3 +928,87 @@ dialog:has(.reader-desk){width:min(590px,95vw)}
 .reader-desk .desk-note button::after{content:'＋';color:var(--muted)}
 .reader-desk .desk-note button[aria-expanded=true]{margin-bottom:12px;background:var(--pale)}
 .reader-desk .desk-note button[aria-expanded=true]::after{content:'−'}
+
+/* 书房界面和正文纸张可分别选择 */
+.reading-surface[data-interface=dark]{--bg:#152128;--desk:#101b20;--fill:#22333a;--paper:#1a292f;--ink:#edf3f1;--muted:#afc3c6;--line:#3e5155;--accent:#9ad9c8;--pale:#25453d;--on:#13251f}
+.reading-surface[data-interface=light]{--bg:#fff;--desk:#f1efe9;--fill:#f6f5f2;--paper:#fff;--ink:#292923;--muted:#68665e;--line:#e8e7e2;--accent:#206b58;--pale:#e8f3ef;--on:white}
+.reading-surface[data-font=system]{--read:system-ui,sans-serif}
+[data-hide-study] #study-status{display:none}
+[data-shelf=list] #books{grid-template-columns:1fr;gap:12px}
+[data-shelf=list] #books .open{min-height:84px;border-bottom:1px solid var(--line)}
+[data-shelf=list] #books .jacket{width:48px;float:left;margin:0 16px 12px 0}
+#room-settings{font-size:22px}
+#section-count,.timer-label{font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#timer[data-state=running]{color:var(--accent);background:var(--pale)}
+#reader[data-no-meter] :is(#seek,#percent,#section-count){display:none}
+#reader .controls #guide-options{min-width:26px;padding:0}
+@container(max-width:860px){
+ #section-count,#timer .icon:has(+.timer-label:not(:empty)){display:none}
+ #timer .timer-label{font-size:12px}
+}
+@media(min-width:861px){
+ #reader:not([data-auto-hide])[data-bars=off] .pager{opacity:1;clip-path:none;pointer-events:auto}
+ #reader[data-auto-hide][data-bars=off]>header:not(:has(:focus-visible)){opacity:0;pointer-events:none}
+}
+#reader[data-rail]{--shift:0px;--column:min(1000px,100cqw - 212px)}
+#reader[data-rail] #text:not(.pdf){--sheet:var(--column);box-shadow:0 0 48px #372c1910}
+#reader[data-rail]>.reader-bar{background:var(--page);color:var(--page-ink);--muted:var(--page-muted);padding-inline:22px}
+#reader[data-rail] .reading-title{display:flex;align-items:center;gap:22px}
+#reader[data-rail] #current{flex:0 1 auto;color:inherit}
+#reader[data-rail] #current::before{font:600 19px/1.4 var(--serif)}
+#reader[data-rail] .controls{top:50%;bottom:auto;left:calc((100cqw - var(--column))/4 - 34px);transform:translateY(-50%);gap:2px;padding:12px 6px;border:1px solid var(--line);border-radius:36px;background:var(--paper);box-shadow:0 5px 22px #211c130b}
+#reader[data-rail] .controls>.control{width:56px;height:clamp(50px,8.2vh,72px);background:none;border:none;box-shadow:none;border-radius:14px;flex-direction:column;gap:5px}
+#reader[data-rail] .controls>.control:hover,#reader[data-rail] .controls #timer[data-state=running]{background:var(--pale);color:var(--accent)}
+#reader[data-rail]:not([data-icons]) .controls>:is(#mark-spot,#toc,#reader-notes,#tune,[aria-label="小窗"])::after{font:13px/1.25 var(--sans);content:attr(aria-label)}
+#reader[data-rail]:not([data-icons]) .controls #toc::after{content:"目录"}
+#reader[data-rail]:not([data-icons]) .controls #reader-notes::after{content:"笔记"}
+#reader[data-rail]:not([data-icons]) .controls #tune::after{content:"排版"}
+#reader[data-icons] #timer[data-state=idle] .timer-label{display:none}
+#reader[data-rail] .controls #reader-tutor.control,#reader[data-rail] .controls :is(#translate,#guide-options){position:absolute;left:calc(100cqw - (100cqw - var(--column))/2 - 1px);margin:0;transform:translateX(-50%)}
+#reader[data-rail] .controls #reader-tutor.control{top:0;width:70px;height:88px;display:flex;flex-direction:column;gap:2px}
+#reader[data-rail]:not([data-icons]) #reader-tutor::after{content:"小书童";font-size:13px}
+#reader[data-rail] .controls :is(#translate,#guide-options){top:100px;background:var(--paper);height:44px;border:1px solid var(--edge);color:var(--accent)}
+#reader[data-rail] .controls #translate{transform:translateX(-85%);border-radius:24px 0 0 24px;width:50px;border-right:0}
+#reader[data-rail] .controls #guide-options{transform:translateX(7px);width:36px;border-radius:0 24px 24px 0}
+#reader[data-rail] .controls #translate[aria-pressed=true],#reader[data-rail] .controls #translate[aria-pressed=true]+#guide-options{background:var(--accent);color:var(--on)}
+#reader[data-rail] #text h1{align-items:center;gap:16px;color:var(--page-ink)}
+#reader[data-rail] .chapter-no{font:14px/1.5 var(--sans);letter-spacing:2px;color:var(--seal);background:none;display:flex;align-items:center;gap:14px;height:auto}
+#reader[data-rail] .chapter-no::before{content:none}
+#reader[data-rail] .chapter-no::after{content:"";width:38px;border-bottom:1px solid}
+#reader[data-rail] #seek{max-width:none}
+#reader[data-rail] #prev::after{content:'上一节';font-size:13px}
+#reader[data-rail] #next::before{content:'下一节';font-size:13px}
+#panel:has(.room-options){width:min(840px,96vw);padding:0;overflow:hidden}
+#panel:has(.room-options) header{padding:0 20px;border-bottom:1px solid var(--line)}
+#panel:has(.room-options) h2{padding-left:36px;background:url(./book.svg) no-repeat left center/28px}
+.room-options{display:grid;grid-template-columns:190px 1fr;height:min(530px,85dvh - 72px);font-size:15px}
+.room-options nav{display:block;padding:20px 12px;background:var(--fill);border-right:1px solid var(--line);overflow:auto}
+.room-options nav button{display:block;padding:14px 20px;text-align:left;width:100%;border-radius:var(--nook);margin-bottom:6px}
+.room-options [aria-pressed=true]{color:var(--accent);background:var(--pale);font-weight:600}
+.room-options section{padding:20px 30px;min-width:0;overflow:auto}
+.room-options h3{margin:6px 0 16px}
+.room-line,.room-options .option-row{display:flex;align-items:center;gap:6px;min-height:64px;border-bottom:1px solid var(--line);margin:0}
+.room-line>span:first-child{margin-right:auto}
+.room-options .option-row button,.room-segments button{padding:8px 12px;border:0;flex:none;min-height:36px;border-radius:8px}
+.room-options .option-row span{flex:1}
+.room-options .room-step output{width:48px;text-align:center}
+.room-segments{border-radius:10px;padding:3px;background:var(--fill)}
+.room-segments button[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 4px #0002}
+.room-switch{width:42px;border-radius:20px;padding:3px;background:var(--muted)}
+.room-switch::before{content:"";display:block;background:white;width:18px;height:18px;border-radius:50%}
+.room-switch[aria-checked=true]{background:var(--accent)}
+.room-switch[aria-checked=true]::before{margin-left:auto}
+.room-preview{border-radius:12px;padding:16px;overflow-wrap:anywhere;color:#292923;background:white;border:1px solid var(--line);max-height:150px;overflow:auto}
+.room-preview[data-paper=paper]{background:#f8f4e9}
+.room-preview[data-paper=sage]{background:#e5ecde}
+.room-preview[data-paper=night]{background:#17221f;color:#d9dbce}
+.room-options :is(p,details,.text-button,.room-line+.room-preview){margin-top:16px}
+.room-options summary{cursor:pointer;color:var(--accent)}
+@media(max-width:680px){
+ .room-options{display:flex;flex-direction:column;font-size:14px}
+ .room-options nav{display:flex;flex-wrap:wrap;padding:4px;overflow:visible}
+ .room-options nav button{width:auto;padding:9px 7px;margin:0}
+ .room-options section{padding:10px 14px}
+ .room-options .option-row button,.room-segments button{padding:7px 5px;font-size:13px}
+ .room-options .option-row{gap:1px}
+}

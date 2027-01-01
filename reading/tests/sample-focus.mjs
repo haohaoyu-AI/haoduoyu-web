@@ -33,7 +33,13 @@ export function simulatedFocus(){
     if(!row)return no(404,'NOT_FOUND','专注记录不存在');
     if(row.version===body.version+1&&row.status===({pause:'paused',resume:'running',finish:'finished'}[action]))return {status:200,body:{data:view(row)}};
     if(row.version!==body.version)return no(409,'VERSION_CONFLICT','专注已在其他设备上变化，请刷新');
-    return {status:200,body:{data:box.act(action,row)}};
+    const open=row.parts.at(-1)[1]===null;
+    box.act(action,row);
+    if(action==='finish'&&body.end_at&&open){
+      const part=row.parts.at(-1);
+      part[1]=Math.max(part[0],Math.min(part[1],Date.parse(body.end_at)));
+    }
+    return {status:200,body:{data:view(row)}};
   };
   return box;
 }

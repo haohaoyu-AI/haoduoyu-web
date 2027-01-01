@@ -54,7 +54,7 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
   async function local(){
     const items=new Map();
     for(const note of await notes(scope,signal))items.set('n:'+note.id,{note,at:note.updated||note.created||1,data:packNote(note)});
-    for(const row of await places.latest())if(row.updatedAt>0)items.set('p:'+row.id,{at:row.readAt??row.updatedAt,snapshot:row.updatedAt,data:packPlace(row)});
+    if(places.enabled?.()!==false)for(const row of await places.latest())if(row.updatedAt>0)items.set('p:'+row.id,{at:row.readAt??row.updatedAt,snapshot:row.updatedAt,data:packPlace(row)});
     return items;
   }
   async function pass(){
@@ -106,6 +106,8 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
           batch.push(outgoing[i]);
         }
         state.waiting=outgoing.length-i+batch.length;
+        if(places.enabled?.()===false)batch.splice(0,batch.length,...batch.filter(e=>isNote(e.id)));
+        if(!batch.length)continue;
         try{await call('sync',{events:batch});sent.push(...batch);}catch(error){problem=error;}
       }
       if(signal.aborted)return;
@@ -122,7 +124,7 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
   async function adopt(db,table,rows,items,removed,left,drive){
     let moved=0,put=0;
     for(const [id,record] of table){
-      if(left.has(id))continue;
+      if(left.has(id)||!isNote(id)&&places.enabled?.()===false)continue;
       const item=items.get(id),row=rows.get(id);
       if(!drive&&row?.stamp&&row.stamp!==record.stamp&&!record.past.includes(row.stamp))continue;
       const target=await mark(record.data);
