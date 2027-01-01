@@ -176,7 +176,7 @@ async function readerStop(db,owner,body,device,at){
       "meta_json=json_set("+settled+",'$.why','stopped') WHERE "+thread+" AND id=? AND state IN ('cli-queued','cli-taken')"+
       " AND json_extract(meta_json,'$.device')=? AND json_extract(meta_json,'$.grant')=? AND "+chatGrantGuard)
       .bind(at,owner,'reader',id,device.id,device.grant,...grant),
-    db.prepare(stampSql+" SELECT ?,?,'-',0,'cancel','cli-cancelled','',?,?,? WHERE "+chatGrantGuard+" ON CONFLICT(id) DO NOTHING")
+    db.prepare(stampSql+" SELECT ?,?,'-',0,'mark','cli-cancelled','',?,?,? WHERE "+chatGrantGuard+" ON CONFLICT(id) DO NOTHING")
       .bind(id,owner,JSON.stringify({model:'reader',device:device.id,grant:device.grant,why:'stopped'}),at,at,...grant)]);
   return reply({cancelled:!!(updated.meta.changes||marked.meta.changes)});
 }

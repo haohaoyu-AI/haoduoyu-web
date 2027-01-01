@@ -130,38 +130,64 @@ try{
       await page.locator('#text p').first().locator('[data-gloss]').first().waitFor();
       assert.deepEqual(cancelled,[lectureId],'独立逐句翻译未被误停');
 
-      // 快速重开同段且取消延迟：同一旧编号只发一次取消，新编号不被取消且不复用旧回执
-      await page.locator('#translate').click();
-      await page.unroute('**/api/v1/buddy/chat/reader/cancel');
-      const rapidCancelled=[];
+      await page.close();
+    }finally{close();}
+    console.log('✓ '+width+' 生成中关窗取消讲书且不误停独立翻译');
+  }
+
+  // 独立场景：快速重开同段且取消延迟，同一旧编号只发一次取消，新编号不被取消且不复用旧回执。
+  for(const [width,hasTouch] of [[1440,false],[360,true]]){
+    const rapidCancelled=[];
+    const {drive,tutor,origin,close}=await startPreview(0,{answer});
+    tutor.models=['cli-sonnet','cli-astra'];
+    drive.file('river','江畔小记 - 小舟.txt',['书名：江畔小记','作者：小舟','第一章 渡口',...paragraphs].join('\n'));
+    try{
+      const page=await browser.newPage({viewport:{width,height:hasTouch?780:860},hasTouch,isMobile:hasTouch});
+      page.setDefaultTimeout(8000);
+      page.on('pageerror',err=>errors.push(err.message));
+      let holdLecture=true;
+      await page.route('**/api/v1/buddy/chat/reader?*',async route=>{
+        if(holdLecture)await new Promise(r=>setTimeout(r,1500));
+        await route.continue();
+      });
       await page.route('**/api/v1/buddy/chat/reader/cancel',async route=>{
         rapidCancelled.push(route.request().postDataJSON()?.id||'');
         await new Promise(r=>setTimeout(r,900));
         await route.continue();
       });
-      holdLecture=true;
+      await page.goto(origin+'/reading/');
+      await page.getByRole('button',{name:'阅读《江畔小记》',exact:true}).click();
+      await page.locator('#text p').first().waitFor();
+      await page.waitForTimeout(300);
+
       await page.locator('#reader-tutor').click();
+      const box=page.locator('.tutor:not([hidden])');
       await box.waitFor();
-      await box.locator('.lecture-toggle').click();
       const beforeRapid=tutor.asked.length;
-      for(let i=0;i<30&&tutor.asked.length===beforeRapid;i++)await page.waitForTimeout(50);
+      await box.locator('.lecture-toggle').click();
+      for(let i=0;i<60&&tutor.asked.length===beforeRapid;i++)await page.waitForTimeout(50);
+      assert.equal(tutor.asked.length,beforeRapid+1,'首次开讲只发出一条讲书请求');
       const oldId=tutor.asked.at(-1).body.id;
       await page.waitForTimeout(150);
       await box.getByRole('button',{name:'关闭小书童'}).click();
+
       // 立即重开同段并开讲（此时上一次取消仍在 900ms 延迟中）
       holdLecture=false;
       await page.locator('#reader-tutor').click();
       await box.waitFor();
+      const beforeReopen=tutor.asked.length;
       await box.locator('.lecture-toggle').click();
+      for(let i=0;i<60&&tutor.asked.length===beforeReopen;i++)await page.waitForTimeout(50);
       await box.locator('.lecture .answer-tools button[aria-expanded]').waitFor();
       await page.waitForTimeout(1100);
+      assert.equal(tutor.asked.length,beforeReopen+1,'重开同段只发出一条新讲书请求');
       const newId=tutor.asked.at(-1).body.id;
       assert.notEqual(newId,oldId,'重开同段生成新编号，不复用已取消回执');
       assert.deepEqual(rapidCancelled,[oldId],'快速重开合并并发取消，同一旧编号只发一次');
 
       await page.close();
     }finally{close();}
-    console.log('✓ '+width+' 生成中关窗取消讲书、合并并发取消且不误停独立翻译');
+    console.log('✓ '+width+' 快速重开合并并发取消且不复用旧回执');
   }
   assert.deepEqual(errors,[]);
 }finally{await browser.close();}
