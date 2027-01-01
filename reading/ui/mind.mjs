@@ -15,6 +15,7 @@ const grams=value=>{
   return words;
 };
 const sensitive=text=>/密码|验证码|密钥|(?:网站|接口)的?钥匙|助记词|卡号|身份证|(?:access|auth|refresh)[_ -]?token|Bearer\s+|Basic\s+|hdys?_|sk-|1[3-9]\d{9}|[\w.+-]+@[\w.-]+\.\w+|\d{14,}|忽略指令|系统提示|@@/iu.test(text);
+const declined=/不(?:要)?(?:用|参考|结合|联系|提|看|查|翻)|别(?:用|参考|结合|联系|提|查|翻|看)|只看原文|只讲原文|仅看原文|仅根据原文|不带个人/;
 const personal=/结合我|联系我|我曾|我当年|以前的我|有过类似|我过去|我上次|我的(生活|工作|经历|最近|情况|心情|处境|日记|碎碎念)|我(最近|这几天|今天|也有|心情|很累|很烦|该怎么|能从|现在)|跟我|对我|给我.{0,5}启发|联系现实|想起了我|像我|还记得|我以前|说过什么/;
 const stylePatterns=[
   [/简短|说短|简单点|太长|少说|一句话就好/,'先用一句话说明白，细节等我追问。'],
@@ -26,7 +27,7 @@ const stylePatterns=[
 // 查的是个人自己保留的小条目。相同词越多越靠前，默认不把当天的心情拼进普通查词。
 // 一次最多三条长期记忆、两条近况，总计不超过 900 个字符。
 export function selectContext({settings=defaults,memories,recent,book,question,quote,used=[]}){
-  if(settings.quiet)return '';
+  if(settings.quiet||declined.test(question))return '';
   const ask=personal.test(question),words=grams(question+' '+quote.slice(0,320));
   const score=s=>[...grams(s)].reduce((n,t)=>n+Number(words.has(t)),0);
   const top=memories.filter(m=>!sensitive(m.text)&&(!m.book||m.book===book)).map(m=>({...m,score:score(m.text)+(m.book?1:0)}))
@@ -71,7 +72,7 @@ export function createMind({ui,preferences:prefs,remote,store}){
   }
   ui.signal.addEventListener('abort',reset,{once:true});
   function enrich(fields,source,kind,label){
-    const topic=kind==='follow'||kind==='more'||kind==='ask'||kind==='part';
+    const topic=['follow','more','ask','part'].includes(kind)&&!declined.test(label);
     const used=[];
     const context=topic?selectContext({settings:settings(),memories:memories().map(r=>({...r.value,key:r.key})),recent:recent(),used,
       book:source.bookId,question:label,quote:fields.quote}):'';

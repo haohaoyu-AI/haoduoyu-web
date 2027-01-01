@@ -7,7 +7,7 @@ import {chatSite,approverKeys} from './buddy-chat-site.mjs';
 const model='agent-shutong',engine='cli-astra',effort='low';
 const settings={style:'默认用白话',notes:true,diary:false,archive:true,learn:false,relate:true,quiet:false};
 test('只给本人授权设备。今天一条小书童留言，可接着说，双端重开不重复，换模型重新取最新偏好，关闭和撤权有效',async t=>{
-  const s=await chatSite(t,{READING_ENABLED:'1'}),day=beijingDay(Date.now()),gate=()=>s.desk({op:'letterGate',day});
+  const s=await chatSite(t),day=beijingDay(Date.now()),gate=()=>s.desk({op:'letterGate',day});
   const set=(key,value,stamp=randomUUID())=>s.app.db.prepare("INSERT OR REPLACE INTO matrix_idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)")
     .bind('reading-prefs:'+s.owner,key,stamp,JSON.stringify(value),new Date().toISOString()).run();
   assert.equal((await gate()).status,403);
@@ -25,6 +25,12 @@ test('只给本人授权设备。今天一条小书童留言，可接着说，�
   assert.equal((await post(before.data.stamp)).data?.disabled,true);
   await set('tutor',settings);
   assert.equal((await post(before.data.stamp)).data?.disabled,true);
+  const signalDesk=desk=>a.web('PUT','/buddy/signal',{desk,aya:{on:true,busy:false},erha:{on:true,busy:false}});
+  const pending=(await gate()).data.stamp;
+  assert.equal((await signalDesk('paused')).status,200);
+  assert.equal((await gate()).data.enabled,false);
+  assert.equal((await post(pending)).data.disabled,true);
+  assert.equal((await signalDesk('ok')).status,200);
   const {stamp}=(await gate()).data;
   for(const row of await Promise.all([post(stamp),post(stamp),post(stamp)]))assert.equal(row.data?.sent,true,row.text);
   assert.equal((await gate()).data.sent,true);
@@ -53,4 +59,32 @@ test('只给本人授权设备。今天一条小书童留言，可接着说，�
   assert.equal((await a.chat('POST','/'+model+'/reset',{epoch:0})).status,200);
   await set('tutor',settings);assert.equal((await gate()).data.sent,true);
   assert.equal((await page(a)).data.chats[model].messages.filter(m=>m.letter).length,0);
+});
+
+test('书房订阅按取件时的版本核对，关闭、忘记及旧设备重放不会带出旧记忆',async t=>{
+  const s=await chatSite(t),me=await s.device({chat:true}),instance=randomUUID();
+  const save=(key,value,stamp=randomUUID())=>s.app.db.prepare("INSERT OR REPLACE INTO matrix_idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)")
+    .bind('reading-prefs:'+s.owner,key,stamp,JSON.stringify(value),new Date().toISOString()).run();
+  const rev=randomUUID(),key='memory:'+randomUUID(),entry=randomUUID();
+  await save('tutor',settings,rev);await save(key,{kind:'阅读偏好',book:'',text:'合成短句',at:Date.now()},entry);
+  const versions=JSON.stringify([['tutor',rev],[key,entry]]);
+  const engines=['cli-astra','cli-sol','cli-sonnet'];
+  const ready=await s.desk({op:'cliPull',models:engines,wait:1,know:'',agents:{},instance});
+  assert.equal(ready.status,200,ready.text);
+  const ask=(id,model,memory)=>me.chat('POST','/reader',{id,model,memory,title:'合成书',chapterTitle:'开头',quote:'春水',question:'结合我最近的经历'});
+  assert.equal((await ask(randomUUID(),'cli-sonnet',versions)).status,400);
+  for(const model of engines.slice(0,2)){
+    const ref={id:randomUUID(),turn:randomUUID(),model};
+    const queued=await ask(ref.id,model,versions);assert.equal(queued.status,200,queued.text);
+    const got=await s.desk({op:'cliTake',...ref});assert.equal(got.status,200,got.text);
+    assert.deepEqual(got.data.memory,{topic:true,quiet:false,notes:true,diary:false,archive:true,relate:true});
+    assert.equal((await s.desk({op:'cliFinish',...ref,answer:'合成回信'})).status,200);
+  }
+  const id=randomUUID();assert.equal((await ask(id,engine,versions)).status,200);
+  await save(key,null);
+  const take=()=>s.desk({op:'cliTake',id,model:engine,turn:randomUUID()});
+  assert.equal((await take()).status,403);
+  await save('tutor',{...settings,quiet:true});assert.equal((await take()).status,403);
+  s.env.READING_ENABLED='0';
+  assert.equal((await s.desk({op:'letterGate',day:beijingDay(Date.now())})).status,403);
 });

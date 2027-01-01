@@ -228,3 +228,14 @@ test('直接提问识别指代，人物、关系、事件和白话有纯文字�
   assert.equal(illustrated('人物｜甲｜漏了字段').rows.length,0);
   assert.equal(illustrated('图片｜无效｜文件｜链接').rows.length,0);
 });
+
+test('明确拒绝时，书房不注入手工偏好和近况，也不给东京检索许可',()=>{
+  const values={...settings,style:'合成风格',notes:true,diary:true,relate:true,archive:true};
+  const prefs={get:()=>values,all:()=>[{key:'memory:synthetic',value:memory('合成偏好','','阅读偏好')}],stamp:()=> 'revision-1'};
+  const tutor=createMind({ui:{signal:new AbortController().signal},preferences:prefs});
+  for(const label of ['不要参考我的日记','别查我的碎碎念','只看原文']){
+    const result=tutor.enrich({quote:'摘录',question:label},{bookId:'lib-a'},'follow',label);
+    assert.equal(result.personal,false);assert.equal(result.fields.quote,'摘录');
+    assert.doesNotMatch(result.fields.question,/可参考/);
+  }
+});
