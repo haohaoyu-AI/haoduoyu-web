@@ -16,6 +16,13 @@ test('默认智能适中，偏好只影响选定模式，不让自定义文字�
   }
   assert.ok(guideQuestion(guideSettings({mode:'自定义',custom:'长'.repeat(500)})).length<READING_LIMITS.question);
 });
+test('梳理保留各方来源与疑点，所有陪读模式均不可用后文裁决',()=>{
+  for(const mode of ['智能','段落讲解','知识拓展','自定义']){
+    const question=guideQuestion(guideSettings({mode,custom:'告诉我谁说的是真的'}));
+    assert.match(question,/截至该句.*只在最后一处梳理.*一句点清.*五十字.*叙述事实、角色说法、传闻和推测/);
+    assert.match(question,/并列来源，保留疑点，不用预读或后文裁决.*不可剧透/);
+  }
+});
 test('安静句保留位置，无法识别的回答整批拒绝',()=>{
   assert.deepEqual(guideRows(['略','译 船回来了','引：汀（tīng）','理 人物','思 问题']),
     [null,{kind:'译',text:'船回来了'},{kind:'引',text:'汀（tīng）'},{kind:'理',text:'人物'},{kind:'思',text:'问题'}]);
