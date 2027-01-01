@@ -14,8 +14,7 @@ export function snippets(rows,source){
   const out=[],days=new Map();
   for(const row of rows){
     if((days.get(row.date)||0)>=4||typeof row.text!=='string'||inputRisks(row.text).length)continue;
-    const body=source==='日记'?row.text.split(/^## (?:网站当天碎碎念汇总|碎碎念)\s*$/mu)[0]:row.text;
-    const parts=body.split(/[\r\n]+|(?<=[。！？])/u).map(s=>s.trim()).filter(s=>s.length>=5&&s.length<=180);
+    const parts=row.text.split(/[\r\n]+|(?<=[。！？])/u).map(s=>s.trim()).filter(s=>s.length>=5&&s.length<=180);
     if(!parts.length)continue;
     const chosen=parts.find(s=>/我|感受|希望|喜欢|担心|高兴|烦|工作|家人|写作|阅读/.test(s))||parts[0];
     out.push({date:row.date,source,text:chosen.slice(0,136)});
