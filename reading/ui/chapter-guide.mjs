@@ -65,7 +65,7 @@ export function chapterGuide(root,scope,archive){
       return saved;
     }:null};
   }
-  return {root,batch,reserve,retry:()=>{cursor=0;},
+  return {root,batch,reserve,opening:span=>indices.get(span)<16,retry:()=>{cursor=0;},
     async clear(){
       const id=await chapter;
       await archive({chapter:id,action:'clear'});
@@ -91,4 +91,12 @@ export function detachedChapter(paragraphs){
     root.append(p);
   }
   return root;
+}
+
+// 视口由调用方先取。跳读到章末时先铺好下一章开头，再补本章远处的缺口。
+export function backgroundBatch(current,next,attempts){
+  const first=next?.batch(attempts);
+  if(first?.length&&next.opening(first[0]))return {target:next,batch:first};
+  const batch=current.batch(attempts);
+  return batch.length||!first?.length?{target:current,batch}:{target:next,batch:first};
 }

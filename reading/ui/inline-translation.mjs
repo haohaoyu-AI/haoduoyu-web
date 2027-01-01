@@ -1,4 +1,4 @@
-import {chapterGuide,detachedChapter} from './chapter-guide.mjs';
+import {backgroundBatch,chapterGuide,detachedChapter} from './chapter-guide.mjs';
 import {webRequest} from '../web-request.mjs';
 import {guideQuestion} from './reading-guide.mjs';
 import {numbered,decodeRow,quoteFor,rowKeys,cacheRows} from './inline-results.mjs';
@@ -22,7 +22,7 @@ export function translations(text,count,final=true){
 }
 const idleTitle='陪读（T）· 长按选模式',busyTitle='正在陪读，点一下或按 T 关闭';
 // 先处理视口，再补齐本章。切章节、关掉或离开书时，旧的应答不能再动页面。
-export function inlineTranslation({chat,text,button,notify,screen,layout,context,settings,enrich,follow,attend,cacheScope,archive,ahead}){
+export function inlineTranslation({chat,text,button,notify,screen,layout,context,settings,enrich,follow,attend,cacheScope,archive,ahead,display}){
   let chapter,nextChapter,replacing;
   let restoring=false,paused=false,active=false,controller,timer,pending=[],attempts=new WeakMap();
 
@@ -97,15 +97,9 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     let target=chapter;
     const background=!batch.length;
     if(background){
-      batch=chapter.batch(attempts);
-      if(!batch.length&&prefs.preload!==false){
-        const lines=ahead();
-        if(lines){
-          nextChapter??=chapterGuide(detachedChapter(lines),{...scope,chapter:scope.chapter+1},archive);
-          target=nextChapter;
-          batch=target.batch(attempts);
-        }
-      }
+      const lines=prefs.preload!==false&&ahead();
+      if(lines&&!nextChapter)nextChapter=chapterGuide(detachedChapter(lines.map(display)),{...scope,chapter:scope.chapter+1},archive);
+      ({target,batch}=backgroundBatch(chapter,lines&&nextChapter||null,attempts));
     }
     if(!batch.length)return;
     pending=batch;
@@ -343,5 +337,10 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     }catch{if(old===chapter)notify('清除失败，请稍后再试');}
   }
   const progress=()=>chapter?'本章 '+chapter.progress()+(nextChapter?' · 下章 '+nextChapter.progress():''):'';
-  return {annotations,clear,progress,restore,resumeOnScroll,retry,reset,prepare,schedule,toggle,refresh,pause,paused:()=>paused,enabled:()=>active};
+  function preload(enabled){
+    if(!enabled&&pending.length&&nextChapter?.root.contains(pending[0]))reset();
+    if(!enabled)nextChapter=null;
+    schedule();
+  }
+  return {preload,annotations,clear,progress,restore,resumeOnScroll,retry,reset,prepare,schedule,toggle,refresh,pause,paused:()=>paused,enabled:()=>active};
 }

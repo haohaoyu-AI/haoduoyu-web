@@ -599,7 +599,6 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
         if(!opening){topics.hidden=true;return;}
         topics.hidden=false;
         const meta=el('div',null,'tutor-opening-meta');
-        if(opening.subtitle)meta.append(el('span',opening.subtitle));
         meta.append(el('span',opening.modeLabel,'tutor-opening-badge'));
         topics.append(meta,el('blockquote',opening.quote,'tutor-opening-quote'),
           el('h3',opening.heading,'tutor-opening-heading'));

@@ -751,7 +751,8 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
   }
   const parallel=inlineTranslation({
     cacheScope,archive,
-    ahead:()=>position().offset>=.7&&current.doc.chapters[current.index+1]?.paragraphs.map(show),
+    ahead:()=>position().offset>=.7&&current.doc.chapters[current.index+1]?.paragraphs,
+    display:show,
     attend,
     chat,text,follow:pick=>openBook('',pick),button:$('translate'),notify,
     screen(){
@@ -858,7 +859,8 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
           const next={...guide(),...patch};
           prefs.guides={...prefs.guides,[book.id]:next};
           if(patch.tone){text.dataset.tone=patch.tone;text.toggleAttribute('data-personal',true);}
-          changed=settings.mode!==next.mode||JSON.stringify(settings.chosen)!==JSON.stringify(next.chosen)||settings.preload!==next.preload;
+          changed=settings.mode!==next.mode||JSON.stringify(settings.chosen)!==JSON.stringify(next.chosen);
+          if('preload' in patch)parallel.preload(next.preload);
           keep();
         }});
       $('panel').addEventListener('close',()=>{

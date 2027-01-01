@@ -73,3 +73,19 @@ test('断网只读已保存的普通稿，偏好沿用、模式分开、撤销�
   online=false;
   await assert.rejects(guide.reserve([span],true,prefs));
 });
+
+test('长章跳读后优先备下一章开头，随后回补本章，不重复生成',async()=>{
+  const {chapterGuide,backgroundBatch}=await import('../ui/chapter-guide.mjs');
+  const make=n=>{
+    const spans=Array.from({length:n},(_,i)=>({textContent:'第'+i+'句。',hasAttribute(){return this.done;}}));
+    return chapterGuide({querySelectorAll:()=>spans},{},null);
+  };
+  const current=make(500),next=make(45),attempts=new WeakMap();
+  assert.equal(backgroundBatch(current,null,attempts).target,current);
+  const first=backgroundBatch(current,next,attempts);
+  assert.equal(first.target,next);
+  assert.equal(first.batch.length,16);
+  first.batch.forEach(s=>s.done=true);
+  assert.equal(backgroundBatch(current,next,attempts).target,current);
+  assert.equal(next.batch(attempts)[0].textContent,'第16句。');
+});
