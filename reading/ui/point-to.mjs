@@ -3,7 +3,7 @@ import {el,button} from './common.mjs';
 export const referring=q=>/(?:这一?|上面这?|这里的?|当前这?|刚才这?|这儿的?)(?:[一两几]?(?:句|段|行|话|里|部分|页|首|个词|个人|件事))|^(?:怎么理解|什[么麼]意思|解释一下|翻译一下|看不懂)[？?！!。]*$/u.test(q);
 
 // 选择时再发送。即使屏幕里有好几段，读者也不需要拖选区。
-export function pointTo({body,source,location,signal}){
+export function pointTo({body,location,signal,changed}){
   if(!location)return;
   const top=el('div',null,'point-to'),current=button('',()=>toggle(),'tutor-quote'),
     choices=el('div',null,'point-options'),title=el('p','你是指哪一段？');
@@ -26,7 +26,7 @@ export function pointTo({body,source,location,signal}){
     update(remembered);
     location.light(p);
     hide();
-    if(done)done(remembered);
+    if(done)done(remembered);else changed(remembered);
   }
   function options(rows,done){
     pending=done;
@@ -38,13 +38,14 @@ export function pointTo({body,source,location,signal}){
   }
   function refresh(){
     const items=location.list();
-    const changed=view!==items;
+    const changedView=view!==items;
     view=items;
     top.hidden=!items.length;
-    if(!items.length){hide();return items;}
-    if(changed){
+    if(!items.length){preferred=remembered=null;hide();if(changedView)changed(null);return items;}
+    if(changedView){
       if(!items.some(p=>same(p,remembered)))remembered=null;
       update(remembered||items[0]);hide();
+      changed(preferred);
     }
     return items;
   }
@@ -55,7 +56,7 @@ export function pointTo({body,source,location,signal}){
   hide();
   refresh();
   location.listen(refresh,signal);
-  return (question,send)=>{
+  function ask(question,send){
     if(!referring(question))return send();
     const rows=refresh();
     if(!rows.length)return send(null);
@@ -64,5 +65,6 @@ export function pointTo({body,source,location,signal}){
       return send(preferred);
     }
     options(rows,send);
-  };
+  }
+  return {ask,current:()=>preferred,refresh:()=>{location.update();refresh();}};
 }
