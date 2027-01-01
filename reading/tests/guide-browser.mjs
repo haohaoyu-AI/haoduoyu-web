@@ -78,12 +78,9 @@ try{
           assert.equal(tutor.asked.length,before);
           await openGuide(page);
           await option('深入').click();
-          await option('继续').click();
-          await page.waitForTimeout(800);
-          assert.equal(tutor.asked.length,before,'调整深度保留原稿');
-          await openGuide(page);
+          // 面板 close 事件异步刷新段落。旧的 data-covered 仍可能可见，先等本次接单。
           const resumed=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/buddy/chat/reader'&&r.request().method()==='POST');
-          await option('重新生成本章').click();
+          await option('继续').click();
           await resumed;
           await page.locator('[data-covered]').first().waitFor();
           assert.match(tutor.asked[before].body.question,/深度深入/);

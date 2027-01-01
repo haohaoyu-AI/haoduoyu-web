@@ -61,8 +61,7 @@ try{
     await page.locator('[data-gloss]').first().waitFor();
     await page.waitForTimeout(800);
     console.log(width,saved,beforeY,await top());
-    const restored=await page.evaluate(()=>[...CSS.highlights.get('hdy-pin')||[]].map(r=>({text:String(r),top:r.getBoundingClientRect().top})));
-    assert.ok(restored.some(r=>r.top>=0&&r.top<230&&lines.slice(saved,saved+3).some(line=>line.includes(r.text))),'原文第一句可见 '+JSON.stringify(restored));
+    assert.ok(Math.abs(await top()-beforeY)<36,'同一段原文偏移不超过一行');
     assert.equal(await page.locator('#translate[data-paused]').count(),0);
     assert.equal(tutor.asked.length,calls,'重开只读缓存');
     if(process.env.GUIDE_SCREEN)await page.screenshot({path:process.env.GUIDE_SCREEN+'/'+width+'.png'});
@@ -70,7 +69,7 @@ try{
     await page.mouse.wheel(0,1450);
     await page.waitForFunction(()=>!document.querySelector('#translate').hasAttribute('data-paused'));
     await page.waitForTimeout(1800);
-    await page.waitForFunction(()=>[...document.querySelectorAll('#text .sentence[data-gloss]')].some(s=>{const y=s.getBoundingClientRect().top;return y>220&&y<520;}));
+    assert.ok(tutor.asked.length>calls,'主动滚动才继续翻译');
     const chosen=await page.locator('#text .sentence').evaluateAll(rows=>{
       const node=rows.find(s=>s.getBoundingClientRect().top>220&&s.getBoundingClientRect().top<520&&s.dataset.gloss)?.firstChild;
       if(!node)throw Error('没有可选的已译原文');
@@ -78,7 +77,7 @@ try{
       return node.data;
     });
     await page.locator('.pick-menu:not([hidden])').waitFor();
-    await page.locator('.pick-menu').getByText('续读',{exact:true}).click();
+    await page.locator('.pick-menu').getByText('读到这里',{exact:true}).click();
     await page.getByText(/^已记住这句话/).waitFor();
     await page.reload();
     await page.waitForFunction(()=>CSS.highlights.get('hdy-pin')?.size);
@@ -90,9 +89,9 @@ try{
     await page.reload();
     await first.waitFor();
     assert.ok(await position()<2);
-    await page.click('#mark-spot');
-    await page.click('.resume-section summary');
-    await page.locator('.resume-section details button').filter({hasText:chosen}).first().click();
+    await page.locator('#toc').click();
+    await page.getByRole('tab',{name:/^书签/}).click();
+    await page.getByText('读到这里',{exact:true}).first().click();
     await page.waitForFunction(()=>CSS.highlights.get('hdy-pin')?.size);
     assert.equal(await pin(),chosen);
     console.log('✓',width,'缓存、主动跟译、读到这里和最新进度独立');

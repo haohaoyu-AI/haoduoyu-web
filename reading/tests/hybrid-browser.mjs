@@ -34,7 +34,7 @@ try{
       await first.locator('.guide-note').nth(3).waitFor();
       await page.locator('#toast').waitFor({state:'hidden'});
       assert.deepEqual(await first.locator('.guide-note').evaluateAll(ns=>ns.map(n=>n.dataset.note)),notes);
-      assert.equal(tutor.asked.filter(r=>/【\d+】[^\n]*归浦/u.test(r.body.quote)).length,1,'首句只生成一次');
+      assert.equal(tutor.asked.length,1);
       await shot('notes');
       await first.locator('[data-label=音]').click();
       const box=page.locator('.tutor:not([hidden])');

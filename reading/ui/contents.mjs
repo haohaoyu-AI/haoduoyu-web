@@ -118,8 +118,8 @@ export function longList(box,make,tall){
   }};
 }
 
-const names={toc:'目录',mark:'划线',note:'笔记'};
-const none={bookmark:'还没有收藏，选中原句也可以收藏。',mark:'还没有划线。选中文字，点「划线」就会留在这里。',
+const names={toc:'目录',bookmark:'书签',mark:'划线',note:'笔记'};
+const none={bookmark:'还没有书签。读到想记住的地方，点右上角的书签图标。',mark:'还没有划线。选中文字，点「划线」就会留在这里。',
   note:'还没有想法和摘抄。选中文字，点「写想法」或「摘抄」就会留在这里。'};
 const day=at=>new Date(at+8*3600000).toISOString().slice(0,10);
 const pause=()=>new Promise(resolve=>setTimeout(resolve));
@@ -132,7 +132,7 @@ export function createContents({ui,notebook,bookIds,openNotes,jump,show,simplify
   let view=null;
   const pageName=chapter=>'第 '+(chapter+1)+' 页';
 
-  function open({book,doc,index},resume){
+  function open({book,doc,index}){
     if(!kept.has(doc))kept.set(doc,{rows:null,open:null,found:new Map()});
     const tabs=el('div',null,'contents-tabs'),body=el('div',null,'contents-body');
     tabs.setAttribute('role','tablist');
@@ -143,9 +143,8 @@ export function createContents({ui,notebook,bookIds,openNotes,jump,show,simplify
       tab.dataset.tab=name;
       tabs.append(tab);
     }
-    if(resume)panel('书签',resume,body);
-    else panel(book.title,tabs,body);
-    choose(v,resume?'bookmark':'toc');
+    panel(book.title,tabs,body);
+    choose(v,'toc');
     void gather(v);
   }
   $('panel').addEventListener('close',()=>{

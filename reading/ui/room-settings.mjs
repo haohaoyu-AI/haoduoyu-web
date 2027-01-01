@@ -43,7 +43,6 @@ export function roomSettings({ui,prefs,tab,configure,apply,preview,layout,guide,
     if(prefs.followDesk===false)group('界面主题','skin',[['auto','跟随系统'],['light','浅色'],['dark','深色']]);
     group('侧边工具','labels',[[true,'图标和文字'],[false,'仅图标']]);
     toggle('阅读时自动隐藏工具栏','autoHide',compact);
-    if(!compact)toggle('沉浸时保留小书童','keepTutor',false);
     page.append(preview);
   }else if(tab===1){
     page.append(preview,layout);
