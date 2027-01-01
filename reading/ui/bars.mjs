@@ -57,7 +57,7 @@ export function createBars({$,root,view,signal,changed}){
     const box=view.getBoundingClientRect();
     // 画着才算盖住。Windows 阅读小窗平时把两条栏整个隐去，位置还在。
     const over=bar=>getComputedStyle(bar).opacity!=='0';
-    const covered=small()||!root.hasAttribute('data-auto-hide')?over(foot):lit()||reached(foot);
+    const covered=small()?over(foot):lit()||reached(foot);
     // 浮在底栏上面的「回到刚才」这类小按钮，占着的那一条也不算露出来。
     const floats=beside?[]:Array.from(root.querySelectorAll('#review-location,.contents-return'),n=>n.getBoundingClientRect()).filter(r=>r.height).map(r=>r.top);
     return {top:Math.max(box.top+safe,over(head)?head.getBoundingClientRect().bottom:0),
@@ -76,7 +76,7 @@ export function createBars({$,root,view,signal,changed}){
     last=at;
     if(now-hand>400){travel=0;return;}
     hand=now;
-    if(!small()||!by||root.hasAttribute('data-keep-bars'))return;
+    if(!small()||!by)return;
     if(at<=head.offsetHeight)return set(true);
     travel=Math.sign(by)===Math.sign(travel)?travel+by:by;
     if(travel>24&&!near)set(false);
@@ -87,7 +87,7 @@ export function createBars({$,root,view,signal,changed}){
     // 只算正文这一栏的底部。去点左边最下面那个圆按钮，不叫出进度条。
     const box=view.getBoundingClientRect(),{left,right}=foot.getBoundingClientRect(),low=box.bottom-event.clientY,inside=event.clientX>=left&&event.clientX<=right;
     // 电脑上贴着底边才叫出来，不然想选最下面一两行字，鼠标刚过去就被它盖住。已经亮着的，鼠标在它上面就不收。
-    const now=inside&&(small()||root.hasAttribute('data-auto-hide')?low<44||event.clientY-box.top<44:low<(lit()?90:36));
+    const now=inside&&(small()?low<44||event.clientY-box.top<44:low<(lit()?90:36));
     if(now===near)return;
     near=now;
     if(small()){if(near)set(true);}

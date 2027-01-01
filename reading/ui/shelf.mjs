@@ -204,7 +204,7 @@ function marked(title,file){
 
 // 书名后面常跟着一长串宣传语，屏幕上只显示前面的书名。第几卷、上下册、完全版这些分得清版本的话留着。
 // 只管显示：匹配、编号、笔记里存的书名和按钮上读出来的书名都用原来的。
-const praise=/[89]\.\d分|高分推荐|豆瓣|评分|推荐|力荐|口碑|畅销|热销|热卖|必读|获奖|大奖|得主|原著|同名|附赠|赠送|限量|重磅|销量|万册|万读者|榜首|上榜|年度|评价|盛赞|作序|全新|最新|首次|独家|代表作|神作|力作|作者|读者|感动|入选|茅盾文学奖|诺贝尔/u;
+const praise=/豆瓣|评分|推荐|力荐|口碑|畅销|热销|热卖|必读|获奖|大奖|得主|原著|同名|附赠|赠送|限量|重磅|销量|万册|万读者|榜首|上榜|年度|评价|盛赞|作序|全新|最新|首次|独家|代表作|神作|力作|作者|读者|感动|入选|茅盾文学奖|诺贝尔/u;
 const figure='[\\d〇零一二三四五六七八九十百两]+';
 const volumeOnly=new RegExp('^(?:(?:套装|全套|全|共)*第?\\s*'+figure+'(?:\\s*[-—–~～至]\\s*'+figure+')?\\s*[卷册部集辑季话編编篇]|(?:卷|vol\\.?)\\s*'+figure+'|(?:套装|全套|共)*[上中下]{1,3}(?:[卷册部篇集编]|$)|全集|合集|选集)$','iu');
 const versionOnly=text=>text.length<=10&&!praise.test(text)&&/(?:版|版本|单行本|全本|足本|译本|注本|评本|绘本|未删节?|精装|平装|修订|增订|套装)$/u.test(text);
@@ -220,11 +220,10 @@ function unwrapped(whole){
 export function shortTitle(title){
   const whole=String(title||'').trim();
   if(!whole)return whole;
-  if(/^《[^》]+》$/u.test(whole))return whole.slice(1,-1);
   if(open.includes(whole[0]))return unwrapped(whole);
   let out='',plainText='',done=false;
   const spare=[];
-  // 括号外面的字：冒号后面仅去掉宣传语；逗号、空格后面的，是宣传语才不要。
+  // 括号外面的字：冒号后面太长或是宣传语的不要；逗号、空格后面的，是宣传语才不要。
   const flush=()=>{
     let text=plainText;
     plainText='';
@@ -233,7 +232,7 @@ export function shortTitle(title){
     const colon=/[：:]|——/u.exec(text.slice(first));
     if(colon){
       const at=first+colon.index,tail=text.slice(at+colon[0].length);
-      if(praise.test(tail)){spare.push(...kept(tail));text=text.slice(0,at);done=true;}
+      if(tail.trim().length>14||praise.test(tail)){spare.push(...kept(tail));text=text.slice(0,at);done=true;}
     }
     for(const gap of text.matchAll(/[\s，,。！!|｜]+/gu)){
       const tail=text.slice(gap.index+gap[0].length);

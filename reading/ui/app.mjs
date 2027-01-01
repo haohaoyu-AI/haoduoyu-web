@@ -21,7 +21,6 @@ import {createPickMenu} from './pick-menu.mjs';
 import {gather} from './known.mjs';
 import {deal,people,readQuotes} from './quotes.mjs';
 import {guideTool,pageTool,reviewTool} from './book-tools.mjs';
-import {shortTitle} from './short-title.mjs';
 import {createTimer} from './timer.mjs';
 import {createTutor} from './tutor.mjs';
 import {findInBook} from './reader-selection.mjs';
@@ -87,7 +86,6 @@ function destroy(){
   locked=true;
   companion?.close();
   tutor?.close();
-  void clock?.stop();
   lifetime.abort();
   opening?.abort();
   sync?.stop();
@@ -310,7 +308,7 @@ function card(book){
   // 书架上只显示短书名，鼠标停一下能看到完整的。
   const volume=seriesOf(book);
   if(volume&&query.value.trim())art.after(el('span','卷'+volume.volume.padStart(2,'0'),'volume-id'));
-  open.title=[...new Set([book.title,book.file].filter(Boolean))].join(' · ');
+  open.title=book.title;
   node.append(open);
   if(book.maybe?.length)node.append(button('和微信读书里的是同一本？',()=>askSame(book),'same'));
   return node;
@@ -339,7 +337,6 @@ function draw(){
   const nth=area&&Array.from(area.querySelectorAll('button')).indexOf(held),kept=held?.dataset?.book;
   arrange();
   const result=collect(),q=query.value.trim();
-  if(app.dataset.order==='title')result.sort((a,b)=>a.title.localeCompare(b.title,'zh'));
   $('heading').replaceChildren(q?'搜索结果':'书架',el('small',result.length+' 本'));
   $('filters').replaceChildren(...Object.keys(filters).map(name=>{
     const b=button(name,()=>{
@@ -409,7 +406,7 @@ function showRecord(book,quote){
   mark(!inside&&!resume);
   page.hidden=true;
   record.hidden=false;
-  if(!onBack)document.title='《'+shortTitle(book.title)+'》';
+  if(!onBack)document.title=book.title+' · 好多鱼书房';
   reader.dress();
   $('record-title').textContent=book.short;
   const mine=bookIds(book).reduce((n,id)=>n+(own.get(id)||0),0);
@@ -656,7 +653,7 @@ async function open(book,file,source){
     $('reader').hidden=false;
     reading=book;
     if(!onBack){
-      document.title='《'+shortTitle(book.title)+'》';
+      document.title=book.title+' · 好多鱼书房';
     }
     mark(!switching&&!resume);
     // 原件交给阅读器后，返回键应退出阅读，不能再由加载框中止 PDF。
@@ -733,7 +730,7 @@ async function bootstrap(){
   await preferences.init();
   const settings=await store.get('prefs','reader');
   if(locked)return;
-  sync=createSync({store,remote,notify,redraw:draw,enabled:settings?.progressSync!==false,cloud:session.sync!==false,scope:session.scope,moved:()=>cloud?.soon(document.hidden?0:90000)});
+  sync=createSync({store,remote,notify,redraw:draw,cloud:session.sync!==false,scope:session.scope,moved:()=>cloud?.soon(document.hidden?0:90000)});
   let generation=0;
   ui.readingCsrf=()=>locked||document.hidden||app.dataset.checking?null:session.csrf;
   async function check(signal,memory){
@@ -757,12 +754,12 @@ async function bootstrap(){
   notebook.watch(()=>{void countOwn().then(draw);if(!settling)cloud?.soon();});
   mind=createMind({ui,preferences,remote,store});
   chat=createChat({scope:session.scope,check,signal:ui.signal});
-  tutor=createTutor({ui,desk:()=>{tutor.close();$('shelf-cat').click();},chat,mind,notebook,scope:session.scope,library:elsewhere,
+  tutor=createTutor({ui,chat,mind,notebook,scope:session.scope,library:elsewhere,
     currentBook:()=>({book:reader?.book(),chapters:reader?.chapters()}),jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
   companion=createCompanion({ui,review,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});
   covers=createCovers({store,request,range:partsOf,signal:ui.signal});
   organizer=createOrganizer({ui,preferences,draw,all:()=>shelf,render:card,choose,cover:covers,read:choice});
-  reader=createReader({ui,clock:()=>clock,syncState:()=>cloud?.state(),redraw:draw,chat,mind,sync,settings,preferences,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),gathered,leave:fromReader,back:onBack||(()=>history.back()),
+  reader=createReader({ui,chat,mind,sync,settings,preferences,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),gathered,leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
   if(!widget)clock=createTimer({ui,scope:session.scope,csrf:()=>session.csrf,embedded:!!onBack,shown:()=>!paused&&!!reader.active(),
     // 正文上不弹东西：手机上把收着的栏露出来，按钮自己写着「到点」。在书架上才用一行小字。
@@ -771,13 +768,6 @@ async function bootstrap(){
       else if(!paused)notify('定时到了，读了 '+time);
       try{navigator.vibrate?.([120,80,120]);}catch{/* 不让震就算了 */}
     }});
-  const closeReading=()=>clock?.stop()??Promise.resolve('idle');
-  window.addEventListener('reading-close',closeReading,{signal:ui.signal});
-  window.addEventListener('pagehide',closeReading,{signal:ui.signal});
-  if(!onBack){
-    window.readingClose=closeReading;
-    ui.signal.addEventListener('abort',()=>{if(window.readingClose===closeReading)delete window.readingClose;},{once:true});
-  }
   // 划线页里也能自己选几个字，用的是同一条菜单。
   recordMenu=createPickMenu({ui,text:recordView,scroller:recordView,act:actOnRecord,enabled:()=>!record.hidden&&!companion.active,
     pick:range=>{
@@ -834,14 +824,12 @@ async function bootstrap(){
   void preferences.refresh();
   if(locked)return;
   for(const node of [query,$('shelf-cat'),$('shelf-companion'),$('organize'),$('import'),$('discover')])node.disabled=false;
-  $('room-settings').disabled=false;
-  $('room-settings').onclick=()=>reader.configure();
   const napper=$('shelf-cat');
   kitten(napper,{signal:ui.signal});
   napper.title='小书童的书桌';
   napper.onclick=()=>{
     if(tutor.close())return;
-    const current=reader.book()||shelf.find(b=>category(b)==='在读'&&b.now.progress>0&&b.now.progress<100&&b.now.at);
+    const current=shelf.find(b=>category(b)==='在读'&&b.now.progress>0&&b.now.progress<100&&b.now.at);
     openDesk({ui,mind,shelf,current,ask,check,chapter:id=>sync.read(id).chapter,preferences});
   };
   function ask(){
@@ -1056,7 +1044,6 @@ function back(){
 return {back,destroy,
   pause(){
     if(locked)return;
-    void clock?.stop();
     paused=true;
     mind?.reset();
     reader?.pause();

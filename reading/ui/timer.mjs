@@ -1,10 +1,10 @@
-// 阅读页的定时。和工作台顶栏的「专注」是同一个计时、同一条记录：开始、结束都写到同一个接口，两边看到的一样。
-// 剩多少由本机算。只在打开书、回到页面、联网时问一次网站，平时不问。
-import {el} from './common.mjs';
+// 阅读页的定时。和工作台顶栏的「专注」是同一个计时、同一条记录：开始、暂停、结束都写到同一个接口，两边看到的一样。
+// 剩多少由本机算。只在打开书、回到页面、点开面板、联网时问一次网站，平时不问。
+import {el,button} from './common.mjs';
 import {icon} from './art.mjs';
 import {createFocusRead} from '../../web/core/focus-read.mjs';
 
-
+export const lengths=[15,25,45,60,90,0];
 const day=86400;
 export const words=seconds=>{
   const m=Math.floor(Math.max(0,seconds)/60),h=Math.floor(m/60);
@@ -26,12 +26,12 @@ const device=()=>/Android/i.test(navigator.userAgent)?'安卓手机':/iPhone|iPa
 const recent=1000,again=60000;
 
 export function createTimer({ui,scope,csrf,embedded,due,shown}){
-  const {$,notify,signal}=ui,node=$('timer'),key='hdy-reading-timer:'+scope;
-  // 工作台已有的倒计时仍能显示，但阅读页只发起正计时。
-  let now=null,asked=0,ticket=0,busy=false,over=0,said='',tried=null,timer,face,owned,starting,stopping;
+  const {$,panel,signal}=ui,node=$('timer'),key='hdy-reading-timer:'+scope;
+  // over：到点以后按钮上写着「到点」，点开看过就收起。
+  let now=null,asked=0,ticket=0,busy=false,over=0,said='',tried=null,timer,sheet,face;
   const live=()=>now&&progress(now);
   async function call(path,body,marker){
-    const response=await fetch('/api/v1/focus/'+path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',...(body?{keepalive:true,signal:AbortSignal.timeout(8000)}:{signal}),
+    const response=await fetch('/api/v1/focus/'+path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',signal,
       headers:{Accept:'application/json',...(body?{'Content-Type':'application/json','X-CSRF-Token':csrf()||'','X-Public-Business':'1'}:{'X-Focus-Check':marker})},
       ...(body?{body:JSON.stringify(body)}:{})});
     const result=await response.json().catch(()=>null);
@@ -40,7 +40,6 @@ export function createTimer({ui,scope,csrf,embedded,due,shown}){
   }
   const read=createFocusRead(marker=>call('current',null,marker),()=>scope);
   function keep(session){
-    if(owned&&(session?.id!==owned.id||session.version!==owned.version))owned=null;
     now=session&&{session,at:Date.now()};
     try{if(now)localStorage.setItem(key,JSON.stringify({...now,session:{...now.session,todo_text:''}}));else localStorage.removeItem(key);}catch{/* 存不下只是断网刷新后接不上 */}
   }
@@ -101,76 +100,16 @@ export function createTimer({ui,scope,csrf,embedded,due,shown}){
       return null;
     }finally{busy=false;if(!signal.aborted)paint();}
   }
-  // 只自动结束这个页面自己启动的那一条。关窗和切书可以同时到达。
-  async function start(){
+  async function start(minutes){
+    try{localStorage.setItem('haoduoyu.focus.minutes',String(minutes));}catch{/* 下次不记得选过哪个 */}
     over=0;
-    const row=await send('sessions',{id:crypto.randomUUID()});
-    if(row)owned={id:row.id,version:row.version};
-    else if(said)notify(said);
+    const row=await send('sessions',{id:crypto.randomUUID(),...(minutes?{planned_minutes:minutes}:{})});
+    if(row&&sheet?.isConnected&&$('panel').open)$('panel').close();
   }
-  // 先记结束时刻，再发送。关窗收不到回执时，只能补交原会话的原版本。
-  const pendingKey=key+':finish';
-  function pending(){
-    try{
-      const value=JSON.parse(localStorage.getItem(pendingKey));
-      if(value&&/^[a-f0-9-]{36}$/i.test(value.id)&&Number.isInteger(value.version)&&Number.isFinite(Date.parse(value.end_at)))return value;
-    }catch{/* 本机存储不可用 */}
-  }
-  function clearPending(id){
-    if(pending()?.id===id)localStorage.removeItem(pendingKey);
-  }
-  async function submit(record,manual){
-    const {id,version,end_at}=record;
-    const row=await send('sessions/'+id+'/finish',{version,end_at});
-    if(row?.id===id&&row.status==='finished'){
-      clearPending(id);
-      if(owned?.id===id)owned=null;
-      if(manual)notify('本次阅读 '+words(row.focused_seconds));
-      return 'finished';
-    }
-    if(now?.session.id===id&&now.session.version!==version){
-      clearPending(id);
-      owned=null;
-      paint();
-    }
-    if(said&&!signal.aborted)notify(said);
-    return 'pending';
-  }
-  async function end(manual){
-    const end_at=new Date().toISOString();
-    if(starting)await starting;
-    if(!now||!manual&&owned?.id!==now.session.id)return 'idle';
-    const {id,version}=now.session;
-    const prior=pending();
-    const record=prior?.id===id&&prior.version===version?prior:{id,version,end_at};
-    try{localStorage.setItem(pendingKey,JSON.stringify(record));}catch{/* 仍尝试立即保存 */}
-    // 与其他页恢复时共用一把锁，避免旧页还在保存、新页又补发一次。
-    if(navigator.locks&&!document.hidden&&!signal.aborted){
-      return navigator.locks.request(pendingKey,()=>submit(record,manual));
-    }
-    return submit(record,manual);
-  }
-  function stop(manual=false){
-    return stopping??=end(manual).finally(()=>{stopping=null;});
-  }
-  async function recover(){
-    if(!pending()||stopping||!navigator.onLine)return;
-    const retry=async()=>{
-      const record=pending();
-      if(!record||signal.aborted||stopping)return;
-      try{
-        const receipt=await read(true);
-        if(!receipt||!Object.hasOwn(receipt,'session')||signal.aborted||busy||stopping)return;
-        const active=usable(receipt.session);
-        keep(active);
-        if(!active||active.id!==record.id){clearPending(record.id);return;}
-        if(active.version!==record.version){clearPending(record.id);owned=null;notify('计时已在其他设备更改，请重新确认');return;}
-        stopping=submit(record,false).finally(()=>{stopping=null;});
-        await stopping;
-      }catch{/* 下次回到书房或联网再核对 */}
-    };
-    if(navigator.locks)await navigator.locks.request(pendingKey,retry);
-    else await retry();
+  async function act(action){
+    if(!now)return;
+    const row=await send('sessions/'+now.session.id+'/'+action,{version:now.session.version});
+    if(row&&action==='finish'){said='这次 '+words(row.focused_seconds);paint();}
   }
   const rest=()=>tried&&tried.id===now?.session.id?again-(Date.now()-tried.at):0;
   async function finish(){
@@ -186,52 +125,94 @@ export function createTimer({ui,scope,csrf,embedded,due,shown}){
   }
 
   function mark(){
-    const waiting=pending()?.id===now?.session.id&&!!now;
     const at=live(),paused=now?.session.status==='paused';
     const ended=over||at&&at.left!==null&&at.left<=0;
     const minutes=at&&(at.left===null?Math.floor(at.done/60):Math.ceil(at.left/60));
     const state=ended?'over':!at?'idle':paused?'paused':'running';
     const label=ended?'定时到了'+(over?'，读了 '+words(over):''):!at?'定时':
       (paused?'定时停着，':'定时，')+(at.left===null?'已经 '+words(at.done):'还剩 '+minutes+' 分钟');
-    const text=waiting?'待保存':at?digits(at.left??Math.floor(at.done)):'';
-    const next=state+'|'+text;
-    if(next===face)return;
-    face=next;
-    node.dataset.state=state;
-    node.title=waiting?'阅读计时待保存':at?label+'，点击结束':'开始阅读计时';
-    node.setAttribute('aria-label',node.title);
-    node.innerHTML=icon('timer');
-    node.append(el('span',text||'计时','timer-label'));
-    const output=$('reading-time');
-    if(output)output.textContent=waiting?'待保存':at?text+' · '+(paused?'已暂停':'计时中'):'尚未开始计时';
+    const text=ended?'到点':at?String(minutes):'';
+    const next=state+'|'+label;
+    if(next!==face){
+      face=next;
+      node.dataset.state=state;
+      node.title=label;
+      node.setAttribute('aria-label',label);
+      if(state==='idle')node.innerHTML=icon('timer');
+      else node.replaceChildren(el('span',text,'timer-ring'));
+    }
+    if(at)node.style.setProperty('--done',(at.left===null?0:100*at.done/now.session.planned_seconds)+'%');
   }
+  function fill(){
+    if(!sheet?.isConnected||!$('panel').open)return;
+    const at=live(),shape=[!!at,now?.session.status,busy,said].join('|');
+    if(at&&sheet.dataset.shape===shape){
+      sheet.querySelector('.timer-clock').textContent=digits(at.left??at.done);
+      sheet.querySelector('.timer-more').textContent=more(at);
+      return;
+    }
+    sheet.dataset.shape=shape;
+    const held=sheet.contains(sheet.getRootNode().activeElement);
+    const parts=[];
+    if(at){
+      const paused=now.session.status==='paused';
+      const row=el('div',null,'timer-acts');
+      row.append(button(paused?'继续':'暂停',()=>act(paused?'resume':'pause'),'line'),button('结束',()=>act('finish'),'primary'));
+      const face=el('p',digits(at.left??at.done),'timer-clock');
+      if(paused)face.dataset.paused='';
+      parts.push(face,el('p',more(at),'timer-more'));
+      if(now.session.todo_text)parts.push(el('p',now.session.todo_text,'timer-todo'));
+      parts.push(row);
+    }else{
+      const grid=el('div',null,'timer-lengths');
+      let last;try{last=localStorage.getItem('haoduoyu.focus.minutes');}catch{/* 没记住 */}
+      for(const n of lengths){
+        const b=button(n?n+' 分钟':'不限时',()=>void start(n));
+        if(String(n)===last)b.dataset.last='';
+        grid.append(b);
+      }
+      parts.push(grid);
+    }
+    const line=el('p',said,'timer-said');
+    line.setAttribute('role','status');
+    parts.push(line);
+    sheet.replaceChildren(...parts);
+    for(const b of sheet.querySelectorAll('button'))b.disabled=busy;
+    if(held)(sheet.querySelector('button:not(:disabled)')||$('close')).focus({preventScroll:true});
+  }
+  const more=at=>(now.session.status==='paused'?'停着 · ':'')+(at.left===null?'不限时':'共 '+words(now.session.planned_seconds)+' · 已过 '+words(at.done));
+  // 只排一个闹钟：面板开着一秒一走，平时等到下一次分钟数要变，页面藏着只等到点。
   function paint(){
     clearTimeout(timer);
     if(signal.aborted)return;
     const at=live();
     mark();
-
-    if(!at||now.session.status!=='running'||pending()?.id===now.session.id)return;
+    fill();
+    if(!at||now.session.status!=='running')return;
     if(at.left!==null&&at.left<=0){
       if(!navigator.onLine)return;
       if(rest()>0){timer=setTimeout(paint,rest()+50);return;}
       return void finish();
     }
-    timer=setTimeout(paint,document.hidden?1000*(at.left??3600)+20:1000);
+    const open=sheet?.isConnected&&$('panel').open;
+    const step=at.left===null?60-at.done%60:at.left%60||60;
+    timer=setTimeout(paint,1000*(document.hidden?at.left??3600:open?(at.left??at.done)%1||1:Math.min(step,at.left??step))+20);
   }
-  const look=()=>{if(pending())void recover().then(paint);else if(shown())void refresh();paint();};
+  const look=()=>{if(shown())void refresh();paint();};
   document.addEventListener('visibilitychange',look,{signal});
   window.addEventListener('focus',look,{signal});
-  window.addEventListener('online',()=>{tried=null;asked=0;look();},{signal});
+  window.addEventListener('online',()=>{tried=null;if(shown())void refresh(true);else paint();},{signal});
+  $('panel').addEventListener('close',()=>{sheet=null;said='';paint();},{signal});
   signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
   node.onclick=()=>{
-    if(busy||stopping||starting)return;
-    if(pending())void recover().then(paint);
-    else if(now)void stop(true);
-    else starting=start().finally(()=>{starting=null;});
+    said=over?'刚才读了 '+words(over):'';
+    over=0;
+    sheet=el('div',null,'timer-sheet');
+    panel('定时',sheet);
+    paint();
+    void refresh();
   };
   node.hidden=false;
   paint();
-  if(pending())void recover().then(paint);
-  return {look,stop,status:()=>pending()?.id===now?.session.id&&now?'待保存':now?digits(live().left??Math.floor(live().done))+' · '+(now.session.status==='paused'?'已暂停':'计时中'):'尚未开始计时'};
+  return {look};
 }

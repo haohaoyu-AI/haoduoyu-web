@@ -1,7 +1,7 @@
 // 阅读页的样子：纸张、字体、字号、行距。只记本人选过的，没选过的跟着默认走，以后换默认也不用再搬一次。
 // 「自动」不记：平时白底黑字，工作台用夜航皮肤时换成夜间。
 export const themes=[[undefined,'自动'],['white','白'],['paper','暖白'],['sage','浅绿'],['night','夜间']];
-export const fonts=[['system','系统'],['sans','黑体'],['serif','宋体']];
+export const fonts=[['sans','黑体'],['serif','宋体']];
 export const lines=[[1.6,'紧凑'],[1.95,'标准'],[2.35,'宽松']];
 const sizes=[16,18,20,24,28];
 export const usual=(phone,dark=false)=>({theme:dark?'night':'white',font:'sans',size:phone?19:21,line:1.95});
