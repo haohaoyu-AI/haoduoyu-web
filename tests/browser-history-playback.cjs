@@ -3,7 +3,7 @@ const {createServer}=require('node:http');
 const {readFileSync,mkdirSync}=require('node:fs');
 const {resolve,relative}=require('node:path');
 const assert=require('node:assert/strict');
-const {chromium}=require('playwright');
+const {chromium}=require('playwright-core');
 const root=resolve(__dirname,'..'), audio=readFileSync(resolve(__dirname,'fixtures/history-playback-synthetic.mp3'));
 const requests=[];
 const html='<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>历史回听测试</title><link rel="stylesheet" href="/public/workbench.css"><script type="module" src="/test.mjs"></script></head><body><h1>历史录音 · 合成测试</h1><main id="root"></main></body></html>';
