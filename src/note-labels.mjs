@@ -1,4 +1,3 @@
-import {labelsFor,labelsForView} from './note-entries.mjs';
 import {bodyFor,digest,stable,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
 import {noteEditor,limitNoteWrites} from './public-note-access.mjs';
@@ -13,17 +12,7 @@ export async function handleNoteLabels(db,request,owner,env,origin,initialRevisi
     const labels=await store.all('SELECT name,created_at FROM matrix_note_labels WHERE user_id=? ORDER BY created_at,name LIMIT 201',owner);
     if(labels.length>200)throw fail(503,'NOTES_LIMIT','标签超过完整读取上限');
     const archived_labels=archiveAware?await store.all('SELECT name,archived_at FROM matrix_note_label_archives WHERE user_id=? ORDER BY name',owner):undefined;
-    // Only the composer requests this bounded sample. The day index starts with owner/category/date.
-    let usage;
-    if(aware===3&&request.headers.get('X-Note-Label-Usage')==='1') {
-      const rows=[];
-      for(const category of ['life','work'])rows.push(...await store.all(
-        'SELECT id,category FROM matrix_note_entries WHERE user_id=? AND category=? AND deleted_at IS NULL ORDER BY date DESC,created_at DESC,id DESC LIMIT 25',owner,category));
-      const byEntry=await labelsFor(store,owner,rows,3),counts=new Map();
-      for(const row of rows)for(const name of labelsForView(row,byEntry,3))counts.set(name,(counts.get(name)||0)+1);
-      usage=Array.from(counts);
-    }
-    return data({labels,usage,...(archiveAware?{archived_labels}:{})});
+    return data({labels,...(archiveAware?{archived_labels}:{})});
   },initialRevision);
   if(request.method!=='POST')throw fail(405,'METHOD_NOT_ALLOWED','不支持的标签操作');
   await noteEditor(storeFor(db),request,owner,env,'notes',origin,{write:true});

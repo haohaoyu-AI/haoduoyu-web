@@ -1,4 +1,3 @@
-import {registerLabelPicker} from './note-label-picker.mjs';
 import {api, apiNetwork} from './core/api.mjs';
 import {icon, setSortButton} from './core/dom.mjs';
 import {notesOrderKey, savedOrder, saveOrder} from './core/sort-order.mjs';
@@ -44,7 +43,6 @@ let historyExtra = new Map(), historyPaging = {loading:'', misses:0, error:''}, 
 let historyLinks = new Map(), historyExpanded = new Set(), historyLabel = '';
 let scoreByDate = new Map();
 let historyActiveLoad = null;
-let labelUsage = new Map(), usageLoaded = false;
 let notesSelectedLabel = '生活', notesLabels = [], notesArchivedLabels = [], notesLabelsVerified = false,
   notesLabelIntent = null, notesArchiveIntent = null, notesLabelBusy = false, notesLabelMessage = '', notesLabelSequence = 0;
 const notesStores = new Map(), entryStores = new Map(), editorViews = createNotesEditorView();
@@ -360,7 +358,6 @@ function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = tr
     if (!same) { notesView = 'today'; historyMonth = ''; historyDate = ''; historyLabel = ''; notesSelectedLabel = '生活'; }
     historyDays = new Map(); historySequence++; historyActiveLoad = null;
     scoreByDate = new Map(); resetHistoryRange();
-    labelUsage.clear(); usageLoaded = false;
     notesLabels = []; notesArchivedLabels = []; notesLabelsVerified = false;
     notesLabelIntent = null; notesArchiveIntent = null; notesLabelBusy = false; notesLabelMessage = ''; notesLabelSequence++;
     notesActiveCategory = ''; floatingNoteId = ''; floatingNoteDate = ''; floatingNoteCategory = 'life'; floatingComposingId = '';
@@ -509,8 +506,8 @@ export function paintDailyNotesPage() {
   const selected = editorViews.sync(category, date, mixed.ids.map(id => mixedStore.entry(id)).filter(Boolean), legacy,
     {focused: host.contains(document.activeElement), composing: field?.dataset.composing === 'true'});
   paintNoteEntries(root, mixedStore, mixed, legacy,
-    {drafts: retainedDrafts(), confirmId: notesConfirmEntry, active: selected.active, otherLegacy, otherCategory,
-      labels: [...activeLabels].sort((a,b) => (labelUsage.get(b)||0) - (labelUsage.get(a)||0)), labelsVerified: notesLabelsVerified});
+    {drafts: retainedDrafts(), confirmId: notesConfirmEntry, active: selected.active, otherLegacy, otherCategory, labels: activeLabels, labelsVerified: 
+      notesLabelsVerified});
   // 底部那一条：能写才有；编辑框开着（在写、在改）就收起。换日期时这一页还没读回来，先保持原样，免得闪一下。
   syncRecordBar({canEdit: current.loaded ? Boolean(current.canEdit) : undefined,
     editing: notesView === 'recordings' || notesView === 'today' && !root.querySelector('#notes-composer').hidden});
@@ -528,8 +525,7 @@ async function readNoteLabels({afterWrite = false} = {}) {
   if (notesLabelBusy && !afterWrite) return false;
   const expected = notesIdentityNow(), sequence = ++notesLabelSequence;
   try {
-    const data = await apiNetwork('/note-entries/labels', {headers:{'X-Note-Labels-Version':'3', 'X-Note-Labels-Archive':'1',
-      ...(!usageLoaded && {'X-Note-Label-Usage':'1'})}});
+    const data = await apiNetwork('/note-entries/labels', {headers:{'X-Note-Labels-Version':'3', 'X-Note-Labels-Archive':'1'}});
     if (expected !== notesIdentityNow() || sequence !== notesLabelSequence) return;
     if (data?.labels_version !== 3 || !Array.isArray(data?.labels) || !Array.isArray(data?.archived_labels) ||
         data.labels.some(row => !validCustomNoteLabel(row?.name)) ||
@@ -537,14 +533,11 @@ async function readNoteLabels({afterWrite = false} = {}) {
           !(row.name === '生活' || row.name === '工作' || validCustomNoteLabel(row.name)) ||
           typeof row.archived_at !== 'string' || !Number.isFinite(Date.parse(row.archived_at))))
       throw new Error('服务器未提供可核实的归档状态。');
-    if (Array.isArray(data.usage)) { labelUsage = new Map(data.usage); usageLoaded = true; }
     notesLabels = [...new Set(data.labels.map(row => row.name))];
     notesArchivedLabels = [...new Map(data.archived_labels.map(row => [row.name, row])).values()];
     notesLabelsVerified = true; notesLabelMessage = '';
     keepLabelNames(getOfflineRuntime()?.state.scope, notesLabels, notesArchivedLabels);
-    paintDailyNotesPage();
-    document.dispatchEvent(new Event('note-labels-ready'));
-    return true;
+    paintDailyNotesPage(); return true;
   } catch (error) {
     if (expected !== notesIdentityNow() || sequence !== notesLabelSequence) return;
     notesLabelsVerified = false;
@@ -585,11 +578,11 @@ async function deleteNoteLabel(name) {
     if (expected === notesIdentityNow()) notesLabelMessage = '删除结果未确认，请重试或重新打开标签管理核实：' + (error.message || '请联网后重试。');
   } finally { notesLabelBusy = false; if (expected === notesIdentityNow()) paintDailyNotesPage(); }
 }
-async function createNoteLabel(root, inline) {
-  if (notesLabelBusy || !notesLabelsVerified) return '请稍后再试';
-  const input = root.querySelector('#notes-new-label'), label = inline || input.value.trim().normalize('NFC');
-  if (!validCustomNoteLabel(label)) { notesLabelMessage = '标签须为 1–32 个字符，且不能叫生活或工作。'; paintDailyNotesPage(); return notesLabelMessage; }
-  if (notesArchivedLabels.some(row => row.name === label)) { notesLabelMessage = '该标签名称暂不可用。'; paintDailyNotesPage(); return notesLabelMessage; }
+async function createNoteLabel(root) {
+  if (notesLabelBusy || !notesLabelsVerified) return;
+  const input = root.querySelector('#notes-new-label'), label = input.value.trim().normalize('NFC');
+  if (!validCustomNoteLabel(label)) { notesLabelMessage = '标签须为 1–32 个字符，且不能叫生活或工作。'; paintDailyNotesPage(); return; }
+  if (notesArchivedLabels.some(row => row.name === label)) { notesLabelMessage = '该标签名称暂不可用。'; paintDailyNotesPage(); return; }
   if (!notesLabelIntent || notesLabelIntent.name !== label) notesLabelIntent = {name:label, save_id:crypto.randomUUID()};
   const expected = notesIdentityNow(), intent = notesLabelIntent; ++notesLabelSequence; notesLabelBusy = true; notesLabelMessage = '正在添加标签…'; 
     paintDailyNotesPage();
@@ -598,11 +591,10 @@ async function createNoteLabel(root, inline) {
     if (expected !== notesIdentityNow()) return;
     if (saved?.labels_version !== 2 || saved.name !== label) throw new Error('标签保存结果尚未核实，请重试原请求。');
     notesLabels = [...new Set([...notesLabels, label])]; notesLabelIntent = null;
-    notesLabelMessage = ''; if (!inline) input.value = '';
-    if (!inline) void findOldNotes(label);
+    notesLabelMessage = ''; input.value = '';
+    void findOldNotes(label);
   } catch (error) {
     if (expected === notesIdentityNow()) notesLabelMessage = '添加失败，输入已保留，可重试：' + (error.message || '请联网后重试。');
-    return notesLabelMessage || '请重试';
   } finally { notesLabelBusy = false; if (expected === notesIdentityNow()) paintDailyNotesPage(); }
 }
 // 打分、小标题和近 7 天的小折线 2026-12-16 挪到日记页（web/diary-meta.mjs），这里只留时间轴上显示的分（scoreByDate）。
@@ -1227,8 +1219,6 @@ function registerDailyNotesSurfaceEvents() {
 function registerDailyNotesEvents() {
   if (notesEventsRegistered) return;
   notesEventsRegistered = true; registerNotesInputEvents();
-  registerLabelPicker(createNoteLabel, (editor, labels) =>
-    entryStores.get(editor.dataset.category)?.relabelDraft(editor.dataset.noteEntryEditor, labels));
   document.addEventListener('click',event=>{
     // Any day header whose date is the title (碎碎念, 待办 …): a tap on the title opens the calendar.
     const selector = '.notes-date-label input[type=date], .ui-day-label input[type=date], .ui-day-label input[type=month], #notes-history-month';
