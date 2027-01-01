@@ -729,7 +729,7 @@ async function bootstrap(){
   if(locked)return;
   store=await openStore(session.scope);
   if(locked)return store.close();
-  preferences=studyPreferences({store,remote,notify,signal:ui.signal,changed:()=>{if(preferences.get('deskControls')?.guide===false)reader?.stopGuide();if(organizer)draw();if(mind&&!paused&&!document.hidden)void mind.refresh();}});
+  preferences=studyPreferences({store,remote,notify,signal:ui.signal,changed:()=>{if(preferences.get('deskControls')?.guide===false)reader?.stopGuide();else reader?.preferencesChanged();if(organizer)draw();if(mind&&!paused&&!document.hidden)void mind.refresh();}});
   await preferences.init();
   const settings=await store.get('prefs','reader');
   if(locked)return;

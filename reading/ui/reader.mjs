@@ -6,6 +6,7 @@ import {kitten} from './cat.mjs';
 import {icon} from './art.mjs';
 import {chapterRange,clearRange,excerpt,joinLines,locateQuote,textPoint,paragraphOffset} from './reader-selection.mjs';
 import {clickedLine,onPage} from './focus-text.mjs';
+import {guideBias} from './guide-feedback.mjs';
 import {guideControls,guideSettings} from './reading-guide.mjs';
 import {locationPattern} from '../question.mjs';
 import {inlineTranslation} from './inline-translation.mjs';
@@ -691,6 +692,15 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     !$('panel').open&&!companion.active&&!menu.open&&!chapterRange(text);
   const guide=()=>guideSettings(prefs.guides?.[current.book.id]);
   const {attend}=kitten($('reader-tutor'),{signal});
+  let appliedBias='';
+  const bias=()=>preferences&&current&&guide().mode==='智能'?guideBias(preferences,current.book.id):'';
+  function preferencesChanged(){
+    if(!current?.ready||!parallel.enabled()||guide().mode!=='智能')return;
+    const next=bias();
+    if(next===appliedBias)return;
+    appliedBias=next;
+    parallel.refresh();
+  }
   const parallel=inlineTranslation({
     attend,
     chat,text,follow:pick=>openBook('',pick),button:$('translate'),notify,
@@ -700,7 +710,10 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
       area.bottom=Math.min(area.bottom,tutor.top?.()??Infinity);
       return area;
     },
-    settings:guide,
+    settings:()=>{
+      appliedBias=bias();
+      return {...guide(),bias:appliedBias};
+    },
     enrich:fields=>mind?.guide(fields,current.book.id),
     context(pure){
       const {book,index,doc}=current,location=book.id+' '+index;
@@ -1171,7 +1184,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     },150);
     else if(current?.ready){meter();arm();parallel.schedule();}
   },{signal});
-  return {configure,stopGuide:()=>{if(parallel.enabled())parallel.toggle();},open,exit,prepare,locate,go,dress,undress,showBars:()=>bars.top(),active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
+  return {configure,preferencesChanged,stopGuide:()=>{if(parallel.enabled())parallel.toggle();},open,exit,prepare,locate,go,dress,undress,showBars:()=>bars.top(),active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
     // 小书童关上时排版宽度会变。盯住屏幕最上面那个字，变完停回原处，再去掉临时标出的那句。
     pause(){
       remember();

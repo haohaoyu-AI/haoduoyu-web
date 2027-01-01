@@ -91,3 +91,17 @@ test('离线待同步不能称已保存，重连后旧端撤销不覆盖另一�
   assert.equal(p.get('guide-sound:all'),'减少');
   assert.equal(server.get('guide-sound:all').value,'减少');
 });
+
+import {guideQuestion} from '../ui/reading-guide.mjs';
+import {READING_LIMITS} from '../question.mjs';
+test('智能偏好与深度独立，自选和单译不带智能偏好，最长自定义不超限',()=>{
+  const bias=guideBias({get:key=>key==='tutor'?null:'增加'},'lib-a');
+  for(const level of ['清淡','适中','深入']){
+    const options={bias,level,supplement:true,custom:'长'.repeat(180)};
+    const prompt=guideQuestion(options);
+    assert.match(prompt,/文言翻译增加.*总体频率增加/);
+    assert.ok(prompt.includes('深度'+level));
+    assert.ok(prompt.length<=READING_LIMITS.question,String(prompt.length));
+    for(const mode of ['逐句翻译','自选'])assert.doesNotMatch(guideQuestion({...options,mode}),/总体频率增加/);
+  }
+});
