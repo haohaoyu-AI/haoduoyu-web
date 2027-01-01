@@ -240,7 +240,7 @@ async function look(browser,width,height,mobile){
     await page.waitForTimeout(700);
   }
 
-  // 浮条：电脑上在选区上方，尖角正指着选中的字；手机上在下方，给系统菜单留地方。
+  // 浮条：居中选词时优先放上方。电脑尖角正指选词，手机给系统菜单留地方。
   await pick(page,'第2章第9段');
   const menu=page.locator('.pick-menu:not([hidden])');
   await menu.waitFor();
@@ -257,7 +257,7 @@ async function look(browser,width,height,mobile){
     toast.hidden=was;
     return shown;
   }),'hidden','浮条出来时，上一次的提示让开');
-  if(mobile)assert.ok(tip.below>=28&&!tip.drawn,JSON.stringify(tip));
+  if(mobile)assert.ok(tip.gap>=56&&!tip.drawn,JSON.stringify(tip));
   else assert.ok(tip.tail==='down'&&tip.drawn&&tip.gap>=7&&tip.gap<=20&&tip.off<2,JSON.stringify(tip));
   await shot('选字');
   // 存进笔记的章名和原来一样，一个字不少。
