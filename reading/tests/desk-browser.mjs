@@ -16,7 +16,7 @@ try{
     p.setDefaultTimeout(8000);
     p.on('pageerror',e=>errors.push(e.message));
     p.on('dialog',d=>d.accept());
-    let id,revoked=false,journalDate='2026-12-21';
+    let id,reading,revoked=false,journalDate='2026-12-21';
     const entry='12345678-1111-2222-3333-123456789000';
     const date=new Date(Date.now()+28800000).toISOString().slice(0,8)+'01';
     await p.route('**/buddy/chat/reader**',async route=>{
@@ -49,12 +49,14 @@ try{
           id:i?entry.slice(0,-1)+i:entry,date:'2026-12-20',journalDate:i?undefined:journalDate,created_at:'2026-12-20T0'+(3-i)+':24:00Z',state,version:3,category:i===1?'work':'life'})),books:{[id]:{notes:['小船归港。']}},
         journal:[{date,read:['第一章 · 海湾'],ideas:['已整理 1 条'],questions:[]}],
         settings:{books:true,diary:false,notes:true,time:'08:30',amount:24000,model:'cli-astra'}};
-      return route.fulfill({json:{data:{activity,available:true,base:last?.id||'',grant:'fixture',study:{[id]:{state:'partial',read:1,total:3}},
+      return route.fulfill({json:{data:{activity,available:true,base:last?.id||'',grant:'fixture',study:{[id]:{state:'partial',read:1,total:3},[reading]:{state:'partial',read:5,total:8}},
         ...(last?{receipt:{at:date,state:'done',action:last.action},snapshot}:{})}}});
     });
     await p.goto(origin+'/reading/');
     id=await p.getByRole('button',{name:'阅读《归舟》',exact:true}).getAttribute('data-book');
     assert.match(id,/^local-/);
+    reading=await p.getByRole('button',{name:'阅读《潮汐笔记》',exact:true}).getAttribute('data-book');
+    assert.notEqual(reading,id);
     const btn=name=>p.locator('#panel').getByRole('button',{name,exact:true});
     await p.screenshot({path:dir+'/'+width+'-entry.png'});await p.click('#shelf-cat');
     await btn(width===390?'恢复':'暂停').waitFor();
@@ -86,6 +88,9 @@ try{
         await refresh();await event('补读 · '+title);await shot(stage);
       }
     }
+    const card=p.locator('.desk-book');
+    assert.match(await card.innerText(),/潮汐笔记[\s\S]*小书童预读 · 已读部分 · 5 \/ 8 节[\s\S]*你的阅读位置 · 第 1 节/);
+    assert.equal(await card.locator('progress').getAttribute('max'),'8');
     await shot('desk');
     await btn('书籍').click();await p.locator('.reader-desk summary').filter({hasText:'归舟'}).click();
     await p.getByText(/1\/3 章/).first().waitFor();await shot('books');

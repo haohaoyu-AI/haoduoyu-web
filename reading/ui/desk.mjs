@@ -130,7 +130,8 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
       const card=el('section',null,'desk-book'),info=el('div'),title=shortTitle(current.title);
       const study=data.study?.[current.id],n=chapter(current.id);
       const valid=Number.isInteger(study?.total)&&study.total>0&&Number.isInteger(study.read)&&study.read>=0&&study.read<=study.total;
-      const spine=el('span',title);
+      const spine=el('span');
+      spine.append(el('b',title));
       spine.setAttribute('aria-hidden','true');
       info.append(el('small','你正在读的书'),el('strong',title),
         line('小书童预读 · '+label(status,study?.state)+(valid?' · '+study.read+' / '+study.total+' 节':''),''));
