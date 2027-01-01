@@ -1,3 +1,4 @@
+import {showStudy} from './chat.mjs';
 import {el,button} from './common.mjs';
 import {kitten} from './cat.mjs';
 import {icon} from './art.mjs';
@@ -460,6 +461,7 @@ export function createReader({ui,chat,mind,sync,settings,leave,back,saveSettings
     // 屏幕上只画短书名。文字仍是完整的：Windows 小窗拿它去书架上找同一本。
     const brief=book.short||shortTitle(book.title);
     $('current').textContent=book.title;
+    void showStudy($('study-status'),book.id,doc.chapters.length,controller.signal);
     if(brief===book.title)delete $('current').dataset.short;else $('current').dataset.short=brief;
     theme();
     bars.fit(false);
