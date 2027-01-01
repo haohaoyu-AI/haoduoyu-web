@@ -107,7 +107,7 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
     text.style.setProperty('--size',style('size')+'px');
     text.style.lineHeight=lineHeight()+'px';
   }
-  const bars=createBars({$,root,view,signal,changed(){if(current?.ready)arm();}});
+  const bars=createBars({$,root,view,signal,prefs,keep,changed(){if(current?.ready)arm();}});
   function position(){
     const {doc,index}=current;
     const range=view.scrollHeight-view.clientHeight;
@@ -1141,6 +1141,7 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
     arm();
   };
   $('back').onclick=back;
+  $('study-status').onclick=()=>notify($('study-status').textContent);
   $('reader-tutor').title='问小书童';
   $('reader-tutor').onclick=()=>{
     if(tutor.close())return;
@@ -1221,7 +1222,7 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
     if(e.key==='Escape'&&!e.repeat){
       e.preventDefault();
       if(menu.open){menu.hide();clearRange(text);}
-      else if(!tutor.close())back();
+      else if(!bars.exitImmersion()&&!tutor.close())back();
     }
     if(e.key==='Enter'&&e.target===view&&!e.repeat){
       const pick=selection();
