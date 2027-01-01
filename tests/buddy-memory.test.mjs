@@ -32,14 +32,32 @@ test('只给本人授权设备。今天一条小书童留言，可接着说，�
   assert.equal((await post(pending)).data.disabled,true);
   assert.equal((await signalDesk('ok')).status,200);
   const {stamp}=(await gate()).data;
+  // 两台都停在阿雅，先确认轮询稳定，再单独从后台投递。
+  const poll=(me,tag)=>me.web('GET','/buddy/chat/agent-aya',undefined,{'X-Buddy-Seen':tag});
+  await page(a,'agent-aya');
+  const previous=new Map();
+  for(const me of [a,b]){
+    const {tag}=(await page(me,'agent-aya')).data;
+    assert.equal((await poll(me,tag)).data.same,true);
+    previous.set(me,tag);
+  }
   for(const row of await Promise.all([post(stamp),post(stamp),post(stamp)]))assert.equal(row.data?.sent,true,row.text);
+  const notices=new Set();
+  for(const me of [a,b]){
+    const refreshed=(await poll(me,previous.get(me))).data;
+    assert.ok(refreshed.news[model]);
+    notices.add(refreshed.news[model]);
+    assert.equal((await poll(me,refreshed.tag)).data.same,true);
+  }
+  assert.equal(notices.size,1);
   assert.equal((await gate()).data.sent,true);
   assert.equal((await page(untrusted)).status,403);
   for(const me of [a,b]){
     const opened=await page(me);assert.equal(opened.status,200,opened.text);
     const list=opened.data.chats[model].messages;
     assert.equal(list.length,1);assert.equal(list[0].role,'buddy');assert.match(list[0].text,/坚持/);
-    assert.ok((await page(me,'agent-aya')).data.news[model]);
+    assert.ok(notices.has(list[0].at));
+    assert.equal((await page(me,'agent-aya')).data.news[model],list[0].at);
   }
   const key='memory:'+randomUUID();
   await set(key,{text:'合成喜好：用图例解释',at:Date.now(),kind:'阅读偏好',book:''});

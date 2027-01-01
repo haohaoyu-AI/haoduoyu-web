@@ -67,7 +67,7 @@ export async function frontPage(db,owner,who,request,device,env,kit) {
     // 这一位那一行，和有没有还没记上的下一条分隔线。
     db.prepare(`SELECT s.*,EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE id=?||(s.epoch+1)) AS further FROM matrix_buddy_chat s WHERE s.id=?`)
       .bind(markRange(owner,who)[0],agentStateId(owner,who)),
-    ...ids.map(one),latestLetter(db,owner,now),
+    ...ids.map(one),
     ...(waiting===null?[]:[db.prepare('SELECT key,status FROM matrix_idempotency WHERE actor=? ORDER BY key LIMIT 60').bind(finds(owner))])]);
   const [signal,top,open,busy,mine]=read,desks={results:read.slice(5,5+ids.length).flatMap(found=>found.results)};
   const wishes=waiting===null?'':await bytes(read.at(-1).results);
@@ -86,8 +86,7 @@ export async function frontPage(db,owner,who,request,device,env,kit) {
     if(warm.generation!==device.generation||!(now-Date.parse(warm.front)<30000))lines.push(markFront(db,owner,device,iso(now)));
   }
   // 哪一位有新回信。结果回到原来那个聊天，所以转来的算在转出的那一位头上。
-  const news={},letter=read[5+ids.length].results[0]?.at;
-  if(letter)news[SHUTONG]=letter;
+  const news={};
   for(const name of HOMES) {
     let row=info(at(kit.stateId(owner,name))||{}).last;
     if(!row) {
@@ -114,6 +113,9 @@ export async function frontPage(db,owner,who,request,device,env,kit) {
     busy.results,open.results.map(row=>[kit.shown(row,now),row.updated_at])]);
   const head={now:iso(now),device:'allowed',grant:device.tag,model:who,tag,...(wishes?{finds:wishes}:{})};
   if(request.headers.get('X-Buddy-Seen')===tag&&(waiting===null||waiting===wishes))return reply({...head,same:true});
+  // 新留言插入后 top 已变化。无变化的轮询不再查今天和昨天的留言。
+  const letter=await latestLetter(db,owner,now).first();
+  if(letter?.at&&!(news[SHUTONG]>letter.at))news[SHUTONG]=letter.at;
   if(state)await missed(db,owner,who,state,now);
   const {more,messages}=await rowsFor(db,owner,who,person,'',since,device,env,kit,now,open.results);
   const ready=Boolean(agents[who]);
