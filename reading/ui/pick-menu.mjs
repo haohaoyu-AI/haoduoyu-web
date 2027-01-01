@@ -84,7 +84,7 @@ export function createPickMenu({ui,text,scroller,pick,act,enabled=()=>true,pane=
     }
     bar.style.left=pos.x+'px';
     bar.style.top=pos.y+'px';
-    bar.dataset.tail=pos.tail||'';
+    bar.dataset.tail=pos.tail&&bar.scrollWidth<=bar.clientWidth?pos.tail:'';
     bar.style.setProperty('--tail',(pos.arrow||0)+'px');
   }
   function show(value,where,names=order(value.quote)){

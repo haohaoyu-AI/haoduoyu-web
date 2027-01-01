@@ -262,6 +262,22 @@ async function look(browser,width,height,mobile){
   if(mobile)assert.ok(tip.gap>=56&&!tip.drawn,JSON.stringify(tip));
   else assert.ok(tip.tail==='down'&&tip.drawn&&tip.gap>=7&&tip.gap<=20&&tip.off<2,JSON.stringify(tip));
   await shot('选字');
+  if(mobile){
+    // 两倍放大只缩小可视范围。不能压扁按钮，滑到末尾还能命中最后一项。
+    const view=page.locator('#viewport'),top=await view.evaluate(v=>v.scrollTop);
+    await view.evaluate(v=>{v.scrollTop+=getSelection().getRangeAt(0).getBoundingClientRect().top-135;});
+    await touch.send('Emulation.setPageScaleFactor',{pageScaleFactor:2});
+    await page.waitForFunction(()=>document.querySelector('.pick-menu:not([hidden])').offsetWidth<=visualViewport.width-15);
+    assert.ok(await menu.evaluate(m=>{
+      const fits=[...m.querySelectorAll('button')].every(b=>b.scrollWidth<=b.clientWidth);
+      m.scrollLeft=m.scrollWidth;
+      const last=m.lastElementChild,r=last.getBoundingClientRect();
+      return fits&&m.scrollLeft>0&&last.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+    }),'按钮文字完整，横滑到末项后能点');
+    await touch.send('Emulation.setPageScaleFactor',{pageScaleFactor:1});
+    await view.evaluate((v,y)=>{v.scrollTop=y;},top);
+    await page.waitForFunction(()=>document.querySelector('.pick-menu:not([hidden])').scrollLeft===0);
+  }
   // 存进笔记的章名和原来一样，一个字不少。
   await menu.locator('[data-act=mark]').click();
   await page.locator('#toast',{hasText:'已划线'}).waitFor();
