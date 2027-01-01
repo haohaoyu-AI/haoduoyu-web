@@ -1,4 +1,4 @@
-// node tests/helpers-browser.mjs [截图目录]  小书童的九样：上次读到哪、人物和地名、按住说话、开书导读、章末聊两句、一页总结、别处划过的、送进素材。全是现编的数据。
+// node tests/helpers-browser.mjs [截图目录]  小书童的九样：已读回顾、人物和地名、按住说话、开书导读、章末聊两句、一页总结、别处划过的、送进素材。全是现编的数据。
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
@@ -28,7 +28,7 @@ async function walk(width,height,mobile){
     getSelection().removeAllRanges();getSelection().addRange(range);
   },{word,at});
   const act=name=>page.locator('.pick-menu:not([hidden]) [data-act='+name+']').click();
-  const answered=()=>box.getByRole('button',{name:'存笔记'}).last().waitFor();
+  const answered=()=>box.getByRole('button',{name:'回答操作'}).last().waitFor();
 
   await page.goto(origin+'/reading/');
   await page.locator('#books').getByRole('button',{name:'阅读《潮汐笔记》',exact:true}).click();
@@ -65,19 +65,21 @@ async function walk(width,height,mobile){
   if(await box.count())await box.getByRole('button',{name:'关闭小书童'}).click();
   if(await page.getByRole('button',{name:'从这里继续读'}).isVisible())await page.getByRole('button',{name:'从这里继续读'}).click();
 
-  // 书里的「小书童」：不自动问，点了才说上次读到哪，只带读过的。
+  // 书里的「小书童」：不自动问，手动提问时，只带读过的。
   const before=tutor.asked.length;
   await page.click('#reader-tutor');
-  await box.getByRole('button',{name:'上次读到哪'}).waitFor();
+  await box.waitFor();
+  assert.equal(await box.getByRole('button',{name:'上次读到哪'}).count(),0);
   await page.waitForTimeout(300);
   assert.equal(tutor.asked.length,before,'打开不自动提问');
   await shot('书里的小书童');
-  await box.getByRole('button',{name:'上次读到哪'}).click();
+  await box.getByLabel('接着问').fill('请概括已经读过的内容');
+  await box.getByLabel('接着问').press('Enter');
   await answered();
   const recap=tutor.asked.at(-1).body;
   assert.ok(recap.quote.length<=6200&&recap.quote.length>200);
   assert.doesNotMatch(recap.quote,/第四章|第五章/);
-  await shot('上次读到哪');
+  await shot('手动回顾');
   await box.getByRole('button',{name:'关闭小书童'}).click();
   await box.waitFor({state:'hidden'});
 
@@ -111,19 +113,16 @@ async function walk(width,height,mobile){
   await page.getByRole('button',{name:'保存',exact:true}).click();
   await page.locator('#toast').getByText('已记下').waitFor();
 
-  // 隔两天再打开，有一行小字；点了才问，翻页就收起。
+  // 隔两天再打开，不再提示上次读到哪。
   await page.waitForTimeout(950);
   await page.click('#back');
   await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+3*86400000;});
   await page.locator('#books').getByRole('button',{name:'阅读《潮汐笔记》',exact:true}).click();
-  await page.locator('#recall').waitFor();
+  await page.locator('#text p').first().waitFor();
   const asked=tutor.asked.length;
   await shot('隔两天再打开');
   assert.equal(tutor.asked.length,asked);
-  await page.click('#recall');
-  await answered();
   assert.ok(!await page.locator('#recall').isVisible());
-  await box.getByRole('button',{name:'关闭小书童'}).click();
 
   // 章末聊两句：先问，再由本人说；原话先存好，整理出来的分开放回同一条。
   await page.click('#toc');
@@ -182,6 +181,7 @@ async function walk(width,height,mobile){
 
   // 一页总结：只带划线和想法，本人的原话另列。
   await page.click('#reader-tutor');
+  await box.getByLabel('小书童设置').click();
   await box.getByRole('button',{name:'一页总结'}).click();
   await box.locator('.own-words').getByText(/这个比喻好/).waitFor();
   await answered();

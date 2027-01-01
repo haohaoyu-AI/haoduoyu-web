@@ -28,8 +28,8 @@ try{
     assert.equal(await toggle.getAttribute('aria-pressed'),'false');
     assert.equal(await toggle.getAttribute('aria-keyshortcuts'),'T');
     assert.match(await toggle.getAttribute('title')||'',/T/);
-    await page.locator('#tune').click();
-    await page.getByRole('button',{name:'逐句翻译',exact:true}).click();
+    await page.locator('#guide-options').click();
+    for(const name of ['自选内容','逐句翻译','段落讲解','知识拓展'])await page.getByRole('button',{name,exact:true}).click();
     await page.keyboard.press('Escape');
     await toggle.click();
     const gloss=first.locator('[data-gloss]');
@@ -44,12 +44,12 @@ try{
     assert.equal(tutor.asked[count].body.webQuery,undefined);
     assert.ok(tutor.asked[count].body.quote.split('\n').length<=16);
     const style=()=>gloss.first().evaluate(n=>{
-      const css=getComputedStyle(n,'::after');
+      const css=getComputedStyle(n.querySelector('.guide-note'));
       return {color:css.color,smaller:parseFloat(css.fontSize)<parseFloat(getComputedStyle(n).fontSize),block:css.display==='block'};
     });
     const old=await style();
     assert.ok(old.smaller&&old.block);
-    await page.locator('#tune').click();
+    await page.locator('#guide-options').click();
     await page.getByRole('button',{name:'靛蓝'}).click();
     await page.keyboard.press('Escape');
     assert.notEqual((await style()).color,old.color);
@@ -103,9 +103,8 @@ try{
     assert.equal(await toggle.getAttribute('aria-pressed'),'false','按 T 关闭逐句翻译');
     assert.equal(await first.textContent(),before);
     assert.equal(await first.locator('.sentence').count(),0);
-    await page.locator('#tune').click();
-    const aaOff=page.locator('#panel .option-row',{hasText:'陪读'}).getByRole('button',{name:'关'});
-    assert.equal(await aaOff.getAttribute('aria-pressed'),'true');
+    await page.locator('#guide-options').click();
+    assert.equal(await page.locator('#panel').getByRole('button',{name:'逐句翻译'}).getAttribute('aria-pressed'),'true');
     await page.keyboard.press('Escape');
     await page.locator('#viewport').focus();
     await page.keyboard.press('t');

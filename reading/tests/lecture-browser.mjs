@@ -31,19 +31,19 @@ try{
       await page.waitForTimeout(300);
 
       // 与逐句翻译并用
-      await page.locator('#tune').click();
-      await page.getByRole('button',{name:'逐句翻译',exact:true}).click();
+      await page.locator('#guide-options').click();
+      for(const name of ['自选内容','逐句翻译','段落讲解','知识拓展'])await page.getByRole('button',{name,exact:true}).click();
       await page.keyboard.press('Escape');
       await page.locator('#translate').click();
       await page.locator('#text p').first().locator('[data-gloss]').first().waitFor();
 
       // 打开小书童并开启讲书
-      await page.locator('#reader-tutor').click();
+      await page.locator('#guide-options').click();
+      await page.getByRole('button',{name:'跟段详讲'}).click();
       const box=page.locator('.tutor:not([hidden])');
       await box.waitFor();
       const lectureBtn=box.locator('.lecture-toggle');
-      assert.equal(await lectureBtn.textContent(),'讲书');
-      await lectureBtn.click();
+      await box.locator('.lecture-toggle[aria-pressed=true]').waitFor();
       assert.equal(await lectureBtn.textContent(),'暂停讲书');
       assert.equal(await lectureBtn.getAttribute('aria-pressed'),'true');
       await box.locator('.lecture .answer-core').waitFor();
@@ -114,11 +114,11 @@ try{
       await page.locator('#text p').first().waitFor();
       await page.waitForTimeout(300);
 
-      await page.locator('#reader-tutor').click();
+      const startLen=tutor.asked.length;
+      await page.locator('#guide-options').click();
+      await page.getByRole('button',{name:'跟段详讲'}).click();
       const box=page.locator('.tutor:not([hidden])');
       await box.waitFor();
-      await box.locator('.lecture-toggle').click();
-      const startLen=tutor.asked.length;
       for(let i=0;i<30&&tutor.asked.length===startLen;i++)await page.waitForTimeout(50);
       const lectureId=tutor.asked.at(-1).body.id;
       await page.waitForTimeout(250);
@@ -129,8 +129,8 @@ try{
 
       // 关窗取消不影响独立逐句翻译照常工作
       holdLecture=false;
-      await page.locator('#tune').click();
-      await page.getByRole('button',{name:'逐句翻译',exact:true}).click();
+      await page.locator('#guide-options').click();
+      for(const name of ['自选内容','逐句翻译','段落讲解','知识拓展'])await page.getByRole('button',{name,exact:true}).click();
       await page.keyboard.press('Escape');
       await page.locator('#translate').click();
       await page.locator('#text p').first().locator('[data-gloss]').first().waitFor();
@@ -166,11 +166,11 @@ try{
       await page.locator('#text p').first().waitFor();
       await page.waitForTimeout(300);
 
-      await page.locator('#reader-tutor').click();
+      const beforeRapid=tutor.asked.length;
+      await page.locator('#guide-options').click();
+      await page.getByRole('button',{name:'跟段详讲'}).click();
       const box=page.locator('.tutor:not([hidden])');
       await box.waitFor();
-      const beforeRapid=tutor.asked.length;
-      await box.locator('.lecture-toggle').click();
       for(let i=0;i<60&&tutor.asked.length===beforeRapid;i++)await page.waitForTimeout(50);
       assert.equal(tutor.asked.length,beforeRapid+1,'首次开讲只发出一条讲书请求');
       const oldId=tutor.asked.at(-1).body.id;
@@ -179,10 +179,10 @@ try{
 
       // 立即重开同段并开讲（此时上一次取消仍在 900ms 延迟中）
       holdLecture=false;
-      await page.locator('#reader-tutor').click();
-      await box.waitFor();
       const beforeReopen=tutor.asked.length;
-      await box.locator('.lecture-toggle').click();
+      await page.locator('#guide-options').click();
+      await page.getByRole('button',{name:'跟段详讲'}).click();
+      await box.waitFor();
       for(let i=0;i<60&&tutor.asked.length===beforeReopen;i++)await page.waitForTimeout(50);
       await box.locator('.lecture .answer-tools button[aria-expanded]').waitFor();
       await page.waitForTimeout(1100);

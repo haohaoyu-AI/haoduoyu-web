@@ -1,3 +1,4 @@
+import {shortTitle} from './short-title.mjs';
 import {button,el} from './common.mjs';
 import {readerRequest} from './chat.mjs';
 
@@ -114,24 +115,49 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
     },'line'));
   }
   function overview(){
-    const row=group(),recent=data.activity||[];
-    body.append(el('h3','工作状态 · '+label(status,snap.state)));
-    if(snap.at)body.append(line(date(snap.at)+' · 北京时间'));
-    body.append(line('当前在读 · '+(snap.current?'《'+bookName(snap.current)+'》':'未知'),''));
+    const row=group(),recent=(data.activity||[]).filter(i=>i.action!=='refresh');
+    const state=group();
+    state.append(el('strong','工作状态 · '+label(status,snap.state)),el('small',snap.at?date(snap.at)+' 更新（北京）':'更新时间未知'),
+      button('重新查看',()=>load(data.available&&data.receipt?.state!=='pending'?'refresh':undefined),'line'));
+    body.append(state);
+    if(snap.current)body.append(line('小书童当前任务 · 《'+shortTitle(bookName(snap.current))+'》'));
     if(snap.why)body.append(line('原因 · '+snap.why.split('，').map(s=>label(reasons,s)).join('，')));
+    if(current){
+      const card=el('section',null,'desk-book'),info=el('div'),title=shortTitle(current.title);
+      const study=data.study?.[current.id],n=chapter(current.id);
+      const valid=Number.isInteger(study?.total)&&study.total>0&&Number.isInteger(study.read)&&study.read>=0&&study.read<=study.total;
+      const spine=el('span',title);
+      spine.setAttribute('aria-hidden','true');
+      info.append(el('small','你正在读的书'),el('strong',title),
+        line('小书童预读 · '+label(status,study?.state)+(valid?' · '+study.read+' / '+study.total+' 节':''),''));
+      if(valid){
+        const meter=el('progress');
+        meter.max=study.total;meter.value=study.read;
+        meter.setAttribute('aria-label','小书童预读');
+        info.append(meter);
+      }
+      info.append(line('你的阅读位置 · '+(current.now?.at&&Number.isInteger(n)&&n>=0?'第 '+(n+1)+' 节':'暂无记录')));
+      card.append(spine,info);body.append(card);
+    }
+    const plan=group();
+    plan.append(el('strong','最近安排'),button('管理安排',()=>{clearDetail();tab='安排';draw();}));
+    body.append(plan);
+    const priorities=Object.entries(snap.books||{}).filter(([,item])=>item.priority);
+    for(const [id,item] of priorities)body.append(line('优先读《'+shortTitle(bookName(id))+'》 · '+(item.paused?'已暂停':'已登记优先顺序'),''));
+    if(!priorities.length&&!recent.length)body.append(line('暂无可确认的安排'));
+    for(const item of recent.slice(0,3))body.append(line(date(item.at)+' · '+result(item),''));
+    if(recent.length>3){
+      const more=el('details');
+      more.append(el('summary','更早的操作回执'));
+      for(const item of recent.slice(3))more.append(line(date(item.at)+' · '+result(item),''));
+      body.append(more);
+    }
     control(row,snap.state==='paused'?'resume':'pause');
     control(row,'update');
-    row.append(button('重新查看',()=>load(data.available&&data.receipt?.state!=='pending'?'refresh':undefined),'line'));
+    if(current&&/^local-[a-f0-9]{64}$/.test(current.id)&&!snap.books?.[current.id]?.priority)
+      control(row,'priority',{book:current.id},'优先当前书');
+    row.append(button('查看学习日记',()=>{clearDetail();tab='学习日记';draw();},'primary'));
     body.append(row);
-    if(current&&/^local-[a-f0-9]{64}$/.test(current.id)){
-      const priority=group();
-      control(priority,'priority',{book:current.id},'优先当前书');
-      if(priority.childElementCount)body.append(line('最近在读《'+current.title+'》'),priority);
-    }
-    body.append(el('h3','最近动态'));
-    for(const item of recent)body.append(line(date(item.at)+' · '+result(item),''));
-    if(!recent.length&&!snap.journal?.length)body.append(line('暂无操作记录'));
-    for(const j of (snap.journal||[]).slice(0,3))body.append(line(j.date+' · '+(j.read?.join('、')||'阅读记录未知')));
   }
   function library(){
     const search=field('查找书籍','search',''),results=el('div');
