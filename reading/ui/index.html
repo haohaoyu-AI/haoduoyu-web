@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#f7f6f2" data-warm-color="#e8c3ae">
   <meta name="referrer" content="no-referrer">
   <title>书房 · 好多鱼</title>
-  <link rel="icon" type="image/svg+xml" href="./fish.svg">
+  <link rel="icon" type="image/svg+xml" href="./book.svg">
   <!-- 颜色和皮肤用工作台的同一份，先认皮肤再画第一屏。 -->
   <script src="/skin-init.js"></script>
   <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js?v=404"></script>
+  <script type="module" src="./app.js?v=406"></script>
 </head>
 <body class="reading-surface">
  <div id="reading-app">
@@ -33,6 +33,7 @@
         <h2 id="heading">书架</h2>
         <div id="filters" aria-label="筛选"></div>
         <div class="shelf-actions">
+          <button id="room-settings" class="control" aria-label="书房设置" disabled>⚙</button>
           <button id="shelf-cat" class="control" aria-label="小书童" title="问小书童" disabled></button>
           <button id="organize" class="control" aria-label="整理书架" aria-pressed="false" disabled>整理</button>
           <button id="shelf-companion" class="control companion-link" aria-haspopup="dialog" disabled><i data-icon="note"></i>全部笔记</button>
@@ -64,8 +65,9 @@
         <button id="mark-spot" class="control" aria-label="书签" aria-pressed="false"><i data-icon="mark"></i></button>
         <button id="reader-notes" class="control" aria-haspopup="dialog" aria-label="这本书的笔记"><i data-icon="note"></i></button>
         <button id="reader-tutor" class="control" aria-label="小书童"><i data-icon="tutor"></i></button>
-        <button id="timer" class="control" aria-label="定时" aria-haspopup="dialog" hidden></button>
+        <button id="timer" class="control" aria-label="开始计时" hidden></button>
         <button id="translate" class="control" aria-label="陪读" aria-pressed="false" aria-keyshortcuts="T" title="陪读（T）· 长按选模式" hidden><b>伴</b></button>
+        <button id="guide-options" class="control" aria-label="陪读设置" aria-haspopup="dialog" hidden>⌄</button>
         <button id="tune" class="control" aria-label="阅读设置" aria-haspopup="dialog"><b>Aa</b></button>
       </div>
     </header>
@@ -80,7 +82,7 @@
       <button id="toc" class="control" aria-haspopup="dialog"><i data-icon="list"></i>目录</button>
       <button id="prev" class="control" aria-label="上一章"><i data-icon="left"></i></button>
       <input id="seek" type="range" min="0" max="10000" value="0" aria-label="阅读进度">
-      <span id="percent">0%</span>
+      <span id="section-count"></span><span id="percent">0%</span>
       <button id="next" class="control" aria-label="下一章"><i data-icon="right"></i></button>
     </footer>
   </section>

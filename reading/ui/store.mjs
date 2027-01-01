@@ -61,7 +61,7 @@ export function latestReading(row){
   if(!reliable(a)||!reliable(b)||a===b)return null;
   return a>b?row:local;
 }
-export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},scope=''}){
+export function createSync({store,remote,notify,redraw,cloud=true,enabled=true,moved=()=>{},scope=''}){
   const items=new Map(), sending=new Map();
   let active=null, stopped=false;
   const read=id=>items.get(id)||empty(id);
@@ -104,7 +104,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
     redraw();
   }
   async function refresh() {
-    if(!cloud){
+    if(!cloud||!enabled){
       const rows=await store.get('progress');
       if(stopped)return;
       for(const row of rows)if(row.id!==active&&row.updatedAt>read(row.id).updatedAt)items.set(row.id,row);
@@ -112,7 +112,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
       return;
     }
     const {items:records}=await remote('state');
-    if(stopped)return;
+    if(stopped||!enabled)return;
     for(const row of records){
       const old=read(row.id);
       if(old.pending||sending.has(row.id)||row.revision<=old.revision)continue;
@@ -123,7 +123,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
     retry();
   }
   async function send(id){
-    while(!stopped&&read(id).pending){
+    while(enabled&&!stopped&&read(id).pending){
       const snapshot=read(id);
       // Keep the unacknowledged request stable even while new scrolls arrive.
       const attempt=snapshot.attempt||payload(snapshot);
@@ -143,7 +143,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
     }
   }
   function flush(id){
-    if(!cloud)return;
+    if(!cloud||!enabled)return;
     if(sending.has(id))return sending.get(id);
     if(!read(id).pending||stopped)return;
     const work=send(id).finally(()=>sending.delete(id));
@@ -201,7 +201,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
   async function init(){
     for(const row of await store.get('progress'))items.set(row.id,row);
     await unhold();
-    if(!cloud)return;
+    if(!cloud||!enabled)return;
     try{await refresh();}catch{notify('暂时无法同步，正在使用本机进度');}
   }
   // 同步时以本机存着的为准，另一个窗口刚写的也算。没在读的书顺便换成新的。
@@ -243,5 +243,5 @@ export function createSync({store,remote,notify,redraw,cloud=true,moved=()=>{},s
     accept(merge(read(id)),'kept',old=>{const next=merge(old);items.set(id,next);return next;});
     return true;
   }
-  return {all:()=>[...items.values()],latest,look,adopt,active:()=>active,init,hold,change,keep,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
+  return {enabled:()=>enabled,setEnabled:value=>{enabled=value;if(value)retry();},all:()=>[...items.values()],latest,look,adopt,active:()=>active,init,hold,change,keep,read,flush,refresh,retry,choose,reading:id=>{active=id;},stop:()=>{stopped=true;}};
 }

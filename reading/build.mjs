@@ -9,7 +9,8 @@ await build({
   entryPoints:['ui/app.mjs'], format:'esm', target:'es2022', bundle:true, outdir:out,
   splitting:true, charset:'utf8', minify:true, legalComments:'eof', chunkNames:'[name]-[hash]'
 });
-for (const f of ['index.html','style.css','fish.svg','su-shi.jpg','wang-anshi.jpg','shenzong.png','kitten.webp']) await cp('ui/'+f,out+'/'+f);
+for (const f of ['index.html','book.svg','fish.svg','su-shi.jpg','wang-anshi.jpg','shenzong.png','kitten.webp']) await cp('ui/'+f,out+'/'+f);
+await writeFile(out+'/style.css',await readFile('ui/style.css','utf8')+'\n'+await readFile('ui/guide.css','utf8'));
 for (const f of ['cmaps','iccs','standard_fonts','wasm','LICENSE']) {
   await cp('node_modules/pdfjs-dist/'+f,out+'/pdfjs/'+f,{recursive:true});
 }

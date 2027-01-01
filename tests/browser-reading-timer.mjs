@@ -1,4 +1,4 @@
-// 先在根目录构建网站。真的专注接口配真的书房：书里开始、工作台里停、书里继续、另一个标签页里结束，始终是同一条。
+// 先在根目录构建网站。真的专注接口配真的书房：书里开始、回工作台自动结束、再开不补算，始终是同一条。
 import {once} from 'node:events';
 import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -37,38 +37,19 @@ async function test(browser,origin,width){
     await page.locator('#text p').first().waitFor();
     await is(page,'idle');
     await page.click('#timer');
-    await page.locator('.timer-lengths').getByRole('button',{name:'25 分钟',exact:true}).click();
     await is(page,'running');
-    assert.equal(await page.locator('#timer').textContent(),'25');
-    // 顶栏那块表马上就知道，不用等它下一次去问。
+    assert.match(await page.locator('#timer').textContent(),/^00:\d{2}$/);
+    await page.waitForTimeout(1200);
     await page.locator('#reader .to-desk').click();
-    const chip=page.locator('.focus-chip.is-running:visible').first();
-    await chip.waitFor({timeout:4000});
-    await chip.click();
-    await page.locator('[data-action="focus-pause"]').click();
-    await page.locator('[data-action="focus-resume"]').waitFor();
-    await page.keyboard.press('Escape');
-    await entry.click();
-    await is(page,'paused');
-    await page.click('#timer');
-    await page.locator('.timer-sheet').getByRole('button',{name:'继续',exact:true}).click();
-    await is(page,'running');
-    await page.click('#close');
-    // 另一个标签页单独打开的书房，看到的是同一个，也能关。
-    const tab=await context.newPage();
-    tab.setDefaultTimeout(9000);
-    await tab.goto(origin+'/reading/');
-    await tab.getByRole('button',{name:/^阅读《江畔来信》/}).click();
-    await is(tab,'running');
-    await tab.click('#timer');
-    await tab.locator('.timer-sheet').getByRole('button',{name:'结束',exact:true}).click();
-    await is(tab,'idle');
-    await tab.close();
-    await page.waitForTimeout(1100);
-    await page.evaluate(()=>dispatchEvent(new Event('focus')));
-    await is(page,'idle');
+    await entry.waitFor();
+    await page.waitForTimeout(500);
     const {session_count,sessions}=await summary();
-    assert.deepEqual([session_count,sessions[0].status,sessions[0].planned_seconds,sessions[0].segments.length],[1,'finished',1500,2]);
+    assert.deepEqual([session_count,sessions[0].status,sessions[0].planned_seconds,sessions[0].segments.length],[1,'finished',null,1]);
+    assert.ok(sessions[0].focused_seconds>=1);
+    await entry.click();
+    await is(page,'idle');
+    assert.equal((await summary()).sessions[0].focused_seconds,sessions[0].focused_seconds);
+    assert.equal(sent.filter(x=>x.endsWith('/finish')).length,1);
     assert.equal(sent.filter(x=>x==='POST sessions').length,1);
     assert.deepEqual(errors,[]);
     console.log('✓ '+width+' 书房和工作台是同一个计时，只记一条');

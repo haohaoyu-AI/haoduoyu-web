@@ -46,12 +46,13 @@ test('本地 Worker 与 D1 联调，验证真实并发写入、目录与下载�
   assert.equal(await downloaded.text(), 'book');
   for (const revision of [0, 1]) {
     const attempts = await Promise.all([1, 2, 3].map(chapter =>
-      call('state/' + id, {chapter, revision, offset: 0.5, progress: 2.25, saved: true})));
+      call('state/' + id, {chapter, revision, offset: 0.5, progress: 2.25, saved: true})
+        .then(async response=>({status:response.status,body:await response.json()}))));
     assert.deepEqual(attempts.map(r => r.status).sort(), [200, 409, 409]);
     const {items: [current]} = await (await call('state')).json();
     assert.equal(current.revision, revision + 1);
     assert.equal(current.saved, true);
-    for (const response of attempts) assert.deepEqual(await response.json(), {item: current});
+    for (const response of attempts) assert.deepEqual(response.body, {item: current});
   }
 });
 
