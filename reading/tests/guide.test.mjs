@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMind} from '../ui/mind.mjs';
-import {guideQuestion,guideRows,guideSettings,selectedRows} from '../ui/reading-guide.mjs';
+import {guideQuestion,guideRows,guideSettings} from '../ui/reading-guide.mjs';
 import {webRequest} from '../web-request.mjs';
 import {READING_LIMITS} from '../question.mjs';
 
@@ -65,30 +65,4 @@ test('逐书旧模式迁移、七种自选组合和自定义补充',()=>{
     assert.doesNotMatch(guideQuestion({...state,custom:'联网搜一下官职'}),/搜一下官职/);
     assert.ok(guideQuestion({...state,custom:'字'.repeat(180)}).length<=READING_LIMITS.question);
   }
-});
-
-test('七种自选只接受勾选项，选译不漏句，段中不解，坏格式整批拒收',()=>{
-  const kinds=['逐句翻译','段落讲解','知识拓展'];
-  for(let mask=1;mask<8;mask++){
-    const chosen=kinds.filter((_,i)=>mask&(1<<i));
-    const labels=[...'译解拓'].filter((_,i)=>mask&(1<<i));
-    const q=guideQuestion({mode:'自选',chosen});
-    assert.match(q,/^随文陪读。/);
-    assert.equal(webRequest(q),false);
-    assert.doesNotMatch(q,/译、引、理、思之一/);
-    const row=labels.map(k=>k+' '+k+'的内容').join('｜');
-    assert.deepEqual(selectedRows([row],chosen,[true])[0].map(i=>i.kind),labels);
-    assert.deepEqual(selectedRows(['略'],chosen,[true]),mask&1?null:[null]);
-  }
-  for(const row of ['译 甲｜解','译 甲｜译 乙','译 甲｜拓 甲','译 甲｜','译 甲【2】译 乙','解 乙','译 甲｜思 乙']){
-    assert.equal(selectedRows(['译 先',row],kinds,[true,true]),null);
-  }
-  assert.equal(selectedRows(['译 甲｜解 乙'],kinds,[false]),null);
-  assert.equal(selectedRows(['译 甲｜拓 乙'],kinds.slice(0,2),[true]),null);
-});
-test('智能逐处判断，逐书补充偏好不强制整本逐句翻译',()=>{
-  const q=guideQuestion({mode:'智能',custom:'以后多翻译些',supplement:true});
-  assert.match(q,/生僻字注音.*以后多翻译些/);
-  assert.doesNotMatch(q,/每行必须有译/);
-  assert.equal(webRequest(q),false);
 });

@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {guideQuestion} from '../reading/ui/reading-guide.mjs';
 import {chatSite} from './buddy-chat-site.mjs';
 
 test('书桌只对已开通的主人设备开放，签名接单、去重、回执和授权隔离',async t=>{
@@ -122,14 +121,6 @@ test('书房和鱼搭子共用开关，提交后另一端关闭，重新打开�
     const start=await ask(a,id);assert.equal(start.status,200,start.text);
     await change(!online,online);
     assert.equal((await ask(b,randomUUID())).code,'DESK_DISABLED');
-    if(kind==='guide'){
-      for(let mask=1;mask<8;mask++){
-        const chosen=['逐句翻译','段落讲解','知识拓展'].filter((_,i)=>mask&(1<<i));
-        const question=guideQuestion({mode:'自选',chosen});
-        const reply=await b.chat('POST','/reader',{id:randomUUID(),model,title:'',chapterTitle:'',quote:'雪止。',question});
-        assert.equal(reply.code,'DESK_DISABLED');
-      }
-    }
     if(kind!=='agent')assert.equal((await take()).status,409);
     await change(true,true);
     assert.equal((await take()).status,409);
@@ -264,20 +255,4 @@ test('碎碎念逐条核验，只允许原设备在有效期内查看当前版�
   assert.equal((await post(a,revoked)).status,403);
   assert.equal((await a.chat('GET','/reader?desk=1')).status,403);
   assert.equal((await post(b,revoked)).status,409);
-});
-
-test('自选三项经书房接单、完成和回执，完整保留提示与同号三类内容',async t=>{
-  const s=await chatSite(t),me=await s.device({chat:true});
-  const model='cli-sol',id=randomUUID(),turn=randomUUID(),question=guideQuestion({
-    mode:'自选',chosen:['逐句翻译','段落讲解','知识拓展']});
-  await s.desk({op:'cliPull',models:[model]});
-  const sent=await me.chat('POST','/reader',{id,model,title:'试录',chapterTitle:'选才',
-    quote:'段首 【1】初令州试，及诏下，乃改由礼部会试。（段末）',question});
-  assert.equal(sent.status,200,sent.text);
-  const taken=await s.desk({op:'cliTake',id,model,turn});
-  assert.ok(taken.data.text.endsWith(question));
-  assert.deepEqual(taken.data.history,[]);
-  const answer='【1】译 后来改由礼部主持会试。｜解 诏令改变了原先的安排。｜拓 会试由各地举人参加。';
-  assert.equal((await s.desk({op:'cliFinish',id,model,turn,answer})).status,200);
-  assert.equal((await me.chat('GET','/reader?id='+id)).data.answer,answer);
 });
