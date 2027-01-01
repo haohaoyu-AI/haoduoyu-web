@@ -251,12 +251,14 @@ async function look(browser,width,height,mobile){
   assert.deepEqual([...tip.names].sort(),['查词','问书童','复制','划线','写想法','摘抄','读到这里'].sort());
   assert.ok(tip.inside);
   assert.equal(await page.evaluate(()=>{
-    const toast=document.querySelector('#toast'),was=toast.hidden;
-    toast.hidden=false;
-    const shown=getComputedStyle(toast).visibility;
-    toast.hidden=was;
-    return shown;
-  }),'hidden','浮条出来时，上一次的提示让开');
+    return ['toast','recall'].every(id=>{
+      const el=document.getElementById(id),was=el.hidden;
+      el.hidden=false;
+      const hidden=getComputedStyle(el).visibility==='hidden';
+      el.hidden=was;
+      return hidden;
+    });
+  }),true,'浮条出来时，上一次的提示和导读按钮都让开');
   if(mobile)assert.ok(tip.gap>=56&&!tip.drawn,JSON.stringify(tip));
   else assert.ok(tip.tail==='down'&&tip.drawn&&tip.gap>=7&&tip.gap<=20&&tip.off<2,JSON.stringify(tip));
   await shot('选字');
