@@ -123,11 +123,35 @@ async function page(db,owner,model,url,device,now) {
 }
 // 书房只列可用模型或按本次设备的编号查一条回执，不提供跨设备聊天历史。stream 告诉页面这里认得边写边出的那几样。
 const readerDesk=(desk,device,now)=>({grant:device.tag,models:models.filter(model=>modelReady(desk,model,device,now)),stream:true});
+const edition=/^local-[a-f0-9]{64}$/;
+function validStudy(map){
+  if(!map||typeof map!=='object'||Array.isArray(map)||Object.keys(map).length>500)return false;
+  return Object.entries(map).every(([id,value])=>{
+    if(!edition.test(id)||!value||Object.keys(value).sort().join()!=='read,state,total')return false;
+    const {state,read,total}=value;
+    if(state==='waiting')return read===0&&total===0;
+    return Number.isInteger(total)&&total>0&&total<=999999&&Number.isInteger(read)&&read>=0&&
+      (state==='complete'?read===total:state==='partial'&&read<total);
+  });
+}
+export function studyMap(desk,device,now=Date.now()){
+  if(!live(desk,now)||!desk.text||rowMeta(desk).generation!==device.generation)return {};
+  try{
+    const map=JSON.parse(desk.text);
+    return validStudy(map)?map:{};
+  }catch{return {};}
+}
 async function readerPage(db,owner,request,device){
   const query=new URL(request.url).searchParams;
   if(query.size===1&&query.get('desk')==='1'){
     const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)).first();
-    return deskPage(db,owner,device,desk,{});
+    return deskPage(db,owner,device,desk,studyMap(desk,device));
+  }
+  if(query.has('study')){
+    const id=query.get('study');
+    if(query.size!==1||!edition.test(id))throw bad();
+    const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)).first();
+    return reply({study:studyMap(desk,device)[id]??{state:'unknown',read:0,total:0}});
   }
   if(!query.size){
     const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)).first();
@@ -272,9 +296,10 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
 // 带 wait 的是新东京程序：在这一次请求里等，有新问题马上回。know 是它上次听到的情形：空的是没人在书房，shelf 是在看书架，其余是开着书选中的模型。
 // 和现在的情形对不上也马上回，两次取话之间变的不会漏。没带 know 的，只在开着书时才等。
 async function cliPull(db,owner,input,env,stamp) {
-  const {agents,instance,desk,...plain}=input,waits='wait' in input,front=agents!==undefined;
+  const {agents,instance,study,desk,...plain}=input,waits='wait' in input,front=agents!==undefined;
   if(desk!==undefined&&desk!==true)throw bad();
   const enabled=desk&&env.READING_ENABLED!=='0';
+  if(study!==undefined&&(!front||!validStudy(study)))throw bad();
   // 主人在看鱼搭子时，know 后面多一个 +front。只有会当前台的东京程序才收到，老的照旧。
   const near=front&&input.know?.endsWith('+front'),know=near?input.know.slice(0,-6):input.know;
   if(front){
@@ -310,10 +335,11 @@ async function cliPull(db,owner,input,env,stamp) {
     return {items,warm,pending,...(front?{front:here}:{})};
   };
   const [,first]=await buddyBatch(db,[
-    db.prepare(stampSql+" VALUES(?,?,'-',0,'state','cli-live','',?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json "+
-      'WHERE updated_at<excluded.updated_at AND (updated_at<? OR meta_json<>excluded.meta_json)')
-      // 长等待的来得稀，早一点续，免得漏一次就被当成不在线。
-      .bind(deskId(owner),owner,info,at,at,iso(stamp-(waits?30000:40000))),look()]);
+    // 只在版本进度变化时捎带字典。保留同一接单进程的上次快照，换进程即清空。
+    db.prepare(stampSql+" VALUES(?,?,'-',0,'state','cli-live',?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,meta_json=excluded.meta_json,"+
+      "text=CASE WHEN excluded.text<>'' THEN excluded.text WHEN json_extract(meta_json,'$.instance')=json_extract(excluded.meta_json,'$.instance') AND json_extract(meta_json,'$.generation')=json_extract(excluded.meta_json,'$.generation') THEN text ELSE '' END "+
+      "WHERE updated_at<excluded.updated_at AND (updated_at<? OR meta_json<>excluded.meta_json OR (excluded.text<>'' AND text<>excluded.text))")
+      .bind(deskId(owner),owner,study===undefined?'':JSON.stringify(study),info,at,at,iso(stamp-(waits?30000:40000))),look()]);
   let found=sort(first);
   // 上一个东京程序写到一半没了：那几句不会再有下文，马上算没答完，主人好接着说。
   if(lost.length)await buddyBatch(db,lost.map(id=>db.prepare("UPDATE matrix_buddy_chat SET state='agent-failed',updated_at=?,meta_json=json_set("+settled+

@@ -340,3 +340,18 @@ export function createChat({scope,check,signal}){
   }
   return {ask,recover,warm,halt,load:()=>load().then(found=>{void warm();return found;}),choose,model,models:()=>models,name:key=>names[key]||key};
 }
+
+// 每次开书只查一次。只认这份文件，网络失败或旧网站都不推断为未开始。
+export async function showStudy(label,id,count,signal){
+  label.textContent='小书童预读状态未知';
+  if(!/^local-[a-f0-9]{64}$/.test(id))return;
+  try{
+    const {study}=await request(signal,'','?study='+id);
+    if(signal.aborted||!study)return;
+    const {state,read,total}=study;
+    if(state==='waiting'){label.textContent='小书童尚未开始预读';return;}
+    if(!Number.isInteger(total)||total<=0||total!==count||!Number.isInteger(read)||read<0)return;
+    if(state==='complete'&&read===total)label.textContent='小书童已读完整本书';
+    if(state==='partial'&&read<total)label.textContent='小书童已预读 '+read+'/'+total+' 章';
+  }catch{/* 保留未知 */}
+}

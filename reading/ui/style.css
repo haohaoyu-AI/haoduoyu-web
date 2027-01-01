@@ -917,4 +917,13 @@ dialog:has(.reader-desk){width:min(590px,95vw)}
  .reader-desk button[aria-pressed]{padding:9px 5px;font-size:14px}
  .reader-desk .desk-days{gap:2px}
  .reader-desk .desk-days small{font-size:11px}
+.reading-title{flex:1;min-width:0}
+#study-status{display:block;font:400 12px/18px var(--sans);color:var(--muted);white-space:nowrap}
+@container(max-width:510px){
+ #reader>.reader-bar,#review-location,.contents-return,#viewport,#text{--top:calc(70px + env(safe-area-inset-top))}
+ #reader>.reader-bar{position:relative;padding-bottom:17px}
+ .reading-title{position:absolute;left:14px;right:14px;bottom:3px;display:flex;align-items:center;gap:8px}
+ #reader .reading-title #current,#reader .reading-title #current[data-short]::before{font-size:14px}
+ #reader .reading-title #current[data-short]{font-size:0}
+ #reader .reading-title+.to-desk{margin-left:auto}
 }
