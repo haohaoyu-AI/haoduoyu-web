@@ -1024,3 +1024,42 @@ dialog:has(.reader-desk){width:min(590px,95vw)}
  }
  #reader .pager{gap:4px;padding-inline:8px}
 }
+
+/* 桌面以窗口宽度决定侧栏，书童只改变纸张宽度。 */
+#reader[data-rail] .controls{left:18px;max-height:100dvh}
+#reader[data-rail] .controls>.control{height:clamp(36px,calc((100dvh - 48px)/7),66px)}
+#reader[data-rail] .controls :is(#translate,#guide-options,#reader-tutor.control){left:calc(75cqw + var(--column)/4 - 19px)}
+#reader[data-rail] .controls #timer{order:1;gap:3px}
+#reader[data-rail] .controls #tune{order:2}
+#reader[data-rail] .controls #immerse{order:3}
+#reader[data-rail] .controls #reader-notes{order:4}
+#reader[data-rail]:not([data-icons]) #immerse::after{content:"沉浸";font-size:13px}
+#reader[data-rail]:not([data-icons]) #immerse[aria-pressed=true]::after{content:"退出"}
+#reader[data-rail] .controls #timer[data-state=running]{background:#dff3e9;color:#17634c}
+#reader[data-rail] #timer .timer-label{font:600 12px/16px var(--sans);font-variant-numeric:tabular-nums}
+#reader[data-rail] #timer .icon{display:block}
+#reader[data-rail]>.reader-bar:first-child{transform:none;transition:none}
+#reader[data-rail]:not([data-auto-hide])[data-bars=off]>.pager{transform:none;opacity:1;clip-path:none;pointer-events:auto}
+#reader[data-rail][data-auto-hide][data-bars=off]>header:not(:has(:focus-visible)){opacity:0;pointer-events:none}
+#reader[data-rail][data-immersive][data-bars=off]>:is(header,.pager):not(:has(:focus-visible)){visibility:hidden;pointer-events:none}
+#reader[data-rail][data-immersive][data-bars=off][data-keep-tutor]>header{opacity:1}
+.reading-surface:not([data-tutor]) #reader[data-immersive][data-keep-tutor] #reader-tutor{visibility:visible;pointer-events:auto}
+@media(max-height:430px){
+ #reader[data-rail] .controls{padding-block:3px;gap:0}
+ #reader[data-rail] .controls>.control{height:14dvh;gap:1px}
+ #reader[data-rail] .controls>.control::after{display:none}
+}
+#study-status{display:inline-flex;align-items:center;gap:5px;flex:none;padding:0 3px;min-height:24px}
+#study-status::before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+#study-status[data-complete]::before{background:#36a778}
+@media(max-width:860px){
+ #reader .controls :is(#immerse,#guide-options){display:none}
+ #reader .controls #mark-spot{order:-2}
+ #reader .controls #reader-notes{order:-1}
+ .reading-title{display:flex;align-items:center;gap:3px}
+ #reader .reading-title #current{flex:0 1 auto}
+ #study-status{font-size:0;gap:0}
+ #study-status::after{content:attr(data-brief);font-size:12px;margin-left:5px}
+ .reading-title:has(#current[data-truncated]) #study-status::after{display:none}
+ .reading-title:has(#current[data-truncated]) #study-status{min-width:26px;justify-content:center}
+}

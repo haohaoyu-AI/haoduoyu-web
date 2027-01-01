@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {startPreview} from '../preview.mjs';
+
+const {origin,drive,focus,close}=await startPreview();
+const browser=await chromium.launch();
+const story='第一章 回家\n'+'太阳落山的时候，小舟终于回到了熟悉的港湾。\n'.repeat(80)+'第二章 旅途\n清晨又一次出发。';
+drive.file('port','从远方出发回到故乡的路上经过的每一处港湾和每一座灯塔 - 林舟.txt',story);
+drive.file('other','雨中的山 - 林青.txt','山下的村庄。'.repeat(300));
+focus.start();
+focus.skew=3661000;
+try{
+  const page=await browser.newPage({viewport:{width:1092,height:800},deviceScaleFactor:1.25});
+  page.setDefaultTimeout(5000);
+  await page.goto(origin+'/reading/');
+  await page.locator('#books .open').filter({hasText:'港湾'}).first().click();
+  await page.waitForSelector('#text p');
+  const timer=page.locator('#timer'),tools=page.locator('#immerse');
+  await page.waitForSelector('#timer[data-state=running]');
+  assert.match(await timer.innerText(),/1:01:/);
+  const box=()=>page.locator('#text p').first().boundingBox();
+  for(const width of [1392,1092,952,861]){
+    await page.setViewportSize({width,height:800});
+    await page.waitForSelector('#reader[data-rail]');
+    const before=await timer.boundingBox();
+    await page.click('#reader-tutor');
+    await page.waitForSelector('[data-tutor] #reader');
+    assert.deepEqual(await timer.boundingBox(),before);
+    assert.ok(await timer.evaluate(n=>n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight));
+    await page.getByRole('button',{name:'关闭小书童'}).click();
+    await page.waitForSelector('[data-tutor] #reader',{state:'detached'});
+    assert.deepEqual(await timer.boundingBox(),before);
+  }
+  await page.click('#tune');
+  await page.getByRole('button',{name:'外观与布局'}).click();
+  await page.getByRole('switch',{name:'沉浸时保留小书童'}).click();
+  await page.click('#close');
+  const initial=await box();
+  await tools.click();
+  assert.ok(await tools.isHidden());
+  assert.ok(await page.locator('#reader-tutor').isVisible());
+  assert.deepEqual(await box(),initial);
+  await page.mouse.move(1,350);
+  await tools.waitFor();
+  await page.mouse.move(420,400);
+  await tools.waitFor({state:'hidden'});
+  assert.deepEqual(await box(),initial);
+  await page.reload();
+  await page.waitForSelector('#reader[data-immersive] #text p');
+  await page.keyboard.press('Escape');
+  await tools.waitFor();
+  await page.mouse.dblclick(96,350);
+  await tools.waitFor({state:'hidden'});
+  await page.keyboard.press('Escape');
+  await tools.waitFor();
+  await page.setViewportSize({width:375,height:800});
+  await page.waitForSelector('#current[data-truncated]');
+  assert.ok(await page.locator('#guide-options').isHidden());
+  const status=page.locator('#study-status');
+  assert.ok((await status.boundingBox()).width<35);
+  await status.click();
+  assert.equal(await page.locator('#toast').textContent(),await status.textContent());
+  console.log('Desktop timer, immersion, restore, phone status passed');
+}finally{await browser.close();await close();}

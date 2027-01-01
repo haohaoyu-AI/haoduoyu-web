@@ -75,7 +75,7 @@ async function look(browser,width,height,mobile){
   assert.match(await page.locator('#current').evaluate(n=>getComputedStyle(n,'::before').content),/^"《潮汐观察》"/);
 
   // 默认样子：白、黑体，电脑 21、手机 19；一行放整数个字；章号在方块里。
-  const small=width<=620,wide=width>=1063,narrow=width<=860;
+  const small=width<=620,wide=width>860,narrow=width<=860;
   const look=await page.evaluate(()=>{
     const box=s=>document.querySelector(s).getBoundingClientRect(),style=getComputedStyle(document.querySelector('#text p'));
     const line=box('#text p'),sheet=box('#text'),no=box('.chapter-no'),name=box('.chapter-name');
@@ -94,7 +94,7 @@ async function look(browser,width,height,mobile){
   assert.equal(look.all,'第一章 退潮');
   await shot('打开');
 
-  // 左边放得下时按钮是一列圆的，放不下收进顶栏，最窄时「目录」在底栏。每个都在屏幕里，也都有名字。
+  // 桌面按钮放在侧栏，手机「目录」在底栏。每个都在屏幕里，也都有名字。
   const tools=()=>page.evaluate(()=>[...document.querySelectorAll('#toc,#mark-spot,#reader-notes,#reader-tutor,#tune')].map(n=>{
     const r=n.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
     return {id:n.id,x:Math.round(r.left),y:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height),on:n.contains(hit),name:!!(n.getAttribute('aria-label')||n.textContent.trim())};
