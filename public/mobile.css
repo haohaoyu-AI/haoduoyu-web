@@ -1543,13 +1543,13 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
 
 /* 每日待办：点输入框弹出的常用待办。盖在清单上面，不挤动页面；位置和高度由 todo-suggest.mjs 按键盘和屏幕算。 */
 #daily-todos .todo-daycard { position:relative; }
-:is(#daily-todos .todo-suggest, #daily-notes .note-label-picker) {
+#daily-todos .todo-suggest {
   position:absolute; z-index:8; box-sizing:border-box; overflow-y:auto; overscroll-behavior:contain;
   background:var(--skin-card,#fffdfb); color:var(--ink); border:1px solid var(--color-divider); border-radius:var(--skin-radius-card,16px);
   box-shadow:0 12px 32px -8px rgba(60,40,30,.4);
 }
 /* 素描皮肤的卡片和底下的清单同色，换成纸色才分得出上下两层。 */
-:root[data-skin="sketch"] :is(#daily-todos .todo-suggest, #daily-notes .note-label-picker) { background:var(--skin-canvas); border-color:var(--skin-line); }
+:root[data-skin="sketch"] #daily-todos .todo-suggest { background:var(--skin-canvas); border-color:var(--skin-line); }
 /* 手机上正在打字：底部导航先让开，多露一两条常用。录音中不藏。 */
 @media (max-width:767px) { .shell:has(#todo-form[data-keyboard]) .mobile-nav:not(:has(.is-recording)) { display:none; } }
 /* 列表里已经打了勾，底下那句「已添加」只留给读屏，不让清单跟着跳。 */
@@ -1639,20 +1639,4 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
 }
 @media (max-width:350px) {
   .ds-over small { font-size:11px; }
-}
-
-#daily-notes .note-picker-anchor { position:relative; }
-#daily-notes .note-label-picker {
-  top:6px; left:0; right:0; padding:8px; display:flex; flex-wrap:wrap; gap:6px;
-}
-#daily-notes .note-label-picker button {
-  border:0; border-radius:12px; padding:6px 12px; min-height:40px; max-width:100%;
-  font:inherit; color:inherit; background:transparent; white-space:normal; overflow-wrap:anywhere;
-}
-#daily-notes .note-label-picker button:is([aria-pressed=true],:focus-visible,:active),
-#daily-notes .note-label-picker button[data-create] { color:var(--site-accent,var(--accent)); background:var(--accent-weak,#f7e2d7); }
-#daily-notes .note-entry-label-options label { max-width:100%; overflow-wrap:anywhere; cursor:pointer; }
-#daily-notes .note-entry-label-options label[hidden], #daily-notes .note-label-picker[hidden] { display:none; }
-@media (max-height:560px) {
-  #daily-notes .note-label-picker:not([hidden]) { position:relative; margin-bottom:12px; }
 }
