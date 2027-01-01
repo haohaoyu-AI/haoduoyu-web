@@ -1,0 +1,90 @@
+// 合成书双端（桌面 1440 + 手机 360 触屏）验证书童讲书开启、自动续讲、暂停、追问、出处跳回及与逐句翻译并用。
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {startPreview} from '../preview.mjs';
+
+const paragraphs=Array.from({length:24},(_,i)=>`第${i+1}段：暮色苍茫，渔舟归浦。客问渡者，第${i+1}日可行乎？江风渐起，灯火微明。`);
+const answer=(_,body)=>{
+  if(body.question.startsWith('逐句翻译')){
+    return body.quote.replaceAll(/第(\d+)段：暮色苍茫，渔舟归浦。/g,'第$1段：天色渐暗，渔船回到岸边。')
+      .replaceAll(/客问渡者，第(\d+)日可行乎？/g,'客人问船夫，第$1天能过河吗？')
+      .replaceAll('江风渐起，灯火微明。','江风吹起，远处灯火微亮。');
+  }
+  const m=/第(\d+)段/.exec(body.quote);
+  if(body.question.includes('怎么理解'))return `追问回答：针对第${m?m[1]:'?'}段的补充说明。\n\n这里点出了渡口夜晚的安静氛围。`;
+  return `讲书核心：这一段写第${m?m[1]:'?'}段的渡口暮色。\n· 渔船归岸，气氛安静。\n\n说明：这是自动续讲的展开细节。`;
+};
+
+const browser=await chromium.launch(),errors=[];
+try{
+  for(const [width,hasTouch] of [[1440,false],[360,true]]){
+    const {drive,tutor,origin,close}=await startPreview(0,{answer});
+    tutor.models=['cli-sonnet','cli-astra'];
+    drive.file('river','江畔小记 - 小舟.txt',['书名：江畔小记','作者：小舟','第一章 渡口',...paragraphs].join('\n'));
+    try{
+      const page=await browser.newPage({viewport:{width,height:hasTouch?780:860},hasTouch,isMobile:hasTouch});
+      page.setDefaultTimeout(8000);
+      page.on('pageerror',err=>errors.push(err.message));
+      await page.goto(origin+'/reading/');
+      await page.getByRole('button',{name:'阅读《江畔小记》',exact:true}).click();
+      await page.locator('#text p').first().waitFor();
+      await page.waitForTimeout(300);
+
+      // 与逐句翻译并用
+      await page.locator('#translate').click();
+      await page.locator('#text p').first().locator('[data-gloss]').first().waitFor();
+
+      // 打开小书童并开启讲书
+      await page.locator('#reader-tutor').click();
+      const box=page.locator('.tutor:not([hidden])');
+      await box.waitFor();
+      const lectureBtn=box.locator('.lecture-toggle');
+      assert.equal(await lectureBtn.textContent(),'讲书');
+      await lectureBtn.click();
+      assert.equal(await lectureBtn.textContent(),'暂停讲书');
+      assert.equal(await lectureBtn.getAttribute('aria-pressed'),'true');
+      await box.locator('.lecture .answer-core').waitFor();
+      await box.locator('.lecture').getByText('这是自动续讲的展开细节。').waitFor();
+      assert.equal(await box.locator('.lecture .answer-origin').isVisible(),true,'讲书保留回原文出处');
+      await box.locator('.lecture .answer-tools button[aria-expanded]').click();
+      assert.equal(await box.locator('.lecture').getByRole('button',{name:'存笔记'}).isVisible(),true);
+      assert.equal(await box.locator('.lecture').getByRole('button',{name:'复制'}).isVisible(),true);
+      assert.equal(await box.locator('.lecture').getByRole('button',{name:'重新回答'}).isVisible(),true);
+      await box.locator('.lecture .answer-tools button[aria-expanded]').click();
+
+      // 滚动到新段落停稳后自动续讲
+      const beforeCount=tutor.asked.length;
+      await page.locator('#viewport').evaluate(el=>el.scrollTop=el.scrollHeight*0.45);
+      await page.waitForTimeout(1400);
+      await box.locator('.lecture .answer-tools button[aria-expanded]').waitFor();
+      assert.ok(tutor.asked.length>beforeCount,'滚动到新段停稳后自动续讲');
+      const lecturedText=await box.locator('.lecture .answer-core').textContent();
+
+      if(process.env.READING_SHOTS)await page.screenshot({path:process.env.READING_SHOTS+'/lecture-'+width+'.png'});
+
+      // 暂停讲书：滚动新段落不再自动发问，且可针对当前讲书段落追问
+      await lectureBtn.click();
+      assert.equal(await lectureBtn.textContent(),'继续讲书');
+      assert.equal(await lectureBtn.getAttribute('aria-pressed'),'false');
+      const pausedCount=tutor.asked.length;
+      await page.locator('#viewport').evaluate(el=>el.scrollTop=el.scrollHeight*0.8);
+      await page.waitForTimeout(1200);
+      assert.equal(await box.locator('.lecture .answer-core').textContent(),lecturedText,'暂停后不自动切讲新段');
+
+      await box.getByLabel('接着问').fill('这段怎么理解？');
+      await box.getByLabel('接着问').press('Enter');
+      await box.locator('.answers').getByText(/追问回答/).waitFor();
+      await box.locator('.answers .answer-origin').first().waitFor();
+      assert.equal(await box.locator('.answers .answer-origin').first().isVisible(),true,'追问保留回原文出处');
+      assert.ok(tutor.asked.length>pausedCount);
+
+      // 点击回原文跳回对应段落并收起书童
+      await box.locator('.answers .answer-origin').first().click();
+      await page.locator('[data-located]').waitFor();
+
+      await page.close();
+    }finally{close();}
+    console.log('✓ '+width+' 书童讲书、自动续讲、暂停追问与回原文');
+  }
+  assert.deepEqual(errors,[]);
+}finally{await browser.close();}

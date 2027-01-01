@@ -1043,7 +1043,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     if(!current||root.hidden||(!root.contains(e.target)&&!noFocus)||$('panel').open||e.defaultPrevented||
       e.isComposing||e.metaKey||e.altKey||e.ctrlKey||e.shiftKey||e.target===seek)return;
     if((e.key==='t'||e.key==='T')&&!e.repeat&&e.keyCode!==229&&!app.dataset.paused&&!companion.active&&
-      !e.target.isContentEditable&&!e.target.closest('input,textarea,select,[role=textbox],dialog')&&canFollow()){
+      !e.target?.isContentEditable&&!e.target?.closest?.('input,textarea,select,[role=textbox],[contenteditable],dialog')&&canFollow()){
       e.preventDefault();
       switchTranslation();
     }
@@ -1065,7 +1065,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
   $('panel').addEventListener('close',()=>{parallel.schedule();followPage?.();},{signal});
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden)remember();
-    else {arm();followPage?.();}
+    else {arm();followPage?.();parallel.schedule();}
   },{signal});
   window.addEventListener('pagehide',()=>{remember();sync.hold();},{signal});
   phone.addEventListener('change',()=>{if(current)restyle(false);},{signal});
@@ -1081,7 +1081,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
       if(kept===parked){kept.still=view.scrollTop;meter();}
       else if(!parked)view.scrollTop=kept.at.offset*Math.max(0,view.scrollHeight-view.clientHeight);
     },150);
-    else if(current?.ready){meter();arm();}
+    else if(current?.ready){meter();arm();parallel.schedule();}
   },{signal});
   return {open,exit,prepare,locate,go,dress,undress,showBars:()=>bars.top(),active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
     // 小书童关上时排版宽度会变。盯住屏幕最上面那个字，变完停回原处，再去掉临时标出的那句。
@@ -1104,7 +1104,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
         current.top=view.scrollTop;
         current.paused=null;
       }
-      view.focus({preventScroll:true});arm();meter();followPage?.();
+      view.focus({preventScroll:true});arm();meter();followPage?.();parallel.schedule();
     },
     around(change){
       const back=current&&unmoved()?parked:null;
