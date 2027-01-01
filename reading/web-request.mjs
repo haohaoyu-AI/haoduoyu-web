@@ -31,7 +31,6 @@ export function publicWords(text){
 
 // 只在用户提交时调用。取消、旧记录和重试都不保留授权。
 export function confirmWeb(text,notify){
-  const words=publicWords(text);
-  if(!words){notify('没有发送。请只写「联网查」和简短公开关键词，不要包含隐私或其他要求。');return '';}
-  return window.confirm('确认只用以下公开关键词联网搜索一次？请核对没有私人信息。取消不会发送。\n\n'+words)?words:'';
+  notify('联网查找暂时关闭，本次未发送。');
+  return '';
 }

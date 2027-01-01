@@ -32720,12 +32720,8 @@ function publicWords(text) {
   return words;
 }
 function confirmWeb(text, notify) {
-  const words = publicWords(text);
-  if (!words) {
-    notify("没有发送。请只写「联网查」和简短公开关键词，不要包含隐私或其他要求。");
-    return "";
-  }
-  return window.confirm("确认只用以下公开关键词联网搜索一次？请核对没有私人信息。取消不会发送。\n\n" + words) ? words : "";
+  notify("联网查找暂时关闭，本次未发送。");
+  return "";
 }
 var prefix, sensitive;
 var init_web_request = __esm({

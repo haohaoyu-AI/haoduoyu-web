@@ -57,23 +57,24 @@ async function check(browser,width,height,search=false) {
       await page.locator('#buddy-chat-tab-shutong').click();
       await page.locator('#buddy-chat-form[data-who=agent-shutong]').waitFor();
       const dialogs=[];
-      page.on('dialog',async d=>{dialogs.push(d.message());await (dialogs.length===1?d.dismiss():d.accept());});
+      page.on('dialog',async d=>{dialogs.push(d.message());await d.dismiss();});
       const ask=async text=>{await input.fill(text);await page.locator('.buddy-chat-send').click();};
       for(const q of ['先不搜','仅本地','密令 spring','张三 糖尿病'])await ask('联网查 '+q);
       assert.deepEqual(dialogs,[]);
       const q='苏轼 乌台诗案';
       await ask('联网查 '+q);
-      assert.equal(dialogs[0].split('\n').at(-1),q);
+      assert.deepEqual(dialogs,[]);
       assert.deepEqual(writes,[]);
-      await ask('联网查 '+q);
+      await ask('搜索我的笔记');
       await page.getByText('收到第 1 句话。').waitFor();
       assert.equal(writes.length,1);
-      assert.equal(writes[0].webQuery,q);
+      assert.equal(writes[0].webQuery,undefined);
+      assert.equal(writes[0].text,'搜索我的笔记');
       assert.equal(writes[0].who,tutor);
       assert.deepEqual(errors,[]);
       if(process.env.BUG_SCREENSHOT_DIR){
         mkdirSync(process.env.BUG_SCREENSHOT_DIR,{recursive:true});
-        await page.screenshot({path:join(process.env.BUG_SCREENSHOT_DIR,'tutor-confirmed.png')});
+        await page.screenshot({path:join(process.env.BUG_SCREENSHOT_DIR,'tutor-paused.png')});
       }
       return;
     }
@@ -191,7 +192,7 @@ async function check(browser,width,height,search=false) {
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',headless:true,args:['--disable-dev-shm-usage']});
   try{
     await check(browser,390,844,true);
-    if(process.argv.includes('--search-only'))return console.log('小书童确认、取消和敏感词拦截通过');
+    if(process.argv.includes('--search-only'))return console.log('小书童暂停联网与普通问答通过');
     for(const [w,h] of [[390,844],[1280,800],[320,680]])await check(browser,w,h);
   }
   finally{await browser.close();}
