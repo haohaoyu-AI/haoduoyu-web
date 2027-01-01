@@ -497,15 +497,6 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
         },error=>ui.notify(error.message)).finally(()=>{send.disabled=false;});
         return;
       }
-      const proposal=!online&&mind?.feedback?.(question,source.bookId);
-      if(proposal){
-        input.value='';fit();
-        if(place)store.draft.write(place,'');
-        if(coarse.matches)input.blur();
-        list.append(proposal);
-        reveal(proposal);
-        return;
-      }
       const sendQuestion=point=>{
         if(signal.aborted||question!==input.value.trim())return;
         input.value='';

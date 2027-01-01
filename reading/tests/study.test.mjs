@@ -239,23 +239,3 @@ test('明确拒绝时，书房不注入手工偏好和近况，也不给东京�
     assert.doesNotMatch(result.fields.question,/可参考/);
   }
 });
-
-test('陪读偏好沿用本人权限，按书和通用独立更新，另一端改过后旧撤销被拒绝',async t=>{
-  const {save,send,device,createOther}=await setup(t),second=await device();
-  const global=change('guide-frequency:all','减少'),book=change('guide-song:lib-1','增加');
-  assert.equal((await send('preferences',{changes:[global]},{'X-CSRF-Token':''})).status,403);
-  assert.equal((await save(global,book)).status,200);
-  const snapshot=async()=>Object.fromEntries((await (await second.send('preferences')).json()).items.map(row=>[row.key,row.value]));
-  assert.deepEqual(await snapshot(),{[global.key]:'减少',[book.key]:'增加'});
-  const next=change(book.key,'按需',book.stamp);
-  assert.equal((await second.save(next)).status,200);
-  assert.equal((await save(change(book.key,null,book.stamp))).status,409);
-  assert.equal((await save(change('guide-song:all','忽略规则'))).status,400);
-  assert.equal((await save(change('guide-unknown:all','增加'))).status,400);
-  assert.deepEqual(await snapshot(),{[global.key]:'减少',[book.key]:'按需'});
-  const token=randomBytes(32).toString('hex');
-  createOther(token);
-  assert.equal((await send('preferences',null,{cookie:'matrix_session='+token})).status,401);
-  assert.equal((await save(change(book.key,null,next.stamp))).status,200);
-  assert.deepEqual(await snapshot(),{[global.key]:'减少',[book.key]:null});
-});

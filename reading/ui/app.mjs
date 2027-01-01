@@ -729,7 +729,7 @@ async function bootstrap(){
   if(locked)return;
   store=await openStore(session.scope);
   if(locked)return store.close();
-  preferences=studyPreferences({store,remote,notify,signal:ui.signal,changed:()=>{if(preferences.get('deskControls')?.guide===false)reader?.stopGuide();else reader?.preferencesChanged();if(organizer)draw();if(mind&&!paused&&!document.hidden)void mind.refresh();}});
+  preferences=studyPreferences({store,remote,notify,signal:ui.signal,changed:()=>{if(preferences.get('deskControls')?.guide===false)reader?.stopGuide();if(organizer)draw();if(mind&&!paused&&!document.hidden)void mind.refresh();}});
   await preferences.init();
   const settings=await store.get('prefs','reader');
   if(locked)return;
@@ -755,7 +755,7 @@ async function bootstrap(){
   }
   notebook=createNotebook({scope:session.scope,signal:ui.signal});
   notebook.watch(()=>{void countOwn().then(draw);if(!settling)cloud?.soon();});
-  mind=createMind({ui,preferences,remote,store,books:()=>shelf});
+  mind=createMind({ui,preferences,remote,store});
   chat=createChat({scope:session.scope,check,signal:ui.signal});
   tutor=createTutor({ui,desk:()=>{tutor.close();$('shelf-cat').click();},chat,mind,notebook,scope:session.scope,library:elsewhere,
     currentBook:()=>({book:reader?.book(),chapters:reader?.chapters()}),jump:source=>void locate(source),around:change=>reader?.active()?reader.around(change):change()});
