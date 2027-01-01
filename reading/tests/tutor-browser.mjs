@@ -135,7 +135,6 @@ test('查词带上所在句子；选了一段就挑生僻字词；回答可存�
   assert.equal(s.sent[0].quote,'山雨初霁，雾慢慢散开。');
   assert.match(s.sent[0].question,/^「霁」/);
   assert.deepEqual(await box.locator('.answer-text>p').allInnerTexts(),['jì','雨停']);
-  await button('回答操作').first().click();
   await button('存笔记').click();
   await box.getByText('已存，标明是 AI 写的').waitFor();
   const [note]=await page.evaluate(()=>book.all());
@@ -291,16 +290,17 @@ test('边写边显示：先露核心回答，正在选的字不丢，不自己�
   await box.locator('.tutor-body').evaluate(n=>{window.rolled=0;n.addEventListener('scroll',()=>{window.rolled++;});});
   for(let n=10;n<model.length;n+=5)await grow(model.slice(0,n));
   assert.equal(await box.locator('.answer-text>p').count(),3);
-  assert.equal(await box.getByText('这两句写的是').isVisible(),true,'说明直接展开');
+  assert.equal(await box.getByText('这两句写的是').isVisible(),false,'展开说明先收着');
   assert.equal(await button('存笔记').count()+await button('复制').count()+await button('回答操作').count(),0,'没写完不能存');
   assert.equal(await core.evaluate(n=>n.lastChild===window.kept),true,'没有重画');
   assert.equal(await page.evaluate(()=>String(getSelection())),'潮水涨满');
   await done(model.replace('早晨','清晨'));
-  await button('回答操作').waitFor();
+  await button('存笔记').waitFor();
   assert.equal(await page.evaluate(()=>String(getSelection())),'潮水涨满');
   assert.equal(await top(core),at,'从头到尾没有挪位');
   assert.equal(await page.evaluate(()=>window.rolled),0,'没有自己滚动');
   assert.equal(await button('停下').count(),0);
+  await box.getByText('展开看看').click();
   await box.getByText('这两句写的是顺风顺水的清晨。').waitFor();
   assert.equal(await box.locator('h3').count(),0,'第一张不写标题');
 });
@@ -330,7 +330,7 @@ test('停下：写出来的留着、注明没写完，不能存也不进缓存�
   await button('重来').click();
   await grow('这回',3);
   await done(model,3);
-  await button('回答操作').nth(1).waitFor();
+  await button('存笔记').nth(1).waitFor();
   assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)).filter(Boolean),[model,'在水面。']);
   // 重新回答时停下，原来那份还能看回来，也没有被盖掉。
   await button('回答操作').first().click();
@@ -346,7 +346,7 @@ test('停下：写出来的留着、注明没写完，不能存也不进缓存�
   await halt();
   await box.getByText('已停下').waitFor();
   await box.getByText('潮水涨满，两岸更开阔。').waitFor();
-  assert.ok(await button('回答操作').first().isVisible(),'一个字没写就停下，直接回到原来的');
+  assert.ok(await button('存笔记').first().isVisible(),'一个字没写就停下，直接回到原来的');
   assert.deepEqual((await saved()).flatMap(r=>r.items.map(i=>i.text)).filter(Boolean),[model,'在水面。']);
 });
 test('写到一半断了，写出来的留着，说明没写完，能再试',async t=>{
@@ -545,7 +545,7 @@ test('348 留下的记录：第一句停下过、打字问的正在写，换成�
 });
 test('没答成的不占问过的位置，旧版网页也看不见',async t=>{
   const {page,box,open,button,nth,done,saved}=await writing(t);
-  await open();await done(model);await button('回答操作').first().waitFor();
+  await open();await done(model);await button('存笔记').first().waitFor();
   await button('人物典故').click();await nth(1);
   await box.locator('.answer').nth(1).getByRole('button',{name:'停下'}).click();
   await box.getByText('已停下').waitFor();
@@ -602,7 +602,7 @@ test('追问写到一半关掉、刷新，再打开自己接着取，不多问�
   assert.equal(s.sent.length,5);
   assert.ok(await button('再试一次').isVisible());
 });
-test('重点写完、说明直接展开；选择模型收在设置里，不占回答区域',async t=>{
+test('重点写完、收着的那部分还在写时说一声；选择模型收在设置里，不占回答区域',async t=>{
   const {page,box,open,grow,done}=await writing(t);
   await open();
   assert.ok(await box.getByLabel('用哪个模型回答').isHidden());
@@ -612,7 +612,7 @@ test('重点写完、说明直接展开；选择模型收在设置里，不占�
   await grow('潮水涨满，两岸更开阔。\n· 「潮平」是水面和岸齐平');
   await box.getByText('正在写…').waitFor();
   await grow(model.slice(0,-3));
-  await box.getByText('这两句写的是').waitFor();
+  await box.getByText('展开的部分还在写…').waitFor();
   await done(model);
   assert.equal(await box.locator('.answer-wait').isVisible(),false);
   assert.equal(await page.evaluate(()=>asked.length),1);
@@ -640,20 +640,21 @@ test('以前存在本机的旧回答认得出来，照常显示，不再提问',
   await box.getByText('「悬」是高高挂着的意思。').waitFor();
   assert.equal(s.sent.length,0);
 });
-test('选了几句：译文一句一行都露出来，选段不重复，说明直接展开',async t=>{
+test('选了几句：译文一句一行都露出来，一样醒目，说明收起',async t=>{
   const {box,open,grow,done,asked}=await writing(t),quote='渔人归，潮未落。邻人问之，曰：「不与海争先。」';
   await open({source:{...source,quote}});
   await grow('译文：\n渔人回来时，潮水还没退。\n邻居问他，');
   await box.getByText('邻居问他，').waitFor();
   assert.equal(await box.getByText('译文：').count(),0,'记号不露出来');
   await done('译文：\n渔人回来时，潮水还没退。\n邻居问他，他说：“我不跟大海抢先。”\n说明：\n「归」是回来。');
-  await box.getByText('「归」是回来。').waitFor();
-  const lines=box.locator('.answer-said');
-  assert.equal(await box.locator('.answer-original').count(),0,'选段只在顶部出现一次');
+  await box.getByText('展开看看').waitFor();
+  const originals=box.locator('.answer-original'),lines=box.locator('.answer-said');
+  assert.deepEqual(await originals.allInnerTexts(),['渔人归，潮未落。','邻人问之，曰：「不与海争先。」']);
+  assert.notEqual(await originals.first().evaluate(p=>getComputedStyle(p).color),await lines.first().evaluate(p=>getComputedStyle(p).color));
   assert.ok(await box.locator('.tutor-quote span').evaluate(p=>parseFloat(getComputedStyle(p).fontSize)>=17));
   assert.deepEqual(await lines.allInnerTexts(),['渔人回来时，潮水还没退。','邻居问他，他说：“我不跟大海抢先。”']);
   assert.equal(new Set(await lines.evaluateAll(all=>all.map(p=>{const s=getComputedStyle(p);return s.fontSize+s.fontWeight+s.color;}))).size,1,'两句一样醒目');
-  assert.equal(await box.getByText('「归」是回来。').isVisible(),true);
+  assert.equal(await box.getByText('「归」是回来。').isVisible(),false);
   assert.equal((await asked())[0].question,prompts.ask);
 });
 test('上一版答过的：只选一句的照常认；选了几句的可能缺句，不拿来用，重新译全',async t=>{
