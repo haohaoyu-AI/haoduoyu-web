@@ -8,7 +8,7 @@ export const names={
 const errors={
   VALIDATION_ERROR:'这段文字里有不支持的隐藏字符，换一段再试',
   CHAT_DEVICE:'这台设备还没开通鱼搭子聊天。回工作台点「鱼搭子」开通一次，就能问了',
-  CHAT_GRANT:'设备授权有变化，请再点一次',
+  DESK_DISABLED:'这项功能已在小书童的书桌关闭',CHAT_GRANT:'设备授权有变化，请再点一次',
   CHAT_OFFLINE:'这个模型现在不在线，换一个再问',CHAT_BUSY:'上一句还在回答，等它答完再问',
   CHAT_TOO_LONG:'这段太长了，少选一点再问',BUDDY_CHAT_CLOSED:'鱼搭子聊天还没开启'
 };

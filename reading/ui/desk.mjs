@@ -94,7 +94,7 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
     body.append(el('h3','工作状态 · '+label(status,snap.state)));
     if(snap.at)body.append(line(date(snap.at)+' · 北京时间'));
     body.append(line('当前在读 · '+(snap.current?'《'+bookName(snap.current)+'》':'未知'),''));
-    if(snap.why)body.append(line('原因 · '+label(reasons,snap.why)));
+    if(snap.why)body.append(line('原因 · '+snap.why.split('，').map(s=>label(reasons,s)).join('，')));
     control(row,snap.state==='paused'?'resume':'pause');
     control(row,'update');
     row.append(button('重新查看',()=>load(data.available&&data.receipt?.state!=='pending'?'refresh':undefined),'line'));
@@ -122,7 +122,7 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
         const n=chapter(id);
         if(n>0&&snap.actions?.includes('bookDetails'))control(row,'bookDetails',{book:id,chapter:n});
         else details.append(line('暂无可查看的章节笔记'));
-        if(detail?.book===id){details.open=true;list(details,detail.notes,'已读章笔记');}
+        if(detail?.book===id){details.open=true;list(details,detail.notes,'已读章笔记');list(details,detail.ideas,'书童的认识');}
         if(/^local-[a-f0-9]{64}$/.test(id))for(const k of ['priority','read',item?.paused?'resumeBook':'pauseBook','reread'])control(row,k,{book:id});
         details.append(row.childElementCount?row:line('这本书暂未接通阅读安排'));
         results.append(details);
@@ -204,7 +204,26 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
         amount:amount.input.valueAsNumber,time:time.input.value,model:model.value}}:null);
       body.append(form,line('另保留 22:00 整理。自动阅读受已有授权限制。'));
     }else body.append(line('时间、阅读量与自动整理模型暂未接通。'));
-    body.append(line('长期记忆、资料授权和留言可在「性格与记忆」中调整。陪读请在书中设置。联网总开关暂未接通。'));
+    body.append(el('h3','书房与鱼搭子'));
+    if(preferences.synced('deskControls')){
+      const key='deskControls',initial=preferences.get(key)??{web:true,guide:true},stamp=preferences.stamp(key);
+      const web=field('允许逐次确认后联网','checkbox',initial.web),guide=field('允许随文陪读和逐句翻译','checkbox',initial.guide);
+      const save=button('保存开关',async()=>{
+        if(!confirm('将这两个开关同步到账号？'))return;
+        save.disabled=true;
+        try{
+          if(await check(signal)!==true||!active()||stamp!==preferences.stamp(key))throw Error();
+          const value={web:web.input.checked,guide:guide.input.checked};
+          await preferences.save([[key,value]]);
+          await preferences.refresh();
+          const current=preferences.get(key);
+          ui.notify(preferences.synced(key)&&current?.web===value.web&&current.guide===value.guide?'已同步到账号':'尚未确认同步，请重新查看');
+        }catch{ui.notify('保存未确认，请重新查看');}
+        if(active())draw();
+      },'line');
+      body.append(web.box,guide.box,save,line('关闭不改变各本书的陪读模式。联网仍需每次确认公开检索词。'));
+    }else body.append(line('联网和陪读开关未同步，请稍后再看。'));
+    body.append(line('长期记忆、资料授权和留言可在「性格与记忆」中调整。'));
   }
   function draw(){
     tabs.replaceChildren();body.replaceChildren();

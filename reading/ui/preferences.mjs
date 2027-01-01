@@ -75,6 +75,6 @@ export function studyPreferences({store,remote,notify,signal,changed}){
     void refresh();
     return true;
   }
-  return {get,all,save,refresh,stamp:key=>current(state,key)?.stamp,verified:()=>seen&&!state.pending.some(c=>c.key==='tutor'),
+  return {get,all,save,refresh,synced:key=>seen&&!state.pending.some(c=>c.key===key)&&!state.conflicts.some(c=>c.key===key),stamp:key=>current(state,key)?.stamp,verified:()=>seen&&!state.pending.some(c=>c.key==='tutor'),
     conflicts:()=>state.conflicts,init:async()=>{state=await store.get('prefs',name)||state;}};
 }

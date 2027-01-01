@@ -27,7 +27,7 @@ export function canLocate(doc,{chapter,paragraph,offset}){
     (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
 }
 
-export function createReader({ui,chat,mind,sync,settings,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
+export function createReader({ui,chat,mind,sync,settings,preferences,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const {rest,look:chosen}=readLook(settings),prefs={zoom:100,script:'original',tone:'jade',...rest};
@@ -715,6 +715,7 @@ export function createReader({ui,chat,mind,sync,settings,leave,back,saveSettings
   });
   function switchTranslation(){
     if(!current?.ready||!textual())return;
+    if(!parallel.enabled()&&preferences?.get('deskControls')?.guide===false)return notify('随文陪读已在小书童的书桌关闭');
     clearRange(text);
     menu.hide();
     parallel.toggle();
@@ -1120,7 +1121,7 @@ export function createReader({ui,chat,mind,sync,settings,leave,back,saveSettings
     },150);
     else if(current?.ready){meter();arm();parallel.schedule();}
   },{signal});
-  return {open,exit,prepare,locate,go,dress,undress,showBars:()=>bars.top(),active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
+  return {stopGuide:()=>{if(parallel.enabled())parallel.toggle();},open,exit,prepare,locate,go,dress,undress,showBars:()=>bars.top(),active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
     // 小书童关上时排版宽度会变。盯住屏幕最上面那个字，变完停回原处，再去掉临时标出的那句。
     pause(){
       remember();

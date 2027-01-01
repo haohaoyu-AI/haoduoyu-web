@@ -1,3 +1,4 @@
+import {legalPreference} from '../reading/preferences.mjs';
 import {deskPage,deskReport,deliverDesk,enqueueDesk} from './reader-desk.mjs';
 import {memoryFor} from './buddy-memory.mjs';
 import {measure,buddyBatch} from './read-meter.mjs';
@@ -215,6 +216,15 @@ async function readerStop(db,owner,body,device,at){
   return reply({cancelled:!!(updated.meta.changes||marked.meta.changes)});
 }
 
+// 只对明确的联网或随文陪读请求核对版本。关闭再开启不会放行先前排队的请求。
+const policySql="SELECT request_hash,response_json FROM matrix_idempotency WHERE actor=? AND key='deskControls'";
+async function controlVersion(db,owner,kind){
+  const row=await db.prepare(policySql).bind('reading-prefs:'+owner).first();
+  if(!row)return '';
+  const value=JSON.parse(row.response_json);
+  return legalPreference('deskControls',value)&&value[kind]?row.request_hash:null;
+}
+const guided=q=>typeof q==='string'&&/^(?:随文陪读。|逐句翻译。摘录里每行是一句原文)/u.test(q.trimStart());
 export async function cliChat(db,request,owner,model,action,device,sayInput) {
   const agent=identities.includes(model),prefix=agent?'agent':'cli';
   const reader=model==='reader';
@@ -262,6 +272,13 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
     if(reader&&(body.webOnce!==true||body.pace==='deep'||body.title||body.quote||body.chapterTitle||'location' in body||'memory' in body))throw bad();
     details.webQuery=webQuery;
   }else if('webQuery' in body||'webOnce' in body)throw bad();
+  const control=details.webQuery?'web':reader&&guided(question)?'guide':null;
+  if(control){
+    const version=await controlVersion(db,owner,control);
+    if(version===null)throw fail(409,'DESK_DISABLED',control==='web'?'联网已关闭':'陪读已关闭');
+    details.control=version;
+    if(control==='guide')details.guide=true;
+  }
   if(reader){
     const {pace,location,memory,webOnce,webQuery:confirmed,...fields}=body;
     if(memory!==undefined){
@@ -441,12 +458,20 @@ async function cliWork(db,owner,input,env,stamp,context) {
   if(part&&!reader&&!agent)throw bad();
   const guard=chatGrantArgs(device,owner);
   if(take){
-    const claimSql=
-      db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.turn',?"+(agent?",'$.instance',?":'')+"),updated_at=? WHERE id=? AND state=? AND "+chatGrantGuard)
-        .bind(prefix+'-taken',turn,...(agent?[instance]:[]),at,key,prefix+'-queued',...guard);
-    // 老接单方不认识确认，不能把这句当普通聊天。旧记录也不补授权。
     const own=reader?row.text.slice(row.text.indexOf('\n问题：')+4):row.text;
-    if((reader||model==='agent-shutong')&&(m.webQuery||webRequest(own))){
+    const control=(reader||model==='agent-shutong')&&(m.webQuery||webRequest(own))?'web':reader&&(m.guide||guided(own))?'guide':null;
+    const revision=m.control??'';
+    if(control&&await controlVersion(db,owner,control)!==revision){
+      await db.prepare("UPDATE matrix_buddy_chat SET state=?,updated_at=?,meta_json=json_set(meta_json,'$.why','stopped') WHERE id=? AND state=? AND "+chatGrantGuard)
+        .bind(prefix+'-failed',at,key,prefix+'-queued',...guard).run();
+      throw gone();
+    }
+    const gate=control?" AND COALESCE((SELECT request_hash FROM matrix_idempotency WHERE actor=? AND key='deskControls'),'')=?":'';
+    const claimSql=
+      db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.turn',?"+(agent?",'$.instance',?":'')+"),updated_at=? WHERE id=? AND state=? AND "+chatGrantGuard+gate)
+        .bind(prefix+'-taken',turn,...(agent?[instance]:[]),at,key,prefix+'-queued',...guard,...(control?['reading-prefs:'+owner,revision]:[]));
+    // 老接单方不认识确认，不能把这句当普通聊天。旧记录也不补授权。
+    if(control==='web'){
       if(webProtocol!==1||!m.webQuery||m.webQuery!==publicWords(own))throw gone();
       if(!(await claimSql.run()).meta.changes)throw gone();
       return reply({text:own,history:[],webQuery:m.webQuery,...(reader?{webOnce:true}:{engine:m.engine,checksWebBack:true})});
