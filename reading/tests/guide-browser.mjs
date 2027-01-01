@@ -7,12 +7,14 @@ const books=[
   ['林舟小传',['林舟在河边长大，父亲每天撑船送他过河。','十二岁那年，他在日记里写下两句诗。','「风过汀洲晚。舟回月满川。」','后来，他在渡口开了一家小书店。','店门前有一株老榆树。'],'译译引'],
   ['渡口疑云',['阿青回到渡口时，最后一班船已经走了。','门房说，那把钥匙昨晚就交给了老周。','可老周摊开手，手里只有一张湿透的船票。','阿青看了看表，决定先去找门房。'],'理'],
   ['河边来信',['It was a cold morning. The boat was late.'],'译译'],
+  ['山中札记',['远处传来鹧鸪的叫声。','日暮，乃归。','此地曾设驿站。','他回家吃饭。'],'引译引'],
   ['选择的代价',['做出选择时，我们也放弃了另一种可能。','机会成本是放弃的最佳选项的价值。'],'思']
 ];
 function answer(_,body){
   return body.quote.split('\n').filter(line=>/【\d+】/.test(line)).map(line=>{
     const id=line.match(/【\d+】/)[0];
-    const found=[['风过','译 傍晚，风吹过水边的小洲。'],['舟回','译 船归来时，月光洒满河面。'],['老榆树','引 榆（yú），一种落叶乔木。'],
+    if(body.question.includes('只做所选内容'))return id+(line.includes('老榆树')?'拓 榆（yú），一种落叶乔木。':'略');
+    const found=[['鹧鸪','引 鹧鸪（zhè gū）。'],['日暮','译 太阳落山了，这才回去。'],['驿站','引 古代传递公文的人可在驿站换马。'],['风过','译 傍晚，风吹过水边的小洲。'],['舟回','译 船归来时，月光洒满河面。'],['老榆树','引 榆（yú），一种落叶乔木。'],
       ['湿透','理 门房说钥匙给了老周，老周却只拿出了船票。'],['cold','译 那是个寒冷的早晨。'],['boat','译 船晚点了。'],
       ['机会成本','思 如果多读一小时书，你放弃的最佳选择是什么？']].find(([key])=>line.includes(key));
     return id+(found?.[1]||'略');
@@ -41,11 +43,18 @@ try{
       await page.goto(origin+'/reading/');
       for(const [i,[title,,expected]] of books.entries()){
         await open(title);
+        if(title==='山中札记'){
+          await page.locator('#guide-options').click();
+          await panel.getByLabel('自定义陪读').fill('以后多翻译些');
+          await option('完成').click();
+        }
         const original=await page.locator('#text').textContent();
         await toggle.click();
         await page.locator('[data-kind]').first().waitFor();
         assert.equal(await page.locator('#text').textContent(),original);
         const body=tutor.asked.at(-1).body;
+        if(title==='山中札记')assert.match(body.question,/以后多翻译些/);
+        else assert.doesNotMatch(body.question,/以后多翻译些/);
         assert.match(body.question,/深度适中/);
         assert.match(body.question,/不联网/);
         assert.equal(body.memory,undefined);
