@@ -336,7 +336,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
       notify('本章已清除，继续后重新生成');
     }catch{if(old===chapter)notify('清除失败，请稍后再试');}
   }
-  const progress=()=>chapter?'本章 '+chapter.progress()+(nextChapter?' · 下章 '+nextChapter.progress():''):'';
+  const progress=()=>chapter&&[chapter.progress(),nextChapter?.progress()];
   function preload(enabled){
     if(!enabled&&pending.length&&nextChapter?.root.contains(pending[0]))reset();
     if(!enabled)nextChapter=null;
