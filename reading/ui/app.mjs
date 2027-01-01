@@ -140,8 +140,8 @@ async function request(path,options={},consume){
     for(const source of sources)source.removeEventListener('abort',cancel);
   }
 }
-async function callCloud(path,body){
-  const options=body?{method:'PUT',slow:true,body:JSON.stringify(body)}:{slow:true};
+async function callCloud(path,body,keepalive=false){
+  const options=body?{method:'PUT',slow:true,keepalive,body:JSON.stringify(body)}:{slow:true};
   return request(path,options,async response=>{
     if(!response.ok)throw Object.assign(new Error('暂时没有同步上'),{full:response.status===507});
     const result=await response.json();
@@ -747,7 +747,7 @@ async function bootstrap(){
   await preferences.init();
   const settings=await store.get('prefs','reader');
   if(locked)return;
-  sync=createSync({store,remote,notify,redraw:draw,enabled:settings?.progressSync!==false,cloud:session.sync!==false,scope:session.scope,moved:()=>cloud?.progress()});
+  sync=createSync({store,remote,notify,redraw:draw,enabled:settings?.progressSync!==false,cloud:session.sync!==false,scope:session.scope,moved:id=>cloud?.progress(id)});
   let generation=0;
   ui.readingCsrf=()=>locked||document.hidden||app.dataset.checking?null:session.csrf;
   async function check(signal,memory){
@@ -785,7 +785,18 @@ async function bootstrap(){
       else if(!paused)notify('定时到了，读了 '+time);
       try{navigator.vibrate?.([120,80,120]);}catch{/* 不让震就算了 */}
     }});
-  const closeReading=()=>clock?.stop()??Promise.resolve('idle');
+  function finishProgress(){
+    if(locked)return;
+    reader?.remember();
+    sync.hold();
+    return cloud?.sendLast();
+  }
+  const closeReading=async()=>{
+    const timer=clock?.stop()??Promise.resolve('idle');
+    const saving=finishProgress();
+    if(saving)await Promise.race([saving,new Promise(resolve=>setTimeout(resolve,1600))]);
+    return timer;
+  };
   window.addEventListener('reading-close',closeReading,{signal:ui.signal});
   window.addEventListener('pagehide',closeReading,{signal:ui.signal});
   if(!onBack){
@@ -989,6 +1000,7 @@ async function bootstrap(){
   // 收起内容，回来核对过登录才放出来。电脑上两个标签页来回看，离开不久的就不遮，核对照做；别处退出登录时那边会马上告诉这里。
   let left=0;
   function cover(event){
+    finishProgress();
     mind?.reset();
     cloud?.flush();
     generation++;
@@ -1074,6 +1086,7 @@ return {back,destroy,
     paused=true;
     mind?.reset();
     reader?.pause();
+    finishProgress();
     ui.app.dataset.paused='true';
     cloud?.flush();
   },

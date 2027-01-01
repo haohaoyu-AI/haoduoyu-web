@@ -557,7 +557,10 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
     if(!trip||current.review)return;
     trip.moved+=screens;
     clearTimeout(tripTimer);
-    if(Math.abs(trip.moved)>=3)tripTimer=setTimeout(()=>{settle();schedule();},300);
+    const journey=trip;
+    if(Math.abs(trip.moved)>=3)tripTimer=setTimeout(()=>{
+      if(trip===journey){settle();schedule();}
+    },300);
   }
   function moveTo(scroll){
     current.restoring=null;
@@ -569,6 +572,7 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
     if(!current)return;
     if(!canLocate(current.doc,{chapter,paragraph,offset}))return notify('手头这一版里找不到这个位置');
     remember();
+    clearTimeout(tripTimer);
     const active=current,from=trip?.from||whereNow();
     $('panel').close();
     if(!current.review){
@@ -1257,7 +1261,7 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
     },150);
     else if(current?.ready){meter();arm();parallel.schedule();}
   },{signal});
-  return {configure,preferencesChanged,stopGuide:()=>{if(parallel.enabled())parallel.toggle();},open,exit,prepare,locate,go,dress,undress,showBars:()=>bars.top(),active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
+  return {remember,configure,preferencesChanged,stopGuide:()=>{if(parallel.enabled())parallel.toggle();},open,exit,prepare,locate,go,dress,undress,showBars:()=>bars.top(),active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
     // 小书童关上时排版宽度会变。盯住屏幕最上面那个字，变完停回原处，再去掉临时标出的那句。
     pause(){
       remember();
