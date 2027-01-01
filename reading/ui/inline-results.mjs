@@ -16,7 +16,7 @@ export function numbered(text,count){
 export function decodeRow(value,pure,prefs,end){
   if(typeof value!=='string'||!value.trim())return;
   if(pure)return value==='略'?undefined:value;
-  const rows=prefs.mode==='智能'?guideRows([value]):selectedRows([value],prefs.chosen,[end]);
+  const rows=prefs.mode==='智能'?guideRows([value]):selectedRows([value],prefs.chosen,[end],prefs.mode==='混合');
   return rows?.[0]; // null 是合法留白，undefined 才需要补。
 }
 

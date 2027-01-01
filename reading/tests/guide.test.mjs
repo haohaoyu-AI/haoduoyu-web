@@ -5,8 +5,8 @@ import {guideQuestion,guideRows,guideSettings,selectedRows} from '../ui/reading-
 import {webRequest} from '../web-request.mjs';
 import {READING_LIMITS} from '../question.mjs';
 
-test('默认智能适中，偏好只影响选定模式，不让自定义文字进入其他模式',()=>{
-  assert.equal(guideSettings().mode,'智能');
+test('默认混合适中，偏好只影响选定模式，不让自定义文字进入其他模式',()=>{
+  assert.equal(guideSettings().mode,'混合');
   assert.equal(guideSettings().level,'适中');
   const opts=guideSettings({mode:'错误',level:'错误',custom:'自己的提示'});
   assert.doesNotMatch(guideQuestion(opts),/自己的提示/);
@@ -91,4 +91,42 @@ test('智能逐处判断，逐书补充偏好不强制整本逐句翻译',()=>{
   assert.match(q,/生僻字注音.*以后多翻译些/);
   assert.doesNotMatch(q,/每行必须有译/);
   assert.equal(webRequest(q),false);
+});
+
+import {guideBias} from '../ui/guide-feedback.mjs';
+import {decodeRow} from '../ui/inline-results.mjs';
+test('新书默认混合必译，旧书的模式和自定义独立保留',()=>{
+  assert.deepEqual(guideSettings({}).chosen,['逐句翻译']);
+  for(const mode of ['智能','自选','混合']){
+    const old={mode,chosen:['知识拓展'],supplement:true,custom:'保留我的要求'};
+    assert.equal(guideSettings(old).mode,mode);
+    assert.deepEqual(guideSettings(old).chosen,old.chosen);
+    assert.match(guideQuestion(old),/保留我的要求/);
+    assert.doesNotMatch(guideQuestion({...old,custom:'联网搜一下官职'}),/搜一下官职/);
+  }
+});
+test('混合七种勾选、最长期望与授权角色都放得下',()=>{
+  const prefs={verified:()=>true,get:k=>k==='tutor'?{relate:true,notes:true}:'增加',stamp:()=>1,
+    all:()=>[{key:'memory:sample',value:{text:'曾在渡口学习撑船',kind:'我说的'}}]};
+  const mind=createMind({ui:{signal:new AbortController().signal},preferences:prefs});
+  for(let mask=1;mask<8;mask++){
+    const chosen=['逐句翻译','段落讲解','知识拓展'].filter((_,i)=>mask>>i&1);
+    const question=guideQuestion({mode:'混合',chosen,bias:guideBias(prefs,'book'),level:'深入',custom:'字'.repeat(180)});
+    assert.match(question,/总体频率增加.*深度深入.*字{180}/);
+    assert.equal(webRequest(question),false);
+    const {fields}=mind.guide({question,quote:'在渡口学习撑船'},'book');
+    assert.match(fields.question,/住在书房的小书童.*下方标明的个人资料/);
+    assert.ok(fields.question.length<=READING_LIMITS.question);
+    assert.equal(question.includes('每行必须有译'),!!(mask&1));
+  }
+});
+test('混合严查类别、必译和段尾，段中多余解不拖累译文',()=>{
+  const decode=(text,end=true,chosen=['逐句翻译'])=>decodeRow(text,false,{mode:'混合',chosen},end);
+  const line='译 岸边｜音 浦（pǔ）水边｜解 转折｜拓 典故';
+  assert.deepEqual(decode(line).map(i=>i.kind),[...'译音解拓']);
+  assert.deepEqual(decode(line,false).map(i=>i.kind),[...'译音拓']);
+  for(const value of ['略','音 字','译 略','译 一｜音 二｜音 三','译 一｜拓 一','译 一｜引 二','译 一 解 二','音 字｜译 一'])
+    assert.equal(decode(value),undefined,value);
+  assert.equal(decode('略',true,['知识拓展']),null);
+  assert.equal(decode('译 一',true,['知识拓展']),undefined);
 });
