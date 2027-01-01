@@ -48,6 +48,7 @@ try{
   await shot(p,'phone');
   await openGuide(p);
   await shot(p,'phone-progress');
+  assert.deepEqual(await p.locator('.guide-meter progress').evaluateAll(bars=>bars.map(bar=>bar.position)),[1,1]);
   assert.match(await p.locator('.guide-progress').innerText(),/下章 100%/);
   await p.close();
   const q=await device(1360);

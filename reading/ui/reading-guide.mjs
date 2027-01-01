@@ -144,9 +144,21 @@ export function guideControls({settings,save,parallel,ask,close,tone,allowed=tru
   input.oninput=()=>patch({custom:input.value,supplement:true});
   row('提前准备下一章',['开启','关闭'],v=>(v==='开启')===state.preload,v=>patch({preload:v==='开启'}));
   box.append(el('small','读到 70% 后只提前一章，使用现有订阅额度。'));
-  if(parallel.enabled()&&parallel.progress?.()){
+  const chapters=parallel.enabled()&&parallel.progress?.();
+  if(chapters){
     const status=el('div',null,'guide-actions guide-progress');
-    status.append(el('small',parallel.progress()),button('重新生成本章',()=>{close();void parallel.clear(true);}),button('清除本章陪读',()=>{if(confirm('清除已保存的本章译注？')){close();void parallel.clear(false);}}));
+    for(const [index,part] of chapters.entries()){
+      if(!part||!part.total)continue;
+      const name=index?'下章':'本章',label=el('div',null,'guide-meter');
+      const meter=el('progress');
+      meter.max=part.total;
+      meter.value=part.done;
+      meter.setAttribute('aria-label',name+'陪读进度');
+      label.append(el('b',name+' '+Math.floor(100*part.done/part.total)+'%'),
+        el('span',part.done+' / '+part.total+' 句'),meter);
+      status.append(label);
+    }
+    status.append(button('重新生成本章',()=>{close();void parallel.clear(true);}),button('清除本章陪读',()=>{if(confirm('清除已保存的本章译注？')){close();void parallel.clear(false);}}));
     status.append(el('small','更改偏好保留旧稿。整章陪读不使用个人记忆。'));
     box.prepend(status);
   }

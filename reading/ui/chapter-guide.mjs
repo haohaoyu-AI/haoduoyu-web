@@ -73,7 +73,7 @@ export function chapterGuide(root,scope,archive){
     },
     progress(){
       const n=spans.filter(s=>s.hasAttribute('data-covered')).length;
-      return Math.floor(100*n/(spans.length||1))+'% · '+n+'/'+spans.length+' 句';
+      return {done:n,total:spans.length};
     }};
 
 }
