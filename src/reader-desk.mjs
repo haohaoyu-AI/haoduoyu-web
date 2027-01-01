@@ -34,9 +34,11 @@ export async function deskPage(db,owner,device,desk,study,receipt){
   const data={available,study,grant:device.tag,base:m?.command.id||''};
   if(m?.generation===device.generation){
     const {command,state,why,at,snapshot}=m;
-    data.receipt={action:command.action,at,why,state:state==='pending'&&expired(m)?'unknown':state};
+    data.activity=publicActivity(m,available&&!expired(m));
+    data.receipt={action:command.action,at,why:reason(why),state:state==='pending'&&expired(m)?'unknown':state};
     if(snapshot&&available&&!expired(m)){
       data.snapshot=snapshot;
+
       // 云盘版本只在东京生成时可核对。日期记录仅随本设备刚发出的请求领取一次，重新打开须重新核实。
       if(snapshot.diary||snapshot.journal){
         let fresh=false;
@@ -48,6 +50,8 @@ export async function deskPage(db,owner,device,desk,study,receipt){
         snapshot.diary=fresh?(snapshot.diary||[]).filter(x=>day(x?.date)&&typeof x.id==='string'&&/^[a-f0-9]{32}$/.test(x.id)):[];
         snapshot.journal=fresh?(snapshot.journal||[]).filter(x=>day(x?.date)):[];
       }
+      delete data.snapshot.task;
+      delete data.snapshot.duplicateOf;
       const notes=(snapshot.notes||[]).filter(n=>typeof n?.id==='string'&&n.id&&Number.isSafeInteger(n.version)&&n.version>0);
       const ids=notes.map(n=>n.id);
       if(snapshot.notes)snapshot.notes=[];
@@ -71,7 +75,8 @@ export async function enqueueDesk(db,owner,device,{base,...command}){
   const {id,session,grant,generation}=device;
   const secret=isDetail(command.action)?encode(crypto.getRandomValues(new Uint8Array(32))):undefined;
   const actions=secret?old.snapshot?.actions:undefined;
-  const meta=JSON.stringify({command,secret,actions,state:'pending',at:now,generation,device:{id,session,grant}});
+  const recent=old?.generation===generation?activity(old):[];
+  const meta=JSON.stringify({command,secret,actions,recent,state:'pending',at:now,generation,device:{id,session,grant}});
   const result=await db.prepare(`INSERT INTO matrix_buddy_chat(id,user_id,who,epoch,role,state,text,meta_json,created_at,updated_at)
     SELECT ?,?,'-',0,'state','desk-pending','',?,?,? WHERE ${chatGrantGuard}
     AND EXISTS(SELECT 1 FROM matrix_buddy_chat WHERE id=? AND updated_at>? AND json_extract(meta_json,'$.desk')=1 AND json_extract(meta_json,'$.generation')=?)
@@ -88,7 +93,7 @@ export async function deliverDesk(db,owner,m,generation){
     if(ok)return m.command;
   }
   await db.prepare("UPDATE matrix_buddy_chat SET state='desk-receipt',meta_json=? WHERE id=? AND meta_json=?")
-    .bind(JSON.stringify({command:m.command,generation:m.generation,state:'failed',why:'disabled',at:Date.now()}),key(owner),JSON.stringify(m)).run();
+    .bind(JSON.stringify({command:m.command,recent:m.recent,generation:m.generation,state:'failed',why:'disabled',at:Date.now()}),key(owner),JSON.stringify(m)).run();
   return null;
 }
 export async function deskReport(db,owner,{id,state,why,snapshot},env){
@@ -99,6 +104,7 @@ export async function deskReport(db,owner,{id,state,why,snapshot},env){
   if(!m||m.command.id!==id||m.generation!==chatGeneration(env))throw changed();
   if(m.state!=='pending')return reply({ok:true});
   if(expired(m))throw changed();
+  if(snapshot)validateTask(snapshot,m.command);
   let box;
   if(snapshot?.details){
     const details=snapshot.details;
@@ -107,7 +113,7 @@ export async function deskReport(db,owner,{id,state,why,snapshot},env){
       (m.command.action==='bookDetails'?details.book!==m.command.book:details.date!==m.command.entry))throw bad();
     box=await seal(details,m);
   }
-  const meta=JSON.stringify({box,source:m.device.grant,command:m.command,generation:m.generation,state,at:Date.now(),why,snapshot});
+  const meta=JSON.stringify({box,recent:m.recent,source:m.device.grant,command:m.command,generation:m.generation,state,at:Date.now(),why:reason(why),snapshot});
   const saved=await db.prepare("UPDATE matrix_buddy_chat SET state='desk-receipt',meta_json=?,updated_at=? WHERE id=? AND user_id=? AND meta_json=? AND "+chatGrantGuard)
     .bind(meta,new Date().toISOString(),key(owner),owner,JSON.stringify(m),...chatGrantArgs(m.device,owner)).run();
   if(!saved.meta.changes)throw changed();
@@ -145,5 +151,45 @@ async function claim(db,owner,device,{id,secret}){
   if(!saved.meta.changes)throw changed();
   delete details.refs;
   return reply({details});
+}
+
+// 只沿用同一授权世代的操作类型、时间、状态和任务编号。刷新、详情、来源、日期和正文都不写入动态。
+const reason=value=>['paused','missing','invalid','disabled','busy','failed','quota','cli-quota','cli-login'].includes(value)?value:undefined;
+const background=action=>action==='backfill'||action==='update';
+function activity(m){
+  const recent=m.recent||[],{command,state,at,snapshot:s}=m,{action,id}=command;
+  if(action==='refresh'||isDetail(action))return recent;
+  const item={action,at,state:state==='pending'&&expired(m)?'unknown':state,why:reason(m.why)};
+  if(state==='done'){
+    if(action==='pause')item.state=s?.state==='paused'?'paused':'unknown';
+    else if(action==='resume')item.state=['running','idle','failed'].includes(s?.state)?'resumed':'unknown';
+    else if(background(action)){
+      item.taskId=s?.duplicateOf||id;
+      item.state='registered';
+      item.duplicate=!!s?.duplicateOf;
+    }else item.state=['read','reread','priority'].includes(action)?'registered':'applied';
+  }
+  return [item,...recent.filter(r=>!item.taskId||item.taskId!==r.taskId)].slice(0,5);
+}
+function publicActivity(m,fresh){
+  const task=fresh?m.snapshot?.task:null;
+  return activity(m).map(({taskId,...item})=>{
+    if(taskId){
+      // 任务登记不是阅读凭证。只接受同一任务、同一种操作、当次复核后的状态。
+      if(task?.id===taskId&&task.action===item.action){
+        item.state=task.state;
+        item.why=reason(task.why);
+      }else if(task||!fresh)item.state='unknown';
+    }
+    return item;
+  });
+}
+function validateTask(snapshot,command){
+  const {task,duplicateOf}=snapshot;
+  if(task!==undefined){
+    if(!uuid(task?.id)||!background(task.action)||!['queued','running','partial','complete','failed','unknown'].includes(task.state))throw bad();
+    snapshot.task={id:task.id,action:task.action,state:task.state,why:reason(task.why)};
+  }
+  if(duplicateOf!==undefined&&(!uuid(duplicateOf)||duplicateOf!==task?.id||command.action!==task.action||duplicateOf===command.id))throw bad();
 }
 

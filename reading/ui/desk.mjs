@@ -2,7 +2,12 @@ import {button,el} from './common.mjs';
 import {readerRequest} from './chat.mjs';
 
 const names={bookDetails:'查看章节笔记',journalDetails:'查看当天详情',refresh:'查看近况',pause:'暂停',resume:'恢复',update:'立即更新',priority:'优先读',read:'立即读',pauseBook:'暂停这本',resumeBook:'恢复这本',reread:'重读',backfill:'补读',forbid:'禁止读这篇',settings:'保存安排'};
-const status={paused:'已暂停',running:'正在工作',idle:'空闲',failed:'执行失败',done:'已应用或排队',pending:'待处理',read:'已读',organized:'已整理',unread:'未读',forbidden:'禁读',waiting:'等待读取',partial:'已读部分',complete:'已读完'};
+const status={paused:'已暂停',running:'正在工作',idle:'空闲',failed:'执行失败',pending:'待处理',read:'已读',organized:'已整理',unread:'未读',forbidden:'禁读',waiting:'等待读取',partial:'已读部分',complete:'已读完'};
+const results={pending:'等待回执',unknown:'未确认',paused:'已暂停',resumed:'已恢复',applied:'已生效',registered:'已登记，进度未确认',queued:'等待调度',running:'处理中',partial:'部分完成',failed:'执行失败'};
+function result(item){
+  const text=item.state==='complete'?(item.action==='backfill'?'已读完':'处理完成'):results[item.state]||'未确认';
+  return label(names,item.action)+' · '+text+(item.duplicate?'（沿用原任务）':'')+(item.why?' · '+label(reasons,item.why):'');
+}
 const reasons={'等待调度':'等待调度','日记版本未核实':'日记版本未核实','上次更新未完成':'上次更新未完成',invalid:'参数不适用',paused:'已暂停',disabled:'未开启或未授权',missing:'找不到资料',busy:'正在处理其他任务',failed:'处理失败',quota:'额度不足','cli-quota':'模型额度不足','cli-login':'模型需要重新登录'};
 const label=(map,k)=>Object.hasOwn(map,k)?map[k]:'未知';
 const date=t=>Number.isFinite(new Date(t).getTime())&&t?new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'时间未知';
@@ -69,9 +74,11 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
       }
       snap=data.snapshot||{};
       message.textContent=ticket?.secret&&!detail?'未取得有效详情，请重新查看。':data.receipt?.state==='failed'?'未执行 · '+label(reasons,data.receipt.why):!data.available?'工作状态未知，暂未接通书桌。':!data.snapshot?'暂无最新记录，请稍后再查看。':'';
+      if(['unknown','pending'].includes(data.receipt?.state))message.textContent='操作未确认，请稍后重新查看。';
+      if(data.receipt?.state!=='pending'&&tab!=='近况'&&action&&data.base===ticket?.id&&data.activity?.[0]?.action===action)message.textContent=result(data.activity[0]);
     }catch(e){
       data={};snap={};
-      message.textContent=e.code==='CHAT_DEVICE'?'请先开通这台设备的鱼搭子聊天。':action?'结果未知，请重新查看，未自动重试。':'暂时无法查看，工作状态未知。';
+      message.textContent=e.code==='CHAT_DEVICE'?'请先开通这台设备的鱼搭子聊天。':action?'操作未确认，请重新查看，未自动重试。':'暂时无法查看，工作状态未知。';
     }finally{
       busy=false;
       if(active())draw();
@@ -90,7 +97,7 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
     },'line'));
   }
   function overview(){
-    const row=group(),r=data.receipt;
+    const row=group(),recent=data.activity||[];
     body.append(el('h3','工作状态 · '+label(status,snap.state)));
     if(snap.at)body.append(line(date(snap.at)+' · 北京时间'));
     body.append(line('当前在读 · '+(snap.current?'《'+bookName(snap.current)+'》':'未知'),''));
@@ -105,8 +112,8 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
       if(priority.childElementCount)body.append(line('最近在读《'+current.title+'》'),priority);
     }
     body.append(el('h3','最近动态'));
-    if(r)body.append(line(date(r.at)+' · '+label(names,r.action)+' · '+label(status,r.state)+(r.why?' · '+label(reasons,r.why):''),''));
-    else body.append(line('暂无回执'));
+    for(const item of recent)body.append(line(date(item.at)+' · '+result(item),''));
+    if(!recent.length&&!snap.journal?.length)body.append(line('暂无操作记录'));
     for(const j of (snap.journal||[]).slice(0,3))body.append(line(j.date+' · '+(j.read?.join('、')||'阅读记录未知')));
   }
   function library(){

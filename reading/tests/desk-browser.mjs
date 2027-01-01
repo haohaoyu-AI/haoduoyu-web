@@ -5,12 +5,13 @@ import {startPreview} from '../preview.mjs';
 const dir=process.argv[2]||'artifacts/desk';
 await mkdir(dir,{recursive:true});
 const {origin,drive,close}=await startPreview();
-const browser=await chromium.launch({args:['--disable-gpu','--renderer-process-limit=1']});
+let browser;
 try{
   drive.file('fixture','归舟 - 林月.txt','书名：归舟\n作者：林月\n第一章 海湾\n'+'归来的小船靠岸了。\n'.repeat(100));
   const actions=[],errors=[];
-  let state='idle';
+  let state='idle',activity=[];
   for(const width of [1280,390]){
+    browser=await chromium.launch({args:['--disable-gpu','--single-process','--no-zygote']});
     const p=await browser.newPage({viewport:{width,height:844},isMobile:width<500,hasTouch:width<500});
     p.setDefaultTimeout(8000);
     p.on('pageerror',e=>errors.push(e.message));
@@ -20,41 +21,91 @@ try{
     await p.route('**/buddy/chat/reader**',async route=>{
       const req=route.request(),url=new URL(req.url());
       if(url.pathname.endsWith('/desk')){
-        const cmd=req.postDataJSON();actions.push(cmd);
-        if(cmd.action==='pause')state='paused';
-        return route.fulfill({json:{data:{state:'pending',id:cmd.id}}});
+        const cmd=req.postDataJSON();
+        if(cmd.action==='claim')return route.fulfill({json:{data:{details:{date,read:['第一章 · 海湾'],ideas:['潮水决定了小船回港的时间。'],questions:['你更喜欢哪一段？']}}}});
+        actions.push(cmd);
+        if(['pause','resume'].includes(cmd.action)){
+          state=cmd.action==='pause'?'paused':'idle';
+          activity.unshift({at:date,action:cmd.action,state:state==='paused'?'paused':'resumed'});
+        }
+        if(cmd.action==='backfill'){
+          const duplicate=activity[0]?.action==='backfill';
+          if(duplicate)activity.shift();
+          activity.unshift({at:date,action:cmd.action,state:'queued',duplicate});
+        }
+        return route.fulfill({json:{data:{state:'pending',id:cmd.id,secret:cmd.action==='journalDetails'?'fixture':undefined}}});
       }
       if(!url.searchParams.has('desk'))return route.continue();
       const last=actions.at(-1);
-      const snapshot={at:date,state,current:id,actions:'refresh pause resume read priority pauseBook reread settings forbid backfill update'.split(' '),
+      const snapshot={at:date,state,current:id,actions:'refresh journalDetails pause resume read priority pauseBook reread settings forbid backfill update'.split(' '),
         diary:['organized','pending','unread','forbidden','read'].map((state,i)=>({id:'a'.repeat(32),date:date.slice(0,9)+(i+1),state})),
         notes:[{date,state:'organized',memory:['已整理 1 条']}],books:{[id]:{notes:['小船归港。']}},
-        journal:[{date,read:['第一章 · 海湾'],ideas:['潮水决定了小船回港的时间。'],questions:['你更喜欢哪一段？']}],
+        journal:[{date,read:['第一章 · 海湾'],ideas:['已整理 1 条'],questions:[]}],
         settings:{books:true,diary:false,notes:false,time:'08:30',amount:24000,model:'cli-astra'}};
-      return route.fulfill({json:{data:{available:true,base:last?.id||'',grant:'fixture',study:{[id]:{state:'partial',read:1,total:3}},
+      return route.fulfill({json:{data:{activity,available:true,base:last?.id||'',grant:'fixture',study:{[id]:{state:'partial',read:1,total:3}},
         ...(last?{receipt:{at:date,state:'done',action:last.action},snapshot}:{})}}});
     });
     await p.goto(origin+'/reading/');
     id=await p.getByRole('button',{name:'阅读《归舟》',exact:true}).getAttribute('data-book');
     assert.match(id,/^local-/);
     const btn=name=>p.locator('#panel').getByRole('button',{name,exact:true});
-    await p.click('#shelf-cat');
-    await btn(width===1280?'暂停':'恢复').waitFor();
+    await p.screenshot({path:dir+'/'+width+'-entry.png'});await p.click('#shelf-cat');
+    await btn(width===390?'恢复':'暂停').waitFor();
     const shot=async name=>{
       assert.equal(await p.locator('#panel').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
       await p.screenshot({path:dir+'/'+width+'-'+name+'.png'});
     };
+    const event=text=>p.locator('.reader-desk p').filter({hasText:text}).first().waitFor();
+    const refresh=async()=>{
+      await btn('重新查看').click();
+      await p.getByText('等待书童回执…').waitFor({state:'hidden'});
+      await p.locator('.reader-desk [role=status]').waitFor({state:'hidden'});
+      assert.equal(await p.getByText(/查看近况 ·/).count(),0);
+    };
+    if(width===1280){
+      await btn('暂停').click();await btn('恢复').waitFor();await event('暂停 · 已暂停');
+      await refresh();await event('暂停 · 已暂停');await shot('pause');
+      await p.click('#close');await p.click('#shelf-cat');await event('暂停 · 已暂停');
+    }else if(width===390){
+      await event('暂停 · 已暂停');await btn('恢复').click();await event('恢复 · 已恢复');await shot('resume');
+      for(let i=0;i<2;i++){
+        await btn('日记').click();
+        for(const input of await p.locator('.reader-desk input[type=date]').all())await input.fill('2026-12-18');
+        await btn('补读').click();await event('补读 · 等待调度');await btn('近况').click();
+      }
+      await event('沿用原任务');await shot('queued');
+      for(const [stage,title] of [['unknown','未确认'],['partial','部分完成'],['failed','执行失败'],['complete','已读完']]){
+        activity[0].state=stage;
+        await refresh();await event('补读 · '+title);await shot(stage);
+      }
+    }
     await shot('desk');
-    if(width===1280){await btn('暂停').click();await btn('恢复').waitFor();}
     await btn('书籍').click();await p.locator('.reader-desk summary').filter({hasText:'归舟'}).click();
     await p.getByText(/1\/3 章/).first().waitFor();await shot('books');
     await btn('日记').click();await p.locator('.desk-days button').first().click();await shot('calendar');
     await btn('碎碎念').click();await p.locator('.reader-desk summary').click();await p.getByText('已整理 1 条').waitFor();
-    await btn('学习日记').click();await p.locator('.reader-desk summary').click();await shot('journal');
+    await btn('学习日记').click();await p.locator('.reader-desk summary').click();await btn('查看当天详情').click();await p.getByText('你更喜欢哪一段？').waitFor();await shot('journal');
     await btn('安排').click();await shot('settings');
+    const web=p.getByLabel('允许逐次确认后联网'),guide=p.getByLabel('允许随文陪读和逐句翻译');
+    await web.waitFor();
+    assert.equal(await web.isChecked(),width===1280);
+    assert.equal(await guide.isChecked(),width===1280);
+    if(width===1280){
+      await web.uncheck();await guide.uncheck();await btn('保存开关').click();
+      await p.getByText('已同步到账号',{exact:true}).waitFor();
+    }
+    await btn('保存开关').scrollIntoViewIfNeeded();await shot('controls');
     await btn('性格与记忆').click();await p.getByLabel('相处方式').waitFor();
-    await p.click('#close');await p.close();
+    await p.click('#close');
+    if(width===390){
+      await p.setViewportSize({width:320,height:844});
+      await p.click('#shelf-cat');await event('补读 · 已读完');
+      assert.equal(await p.locator('#panel').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+      assert.equal(await p.getByText(/查看近况 ·/).count(),0);
+      await p.screenshot({path:dir+'/320-desk.png',animations:'disabled'});
+    }
+    await browser.close();
   }
-  assert.deepEqual(errors,[]);assert.deepEqual(actions.map(x=>x.action),['refresh','pause','refresh']);
-}finally{await browser.close();await close();}
+  assert.deepEqual(errors,[]);assert.deepEqual(actions.filter(x=>!['refresh','journalDetails'].includes(x.action)).map(x=>x.action),['pause','resume','backfill','backfill']);
+}finally{await browser?.close();await close();}
 

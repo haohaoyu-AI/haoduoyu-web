@@ -126,3 +126,51 @@ test('书房和鱼搭子共用开关，提交后另一端关闭，重新打开�
     assert.equal((await take()).status,409);
   }
 });
+test('跨端刷新保留最近操作，补读只认对应任务的执行证据',async t=>{
+  const {device,desk,app}=await chatSite(t);
+  const a=await device({chat:true}),b=await device({chat:true});
+  const get=async d=>(await d.chat('GET','/reader?desk=1')).data;
+  await desk({op:'cliPull',models:['cli-sol'],desk:true});
+  const actions=['pause','resume','backfill'];
+  let base='',sender=a,task;
+  async function send(action,more={},failure){
+    const id=randomUUID();
+    const range=action==='backfill'?{from:'2026-12-18',to:'2026-12-19'}:{};
+    const r=await sender.chat('POST','/reader/desk',{base,id,action,...range});
+    assert.equal(r.status,200,r.text);
+    base=id;sender=sender===a?b:a;
+    if(!task&&action==='backfill')task={id,action,state:'queued'};
+    const output=await desk({op:'deskReport',id,...(failure?{state:'failed',why:failure}:
+      {state:'done',snapshot:{state:'idle',actions,task,...more}})});
+    assert.equal(output.status,200,output.text);
+    return (await get(sender)).activity;
+  }
+  assert.deepEqual(await send('refresh'),[]);
+  assert.equal((await send('pause',{state:'paused'}))[0].state,'paused');
+  assert.equal((await send('refresh',{state:'paused'}))[0].state,'paused');
+  assert.equal((await send('resume',{state:'paused'}))[0].state,'unknown');
+  assert.equal((await send('resume'))[0].state,'resumed');
+  assert.equal((await send('backfill'))[0].state,'queued');
+  const repeated=await send('backfill',{duplicateOf:task.id});
+  assert.equal(repeated.filter(x=>x.action==='backfill').length,1);
+  assert.equal(repeated[0].duplicate,true);
+  for(const state of ['running','partial','failed','complete','unknown']){
+    task.state=state;
+    const events=await send('refresh');
+    assert.equal(events[0].state,state);
+    assert.equal(events[0].action,'backfill');
+    assert.equal(events.some(e=>e.action==='refresh'),false);
+    assert.equal(JSON.stringify(events).includes(task.id),false);
+  }
+  assert.equal((await send('refresh',{task:{...task,id:randomUUID(),state:'complete'}}))[0].state,'unknown');
+  assert.equal((await send('refresh',{task:{...task,action:'update',state:'complete'}}))[0].state,'unknown');
+  await send('pause',{},'busy');
+  const after=await send('refresh');
+  assert.equal(after[0].state,'failed');assert.equal(after[0].why,'busy');
+  const id=randomUUID();
+  await a.chat('POST','/reader/desk',{action:'resume',id,base});
+  await app.db.prepare("UPDATE matrix_buddy_chat SET meta_json=json_set(meta_json,'$.at',1) WHERE id LIKE 'reader-desk:%'").run();
+  assert.equal((await get(b)).activity[0].state,'unknown');
+  base=id;
+  assert.equal((await send('refresh'))[0].state,'unknown');
+});
