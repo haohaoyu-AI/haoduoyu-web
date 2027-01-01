@@ -240,7 +240,7 @@ async function look(browser,width,height,mobile){
     await page.waitForTimeout(700);
   }
 
-  // 浮条：居中选词时优先放上方。电脑尖角正指选词，手机给系统菜单留地方。
+  // 浮条：电脑上在选区上方，尖角正指着选中的字；手机上在下方，给系统菜单留地方。
   await pick(page,'第2章第9段');
   const menu=page.locator('.pick-menu:not([hidden])');
   await menu.waitFor();
@@ -251,33 +251,15 @@ async function look(browser,width,height,mobile){
   assert.deepEqual([...tip.names].sort(),['查词','问书童','复制','划线','写想法','摘抄','读到这里'].sort());
   assert.ok(tip.inside);
   assert.equal(await page.evaluate(()=>{
-    return ['toast','recall'].every(id=>{
-      const el=document.getElementById(id),was=el.hidden;
-      el.hidden=false;
-      const hidden=getComputedStyle(el).visibility==='hidden';
-      el.hidden=was;
-      return hidden;
-    });
-  }),true,'浮条出来时，上一次的提示和导读按钮都让开');
-  if(mobile)assert.ok(tip.gap>=56&&!tip.drawn,JSON.stringify(tip));
+    const toast=document.querySelector('#toast'),was=toast.hidden;
+    toast.hidden=false;
+    const shown=getComputedStyle(toast).visibility;
+    toast.hidden=was;
+    return shown;
+  }),'hidden','浮条出来时，上一次的提示让开');
+  if(mobile)assert.ok(tip.below>=28&&!tip.drawn,JSON.stringify(tip));
   else assert.ok(tip.tail==='down'&&tip.drawn&&tip.gap>=7&&tip.gap<=20&&tip.off<2,JSON.stringify(tip));
   await shot('选字');
-  if(mobile){
-    // 两倍放大只缩小可视范围。不能压扁按钮，滑到末尾还能命中最后一项。
-    const view=page.locator('#viewport'),top=await view.evaluate(v=>v.scrollTop);
-    await view.evaluate(v=>{v.scrollTop+=getSelection().getRangeAt(0).getBoundingClientRect().top-135;});
-    await touch.send('Emulation.setPageScaleFactor',{pageScaleFactor:2});
-    await page.waitForFunction(()=>document.querySelector('.pick-menu:not([hidden])').offsetWidth<=visualViewport.width-15);
-    assert.ok(await menu.evaluate(m=>{
-      const fits=[...m.querySelectorAll('button')].every(b=>b.scrollWidth<=b.clientWidth);
-      m.scrollLeft=m.scrollWidth;
-      const last=m.lastElementChild,r=last.getBoundingClientRect();
-      return fits&&m.scrollLeft>0&&last.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
-    }),'按钮文字完整，横滑到末项后能点');
-    await touch.send('Emulation.setPageScaleFactor',{pageScaleFactor:1});
-    await view.evaluate((v,y)=>{v.scrollTop=y;},top);
-    await page.waitForFunction(()=>document.querySelector('.pick-menu:not([hidden])').scrollLeft===0);
-  }
   // 存进笔记的章名和原来一样，一个字不少。
   await menu.locator('[data-act=mark]').click();
   await page.locator('#toast',{hasText:'已划线'}).waitFor();

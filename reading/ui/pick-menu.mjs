@@ -1,4 +1,4 @@
-// 选字浮条跟着真实选区摆放，优先在上方，放不下再到下方。
+// 选中文字后的深色浮条。手机上系统自己的菜单通常贴在选区上方，这条放在选区下方或屏幕底部，两边不打架。
 import {el,button} from './common.mjs';
 import {chapterRange,clearRange,isWord} from './reader-selection.mjs';
 
@@ -15,37 +15,6 @@ const labels={pin:'读到这里',copy:'复制',mark:'划线',unmark:'删划线',
 export function order(quote){
   return isWord(quote)?['word','ask','copy','mark','think','keep']:['ask','copy','mark','think','keep','word'];
 }
-// 先让开选区和触摸手柄。挤不下时先缩间距，再换成一行文字按钮，不移动正文。
-// view 扣掉了阅读栏，screen 是紧凑布局最后可以借用的屏幕范围。
-export function menuPosition(lines,{width,height},view,touch,screen){
-  const first=lines.reduce((a,b)=>a.top<b.top?a:b),last=lines.reduce((a,b)=>a.bottom>b.bottom?a:b);
-  const above=first.top-height,below=last.bottom;
-  const point=(line,y,tail='')=>{
-    const middle=(line.left+line.right)/2;
-    const x=Math.max(view.left,Math.min(middle-width/2,view.right-width));
-    return {x,y,tail:touch||screen?'':tail,arrow:Math.max(20,Math.min(middle-x,width-20))};
-  };
-  // 手机上给选区上方的系统菜单留一行，靠近顶边时它可能出现在下方。
-  const up=touch?64:12,down=touch?(first.top-view.top<56?64:34):12;
-  if(above-up>=view.top)return point(first,above-up,'down');
-  if(below+down+height<=view.bottom)return point(last,below+down,'up');
-  if(above>=view.top+4)return point(first,Math.max(view.top,above-up));
-  if(below+height+4<=view.bottom)return point(last,Math.min(view.bottom-height,below+down));
-  if(!screen)return null;
-
-  // 长选段占满一屏时，能借上下栏就借；宽窗还可以放到文字旁边。
-  if(above>=screen.top)return point(first,screen.top);
-  if(below+height<=screen.bottom)return point(last,screen.bottom-height);
-  const left=Math.min(...lines.map(r=>r.left)),right=Math.max(...lines.map(r=>r.right));
-  const y=Math.max(screen.top,Math.min(first.top,screen.bottom-height));
-  if(right+8+width<=view.right)return {x:right+8,y};
-  if(left-8-width>=view.left)return {x:left-8-width,y};
-  // 极端情况下整屏都是选文。贴在盖字最少的一边，给另一端留出拖动空间。
-  const covered=y=>lines.reduce((sum,r)=>sum+Math.max(0,Math.min(y+height,r.bottom)-Math.max(y,r.top))*r.width,0);
-  const end=Math.max(screen.top,screen.bottom-height);
-  return covered(screen.top)<covered(end)?point(first,screen.top):point(last,end);
-}
-
 // text：可以选字的区域。pick(range) 取出选文；act(name,pick) 执行。scroller 滚动时浮条跟着走。
 // pane 给出没被顶栏、底栏盖住的上下边，不给就按 scroller 自己的。
 export function createPickMenu({ui,text,scroller,pick,act,enabled=()=>true,pane=()=>scroller.getBoundingClientRect()}){
@@ -62,30 +31,32 @@ export function createPickMenu({ui,text,scroller,pick,act,enabled=()=>true,pane=
     current=rects=null;
   }
   function place(){
-    const area=scroller.getBoundingClientRect(),page=pane(),vv=window.visualViewport;
-    const style=getComputedStyle(bar),safe=edge=>parseFloat(style.getPropertyValue('--safe-'+edge))||0;
-    const x=vv?.offsetLeft||0,y=vv?.offsetTop||0;
-    const left=Math.max(area.left,x+safe('left'))+8,right=Math.min(area.right,x+(vv?.width||innerWidth)-safe('right'))-8;
-    const tutor=ui.app.querySelector('.tutor:not([hidden])')?.getBoundingClientRect();
-    const stop=tutor&&tutor.left<=area.left?tutor.top:Infinity;
-    const screen={top:Math.max(area.top,y+safe('top'))+4,
-      bottom:Math.min(area.bottom,y+(vv?.height||innerHeight)-safe('bottom'),stop)-4};
-    const high=Math.max(screen.top,page.top),low=Math.min(screen.bottom,page.bottom);
-    const lines=Array.from(rects?.()||[]).filter(r=>r.width&&r.height&&r.bottom>high&&r.top<low&&r.right>left-8&&r.left<right+8);
-    if(!lines.length||low<=high||left>=right){bar.style.visibility='hidden';return;}
+    const all=Array.from(rects?.()||[]).filter(r=>r.width||r.height);
+    if(!all.length)return hide();
+    const {left,right}=scroller.getBoundingClientRect(),{top:high,bottom:low}=pane(),view={left,right,top:high,bottom:low};
+    const top=Math.min(...all.map(r=>r.top)),bottom=Math.max(...all.map(r=>r.bottom));
+    if(bottom<view.top||top>view.bottom){bar.style.visibility='hidden';return;}
     bar.style.visibility='';
-    bar.style.maxWidth=(right-left)+'px';
-    bar.removeAttribute('data-compact');
-    const bounds={left,right,top:high+4,bottom:low-4},coarse=touch.matches||finger;
-    let pos=menuPosition(lines,bar.getBoundingClientRect(),bounds,coarse);
-    if(!pos){
-      bar.setAttribute('data-compact','');
-      pos=menuPosition(lines,bar.getBoundingClientRect(),bounds,coarse,screen);
+    const {width,height}=bar.getBoundingClientRect(),gap=12,coarse=touch.matches||finger;
+    const first=all.reduce((a,b)=>b.top<a.top?b:a),last=all.reduce((a,b)=>b.bottom>a.bottom?b:a);
+    // side 是尖角朝哪边。手机上离选区远，不画尖角。
+    let y,anchor=first,side='';
+    if(coarse){
+      // 选区手柄大约要让开三十像素。选区太靠上时系统菜单会翻到下面，这时停在底部。
+      y=bottom+34;
+      anchor=last;
+      if(y+height>view.bottom-gap||top-view.top<56)y=view.bottom-height-gap;
+    }else{
+      y=top-height-gap;
+      side='down';
+      if(y<view.top+4){y=bottom+gap;anchor=last;side='up';}
+      if(y+height>view.bottom-4){y=Math.max(view.top+4,view.bottom-height-gap);side='';}
     }
-    bar.style.left=pos.x+'px';
-    bar.style.top=pos.y+'px';
-    bar.dataset.tail=pos.tail&&bar.scrollWidth<=bar.clientWidth?pos.tail:'';
-    bar.style.setProperty('--tail',(pos.arrow||0)+'px');
+    const middle=anchor.left+anchor.width/2,x=Math.round(Math.max(view.left+8,Math.min(middle-width/2,view.right-width-8)));
+    bar.style.left=x+'px';
+    bar.style.top=Math.round(y)+'px';
+    bar.dataset.tail=side;
+    bar.style.setProperty('--tail',Math.round(Math.max(20,Math.min(middle-x,width-20)))+'px');
   }
   function show(value,where,names=order(value.quote)){
     current=value;
@@ -134,16 +105,8 @@ export function createPickMenu({ui,text,scroller,pick,act,enabled=()=>true,pane=
   window.addEventListener('pointerup',()=>{if(down){down=false;later(30);}},options);
   for(const type of ['pointerup','pointercancel'])window.addEventListener(type,()=>{if(held){held=false;later(300);}},options);
   window.addEventListener('pointercancel',()=>{down=false;},options);
-  function reposition(){if(!bar.hidden&&!held)place();}
-  scroller.addEventListener('scroll',reposition,options);
-  window.addEventListener('resize',reposition,options);
-  window.visualViewport?.addEventListener('resize',reposition,options);
-  window.visualViewport?.addEventListener('scroll',reposition,options);
-  ui.app.addEventListener('transitionend',e=>{if(e.target.matches('.reader-bar'))reposition();},options);
-  const observer=new ResizeObserver(reposition);
-  observer.observe(text);
-  if(text!==scroller)observer.observe(scroller);
-  ui.signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
+  scroller.addEventListener('scroll',()=>{if(!bar.hidden)place();},options);
+  window.addEventListener('resize',()=>{if(!bar.hidden)place();},options);
   bar.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();hide();clearRange(text);scroller.focus({preventScroll:true});}});
   // look：能选字了再看一眼，之前选好的不漏掉。
   return {hide,look,show:(value,where,names)=>show({...value,fixed:true},where,names),get open(){return !bar.hidden;}};
