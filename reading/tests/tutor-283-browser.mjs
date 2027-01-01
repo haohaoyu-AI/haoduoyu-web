@@ -34,6 +34,7 @@ const script=(await build({stdin:{resolveDir:fileURLToPath(base),contents:`
         return [{title:'东坡志林',text:'苏轼在改官案后仍从容读书。',source:{bookId:'other-1',chapter:0,paragraph:0,offset:0,quote:'苏轼在改官案后仍从容读书。'}}];
       },
       mind:{
+        canRelate:()=>true,
         enrich:fields=>{
           window.mindCalls++;
           return {fields:{...fields,question:fields.question+'\\n[已授权记忆]'},personal:true,consent:{versions:{v:1},valid:()=>true}};
@@ -92,7 +93,7 @@ for(const {name,width,height,mobile} of [
       tutor.open({
         kind:'book',
         source:{bookId:'local-283',title:'苏东坡新传',author:'测试作者',chapter:1,chapterTitle:'金莲烛',offset:0.4,paragraph:null,start:null,quote:''},
-        annotations:()=>[{paragraph:1,解:'回应指责与决定留下做什么，苏轼把两件事分开了。',音:'劾读 hé'}],
+        annotations:()=>[{paragraph:1,quote:rows[0].quote,解:'回应指责与决定留下做什么，苏轼把两件事分开了。',音:'劾读 hé'}],
         location:{atEnd:()=>false,list:()=>rows,update(){},light(){},listen(){}}
       });
     });
@@ -126,7 +127,7 @@ for(const {name,width,height,mobile} of [
       tutor.open({
         kind:'book',
         source:{bookId:'local-283',title:'苏东坡新传',author:'测试作者',chapter:1,chapterTitle:'金莲烛',offset:0.4,paragraph:null,start:null,quote:''},
-        annotations:()=>[{paragraph:1,解:'回应指责与决定留下做什么，苏轼把两件事分开了。'}],
+        annotations:()=>[{paragraph:1,quote:rows[0].quote,解:'回应指责与决定留下做什么，苏轼把两件事分开了。'}],
         location:{atEnd:()=>false,list:()=>rows,update(){},light(){},listen(){}}
       });
     });

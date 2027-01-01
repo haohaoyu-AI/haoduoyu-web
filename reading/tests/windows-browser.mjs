@@ -26,6 +26,8 @@ async function turn(page,n){
   await page.click('#toc');
   await page.locator('#panel').getByText(chapters[n-1]).click();
   await page.getByRole('heading',{name:chapters[n-1]}).waitFor();
+  // 目录打开只算临时跳转，明确留下才代表真的读到这里。
+  await page.getByRole('button',{name:'不用回去',exact:true}).click();
   await page.waitForTimeout(1000);
 }
 // 来回切一下网络，让它马上同步一次。

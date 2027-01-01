@@ -94,22 +94,12 @@ export function normalizeAnnotations(raw,point){
     for(const item of parseFacetString(point.gloss))push(point.kind||item.kind,item.text);
   }
   if(!Array.isArray(raw)||!raw.length)return items;
-  const matching=raw.filter(entry=>{
-    if(!entry)return false;
-    if(typeof entry==='string')return true;
-    if(Number.isInteger(point?.paragraph)&&Number.isInteger(entry.paragraph))return entry.paragraph===point.paragraph;
-    if(point?.quote&&entry.quote){
-      const a=cleanText(point.quote),b=cleanText(entry.quote);
-      return a.includes(b.slice(0,12))||b.includes(a.slice(0,12));
-    }
-    return true;
-  });
-  const pool=matching.length?matching:raw.slice(0,2);
-  for(const entry of pool){
-    if(typeof entry==='string'){
-      for(const item of parseFacetString(entry))push(item.kind,item.text);
-      continue;
-    }
+  const quote=cleanText(point?.quote);
+  for(const entry of raw){
+    if(!entry||entry.personal||entry.private||entry.consent||entry.paragraph!==point?.paragraph)continue;
+    if(entry.chapter!=null&&entry.chapter!==point?.chapter)continue;
+    const original=cleanText(entry.quote);
+    if(!original||!quote.includes(original))continue;
     if(Array.isArray(entry.items)){
       for(const sub of entry.items){
         if(typeof sub==='string'){
@@ -214,21 +204,21 @@ export function buildOpening({point,annotations=[],previousText='',notes=[],guid
       kind,
       label:`${kind} · ${FACET_LABELS[kind]}`,
       text:byKind.get(kind),
-      prompt:`围绕这一段的「${kind}」（已有译注：${clip(byKind.get(kind),60)}），再结合原文具体讲讲。只谈所引原文，不剧透。`
+      prompt:`围绕这一段的「${kind}」，再结合原文具体讲讲。只谈所引原文，不剧透。`
     }));
 
   // 6. 2-3 个具体问题，不剧透
   const questions=[];
-  const addQuestion=(label,prompt)=>{
+  const addQuestion=(label,prompt,gloss='')=>{
     if(questions.length>=3||questions.some(q=>q.label===label))return;
-    questions.push({label,prompt});
+    questions.push({label,prompt,gloss});
   };
   if(pickKind){
     addQuestion(`为什么这里这样${pickKind==='音'?'读':'理解'}？`,`结合原文，细讲这一段「${pickKind}」的来由。只谈所引原文，不剧透。`);
   }else if(byKind.has('音')){
-    addQuestion('这里为什么这样读？',`结合原文，讲讲这一段里「音」的读法和来历（${clip(byKind.get('音'),50)}）。只谈所引原文，不剧透。`);
+    addQuestion('这里为什么这样读？',`结合原文，讲讲这一段里「音」的读法和来历。只谈所引原文，不剧透。`,byKind.get('音'));
   }else if(insight){
-    addQuestion('这一层意思从哪看出来？',`结合原文，讲讲「${clip(insight,50)}」这一层意思是从哪些字句看出来的。只谈所引原文，不剧透。`);
+    addQuestion('这一层意思从哪看出来？',`结合原文，讲讲这层意思是从哪些字句看出来的。只谈所引原文，不剧透。`,byKind.get('思')||byKind.get('理')||byKind.get('解')||byKind.get('拓')||byKind.get('译'));
   }else{
     addQuestion(`「${keyPhrase}」怎么理解？`,'这段开头怎么理解？只谈所引原文，不剧透。');
   }

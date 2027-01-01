@@ -146,7 +146,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
               for(let node=span.previousElementSibling;node;node=node.previousElementSibling)start+=node.textContent.length;
               const {chapterTitle}=context(pure);
               follow({paragraph:Array.prototype.indexOf.call(text.querySelectorAll('p'),p),start,
-                quote:span.textContent,gloss:simple?content:kind+' · '+content,chapterTitle});
+                kind,quote:span.textContent,gloss:simple?content:kind+' · '+content,chapterTitle});
             };
             span.append(note);
           }
@@ -199,7 +199,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
       const own=!target&&personal&&enrich(fields);
       if(target){
         lease=await target.reserve(batch,restoring,prefs,target===replacing);
-        if(!valid()||own?.consent&&!own.consent.valid())return;
+        if(!valid())return;
         if(lease.disabled){reset(true);layout(prepare,true);return;}
         if(lease.hits){
           const hits=batch.flatMap((span,i)=>{
@@ -262,8 +262,14 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
       render(results);
       if(entries.length&&valid())cacheRows(entries);
       if(missing.length)fail();
-    }catch{
-      if(valid())fail();
+    }catch(error){
+      if(valid()){
+        if(error.offline)delay=null;
+        else{
+          fail();
+          if(background)delay=5000;
+        }
+      }
       mine.abort();
     }finally{
       if(lease?.finish)void Promise.resolve(lease.finish(batch.map(()=>null))).catch(()=>{});

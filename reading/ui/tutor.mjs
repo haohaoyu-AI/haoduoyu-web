@@ -235,6 +235,7 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
         }
         // 补译以前缺句的，不带个人资料：译文用不上，答完也才能存下，不会每次打开都再译。
         const contextual=!webQuery&&!back&&!spec.of&&!mend&&mind?.enrich(fields,item.about||here.source,kind,label);
+        if(mine==='联系自己'&&(!contextual?.personal||!contextual?.consent?.valid()))throw new Error('没有可用的授权记录');
         if(contextual)fields=contextual.fields;
         item.personal=!!contextual?.personal;
         extra=finer||'';
@@ -380,7 +381,7 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
       {id:'first',kind:'words',label:'这段里的字词',shape:'list',build:()=>({quote:word,...wording('words')})};
   }
   // kind 为 book 时不对着某一句，是对着整本书已经读过的部分：tools 是能点的几样，start 是一打开就做的那样。
-  function open({source,kind='ask',sentence='',context='',chapter,marks,bodyless=false,who,tools=[],start='',background,location,guidePick,find,annotations,prevChapterTitle=''}){
+  function open({source,kind='ask',sentence='',context='',chapter,marks,bodyless=false,who,tools=[],start='',background,location,guidePick,find,annotations}){
     close();
     session=new AbortController();
     const {signal}=session,shelf=kind==='shelf',whole=kind==='book'||shelf,word=source.quote.trim();
@@ -429,7 +430,7 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
         build:async()=>{
         const before=past(id);
         const about=shelf?'还在书架上，没有打开书。请根据读者的问题讨论阅读或推荐读物，不猜测读者的藏书和阅读进度。':
-          point?'读者当前指的这一段（仅限可见原文）：\n'+point.quote+(point.gloss?'\n随文讲解（AI 生成，仅供参考）：'+point.gloss:''):whole?await background?.()||'（还没有读过的正文）':passage();
+          point?'读者当前指的这一段（仅限可见原文）：\n'+point.quote+(point.previous?'\n已读前文（仅供对照）：'+point.previous:'')+(point.gloss?'\n随文讲解（AI 生成，仅供参考）：'+point.gloss:''):whole?await background?.()||'（还没有读过的正文）':passage();
         return {...(point?{chapterTitle:point.chapterTitle.slice(0,300)}:{}),quote:about+(before?'\n前面的问答（回答由 AI 生成）：\n'+before:''),...wording('follow',question),before:previous.follow(question)};
       }})
     };
@@ -592,7 +593,7 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
           point,
           annotations:typeof annotations==='function'?annotations():[],
           previousText,
-          notes:typeof marks==='function'?marks():Array.isArray(marks)?marks:[],
+          notes:typeof marks==='function'?marks(point):Array.isArray(marks)?marks:[],
           guidePick:pinned,
           bookTitle:source.title
         });
@@ -612,7 +613,7 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
           const facetRow=el('div',null,'tutor-opening-facets');
           for(const f of opening.facets){
             facetRow.append(button(f.label,()=>{
-              card({...make.follow(f.prompt,undefined,point),mine:f.label},{show:true});
+              card({...make.follow(f.prompt,undefined,{...point,gloss:f.kind+' · '+f.text}),mine:f.label},{show:true});
             }));
           }
           topics.append(facetRow);
@@ -621,7 +622,7 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
           const qRow=el('div',null,'tutor-opening-questions');
           for(const q of opening.questions){
             qRow.append(button(q.label,()=>{
-              card({...make.follow(q.prompt,undefined,point),mine:q.label},{show:true});
+              card({...make.follow(q.prompt,undefined,{...point,gloss:q.gloss||point.gloss,previous:previousText.slice(-400)}),mine:q.label},{show:true});
             }));
           }
           topics.append(qRow);
@@ -636,7 +637,7 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
           }));
         }
         if(library){
-          const cross=button('跨书关联',()=>{
+          const cross=button('跨书关联 · 划线与笔记',()=>{
             cross.disabled=true;
             void showLinks(spot||source,cross);
           });
@@ -644,7 +645,8 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
         }
         if(mind){
           actions.append(button('联系自己',()=>{
-            card({...make.follow('结合我已授权的个人记录，这一段和我平时关注的事有什么联系？只谈所引原文，不剧透。',undefined,point),mine:'联系自己'},{show:true});
+            if(!mind.canRelate?.(source.bookId,point.quote))return ui.notify('没有已授权且相关的记录，未发送提问');
+            card({...make.follow('结合我已授权的个人记录，这一段和我平时关注的事有什么联系？只用相关记录，资料不足就说明，不猜测个人经历，不剧透。',undefined,point),mine:'联系自己'},{show:true});
           }));
         }
         if(actions.childElementCount)topics.append(actions);

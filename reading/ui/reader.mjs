@@ -835,6 +835,7 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
   };
   signal.addEventListener('abort',cancelPress,{once:true});
   signal.addEventListener('abort',()=>parallel.reset(true),{once:true});
+  window.addEventListener('online',()=>parallel.retry(),{signal});
   function applyRoom(key){
     if(prefs.followDesk===false)app.dataset.interface=dark()?'dark':'light';
     else delete app.dataset.interface;
@@ -1045,7 +1046,10 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
         signal.addEventListener('abort',()=>{clearTimeout(delay);followPage=null;},{once:true});
       }
     }:null;
-    beside(()=>hold(()=>tutor.open({kind:'book',guidePick:pick,source,start,tools,location,annotations:()=>parallel.annotations?.()||[],prevChapterTitle:index>0?chapters[index-1]?.title||'':'',background:()=>recent(3000)}),true));
+    const earlierMarks=point=>marks.filter(({note})=>note?.source.chapter===point.chapter&&
+      Number.isInteger(note.source.paragraph)&&note.source.paragraph<point.paragraph).map(m=>({quote:m.quote}));
+    beside(()=>hold(()=>tutor.open({kind:'book',guidePick:pick,source,start,tools,location,
+      annotations:()=>parallel.annotations(),marks:earlierMarks,background:()=>recent(3000)}),true));
     still=view.scrollTop;
   }
   // 打开侧栏会改变排版宽度。以选中的这句为准，前后停在同一处，手机上露在面板上方。
