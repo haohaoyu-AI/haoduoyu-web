@@ -11,7 +11,6 @@ import {buddyBatch} from './read-meter.mjs';
 import {chatGeneration,chatDeviceState,chatDevicesAllowed,chatGrantGuard as grantGuard,chatGrantArgs as grantArgs,
   viewingId,markChatViewing} from './ayah-devices.mjs';
 import {homeReport,homeSnapshot,homeView,homeRequests,pendingHome,homeReply} from './buddy-home.mjs';
-import {memoryDesk} from './buddy-memory.mjs';
 import {cliChat,cliDeskOps,agentDesks,agentCapabilities} from './buddy-cli.mjs';
 import {frontPage,frontContext,frontTell,agentHand,agentAct,isFront} from './buddy-front.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
@@ -530,7 +529,7 @@ async function deskHistory(db,owner,input) {
 }
 // 前台要用到主聊天这边的几样算法，由这里交过去，两边算的是同一套。
 const FRONT={CHAT_LIMITS,SIGNAL_ROW,alive,available,deskId,keepLast,meta,reach,routeArgs,routeGuard,routeTag,shown,stateId};
-const DESK_OPS={...cliDeskOps,memoryFeed:memoryDesk,letterGate:memoryDesk,letterPost:memoryDesk,agentTake:(db,owner,input,env,stamp)=>cliDeskOps.agentTake(db,owner,input,env,stamp,frontContext),
+const DESK_OPS={...cliDeskOps,agentTake:(db,owner,input,env,stamp)=>cliDeskOps.agentTake(db,owner,input,env,stamp,frontContext),
   agentHand:(db,owner,input,env)=>agentHand(db,owner,input,env,FRONT),agentAct,homeReply,pull:deskPull,claim:deskClaim,permit:deskPermit,commit:deskCommit,verify:deskVerify,stage:deskStage,reply:deskReply,fail:deskFail,settle:deskSettle,history:deskHistory};
 
 export async function handleBuddyChat(db,request,route,env,origin,admitted) {
