@@ -57,19 +57,26 @@ try{
   {
     const {desktop,phone,old,end}=await scene();
     // 第一轮走过以后两台都在第 6 章附近，旧窗口往回翻到第 3 章。
+    await old.click('#mark-spot');
+    await old.waitForSelector('#mark-spot[aria-pressed="true"]');
     await turn(old,3);await leave(old);
     const next=await open(desktop);
     await book(next).click();
-    await ask(next).waitFor();
-    await next.locator('#panel-body').getByRole('button',{name:/^第 6 节/}).click();
-    await next.getByRole('heading',{name:chapters[5]}).waitFor();
+    assert.equal(await ask(next).isVisible(),false);
+    await next.getByRole('heading',{name:chapters[2]}).waitFor();
+    if(process.env.RESUME_PREVIEW)await next.screenshot({path:process.env.RESUME_PREVIEW});
     await leave(next);
     const last=await open(phone);
     await pass(last);await book(last).click();
-    await last.getByRole('heading',{name:chapters[5]}).waitFor();
-    assert.equal(await ask(last).isVisible(),false,'选过就不再问');
+    await last.getByRole('heading',{name:chapters[2]}).waitFor();
+    assert.equal(await ask(last).isVisible(),false,'回读不再问');
+    // 主动点旧书签仍然跳到书签，不受普通续读的时间判断影响。
+    await last.click('#toc');
+    await last.locator('#panel').getByRole('tab',{name:/^书签/}).click();
+    await last.locator('#panel .contents-go').filter({hasText:chapters[1]}).first().click();
+    await last.getByRole('heading',{name:chapters[1]}).waitFor();
     await end();
-    console.log('✓ 旧窗口又翻了页：另一台读到的第 6 章还在，打开时问一次');
+    console.log('✓ 旧窗口又翻了页：两端直接回到刚读的第 3 章');
   }
   assert.deepEqual(errors,[]);
 }finally{await browser.close();close();}
