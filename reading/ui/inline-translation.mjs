@@ -1,12 +1,8 @@
-import {webRequest} from '../web-request.mjs';
 import {guideQuestion,guideRows} from './reading-guide.mjs';
 import {el} from './common.mjs';
 import {sentences} from './translation.mjs';
 
 const question='逐句翻译。摘录里每行是一句原文，行首有【编号】。把每句译成易懂的现代汉语，保留语气和细节。只按顺序输出【编号】译文，每行一句，沿用编号，不抄原文、不合并、不加解释。';
-function translationPreference({supplement,custom,level}){
-  return '翻译深度：'+level+'。不联网，不剧透。'+(supplement&&custom&&!webRequest(custom)?'仅调整译文表达，不改变格式：'+custom:'');
-}
 export function translations(text,count,final=true){
   const rows=text.trimStart().split(/\r?\n/u),out=[];
   if(!final)rows.pop();
@@ -20,7 +16,7 @@ export function translations(text,count,final=true){
 }
 const idleTitle='陪读（T）· 长按选模式',busyTitle='正在陪读，点一下或按 T 关闭';
 // 只处理屏幕里停下来的句子。切章节、关掉或离开书时，旧的应答不能再动页面。
-export function inlineTranslation({chat,text,button,notify,screen,layout,context,settings,enrich,follow}){
+export function inlineTranslation({chat,text,button,notify,screen,layout,context,settings,enrich}){
   let paused=false,active=false,controller,timer,busy=false,failed=false;
   const bad=new Set();
   function reset(leave=false){
@@ -68,7 +64,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     if(!active||paused||busy||failed)return;
     const batch=visible();
     if(!batch.length)return;
-    const prefs=settings(),pure=prefs.mode==='自选'&&prefs.chosen.length===1&&prefs.chosen[0]==='逐句翻译';
+    const prefs=settings(),pure=prefs.mode==='逐句翻译';
     let quote=batch.map((span,i)=>{
       const marked='【'+(i+1)+'】'+span.textContent.trim();
       if(pure)return marked;
@@ -95,35 +91,18 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
       layout(()=>{
         batch.forEach((span,i)=>{
           span.toggleAttribute('data-covered',i<rows.length);
-          span.querySelector('.guide-note')?.remove();
           if(!rows[i]){delete span.dataset.gloss;delete span.dataset.kind;return;}
           if(pure)span.dataset.gloss=rows[i];
           else{
             span.dataset.kind=rows[i].kind;
             span.dataset.gloss=rows[i].kind+' · '+rows[i].text;
           }
-          // 正文的 textContent 用于定位、划线和续读。讲解只通过伪元素显示。
-          const note=el('button',null,'guide-note');
-          note.type='button';
-          note.dataset.heading=({译:'逐句翻译',引:'知识拓展',理:'段落讲解',思:'启发'})[span.dataset.kind]||'逐句翻译';
-          note.dataset.note=pure?rows[i]:rows[i].text;
-          note.setAttribute('aria-label','追问 · '+note.dataset.heading+' · '+note.dataset.note);
-          note.onclick=event=>{
-            event.stopPropagation();
-            const p=span.parentElement;
-            let start=0;
-            for(let node=span.previousElementSibling;node;node=node.previousElementSibling)start+=node.textContent.length;
-            const {chapterTitle}=context(pure);
-            follow({paragraph:Array.prototype.indexOf.call(text.querySelectorAll('p'),p),start,
-              quote:span.textContent,gloss:span.dataset.gloss,chapterTitle});
-          };
-          span.append(note);
         });
         shown=rows;
       });
     }
     try{
-      const fields={...context(pure),quote,question:pure?question+translationPreference(prefs):guideQuestion(prefs)};
+      const fields={...context(pure),quote,question:pure?question:guideQuestion(prefs)};
       const own=!pure&&['cli-astra','cli-sol'].includes(chat.model())&&enrich(fields);
       const answer=await chat.ask(own?.fields||fields,{stop:signal,fresh:bad.has(quote),
         cancelOnAbort:!pure,privateAnswer:!!own,consent:own?.consent,

@@ -44,20 +44,17 @@ async function known(browser,width,height,mobile){
   const ask=async(work,times=1)=>{
     const before=tutor.asked.length;
     await work();
-    await box.getByRole('button',{name:'回答操作'}).last().waitFor();
+    await box.getByRole('button',{name:'存笔记'}).last().waitFor();
     assert.equal(tutor.asked.length,before+times);
     return tutor.asked.at(-1).body.quote;
   };
-  const recap=async(times=1)=>{
+  const recap=async()=>{
     await page.click('#reader-tutor');
-    const quote=await ask(async()=>{
-      await box.getByLabel('接着问').fill('概括读过的内容');
-      await box.getByLabel('接着问').press('Enter');
-    },times);
+    const quote=await ask(()=>box.getByRole('button',{name:'上次读到哪'}).click());
     return quote;
   };
   const follow=()=>ask(async()=>{
-    const answers=await box.getByRole('button',{name:'回答操作'}).count();
+    const answers=await box.getByRole('button',{name:'存笔记'}).count();
     await box.getByLabel('接着问').fill('老周后来呢');
     await box.getByRole('button',{name:'问',exact:true}).click();
     await page.waitForFunction(n=>document.querySelectorAll('.tutor .answer').length>n,answers);
@@ -73,7 +70,7 @@ async function known(browser,width,height,mobile){
       getSelection().removeAllRanges();getSelection().addRange(range);
     });
     await page.locator('.pick-menu:not([hidden]) [data-act=word]').click();
-    await box.getByRole('button',{name:'回答操作'}).first().waitFor();
+    await box.getByRole('button',{name:'存笔记'}).first().waitFor();
     const sent=await ask(async()=>{
       await box.getByRole('button',{name:'这是谁 / 哪里'}).click();
       await page.waitForFunction(()=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存笔记').length===2);
@@ -129,9 +126,7 @@ async function known(browser,width,height,mobile){
   await page.click('#back');
   await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+3*86400000;});
   await page.locator('#books').getByRole('button',{name:'阅读《夜航船》',exact:true}).click();
-  await page.locator('#text p').first().waitFor();
-  assert.equal(await page.locator('#recall').isVisible(),false);
-  sent=await recap(0);
+  sent=await ask(()=>page.click('#recall'),0);                                       // 内容没变，用问过的回答，不再问
   assert.match(sent,/标记5甲/);assert.doesNotMatch(sent,/标记[4678]甲|凶手/);
   await shut();
   // 一晃而过的不算：第六章翻开马上翻走。
@@ -151,11 +146,11 @@ async function known(browser,width,height,mobile){
     },word);
     const before=tutor.asked.length;
     await page.locator('.pick-menu:not([hidden]) [data-act='+act+']').click();
-    await box.getByRole('button',{name:'回答操作'}).first().waitFor();
+    await box.getByRole('button',{name:'存笔记'}).first().waitFor();
     return tutor.asked.slice(before).map(a=>a.body.quote).join('\n');
   };
   const chip=async name=>{
-    const before=tutor.asked.length,cards=await box.getByRole('button',{name:'回答操作'}).count();
+    const before=tutor.asked.length,cards=await box.getByRole('button',{name:'存笔记'}).count();
     if(!await box.getByRole('button',{name,exact:true}).isVisible())await box.getByRole('button',{name:'更多话题'}).click();
     await box.getByRole('button',{name,exact:true}).click();
     await page.waitForFunction(n=>[...document.querySelectorAll('.tutor .answer-tools button')].filter(b=>b.textContent==='存笔记').length>n,cards);

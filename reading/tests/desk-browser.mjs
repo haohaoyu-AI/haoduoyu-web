@@ -16,7 +16,7 @@ try{
     p.setDefaultTimeout(8000);
     p.on('pageerror',e=>errors.push(e.message));
     p.on('dialog',d=>d.accept());
-    let id,reading,revoked=false,journalDate='2026-12-21';
+    let id,revoked=false,journalDate='2026-12-21';
     const entry='12345678-1111-2222-3333-123456789000';
     const date=new Date(Date.now()+28800000).toISOString().slice(0,8)+'01';
     await p.route('**/buddy/chat/reader**',async route=>{
@@ -49,14 +49,12 @@ try{
           id:i?entry.slice(0,-1)+i:entry,date:'2026-12-20',journalDate:i?undefined:journalDate,created_at:'2026-12-20T0'+(3-i)+':24:00Z',state,version:3,category:i===1?'work':'life'})),books:{[id]:{notes:['小船归港。']}},
         journal:[{date,read:['第一章 · 海湾'],ideas:['已整理 1 条'],questions:[]}],
         settings:{books:true,diary:false,notes:true,time:'08:30',amount:24000,model:'cli-astra'}};
-      return route.fulfill({json:{data:{activity,available:true,base:last?.id||'',grant:'fixture',study:{[id]:{state:'partial',read:1,total:3},[reading]:{state:'partial',read:5,total:8}},
+      return route.fulfill({json:{data:{activity,available:true,base:last?.id||'',grant:'fixture',study:{[id]:{state:'partial',read:1,total:3}},
         ...(last?{receipt:{at:date,state:'done',action:last.action},snapshot}:{})}}});
     });
     await p.goto(origin+'/reading/');
     id=await p.getByRole('button',{name:'阅读《归舟》',exact:true}).getAttribute('data-book');
     assert.match(id,/^local-/);
-    reading=await p.getByRole('button',{name:'阅读《潮汐笔记》',exact:true}).getAttribute('data-book');
-    assert.notEqual(reading,id);
     const btn=name=>p.locator('#panel').getByRole('button',{name,exact:true});
     await p.screenshot({path:dir+'/'+width+'-entry.png'});await p.click('#shelf-cat');
     await btn(width===390?'恢复':'暂停').waitFor();
@@ -88,30 +86,6 @@ try{
         await refresh();await event('补读 · '+title);await shot(stage);
       }
     }
-    const card=p.locator('.desk-book');
-    assert.match(await card.innerText(),/潮汐笔记[\s\S]*小书童预读 · 已读部分 · 5 \/ 8 节[\s\S]*你的阅读位置 · 第 1 节/);
-    assert.equal(await card.locator('progress').getAttribute('max'),'8');
-    // 验证四个字分别有可见白色笔画，不能只检查 DOM 里的书名。
-    async function checkCover(){
-      const glyphs=card.locator(':scope > span > b > span');
-      assert.deepEqual(await glyphs.allTextContents(),Array.from('潮汐笔记'));
-      for(const glyph of await glyphs.all()){
-        const png=await glyph.screenshot();
-        const painted=await p.evaluate(async encoded=>{
-          const image=new Image();
-          image.src='data:image/png;base64,'+encoded;
-          await image.decode();
-          const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
-          ctx.drawImage(image,0,0);
-          const pixels=ctx.getImageData(0,0,image.width,image.height).data;
-          return pixels.filter((v,i)=>i%4===0&&v>185).length;
-        },png.toString('base64'));
-        assert.ok(painted>10,'书名每字都应有清晰笔画 '+painted);
-      }
-      for(const count of await card.locator('.desk-count').all())assert.equal(await count.evaluate(n=>n.getClientRects().length),1);
-      console.log(p.viewportSize().width,'封面四字均有可见笔画，节数完整');
-    }
-    await checkCover();
     await shot('desk');
     await btn('书籍').click();await p.locator('.reader-desk summary').filter({hasText:'归舟'}).click();
     await p.getByText(/1\/3 章/).first().waitFor();await shot('books');
@@ -161,7 +135,6 @@ try{
       await p.click('#shelf-cat');await event('补读 · 已读完');
       assert.equal(await p.locator('#panel').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
       assert.equal(await p.getByText(/查看近况 ·/).count(),0);
-      await checkCover();
       await p.screenshot({path:dir+'/320-desk.png',animations:'disabled'});
     }
     await browser.close();

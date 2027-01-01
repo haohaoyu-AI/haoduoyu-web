@@ -6,13 +6,12 @@ import {webRequest} from '../web-request.mjs';
 import {READING_LIMITS} from '../question.mjs';
 
 test('默认智能适中，偏好只影响选定模式，不让自定义文字进入其他模式',()=>{
-  assert.equal(guideSettings().mode,'智能');
-  assert.equal(guideSettings().level,'适中');
+  assert.deepEqual(guideSettings(),{mode:'智能',level:'适中',custom:''});
   const opts=guideSettings({mode:'错误',level:'错误',custom:'自己的提示'});
   assert.doesNotMatch(guideQuestion(opts),/自己的提示/);
   assert.match(guideQuestion(opts),/传记.*诗词.*外文.*小说.*观点/);
   for(const [mode,re] of [['段落讲解',/自然段/],['知识拓展',/术语/],['自定义',/自己的提示/]]){
-    const question=guideQuestion(guideSettings({mode,custom:'自己的提示'}));
+    const question=guideQuestion({...opts,mode});
     assert.match(question,re);
     assert.equal(webRequest(question),false);
     assert.match(question,/不可剧透.*不联网.*只用已有资料/);
@@ -51,18 +50,4 @@ test('自动陪读仅在核准主动联想时引用记忆，撤销后旧任务�
   revision='b';
   assert.equal(enrich(),null);
   assert.equal(result.consent.valid(),false);
-});
-
-test('逐书旧模式迁移、七种自选组合和自定义补充',()=>{
-  const kinds=['逐句翻译','段落讲解','知识拓展'];
-  for(const mode of kinds)assert.deepEqual(guideSettings({mode}).chosen,[mode]);
-  for(let mask=1;mask<8;mask++){
-    const chosen=kinds.filter((_,i)=>mask&(1<<i));
-    const state=guideSettings({mode:'自选',chosen,custom:'讲清宋代官职',tone:'blue'});
-    assert.deepEqual(guideSettings(state),state);
-    const q=guideQuestion(state);
-    assert.match(q,/讲清宋代官职/);
-    assert.doesNotMatch(guideQuestion({...state,custom:'联网搜一下官职'}),/搜一下官职/);
-    assert.ok(guideQuestion({...state,custom:'字'.repeat(180)}).length<=READING_LIMITS.question);
-  }
 });

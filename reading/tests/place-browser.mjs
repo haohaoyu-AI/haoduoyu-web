@@ -63,9 +63,9 @@ async function ask(page){
 }
 const shut=async page=>{await page.locator('.tutor').getByRole('button',{name:'关闭小书童'}).click();await page.waitForTimeout(400);};
 const go=async(page,to)=>{await page.locator('#viewport').evaluate((v,to)=>{v.scrollTop=to;},to);await page.waitForTimeout(1300);};
-const size=async page=>{
+const size=async(page,name)=>{
   await page.click('#tune');
-  await page.getByLabel('增加字号').click();
+  await page.locator('#panel .option-row',{hasText:'字号'}).getByRole('button',{name}).click();
   await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();
   await page.waitForTimeout(1200);
 };
@@ -97,7 +97,7 @@ const cases=[['手机 390',390,760,true],['窄手机 320',320,640,true],['横过
   is(!await page.locator('.tutor:not([hidden])').count()&&Math.abs(await at(page)-still)<=1,`${name}：按返回先关小书童，回到原处`);
   // 开着换字号，再关上：最上面还是那个字。
   await ask(page);
-  await size(page);
+  await size(page,/^2[2-4]/);
   const early=await saved();
   await shut(page);await page.waitForTimeout(1200);
   const big=await top(page),later=await saved();
@@ -349,8 +349,9 @@ const restyled=[[1270,760,false],[390,760,true],[880,700,false,true]].flatMap(([
   await page.locator('#reader-tutor').evaluate(b=>b.click());await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(400);
   if(way!=='只开关'){
     await page.locator('#tune').evaluate(b=>b.click());
-    await sizes.nth(1).click();
-    if(way==='改回再刷新'){await page.waitForTimeout(1000);await sizes.nth(0).click();}
+    const usual=await sizes.evaluateAll(all=>all.findIndex(b=>b.getAttribute('aria-pressed')==='true'));
+    await sizes.nth(5).click();
+    if(way==='改回再刷新'){await page.waitForTimeout(1000);await sizes.nth(usual).click();}
     if(/刷新/.test(way))await page.waitForTimeout(60);
     else{await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(1000);}
   }
@@ -404,8 +405,8 @@ restyled.push(async is=>{
     document.querySelector('#viewport').scrollTop=near;await wait(200);
     document.querySelector('#reader-tutor').click();await wait(200);
     document.querySelector('#tune').click();
-    const sizes=()=>[...document.querySelectorAll('#panel .option-row')].find(r=>r.textContent.includes('字号')).querySelectorAll('button');
-    sizes()[1].click();await wait(200);sizes()[0].click();await wait(200);sizes()[1].click();
+    const sizes=[...document.querySelectorAll('#panel .option-row')].find(r=>r.textContent.includes('字号')).querySelectorAll('button');
+    sizes[5].click();await wait(200);sizes[1].click();await wait(200);sizes[5].click();
   },near);
   await page.waitForTimeout(1200);
   const {offset,reach}=await row();

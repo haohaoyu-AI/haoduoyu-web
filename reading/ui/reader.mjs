@@ -1,4 +1,3 @@
-import {roomSettings} from './room-settings.mjs';
 import {latestReading} from './store.mjs';
 import {showStudy} from './chat.mjs';
 import {el,button} from './common.mjs';
@@ -13,12 +12,12 @@ import {createPickMenu} from './pick-menu.mjs';
 import {createBars} from './bars.mjs';
 import {chapterHeading} from './heading.mjs';
 import {erase,paint,supported} from './highlight.mjs';
-import {fonts,readLook,themes,usual,writeLook} from './look.mjs';
+import {fonts,lines as spacings,readLook,sizeChoices,themes,usual,writeLook} from './look.mjs';
 import {bare,kindOf} from './notebook.mjs';
 import {createContents} from './contents.mjs';
 import {shortTitle} from './shelf.mjs';
 import {contextOf,lastPart,mentions,readSoFar,sentenceEnd,sentenceStart} from './known.mjs';
-import {guideTool,pageTool,talkTool} from './book-tools.mjs';
+import {guideTool,pageTool,recapTool,talkTool} from './book-tools.mjs';
 import {joinSeen,readSeen} from '../merge.mjs';
 const clamp=(n,max=1)=>Math.max(0,Math.min(n,max));
 const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
@@ -29,15 +28,13 @@ export function canLocate(doc,{chapter,paragraph,offset}){
     (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
 }
 
-export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,preferences,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
+export function createReader({ui,chat,mind,sync,settings,preferences,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const {rest,look:chosen}=readLook(settings),prefs={zoom:100,script:'original',tone:'jade',...rest};
   const phone=matchMedia('(max-width:620px)');
   // 皮肤记在最外面的 html 上，嵌在工作台里、单独打开都一样。
-  const system=matchMedia('(prefers-color-scheme:dark)');
-  const dark=()=>prefs.followDesk!==false?document.documentElement.dataset.skin==='night':
-    !prefs.skin||prefs.skin==='auto'?system.matches:prefs.skin==='dark';
+  const dark=()=>document.documentElement.dataset.skin==='night';
   const style=key=>chosen[key]??usual(phone.matches,dark())[key];
   const keep=()=>saveSettings(writeLook(prefs,chosen));
   let converter;
@@ -122,7 +119,6 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
   function meter(){
     const {progress}=reading();
     seek.value=Math.round(progress*100);
-    $('section-count').textContent=(current.index+1)+' / '+current.doc.chapters.length;
     showMeter(progress);
   }
   // 只是换了排法、没往下读的，最远处不动。
@@ -302,7 +298,6 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     timer=setTimeout(remember,850);
   }
   function exit(restore=true){
-    void clock()?.stop();
     clearPoint();
     if(restore)remember();
     parallel.reset(true);
@@ -360,8 +355,8 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     if(current.doc.renderPage)remember();
     parallel.reset();
     followPage?.(true);
-    $('guide-options').hidden=$('translate').hidden=!textual();
-    text.dataset.tone=guide().tone||prefs.tone;
+    $('translate').hidden=!textual();
+    text.dataset.tone=prefs.tone;
     // 本人翻章、拖进度条，算翻动过。
     if(explicit)parked=null;
     if(index!==current.index)passed(Math.sign(index-current.index));
@@ -470,14 +465,16 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     const brief=book.short||shortTitle(book.title);
     $('current').textContent=book.title;
     void showStudy($('study-status'),book.id,doc.chapters.length,controller.signal);
-    $('current').dataset.short='《'+brief+'》';
-    $('current').title=book.title;
+    if(brief===book.title)delete $('current').dataset.short;else $('current').dataset.short=brief;
     theme();
     bars.fit(false);
     bars.start();
-    $('recall').textContent='先看看这本书讲什么';
-    $('recall').dataset.start='开书导读';
-    $('recall').hidden=!!source||!!pin||state.chapter>0||state.offset>.02;
+    // 隔了两天以上再打开，上面放一行小字。不弹窗，翻一下就收起。
+    const fresh=!(state.chapter>0||state.offset>.02),away=state.updatedAt>0&&Date.now()-state.updatedAt>2*86400000;
+    $('recall').textContent=fresh?'先看看这本书讲什么':'上次读到哪了？';
+    $('recall').dataset.start=fresh?'开书导读':'上次读到哪';
+    // 还没记下读过哪些段落的（刚升级时正读着的书），点了也讲不出来，先不放。
+    $('recall').hidden=!!source||!!pin||doc.pictures&&!fresh||!fresh&&(!away||textual()&&!state.seen);
     if(source)return locate(source,previous||{bookId:book.id,paragraph:null,
       chapter:clamp(state.chapter,doc.chapters.length-1),offset:state.offset});
     view.focus({preventScroll:true});
@@ -690,7 +687,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     !$('panel').open&&!companion.active&&!menu.open&&!chapterRange(text);
   const guide=()=>guideSettings(prefs.guides?.[current.book.id]);
   const parallel=inlineTranslation({
-    chat,text,follow:pick=>openBook('',pick),button:$('translate'),notify,
+    chat,text,button:$('translate'),notify,
     screen(){
       if(!canFollow()||tutor.active)return;
       const area=onScreen();
@@ -752,106 +749,74 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
   };
   signal.addEventListener('abort',cancelPress,{once:true});
   signal.addEventListener('abort',()=>parallel.reset(true),{once:true});
-  function applyRoom(key){
-    if(prefs.followDesk===false)app.dataset.interface=dark()?'dark':'light';
-    else delete app.dataset.interface;
-    app.dataset.topics=prefs.topics===false?'off':'on';
-    app.dataset.order=prefs.order||'recent';
-    app.dataset.shelf=prefs.shelfView||'cover';
-    app.toggleAttribute('data-hide-study',prefs.prestudy===false);
-    root.toggleAttribute('data-icons',prefs.labels===false);
-    root.toggleAttribute('data-auto-hide',!!prefs.autoHide);
-    root.toggleAttribute('data-keep-bars',prefs.autoHide===false);
-    root.toggleAttribute('data-no-meter',prefs.meter===false);
-    if(key==='progressSync')sync.setEnabled(prefs.progressSync);
-    if(current){dress();bars.start();}
-    if(key){keep();if(key==='order'||key==='shelfView')redraw();}
-  }
-  system.addEventListener('change',()=>applyRoom(),{signal});
-  applyRoom();
-  function configure(onlyGuide=false,tab=0){
-    const pdf=!!current?.doc.renderPage;
-    if(onlyGuide){
-      if(!current||!textual())return;
-      const book=current.book,settings=guide();
-      let changed=false;
-      const options=guideControls({settings,allowed:preferences?.get('deskControls')?.guide!==false,parallel,tone:prefs.tone,toggle:switchTranslation,ask:openBook,close:()=>$('panel').close(),
-        save:patch=>{
-          const next={...guide(),...patch};
-          prefs.guides={...prefs.guides,[book.id]:next};
-          if(patch.tone)text.dataset.tone=patch.tone;
-          changed=JSON.stringify(settings)!==JSON.stringify(next);
-          keep();
-        }});
-      $('panel').addEventListener('close',()=>{
-        if(changed&&current?.book===book&&parallel.enabled())parallel.refresh();
-      },{once:true});
-      return panel('陪读设置',options);
-    }
-    const layout=el('div',null,'options');
-    const preview=el('div',current&&text.querySelector('p')?.textContent.slice(0,58)||'窗外月明，纸上有光。','room-preview');
-    preview.dataset.paper=style('theme');
-    preview.style.fontFamily=style('font')==='serif'?'var(--serif)':style('font')==='system'?'system-ui':'var(--sans)';
-    preview.style.fontSize=style('size')+'px';
-    preview.style.lineHeight=style('line');
-    const plain=usual(phone.matches);
-    async function update(key,val){
-      const active=current,offset=current?spotNow().offset:0;
-      if(key==='reset'){
-        for(const k of ['theme','font','size','line'])delete chosen[k];
-        prefs.zoom=100;
-        prefs.script='original';
-      }else if(key==='script'||key==='zoom')prefs[key]=val;
-      else if(val===undefined||key!=='theme'&&val===plain[key])delete chosen[key];
-      else chosen[key]=val;
-      if(key==='script'){
-        try{await prepare(active?.controller.signal||signal);}
-        catch{prefs.script='original';notify('转换字库没有载入，已保留原文');}
-        if(current!==active||signal.aborted)return;
-      }
-      if(current){
-        if(pdf||key==='script'||key==='reset'){
-          theme();
-          if(key!=='theme')await go(current.index,offset,false);
-        }else restyle(true);
-      }
-      keep();
-      if($('panel').open&&current===active)configure(false,1);
-    }
+  function configure(onlyGuide=false){
+    const pdf=!!current.doc.renderPage;
+    const controls=el('div',null,'options');
+    // 字体、字号、行距选回默认时不记，以后跟着默认走。纸张点了哪张就记哪张，点「自动」才跟着皮肤。
+    const styled=['theme','font','size','line'],plain=usual(phone.matches);
     const row=(label,key,options)=>{
-      const group=el('div',null,'option-row');
+      const group=el('div',null,'option-row'),own=styled.includes(key);
       group.append(el('span',label));
       for(const [val,name] of options){
-        const b=button(name,()=>update(key,val));
-        b.setAttribute('aria-pressed',String((key==='theme'?chosen.theme:prefs[key]??style(key))===val));
+        const b=button(name,async()=>{
+          const {offset}=spotNow();
+          const active=current;
+          if(!own)prefs[key]=val;
+          else if(val===undefined||key!=='theme'&&val===plain[key])delete chosen[key];
+          else chosen[key]=val;
+          if(key==='tone')text.dataset.tone=val;
+          if(key==='script'){
+            try {await prepare(active.controller.signal);}
+            catch {
+              if(current!==active)return;
+              prefs.script='original';
+              $('panel').close();
+              return notify('转换字库没有载入，已保留原文');
+            }
+            if(current!==active||prefs[key]!==val)return;
+            go(current.index,offset,false);
+          }
+          for(const choice of group.querySelectorAll('button'))choice.setAttribute('aria-pressed',String(choice===b));
+          if(pdf||key==='script'){
+            theme();
+            if(key==='zoom')go(current.index,offset,false);
+            else if(!pdf)view.scrollTop=offset*Math.max(0,view.scrollHeight-view.clientHeight);
+          }else restyle(true);
+          keep();
+        });
+        if(val===undefined)b.setAttribute('aria-label',name+(key==='theme'?'，夜航皮肤用夜间，其他用白':'，'+plain[key]+' 像素'));
+        b.setAttribute('aria-pressed',String(key==='theme'?chosen.theme===val:own?style(key)===(val??plain[key]):prefs[key]===val));
         group.append(b);
       }
-      layout.append(group);
-    };
-    const step=(label,key,min,max,by)=>{
-      const value=style(key),group=el('div',null,'option-row room-step');
-      group.append(el('span',label));
-      for(const dir of [-1,1]){
-        const next=Number((value+dir*by).toFixed(2));
-        const b=button(dir===1?'＋':'−',()=>update(key,next));
-        b.disabled=next<min||next>max;
-        b.setAttribute('aria-label',(dir===1?'增加':'减小')+label);
-        group.append(b);
-        if(dir<0)group.append(el('output',String(value)));
-      }
-      layout.append(group);
+      controls.append(group);
     };
     row('纸张','theme',themes);
     if(pdf)row('缩放','zoom',[100,125,150,200].map(n=>[n,n+'%']));
     else{
       row('字体','font',fonts);
-      step('字号','size',12,40,1);
-      step('行距','line',1.2,3,.05);
+      row('字号','size',sizeChoices(phone.matches));
+      row('行距','line',spacings);
       row('文字','script',[['original','原文'],['cn','简体']]);
+      if(textual()){
+        const book=current.book,settings=guide();
+        let changed=false;
+        const close=()=>$('panel').close();
+        const options=guideControls({settings,parallel,toggle:switchTranslation,ask:openBook,close,
+          save:patch=>{
+            const next={...guide(),...patch};
+            prefs.guides={...prefs.guides,[book.id]:next};
+            changed=JSON.stringify(settings)!==JSON.stringify(next);
+            keep();
+          }});
+        $('panel').addEventListener('close',()=>{
+          if(changed&&current?.book===book&&parallel.enabled())parallel.refresh();
+        },{once:true});
+        if(onlyGuide)return panel('陪读设置',options);
+        controls.append(options);
+        row('译文颜色','tone',[['jade','松绿'],['blue','靛蓝'],['ochre','赭石']]);
+      }
     }
-    layout.append(button('恢复默认排版',()=>update('reset'),'text-button'));
-    roomSettings({ui,prefs,tab,configure,apply:applyRoom,preview,layout,clock:clock(),syncState,compact:current?bars.small():innerWidth<=860,
-      guide:current&&textual()?()=>configure(true):null,manage:()=>mind.manage({bookId:current?.book.id||''})});
+    panel('阅读设置',controls);
   }
   const selection=()=>current?.ready&&excerpt(text,chapterRange(text));
   const place=pick=>{
@@ -927,7 +892,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
       .map(p=>({...p,chapter:current.index,chapterTitle:current.doc.chapters[current.index].title,offset:position().offset}));
   }
   // 书里的「小书童」按钮：对着整本已经读过的部分。
-  function openBook(start='',pick){
+  function openBook(start=''){
     if(!current?.ready)return;
     $('recall').hidden=true;
     const {book,index,doc}=current,chapters=doc.chapters,source={...place({quote:''}),paragraph:null,start:null},here=textual()&&stop();
@@ -936,6 +901,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     const known=()=>read(current.index===index&&view.scrollTop===still?here:stop());
     const recent=async max=>textual()?lastPart(known(),max):doc.pageText?doc.pageText(index):'';
     const tools=[
+      ...(doc.pictures?[]:[recapTool(()=>recent(6000),textual()?'还没记下你读过哪些地方，往下读几屏再来点':undefined)]),
       ...(textual()?[talkTool(async()=>(known().find(c=>c.chapter===index)?.lines||[]).join('\n'),
         question=>{tutor.close();companion.open({view:'write',source,note:{id:crypto.randomUUID(),revision:0,source,thought:'',ai:'',kind:'thought',review:true,question,created:Date.now()}});})]:[]),
       pageTool(()=>gathered(book)),
@@ -945,7 +911,6 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     if(textual()&&!known().length)tools.unshift(tools.pop());
     let options=currentText(),delay;
     const location=textual()?{
-      atEnd:()=>view.scrollTop+view.clientHeight>=view.scrollHeight-5,
       list:()=>options,
       update:()=>{options=canFollow()?currentText():[];},
       light:choice=>{if(choice.chapter===current.index)showRange(choice,false,2900);},
@@ -964,7 +929,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
         signal.addEventListener('abort',()=>{clearTimeout(delay);followPage=null;},{once:true});
       }
     }:null;
-    beside(()=>hold(()=>tutor.open({kind:'book',guidePick:pick,source,start,tools,location,background:()=>recent(3000)}),true));
+    beside(()=>hold(()=>tutor.open({kind:'book',source,start,tools,location,background:()=>recent(3000)}),true));
     still=view.scrollTop;
   }
   // 打开侧栏会改变排版宽度。以选中的这句为准，前后停在同一处，手机上露在面板上方。
@@ -976,7 +941,8 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     const before=range?.getBoundingClientRect().top;
     const done=readSeen(sync.read(current.book.id).seen).get(current.index)||[],lines=Array.from(text.querySelectorAll('p'),p=>p.textContent);
     const context=pick.context&&contextOf(lines,pick,i=>done.some(([from,to])=>from<=i&&i<=to),unbroken);
-    tutor.open({source:place(pick),kind,sentence:pick.sentence,context:context||'',chapter:chapterText(),who:who(pick)});
+    tutor.open({source:place(pick),kind,sentence:pick.sentence,context:context||'',chapter:chapterText(),who:who(pick),
+      lectureFromPick:textual()?()=>{tutor.close();openBook('讲书');}:null});
     clearRange(text);
     if(!range)return;
     paint({pick:pick.ranges||[range]});
@@ -1073,8 +1039,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
   };
   $('recall').onclick=()=>openBook($('recall').dataset.start);
   $('reader-notes').onclick=()=>current&&openNotes(current.book);
-  $('guide-options').onclick=()=>configure(true);
-  $('tune').onclick=()=>configure(false,1);
+  $('tune').onclick=()=>configure();
   $('mark-spot').title='书签 · 记住这一屏，选中一句再点就记住那句';
   $('mark-spot').onclick=()=>void toggleSpot();
   $('toc').onclick=toc;
@@ -1102,16 +1067,6 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     schedule();
     arm();
   };
-  function turn(direction){
-    if(prefs.pages){
-      const {top,bottom}=bars.pane(true),end=view.scrollHeight-view.clientHeight;
-      if(direction>0?view.scrollTop<end-1:view.scrollTop>1){
-        view.scrollBy(0,direction*Math.max(lineHeight(),bottom-top-lineHeight()));
-        return;
-      }
-    }
-    go(current.index+direction,prefs.pages&&direction<0?1:0);
-  }
   view.addEventListener('touchstart',e=>{
     touch=e.touches.length===1&&!chapterRange(text)?e.touches[0]:null;
   },{passive:true});
@@ -1122,7 +1077,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     if(!start||e.touches.length||!current||view.scrollWidth>view.clientWidth||chapterRange(text))return;
     const x=e.changedTouches[0].clientX-start.clientX;
     const y=e.changedTouches[0].clientY-start.clientY;
-    if(Math.abs(x)>75&&Math.abs(x)>Math.abs(y)*2)turn(-Math.sign(x)*(current.doc.rtl?-1:1));
+    if(Math.abs(x)>75&&Math.abs(x)>Math.abs(y)*2)go(current.index-Math.sign(x)*(current.doc.rtl?-1:1));
   },{passive:true});
   ui.root.addEventListener('keydown',e=>{
     const noFocus=ui.root===document&&e.target===document.body&&!document.querySelector('dialog[open]');
@@ -1145,7 +1100,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     if(['ArrowLeft','ArrowRight'].includes(e.key)&&view.scrollWidth<=view.clientWidth){
       if(chapterRange(text))return;
       e.preventDefault();
-      turn((e.key==='ArrowLeft'?-1:1)*(current.doc.rtl?-1:1));
+      go(current.index+(e.key==='ArrowLeft'?-1:1)*(current.doc.rtl?-1:1));
     }
   },{signal});
   $('panel').addEventListener('close',()=>{parallel.schedule();followPage?.();},{signal});
@@ -1169,7 +1124,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     },150);
     else if(current?.ready){meter();arm();parallel.schedule();}
   },{signal});
-  return {configure,stopGuide:()=>{if(parallel.enabled())parallel.toggle();},open,exit,prepare,locate,go,dress,undress,showBars:()=>bars.top(),active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
+  return {stopGuide:()=>{if(parallel.enabled())parallel.toggle();},open,exit,prepare,locate,go,dress,undress,showBars:()=>bars.top(),active:()=>current?.book.id,book:()=>current?.book,chapters:()=>current?.doc.chapters,
     // 小书童关上时排版宽度会变。盯住屏幕最上面那个字，变完停回原处，再去掉临时标出的那句。
     pause(){
       remember();
