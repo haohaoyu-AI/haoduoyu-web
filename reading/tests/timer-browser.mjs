@@ -1,3 +1,4 @@
+import {openGuide} from './open-guide.mjs';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
@@ -30,6 +31,10 @@ try{
     const context=await browser.newContext({viewport:{width,height:900},isMobile:width<800,hasTouch:width<800});
     const page=await open(context);
     const shot=async name=>dir&&page.screenshot({path:dir+'/'+width+'-'+name+'.png'});
+    if(width<800){
+      assert.ok(await page.locator('#timer .icon').isVisible());
+      assert.ok(await page.locator('#timer .timer-label').isHidden());
+    }
     await shot('read');
     assert.equal(await page.title(),'《潮汐观察》');
     await page.click('#tune');
@@ -57,11 +62,12 @@ try{
       await page.click('#close');
       console.log('desktop automatic hide and restore passed');
     }
-    await page.click('#guide-options');
+    await openGuide(page);
     await page.getByRole('button',{name:'自选内容'}).click();
     await shot('guide');
     await page.click('#close');
     await start(page);
+    assert.ok(await page.locator('#timer .timer-label').isVisible());
     await page.click('#timer');
     await page.waitForSelector('#timer[data-state=idle]');
     assert.equal(focus.active(),undefined);
