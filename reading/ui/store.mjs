@@ -71,7 +71,13 @@ export function createSync({store,remote,notify,redraw,cloud=true,enabled=true,m
     const now=items.get(id);
     if(!old)return now;
     const seen=joinSeen(now.seen,old.seen),reach=furthest(now.reach,old.reach),more={...(seen?{seen}:{}),...(reach?{reach}:{})};
-    if((!turned&&old.updatedAt>now.updatedAt)||(turned&&old.readAt>now.readAt&&old.updatedAt>=now.updatedAt))return {...old,...more};
+    if(!turned&&old.updatedAt>now.updatedAt)return {...old,...more};
+    // 同源窗口按实际滚动时间排序，旧窗口延迟落盘时不抢回进度。
+    if(turned&&old.from===now.from&&old.readAt>now.readAt&&old.updatedAt>=now.updatedAt){
+      const latest={...old,...more};
+      items.set(id,latest);
+      return latest;
+    }
     const met=old.from&&old.from!==now.from?{from:old.from,
       ...(apart(old,now)?{other:{...(old.anchor?{anchor:old.anchor}:{}),chapter:old.chapter,offset:old.offset,progress:old.progress,at:old.readAt??old.updatedAt,stamp:old.from}}:{})}:{};
     // 别的设备钟走得快时，也要排在它后面。
@@ -138,7 +144,7 @@ export function createSync({store,remote,notify,redraw,cloud=true,enabled=true,m
       if(stopped)return;
       const latest=read(id);
       if(result.conflict&&!wasApplied(result.item,attempt))return conflict(result.item,latest);
-      if(wasApplied(result.item,payload(latest)))accept({...result.item,anchor:latest.anchor});
+      if(wasApplied(result.item,payload(latest)))accept({...result.item,anchor:latest.anchor,readAt:latest.readAt,updatedAt:result.item.updatedAt??latest.updatedAt});
       else accept({...latest,revision:result.item.revision,attempt:null});
     }
   }
@@ -150,16 +156,18 @@ export function createSync({store,remote,notify,redraw,cloud=true,enabled=true,m
     sending.set(id,work);
     return work;
   }
-  function change(id,values,readAt=Date.now()) {
+  function change(id,values,movedAt) {
     if(stopped)return false;
     if(read(id).recovery){
       notify('进度有变化，请重新打开这本书选择进度');
       return false;
     }
     // 后翻的总排在后面：别的设备钟走得快，也不会把眼前这一下当成旧的。
-
-    accept({...read(id),...values,readAt,updatedAt:Math.max(readAt,read(id).updatedAt+1),pending:true},'turned');
-    void flush(id);
+    const readAt=movedAt??Date.now();
+    const saved=accept({...read(id),...values,readAt,updatedAt:Math.max(readAt,read(id).updatedAt+1),pending:true},'turned');
+    // 滚动事件会延迟保存，等窗口间的原子比较做完再上传。
+    if(movedAt!=null)void saved.then(()=>flush(id));
+    else void flush(id);
     moved(id);
     return true;
   }

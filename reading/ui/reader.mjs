@@ -131,11 +131,11 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     clearTimeout(timer);timer=null;
     if(!current?.ready||current.review||!current.changed)return;
     current.changed=false;
-    const next=savedPosition(),anchor=originalAnchor(next);
+    const anchor=originalAnchor(reading()),next=savedPosition();
     const movedAt=current.movedAt;
     current.movedAt=null;
     const old=sync.read(current.book.id);
-    if(old.chapter===next.chapter&&Math.abs(old.offset-next.offset)<=.00001)return;
+    if(old.chapter===next.chapter&&Math.abs(old.offset-next.offset)<=.00001&&old.anchor?.paragraph===anchor?.paragraph&&old.anchor?.start===anchor?.start)return;
     // 读到过的最远处单独记，往回翻不会变小。以后「只讲读过的部分」都以它为准。
     const far=old.reach,further=!far||read&&(next.chapter>far.chapter||next.chapter===far.chapter&&next.offset>far.offset);
     sync.change(current.book.id,{...next,anchor,saved:true,reach:further?{chapter:next.chapter,offset:next.offset}:far},movedAt??Date.now());
@@ -153,7 +153,9 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     const at=shownFrom(p,top),y=letter(p,at).top;
     text.dataset.measuring='';
     try{
-      view.scrollTop=was+letter(p,at).top-y;
+      // 隐去译文后浏览器可能已把滚动位置限制到新的章尾，先量再取实际位置。
+      const delta=letter(p,at).top-y;
+      view.scrollTop+=delta;
       return position();
     }finally{
       delete text.dataset.measuring;
@@ -299,13 +301,13 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
   }
   // 只存原文段号、字序和行距，不存书中文字。旧记录、图片和章首尾沿用比例。
   function originalAnchor({offset}){
-    if(!textual()||offset<=0||offset>=1)return null;
-    if(unmoved()&&parked.word)return {paragraph:parked.word.n,start:parked.word.from,gap:Math.round(parked.wordTop-parked.edge)};
+    if(!textual()||offset<=0||offset>=1&&!parallel.enabled())return null;
+    if(unmoved()&&parked.word)return {paragraph:parked.word.n,start:parked.word.from,gap:Math.round(parked.wordTop-view.getBoundingClientRect().top)};
     const {lines,first,top}=onScreen();
     let paragraph=first;
     while(lines[paragraph]){
       const line=lines[paragraph],start=shownFrom(line,top),gap=Math.round(letter(line,start).top-top);
-      if(gap>=-3&&line.textContent)return {paragraph,start,gap};
+      if(gap>=-3&&line.textContent)return {paragraph,start,gap:Math.round(gap+top-view.getBoundingClientRect().top)};
       paragraph++;
     }
     return null;
@@ -316,11 +318,12 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     if(![paragraph,start,gap].every(Number.isSafeInteger)||paragraph<0||start<0)return;
     const line=text.getElementsByTagName('p')[paragraph];
     if(line&&start<line.textContent.length)
-      view.scrollTop+=letter(line,start).top-bars.pane().top-Math.max(-3,Math.min(gap,view.clientHeight/3));
+      view.scrollTop+=letter(line,start).top-Math.max(bars.pane().top-3,view.getBoundingClientRect().top+Math.min(gap,view.clientHeight/3));
   }
   function schedule(){
     $('recall').hidden=true;
     if(current.review)return;
+    current.restoring=null;
     current.changed=true;
     current.movedAt=Date.now();
     // 持续滚动也要落盘，不能一直等松手。
@@ -453,6 +456,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
       const delta=target.getBoundingClientRect().top-bars.pane().top;
       view.scrollTop+=delta-16;
     }
+    current.restoring=parallel.enabled()?anchor:null;
     restoreAnchor(anchor);
     const placed=view.scrollTop,initialHeight=view.scrollHeight;
     meter();
@@ -554,6 +558,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     if(Math.abs(trip.moved)>=3)tripTimer=setTimeout(settle,300);
   }
   function moveTo(scroll){
+    current.restoring=null;
     view.scrollTop=scroll;
     current.top=view.scrollTop;
     meter();
@@ -763,7 +768,9 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     },
     layout(change,wrapped){
       const still=unmoved();
+      const anchor=current.restoring;
       hold(change,true);
+      if(anchor&&!wrapped&&!still&&!resumePin)restoreAnchor(anchor);
       if(still)Object.assign(parked,{still:view.scrollTop,restyled:true});
       current.top=view.scrollTop;
       tall=view.scrollHeight;
@@ -781,6 +788,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     if(!parallel.enabled()&&preferences?.get('deskControls')?.guide===false)return notify('随文陪读已在小书童的书桌关闭');
     clearRange(text);
     menu.hide();
+    current.restoring=null;
     parallel.toggle();
     saveGuide();
   }
@@ -1160,6 +1168,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     if(!current?.ready||app.dataset.paused)return;
     if(!unmoved())parked=null;
     if(current.top===view.scrollTop)return;
+    current.restoring=null;
     if(tall===view.scrollHeight&&performance.now()<current.scrollUntil&&cacheScope())parallel.resumeOnScroll?.();
     followPage?.();
     // 换字号会带着位置跳，那不是读过去的。

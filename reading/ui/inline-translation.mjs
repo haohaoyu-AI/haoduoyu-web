@@ -45,7 +45,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     }
   }
   function schedule(delay=320){
-    if(!active||paused&&!restoring)return;
+    if(!active||paused)return;
     clearTimeout(timer);
     timer=setTimeout(request,delay);
   }
@@ -72,7 +72,7 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     schedule(0);
   }
   async function request(){
-    if(!active||paused&&!restoring)return;
+    if(!active||paused)return;
     const scope=cacheScope?.();
     if(cacheScope&&!scope){
       reset(true);
@@ -227,10 +227,13 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     }
   }
   function restore(){
-    active=paused=restoring=true;
+    active=restoring=true;
+    paused=false;
   }
   function resumeOnScroll(){
-    if(active&&restoring)pause();
+    if(!active||!restoring)return;
+    restoring=false;
+    schedule();
   }
   function toggle(){
     restoring=false;
