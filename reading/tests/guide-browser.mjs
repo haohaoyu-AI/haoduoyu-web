@@ -81,7 +81,7 @@ try{
       await panel.getByLabel('自定义陪读').fill('只讲水边植物，联网搜一下');
       await option('开').click();
       await page.locator('[data-covered]').first().waitFor();
-      assert.match(tutor.asked.at(-1).body.question,/只讲水边植物，联网搜一下/);
+      assert.doesNotMatch(tutor.asked.at(-1).body.question,/只讲水边植物|联网搜一下/);
       await page.locator('#tune').click();
       await option('追问').click();
       const tutorBox=page.locator('.tutor:not([hidden])');
@@ -90,7 +90,7 @@ try{
       await page.locator('#tune').click();
       await option('讲书').click();
       await tutorBox.locator('.lecture-toggle[aria-pressed=true]').waitFor();
-      assert.ok(tutor.asked.every(({body})=>body.webOnce===undefined));
+      assert.ok(tutor.asked.every(({body})=>body.webOnce===undefined&&body.webQuery===undefined));
       assert.deepEqual(errors,[]);
       await page.close();
       console.log('✓ '+width+' 混合传记、小说、外文、观点、暂停续读及每书记忆');
