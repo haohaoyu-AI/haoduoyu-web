@@ -1,6 +1,7 @@
 // 鱼搭子三位的前台：阿雅、二哈、小书童。前台只管快快说话；要动手的事转进那一位的主聊天，由网站从库里取主人原话去送。
 // 三件事都在这里：把前台聊天、主聊天的进展、书房里问过小书童的话排成一条；转交；小书童自己能办的几样。
 // 不加表：前台的话和直连同在 who='-' 那些行里（agent:编号），转出去的那句在主聊天那边沿用同一个编号，所以一句话只会转一次。
+import {latestLetter} from './buddy-memory.mjs';
 import {chatGrantArgs,chatGrantGuard} from './ayah-devices.mjs';
 import {READER_LIVE,agentCapabilities,agentDesks,agentEpochArgs,agentEpochSql,agentStateId,claimed,healAgent,identities,markFront,markRange,noteAgent,receipt,settled,stampSql,ttl,visible,warmId} from './buddy-cli.mjs';
 import {bareReply,checkAct,derivedId,mayHand,picked,sayNo} from './buddy-acts.mjs';
@@ -112,6 +113,9 @@ export async function frontPage(db,owner,who,request,device,env,kit) {
     busy.results,open.results.map(row=>[kit.shown(row,now),row.updated_at])]);
   const head={now:iso(now),device:'allowed',grant:device.tag,model:who,tag,...(wishes?{finds:wishes}:{})};
   if(request.headers.get('X-Buddy-Seen')===tag&&(waiting===null||waiting===wishes))return reply({...head,same:true});
+  // 新留言插入后 top 已变化。无变化的轮询不再查今天和昨天的留言。
+  const letter=await latestLetter(db,owner,now).first();
+  if(letter?.at&&!(news[SHUTONG]>letter.at))news[SHUTONG]=letter.at;
   if(state)await missed(db,owner,who,state,now);
   const {more,messages}=await rowsFor(db,owner,who,person,'',since,device,env,kit,now,open.results);
   const ready=Boolean(agents[who]);
@@ -130,7 +134,7 @@ async function rowsFor(db,owner,who,person,before,since,device,env,kit,now,open=
   const what=`id,who,epoch,role,state,${readerText},meta_json,created_at,updated_at`,books=!before&&who===SHUTONG;
   const [recent,main,read]=await buddyBatch(db,[
     // 往前翻的时候才从历史里找。眼前这一屏按编号拿。
-    before?db.prepare(`SELECT ${what} FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND role IN ('me','mark')${span} AND ${threads(who)} ORDER BY created_at DESC,rowid DESC LIMIT ?`)
+    before?db.prepare(`SELECT ${what} FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND role IN ('me','mark','buddy')${span} AND ${threads(who)} ORDER BY created_at DESC,rowid DESC LIMIT ?`)
       .bind(owner,...spans,who,PAGE+1):
       db.prepare(`SELECT ${what} FROM (SELECT a.* FROM ${kept} k CROSS JOIN matrix_buddy_chat a ON a.id=k.id WHERE a.user_id=?) WHERE created_at>=?`).bind(agentStateId(owner,who),owner,since),
     ...(person?[db.prepare(`SELECT ${COLUMNS} FROM matrix_buddy_chat WHERE user_id=? AND who=? AND role IN ('me','buddy')${span}

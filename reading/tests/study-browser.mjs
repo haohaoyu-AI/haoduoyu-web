@@ -41,7 +41,7 @@ drive.file('books','books.json',JSON.stringify([book,vols[0],...titles].map((tit
   id:String(7000+i),title,author:i===0?'南山':i===1?'桂正和':author[i-2],last:'2026-12-'+String(26-i).padStart(2,'0'),
   state:i>5?'读完':'在读',progress:[28,18,65,30,93,5][i]||100,minutes:50,days:3,marks:[],thoughts:[]
 }))),'away');
-tutor.wait=400;tutor.first=100;
+tutor.models=['cli-astra','cli-sol'];tutor.wait=400;tutor.first=100;
 const pageFor=async (width,height,bench=false)=>{
   const mobile=width<=600,ctx=await browser.newContext({viewport:{width,height},isMobile:mobile,hasTouch:mobile});
   const p=await ctx.newPage();
@@ -195,7 +195,12 @@ try{
   await p.locator('.tutor-settings summary').click();await btn(p,'性格与记忆').click();
   await p.locator('.mind-item').getByText('我喜欢先听白话解释').waitFor();
   await p.locator('#toast').waitFor({state:'hidden'});
+  assert.equal(await p.getByLabel(/接收小书童留言/).isChecked(),true);
+  await p.getByLabel(/参考近七天的碎碎念/).check();
+  await p.getByLabel(/也查以上已选来源/).check();
   await shot(p,'07-memory');
+  await p.getByLabel(/参考近七天的碎碎念/).uncheck();
+  assert.equal(await p.getByLabel(/也查以上已选来源/).isChecked(),false);
   await p.click('#close');await btn(p,'关闭小书童').click();await waitSync(p);
   assert.ok(!requests.some(s=>s.includes('/nearby')));
   console.log('✓ 不选字提问、人物画像、关系、事件、直接记忆、默认不读生活记录');
@@ -220,6 +225,9 @@ try{
   await shot(b,'10-mobile-person');
   await b.locator('.tutor-settings summary').click();await btn(b,'性格与记忆').click();
   await b.locator('.mind-item').getByText('我喜欢先听白话解释').waitFor();
+  assert.equal(tutor.asked.at(-1).body.model,'cli-astra');
+  assert.equal(JSON.parse(tutor.asked.at(-1).body.memory).length,2);
+  await shot(b,'13-mobile-memory');
   await btn(b,'忘记').click();await btn(b,'确认忘记').click();
   await b.locator('.mind-item').waitFor({state:'detached'});
   await b.click('#close');await btn(b,'关闭小书童').click();

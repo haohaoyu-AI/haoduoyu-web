@@ -1,3 +1,4 @@
+import {memoryFor} from './buddy-memory.mjs';
 import {measure,buddyBatch} from './read-meter.mjs';
 // 模型直聊不占用两位助手的会话或队列。每轮问题和答案同一行，状态和编号有独立前缀。
 import {chatDevicesAllowed,chatGeneration,chatGrantArgs,chatGrantGuard} from './ayah-devices.mjs';
@@ -43,7 +44,7 @@ export const noteAgent=(db,owner,model,id,epoch,at)=>db.prepare(stampSql+" SELEC
 export async function healAgent(db,owner,model,row) {
   const marks=markRange(owner,model);
   const [marked,rows]=await buddyBatch(db,[db.prepare('SELECT epoch,created_at FROM matrix_buddy_chat WHERE id>=? AND id<? ORDER BY epoch DESC LIMIT 1').bind(...marks),
-    db.prepare("SELECT id FROM matrix_buddy_chat WHERE "+thread+" AND role='me' AND epoch="+epochSql+' ORDER BY created_at DESC,rowid DESC LIMIT '+KEEP).bind(owner,model,...marks)]);
+    db.prepare("SELECT id FROM matrix_buddy_chat WHERE "+thread+" AND role IN ('me','buddy') AND epoch="+epochSql+' ORDER BY created_at DESC,rowid DESC LIMIT '+KEEP).bind(owner,model,...marks)]);
   const epoch=marked.results[0]?.epoch||0,since=marked.results[0]?.created_at||'',info={ids:rows.results.map(one=>one.id.slice(6)).reverse(),since,whole:true},at=iso(Date.now());
   await db.prepare(stampSql+" VALUES(?,?,'-',?,'state','agent-state','',?,?,?) ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,meta_json=excluded.meta_json,updated_at=excluded.updated_at WHERE meta_json=?")
     .bind(agentStateId(owner,model),owner,epoch,JSON.stringify(info),at,at,row?.meta_json||'').run();
@@ -88,6 +89,7 @@ const recent=(now)=>iso(now-ttl);
 const modelReady=(row,model,device,now)=>live(row,now)&&rowMeta(row).generation===device.generation&&rowMeta(row).models.includes(model);
 export function visible(row,now) {
   const meta=rowMeta(row),id=row.id.slice(row.id.indexOf(':')+1),at=row.created_at,epoch=row.epoch;
+  if(row.role==='buddy'&&meta.letter===true)return [{id:id+':answer',at,epoch,text:meta.answer,role:'buddy',tag:'said',letter:true}];
   if(row.role==='mark')return [{id,at,epoch,role:'mark',text:''}];
   let state=row.state.slice(row.state.indexOf('-')+1),why=meta.why;
   if(['queued','taken'].includes(state)&&at<=recent(now)){state='failed';why='timeout';}
@@ -220,7 +222,11 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
   }
   const {model:engine,effort,...message}=body;
   if(reader){
-    const {pace,location,...fields}=body;
+    const {pace,location,memory,...fields}=body;
+    if(memory!==undefined){
+      if(typeof memory!=='string'||!['cli-astra','cli-sol'].includes(engine)||memory.length>800)throw bad();
+      details.memory=memory;
+    }
     if(Object.keys(fields).sort().join()!=='chapterTitle,id,model,question,quote,title'||!models.includes(engine)||
       ('pace' in body&&!paces.includes(pace)))throw bad();
     details.engine=engine;
@@ -375,15 +381,18 @@ async function cliWork(db,owner,input,env,stamp,context) {
       db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.turn',?"+(agent?",'$.instance',?":'')+"),updated_at=? WHERE id=? AND state=? AND "+chatGrantGuard)
         .bind(prefix+'-taken',turn,...(agent?[instance]:[]),at,key,prefix+'-queued',...guard);
     if(reader){
+      const memory=m.memory===undefined?null:await memoryFor(db,owner,model,env,m.memory);
+      if(memory?.quiet)throw gone();
       const claimed=await claimSql.run();
       if(!claimed.meta.changes)throw gone();
-      return reply({text:row.text,history:[]});
+      return reply({text:row.text,history:[],...(memory?{memory}:{})});
     }
     if(agent){
       // 认领和前面聊过的一次读完：读不出来就没认领，不会认领了却没人答。
+      const memory=model==='agent-shutong'&&['cli-astra','cli-sol'].includes(m.engine)?await memoryFor(db,owner,m.engine,env):null;
       const {list,read}=context(db,owner,model,row),[done,...found]=await buddyBatch(db,[claimSql,...list]);
       if(!done.meta.changes)throw gone();
-      return reply({epoch:row.epoch,text:row.text,engine:m.engine,effort:m.effort,...read(found.map(result=>result.results))});
+      return reply({epoch:row.epoch,text:row.text,engine:m.engine,effort:m.effort,...(memory?{memory}:{}),...read(found.map(result=>result.results))});
     }
     const [claim,history]=await buddyBatch(db,[claimSql,
       db.prepare("SELECT text,json_extract(meta_json,'$.answer') AS answer FROM matrix_buddy_chat WHERE changes()=1 AND "+thread+
