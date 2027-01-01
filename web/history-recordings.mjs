@@ -252,7 +252,127 @@ export function historyHeading(row) {
   return {title,date,source};
 }
 
-function historyPlayer(card, row, list, active, {toast,wholeAudio,saveAudio,progress}) {
+// 历史原声可能较大。只保留正在回听的一份有上限的临时 Blob，
+// 不写入 IndexedDB/缓存，不改变已核准的原声 URL 和分块权限。
+export const HISTORY_PLAYBACK_LIMIT = 100 * 1024 * 1024;
+async function loadHistoryFallback(state) {
+  const {selected,audio,play,message,wholeAudio,src,tryPlay} = state;
+  if (!selected() || state.tried || state.pending) return;
+  state.tried = true;
+  const controller = new AbortController();
+  state.pending = controller;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  play.textContent = '取消加载';
+  message('正在兼容加载原声…');
+  try {
+    const blob = await wholeAudio(src,undefined,text => {
+      if (selected() && state.pending === controller) message(text.replaceAll('下载','加载'));
+    },{signal:controller.signal,maxBytes:HISTORY_PLAYBACK_LIMIT});
+    if (controller.signal.aborted || !selected() || state.pending !== controller) return;
+    state.blobUrl = URL.createObjectURL(blob);
+    state.pending = null;
+    audio.src = state.blobUrl;
+    message('原声已加载，正在回听…');
+    tryPlay();
+  } catch (error) {
+    if (controller.signal.aborted || !selected() || state.pending !== controller) return;
+    state.pending = null;
+    state.failed = true;
+    play.textContent = '重试回听';
+    message(error?.message || '无法读取原声，请稍后重试。');
+  }
+}
+
+function bindHistoryMedia(state, progress, row) {
+  const {audio,play,issue,selected,resting,message} = state;
+  audio.onloadedmetadata = () => {
+    const at = progress.get(row.play);
+    if (at && selected() && at < audio.duration) audio.currentTime = at;
+  };
+  audio.ontimeupdate = () => {
+    if (!selected() || audio.error || audio.ended) return;
+    if (audio.currentTime > 0) progress.set(row.play,audio.currentTime);
+    else if (audio.readyState > 0) progress.delete(row.play);
+  };
+  audio.onended = () => { if (selected()) { progress.delete(row.play); play.textContent = '回听'; } };
+  audio.onplay = () => {
+    if (!selected()) { audio.pause(); return; }
+    if (!state.pending) { issue.hidden = true; play.textContent = '暂停'; }
+  };
+  audio.onpause = () => { if (selected() && !state.pending) play.textContent = resting(); };
+  audio.onerror = () => {
+    if (!selected() || state.pending || !audio.getAttribute('src')) return;
+    if (!state.blobUrl && !state.tried) {
+      void loadHistoryFallback(state);
+      return;
+    }
+    state.failed = true;
+    play.textContent = '重试回听';
+    message(audio.error?.code === 3 ? '原件仍有解码异常，可以下载原件。' : '播放器没能回听已加载的音频，可以重试或下载原件。');
+  };
+}
+
+function historyPlayback(audio,play,issue,src,row,active,{wholeAudio,progress,playback}) {
+  const state = {audio,play,issue,src,wholeAudio,pending:null,blobUrl:'',tried:false,failed:false};
+  const here = () => active() && audio.isConnected;
+  const selected = () => here() && playback.current === session;
+  const resting = () => state.failed || audio.error && !state.blobUrl ? '重试回听' :
+    progress.has(row.play) || state.blobUrl ? '继续回听' : '回听';
+  const message = text => { issue.textContent = text; issue.hidden = false; };
+  function stop() {
+    if (playback.current === session) playback.current = null;
+    state.pending?.abort();
+    state.pending = null;
+    audio.pause();
+    audio.hidden = true;
+    audio.removeAttribute('src');
+    audio.load();
+    if (state.blobUrl) URL.revokeObjectURL(state.blobUrl);
+    state.blobUrl = '';
+    state.tried = state.failed = false;
+    issue.hidden = true;
+    play.textContent = resting();
+  }
+  const session = {stop};
+  function tryPlay() {
+    const attempted = audio.getAttribute('src');
+    void audio.play().catch(error => {
+      if (!selected() || audio.getAttribute('src') !== attempted || state.pending || state.failed || error.name === 'AbortError') return;
+      if (error.name === 'NotAllowedError') {
+        play.textContent = '继续回听';
+        message('请再点一次继续回听。');
+      } else if (!state.blobUrl && !state.tried) {
+        void loadHistoryFallback(state);
+      } else if (!audio.error) {
+        state.failed = true;
+        play.textContent = '重试回听';
+        message('播放器不能回听这段音频，可以下载原件。');
+      }
+    });
+  }
+  Object.assign(state,{selected,resting,message,tryPlay});
+  bindHistoryMedia(state,progress,row);
+  play.textContent = resting();
+  play.onclick = () => {
+    if (!here()) return;
+    if (state.pending) return stop();
+    if (selected() && !audio.paused && !state.failed && !audio.error) return audio.pause();
+    if (state.failed || audio.error) stop();
+    if (playback.current !== session) {
+      playback.current?.stop();
+      playback.current = session;
+    }
+    audio.hidden = false;
+    issue.hidden = true;
+    if (!audio.getAttribute('src')) audio.src = src;
+    tryPlay();
+  };
+}
+
+export function historyPlayer(card, row, list, active, options) {
+  const {toast,wholeAudio,saveAudio} = options;
   const audio = document.createElement('audio'), play = document.createElement('button'), download = document.createElement('button');
   audio.controls = true;
   audio.hidden = true;
@@ -262,55 +382,17 @@ function historyPlayer(card, row, list, active, {toast,wholeAudio,saveAudio,prog
   issue.className = 'rl-play-issue rl-note';
   issue.setAttribute('role','status');
   issue.hidden = true;
-  const here = () => active() && audio.isConnected;
-  const resting = () => audio.error ? '重试回听' : progress.has(row.play) ? '继续回听' : '回听';
-  audio.src = src;
-  audio.onloadedmetadata = () => {
-    const at = progress.get(row.play);
-    if (at && here() && at < audio.duration) audio.currentTime = at;
-  };
-  audio.ontimeupdate = () => {
-    if (!here() || audio.error || audio.ended) return;
-    if (audio.currentTime > 0) progress.set(row.play,audio.currentTime);
-    else if (audio.readyState > 0) progress.delete(row.play);
-  };
-  audio.onended = () => { progress.delete(row.play); play.textContent = '回听'; };
-  audio.onplay = () => {
-    if (!here()) { audio.pause(); return; }
-    issue.hidden = true;
-    list.querySelectorAll('audio').forEach(other => {
-      if (other !== audio) { other.pause(); other.hidden = true; }
-    });
-    play.textContent = '暂停';
-  };
-  audio.onpause = () => { play.textContent = resting(); };
-  audio.onerror = () => {
-    if (!here()) return;
-    play.textContent = '重试回听';
-    issue.textContent = audio.error?.code === 3 ? '播放器没能解码这段音频。可以重试或下载原件。' :
-      '暂时无法播放，请检查网络和登录状态后重试。';
-    issue.hidden = false;
-  };
   play.type = download.type = 'button';
   play.className = 'btn rl-listen';
-  play.textContent = resting();
-  play.onclick = () => {
-    if (!here()) return;
-    if (audio.error) { audio.src = src; audio.load(); }
-    else if (!audio.paused) return audio.pause();
-    issue.hidden = true;
-    audio.hidden = false;
-    void audio.play().catch(error => {
-      if (active() && audio.isConnected && !audio.error && error.name !== 'AbortError') toast('请点播放器重试',true);
-    });
-  };
+  historyPlayback(audio,play,issue,src,row,active,options);
   download.className = 'btn text';
   download.textContent = '下载原件';
   download.onclick = async () => {
     download.disabled = true;
     download.textContent = '正在下载…';
     try {
-      const blob = await wholeAudio(audio.src,undefined,message => { download.textContent = message; });
+      // 下载始终走原件地址，不使用临时回听 Blob。
+      const blob = await wholeAudio(src,undefined,message => { download.textContent = message; });
       if (active() && download.isConnected) await saveAudio(blob,audioFilename(row.download_title || row.title,row.date,row.extension));
     } catch (error) { if (active()) toast(error?.message || '原声没有下载完，请稍后重试', true); }
     finally { download.disabled = false; download.textContent = '下载原件'; }
@@ -360,8 +442,10 @@ export function showHistory(root, options) {
   const info = root.querySelector('[role=status]'), more = root.lastElementChild;
   let month = '', request = 0, next = 0, query, listRequest;
   const active = () => form.isConnected && root.contains(form) && allowed();
+  const playback = {current:null};
   function close(clear) {
     reader.collapse();
+    playback.current?.stop();
     if (clear) {
       ++request;
       listRequest?.abort();
@@ -383,7 +467,7 @@ export function showHistory(root, options) {
   }
   const reader = historyReader(api,active,close,denied);
   // 仅在本次历史录音页面里按播放编号记进度，切账户或离开后不保留。
-  const local = {...options,progress:new Map()};
+  const local = {...options,progress:new Map(),playback};
   function append(row) {
     const period = historyPeriod(row);
     if (period !== month) {

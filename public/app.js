@@ -16787,49 +16787,83 @@ function orderedParts(detail2, parts2) {
     failDownload("原声总时长不符，请检查第 " + parts2.length + " 段和末尾是否缺失");
   return parts2;
 }
-async function waitForInternet(delay2, progress) {
+async function waitForInternet(delay2, progress, signal2) {
+  signal2?.throwIfAborted();
   if (globalThis.navigator?.onLine !== false || !globalThis.addEventListener)
-    return new Promise((resolve) => setTimeout(resolve, delay2));
+    return new Promise((resolve, reject) => {
+      const abort = () => {
+        clearTimeout(timer);
+        reject(signal2.reason);
+      };
+      const timer = setTimeout(() => {
+        signal2?.removeEventListener("abort", abort);
+        resolve();
+      }, delay2);
+      signal2?.addEventListener("abort", abort, { once: true });
+    });
   progress?.("网络中断，等联网后继续下载…");
   await new Promise((resolve, reject) => {
-    const online = () => {
+    const cleanup = () => {
       clearTimeout(timer);
+      globalThis.removeEventListener("online", online);
+      signal2?.removeEventListener("abort", abort);
+    };
+    const online = () => {
+      cleanup();
       resolve();
     };
+    const abort = () => {
+      cleanup();
+      reject(signal2.reason);
+    };
     const timer = setTimeout(() => {
-      globalThis.removeEventListener("online", online);
+      cleanup();
       reject(new Error("离线超过两分钟，请联网后重试"));
     }, 12e4);
     globalThis.addEventListener("online", online, { once: true });
+    signal2?.addEventListener("abort", abort, { once: true });
   });
   progress?.("网络已恢复，继续下载…");
 }
-async function fetchRange(url, start, progress) {
+async function fetchRange(url, start, progress, { signal: signal2, maxBytes } = {}) {
   for (let attempt = 0; ; attempt++) {
+    signal2?.throwIfAborted();
     try {
+      const timeout = globalThis.AbortSignal?.timeout?.(6e4);
+      const requestSignal = signal2 && timeout ? globalThis.AbortSignal?.any?.([signal2, timeout]) || signal2 : signal2 || timeout;
       const response = await fetch(url, {
         headers: { Range: "bytes=" + start + "-" },
         cache: "no-store",
         redirect: "error",
-        signal: globalThis.AbortSignal?.timeout?.(6e4)
+        signal: requestSignal
       });
       if (response.status >= 500) throw new Error();
+      const total = /^bytes \d+-\d+\/(\d+)$/.exec(response.headers.get("Content-Range"))?.[1];
+      if (maxBytes != null && (Number(total) > maxBytes || start + Number(response.headers.get("Content-Length")) > maxBytes)) {
+        await response.body?.cancel();
+        throw Object.assign(new Error("录音过大，请使用下载原件回听"), { code: "AUDIO_TOO_LARGE" });
+      }
       return { response, data: await response.blob() };
-    } catch {
+    } catch (error2) {
+      signal2?.throwIfAborted();
+      if (error2?.code === "AUDIO_TOO_LARGE") throw error2;
       if (attempt >= 2) failDownload("网络中断，请联网后重试");
-      await waitForInternet(1e3 * (attempt + 1), progress);
+      await waitForInternet(1e3 * (attempt + 1), progress, signal2);
     }
   }
 }
-async function wholeAudio(url, expected, progress) {
+async function wholeAudio(url, expected, progress, options3 = {}) {
   if (!url) failDownload("找不到原声");
   const chunks = [];
   let size = 0, total = expected, type;
   do {
-    const { response, data: data2 } = await fetchRange(url, size, progress);
+    const { response, data: data2 } = await fetchRange(url, size, progress, options3);
+    options3.signal?.throwIfAborted();
     const mime = data2.type.split(";")[0];
     const range2 = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("Content-Range"));
     if (response.status === 404) failDownload("找不到原声，请重新打开录音");
+    if (options3.signal && [401, 403].includes(response.status))
+      throw Object.assign(new Error("请重新登录或确认回听权限"), { status: response.status });
     if (!data2.size || !mime.startsWith("audio/") && mime !== "application/octet-stream" || type && mime !== type)
       failDownload("未取得有效音频");
     if (response.headers.has("Content-Length") && Number(response.headers.get("Content-Length")) !== data2.size)
@@ -16842,6 +16876,7 @@ async function wholeAudio(url, expected, progress) {
       total ??= data2.size;
       if (total !== data2.size) failDownload("原声没有下载完");
     } else failDownload("原声读取范围不完整");
+    if (options3.maxBytes != null && total > options3.maxBytes) failDownload("录音过大，请使用下载原件回听");
     chunks.push(data2);
     size += data2.size;
     if (!Number.isSafeInteger(total) || size > total) failDownload("原声大小不符");
@@ -17220,7 +17255,136 @@ function historyHeading(row) {
   ].filter(Boolean);
   return { title, date: date2, source };
 }
-function historyPlayer(card4, row, list2, active6, { toast: toast3, wholeAudio: wholeAudio2, saveAudio: saveAudio2, progress }) {
+async function loadHistoryFallback(state2) {
+  const { selected, audio, play, message: message2, wholeAudio: wholeAudio2, src, tryPlay } = state2;
+  if (!selected() || state2.tried || state2.pending) return;
+  state2.tried = true;
+  const controller = new AbortController();
+  state2.pending = controller;
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  play.textContent = "取消加载";
+  message2("正在兼容加载原声…");
+  try {
+    const blob = await wholeAudio2(src, void 0, (text) => {
+      if (selected() && state2.pending === controller) message2(text.replaceAll("下载", "加载"));
+    }, { signal: controller.signal, maxBytes: HISTORY_PLAYBACK_LIMIT });
+    if (controller.signal.aborted || !selected() || state2.pending !== controller) return;
+    state2.blobUrl = URL.createObjectURL(blob);
+    state2.pending = null;
+    audio.src = state2.blobUrl;
+    message2("原声已加载，正在回听…");
+    tryPlay();
+  } catch (error2) {
+    if (controller.signal.aborted || !selected() || state2.pending !== controller) return;
+    state2.pending = null;
+    state2.failed = true;
+    play.textContent = "重试回听";
+    message2(error2?.message || "无法读取原声，请稍后重试。");
+  }
+}
+function bindHistoryMedia(state2, progress, row) {
+  const { audio, play, issue, selected, resting, message: message2 } = state2;
+  audio.onloadedmetadata = () => {
+    const at2 = progress.get(row.play);
+    if (at2 && selected() && at2 < audio.duration) audio.currentTime = at2;
+  };
+  audio.ontimeupdate = () => {
+    if (!selected() || audio.error || audio.ended) return;
+    if (audio.currentTime > 0) progress.set(row.play, audio.currentTime);
+    else if (audio.readyState > 0) progress.delete(row.play);
+  };
+  audio.onended = () => {
+    if (selected()) {
+      progress.delete(row.play);
+      play.textContent = "回听";
+    }
+  };
+  audio.onplay = () => {
+    if (!selected()) {
+      audio.pause();
+      return;
+    }
+    if (!state2.pending) {
+      issue.hidden = true;
+      play.textContent = "暂停";
+    }
+  };
+  audio.onpause = () => {
+    if (selected() && !state2.pending) play.textContent = resting();
+  };
+  audio.onerror = () => {
+    if (!selected() || state2.pending || !audio.getAttribute("src")) return;
+    if (!state2.blobUrl && !state2.tried) {
+      void loadHistoryFallback(state2);
+      return;
+    }
+    state2.failed = true;
+    play.textContent = "重试回听";
+    message2(audio.error?.code === 3 ? "原件仍有解码异常，可以下载原件。" : "播放器没能回听已加载的音频，可以重试或下载原件。");
+  };
+}
+function historyPlayback(audio, play, issue, src, row, active6, { wholeAudio: wholeAudio2, progress, playback }) {
+  const state2 = { audio, play, issue, src, wholeAudio: wholeAudio2, pending: null, blobUrl: "", tried: false, failed: false };
+  const here = () => active6() && audio.isConnected;
+  const selected = () => here() && playback.current === session;
+  const resting = () => state2.failed || audio.error && !state2.blobUrl ? "重试回听" : progress.has(row.play) || state2.blobUrl ? "继续回听" : "回听";
+  const message2 = (text) => {
+    issue.textContent = text;
+    issue.hidden = false;
+  };
+  function stop() {
+    if (playback.current === session) playback.current = null;
+    state2.pending?.abort();
+    state2.pending = null;
+    audio.pause();
+    audio.hidden = true;
+    audio.removeAttribute("src");
+    audio.load();
+    if (state2.blobUrl) URL.revokeObjectURL(state2.blobUrl);
+    state2.blobUrl = "";
+    state2.tried = state2.failed = false;
+    issue.hidden = true;
+    play.textContent = resting();
+  }
+  const session = { stop };
+  function tryPlay() {
+    const attempted = audio.getAttribute("src");
+    void audio.play().catch((error2) => {
+      if (!selected() || audio.getAttribute("src") !== attempted || state2.pending || state2.failed || error2.name === "AbortError") return;
+      if (error2.name === "NotAllowedError") {
+        play.textContent = "继续回听";
+        message2("请再点一次继续回听。");
+      } else if (!state2.blobUrl && !state2.tried) {
+        void loadHistoryFallback(state2);
+      } else if (!audio.error) {
+        state2.failed = true;
+        play.textContent = "重试回听";
+        message2("播放器不能回听这段音频，可以下载原件。");
+      }
+    });
+  }
+  Object.assign(state2, { selected, resting, message: message2, tryPlay });
+  bindHistoryMedia(state2, progress, row);
+  play.textContent = resting();
+  play.onclick = () => {
+    if (!here()) return;
+    if (state2.pending) return stop();
+    if (selected() && !audio.paused && !state2.failed && !audio.error) return audio.pause();
+    if (state2.failed || audio.error) stop();
+    if (playback.current !== session) {
+      playback.current?.stop();
+      playback.current = session;
+    }
+    audio.hidden = false;
+    issue.hidden = true;
+    if (!audio.getAttribute("src")) audio.src = src;
+    tryPlay();
+  };
+}
+function historyPlayer(card4, row, list2, active6, options3) {
+  const { toast: toast3, wholeAudio: wholeAudio2, saveAudio: saveAudio2 } = options3;
   const audio = document.createElement("audio"), play = document.createElement("button"), download = document.createElement("button");
   audio.controls = true;
   audio.hidden = true;
@@ -17230,67 +17394,16 @@ function historyPlayer(card4, row, list2, active6, { toast: toast3, wholeAudio: 
   issue.className = "rl-play-issue rl-note";
   issue.setAttribute("role", "status");
   issue.hidden = true;
-  const here = () => active6() && audio.isConnected;
-  const resting = () => audio.error ? "重试回听" : progress.has(row.play) ? "继续回听" : "回听";
-  audio.src = src;
-  audio.onloadedmetadata = () => {
-    const at2 = progress.get(row.play);
-    if (at2 && here() && at2 < audio.duration) audio.currentTime = at2;
-  };
-  audio.ontimeupdate = () => {
-    if (!here() || audio.error || audio.ended) return;
-    if (audio.currentTime > 0) progress.set(row.play, audio.currentTime);
-    else if (audio.readyState > 0) progress.delete(row.play);
-  };
-  audio.onended = () => {
-    progress.delete(row.play);
-    play.textContent = "回听";
-  };
-  audio.onplay = () => {
-    if (!here()) {
-      audio.pause();
-      return;
-    }
-    issue.hidden = true;
-    list2.querySelectorAll("audio").forEach((other) => {
-      if (other !== audio) {
-        other.pause();
-        other.hidden = true;
-      }
-    });
-    play.textContent = "暂停";
-  };
-  audio.onpause = () => {
-    play.textContent = resting();
-  };
-  audio.onerror = () => {
-    if (!here()) return;
-    play.textContent = "重试回听";
-    issue.textContent = audio.error?.code === 3 ? "播放器没能解码这段音频。可以重试或下载原件。" : "暂时无法播放，请检查网络和登录状态后重试。";
-    issue.hidden = false;
-  };
   play.type = download.type = "button";
   play.className = "btn rl-listen";
-  play.textContent = resting();
-  play.onclick = () => {
-    if (!here()) return;
-    if (audio.error) {
-      audio.src = src;
-      audio.load();
-    } else if (!audio.paused) return audio.pause();
-    issue.hidden = true;
-    audio.hidden = false;
-    void audio.play().catch((error2) => {
-      if (active6() && audio.isConnected && !audio.error && error2.name !== "AbortError") toast3("请点播放器重试", true);
-    });
-  };
+  historyPlayback(audio, play, issue, src, row, active6, options3);
   download.className = "btn text";
   download.textContent = "下载原件";
   download.onclick = async () => {
     download.disabled = true;
     download.textContent = "正在下载…";
     try {
-      const blob = await wholeAudio2(audio.src, void 0, (message2) => {
+      const blob = await wholeAudio2(src, void 0, (message2) => {
         download.textContent = message2;
       });
       if (active6() && download.isConnected) await saveAudio2(blob, audioFilename(row.download_title || row.title, row.date, row.extension));
@@ -17342,8 +17455,10 @@ function showHistory(root2, options3) {
   const info = root2.querySelector("[role=status]"), more2 = root2.lastElementChild;
   let month = "", request2 = 0, next = 0, query, listRequest;
   const active6 = () => form.isConnected && root2.contains(form) && allowed2();
+  const playback = { current: null };
   function close(clear) {
     reader2.collapse();
+    playback.current?.stop();
     if (clear) {
       ++request2;
       listRequest?.abort();
@@ -17366,7 +17481,7 @@ function showHistory(root2, options3) {
     return true;
   }
   const reader2 = historyReader(api2, active6, close, denied);
-  const local = { ...options3, progress: /* @__PURE__ */ new Map() };
+  const local = { ...options3, progress: /* @__PURE__ */ new Map(), playback };
   function append(row) {
     const period2 = historyPeriod(row);
     if (period2 !== month) {
@@ -17417,7 +17532,7 @@ function showHistory(root2, options3) {
   more2.onclick = () => load2(false);
   setupHistoryFilters(form, load2);
 }
-var checks, readers;
+var checks, readers, HISTORY_PLAYBACK_LIMIT;
 var init_history_recordings = __esm({
   "web/history-recordings.mjs"() {
     init_recording_download();
@@ -17431,6 +17546,7 @@ var init_history_recordings = __esm({
       ["unknown", "文字待查", "暂时读不到转写清单，原声是否可播放请看每条记录。"]
     ];
     readers = /* @__PURE__ */ new WeakMap();
+    HISTORY_PLAYBACK_LIMIT = 100 * 1024 * 1024;
   }
 });
 

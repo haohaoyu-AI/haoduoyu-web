@@ -640,6 +640,10 @@ async function handle(request,env,trace) {
   const name=decoded==='/'?'index.html':decoded.slice(1),asset=Object.hasOwn(assets,name)?assets[name]:null;
   if(!asset||(name==='privacy'&&path!=='/privacy')) throw fail(404,'NOT_FOUND','文件不存在');
   const headers={'Content-Type':asset.type};
+  // 历史回听的兼容播放器只使用已授权同源音频组成的临时 Blob。
+  // 仅工作台文档放行 blob: 媒体，原有脚本、连接、样式和其他路由政策保持不变。
+  if(path==='/'||path==='/index.html') headers['Content-Security-Policy']=
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
   if(path==='/privacy') headers['Content-Security-Policy']=
     "default-src 'none'; style-src 'sha256-8RZbiHNaP8XqLnrokddX8kl8VwvLDiyuu79NFXk6DzE='; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
   // Keep the main application CSP unchanged. Only the dedicated TinyASR page may fetch pinned public model bytes.
