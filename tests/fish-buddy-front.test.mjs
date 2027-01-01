@@ -579,7 +579,7 @@ test('小书童转交逐句核对原话：书房挤掉旧请求也不带出，�
   assert.doesNotMatch((await s.row(ok.id)).text,/门禁码|8721/);
 });
 
-test('两入口的联网确认绑定原话和编号，旧客户端、旧接单方及重放不能触发',async t=>{
+test('两入口暂停联网，旧确认、未认领队列和重放都不能转成普通聊天，陪读和翻译仍可用',async t=>{
   const s=await frontSite(t),model='cli-sol',who='agent-shutong';
   const {guideQuestion,guideSettings}=await import('../reading/ui/reading-guide.mjs');
   const custom='联网搜一下 合成偏好',normal='只讲水边植物';
@@ -606,16 +606,11 @@ test('两入口的联网确认绑定原话和编号，旧客户端、旧接单�
     for(const extra of [{},{webQuery:'别的词'},...(reader?[{webOnce:undefined,webQuery:words},{webQuery:words,quote:'选文'},{webQuery:words,pace:'deep'}]:[])])
       assert.equal((await ask(extra)).status,400);
     const take=more=>reader?s.desk({op:'cliTake',...ref,...more}):s.op('Take',ref,more);
-    const send=()=>ask({webQuery:words});
-    assert.equal((await send()).status,200);
-    assert.equal((await take({})).status,409);
-    const out=await take({webProtocol:1});
-    assert.equal(out.status,200);
-    assert.deepEqual(out.data,{text:'联网查 '+words,history:[],webQuery:words,...(reader?{webOnce:true}:{engine:model,checksWebBack:true})});
-    assert.equal((await take({webProtocol:1})).status,409);
-    await (reader?s.desk({op:'cliFinish',...ref,answer:'好'}):s.op('Finish',ref,{answer:'好'}));
-    assert.equal((await send()).status,200);
-    assert.equal((await take({webProtocol:1})).status,409);
-    assert.equal((await ask({webQuery:'王安石'},'王安石')).status,409);
+    assert.equal((await ask({webQuery:words})).status,400);
+    // 模拟旧版已入队但还未认领的请求。仅修改隔离测试库。
+    assert.equal((await ask(reader?{webOnce:undefined,question:'普通一句'}:{text:'普通一句'})).status,200);
+    await s.app.db.prepare("UPDATE matrix_buddy_chat SET text=?,meta_json=json_set(meta_json,'$.webQuery',?) WHERE id=?")
+      .bind((reader?'合成书\n问题：':'')+'联网查 '+words,words,(reader?'cli:':'agent:')+id).run();
+    for(const flags of [{},{webProtocol:1},{webProtocol:1}])assert.equal((await take(flags)).status,409);
   }
 });

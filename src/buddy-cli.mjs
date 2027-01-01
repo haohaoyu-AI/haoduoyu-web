@@ -251,11 +251,8 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
   }
   const {model:engine,effort,webQuery,...message}=body;
   const question=reader?body.question:body.text;
-  if((reader||model==='agent-shutong')&&webRequest(question)){
-    if(!['cli-astra','cli-sol'].includes(engine)||!webQuery||webQuery!==publicWords(question))throw bad();
-    if(reader&&(body.webOnce!==true||body.pace==='deep'||body.title||body.quote||body.chapterTitle||'location' in body||'memory' in body))throw bad();
-    details.webQuery=webQuery;
-  }else if('webQuery' in body||'webOnce' in body)throw bad();
+  // 暂停检索，旧页面和离线重投也不得进入普通对话。
+  if(((reader||model==='agent-shutong')&&webRequest(question))||'webQuery' in body||'webOnce' in body)throw bad();
   if(reader){
     const {pace,location,memory,webOnce,webQuery:confirmed,...fields}=body;
     if(memory!==undefined){
@@ -431,11 +428,7 @@ async function cliWork(db,owner,input,env,stamp,context) {
         .bind(prefix+'-taken',turn,...(agent?[instance]:[]),at,key,prefix+'-queued',...guard);
     // 老接单方不认识确认，不能把这句当普通聊天。旧记录也不补授权。
     const own=reader?row.text.slice(row.text.indexOf('\n问题：')+4):row.text;
-    if((reader||model==='agent-shutong')&&(m.webQuery||webRequest(own))){
-      if(webProtocol!==1||!m.webQuery||m.webQuery!==publicWords(own))throw gone();
-      if(!(await claimSql.run()).meta.changes)throw gone();
-      return reply({text:own,history:[],webQuery:m.webQuery,...(reader?{webOnce:true}:{engine:m.engine,checksWebBack:true})});
-    }
+    if((reader||model==='agent-shutong')&&(m.webQuery||webRequest(own)))throw gone();
     if(reader){
       const memory=m.memory===undefined?null:await memoryFor(db,owner,model,env,m.memory);
       if(memory?.quiet)throw gone();
