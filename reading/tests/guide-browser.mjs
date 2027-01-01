@@ -1,3 +1,4 @@
+import {openGuide} from './open-guide.mjs';
 // 合成书和模拟订阅回答，检查编号、停稳、逐书偏好和请求边界。
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -44,7 +45,7 @@ try{
       for(const [i,[title,,expected]] of books.entries()){
         await open(title);
         if(title==='山中札记'){
-          await page.locator('#guide-options').click();
+          await openGuide(page);
           await panel.getByLabel('自定义陪读').fill('以后多翻译些');
           await option('完成').click();
         }
@@ -74,7 +75,7 @@ try{
           await page.locator('#viewport').evaluate(v=>v.scrollTop=v.scrollHeight*.55);
           await page.waitForTimeout(880);
           assert.equal(tutor.asked.length,before);
-          await page.locator('#guide-options').click();
+          await openGuide(page);
           await option('深入').click();
           // 面板 close 事件异步刷新段落。旧的 data-covered 仍可能可见，先等本次接单。
           const resumed=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/buddy/chat/reader'&&r.request().method()==='POST');
@@ -88,7 +89,7 @@ try{
       }
       await open(books[0][0]);
       await page.locator("#viewport").evaluate(v=>v.scrollTop=0);
-      await page.locator('#guide-options').click();
+      await openGuide(page);
       assert.equal(await option('深入').getAttribute('aria-pressed'),'true');
       await option('自选内容').click();
       await shot('custom');
@@ -113,7 +114,7 @@ try{
       for(let i=0;i<40&&!tutor.asked.at(-1).body.quote.includes(explanation);i++)await page.waitForTimeout(50);
       assert.ok(tutor.asked.at(-1).body.quote.includes(original)&&tutor.asked.at(-1).body.quote.includes(explanation));
       await tutorBox.getByRole('button',{name:'关闭小书童'}).click();
-      await page.locator('#guide-options').click();
+      await openGuide(page);
       await option('跟段详讲').click();
       await tutorBox.locator('.lecture-toggle[aria-pressed=true]').waitFor();
       assert.ok(tutor.asked.every(({body})=>body.webOnce===undefined&&body.webQuery===undefined));

@@ -338,6 +338,11 @@ cases.push(
   });
 // 开着小书童换字号：当场就按收起以后的排法记好。关上、连按返回、不关就刷新、切到后台，再打开都在原处；最远处只有本人往下读了才动。
 const tale=(name,mixed)=>['第一回　潮水','第二回　山门'].map((h,c)=>[h,...Array.from({length:mixed?240:70},(_,i)=>mixed&&i>=60?`「嗯，第${i+1}句。」`:`第${c+1}之${i+1}段，`+'老周把船系在码头边的木桩上，抬头看见云从西山那边压过来，镇上的人都在收晾着的鱼干。'.repeat(mixed?7:1+(i*7+c*3+3)%6))].join('\n')).join('\n')+'\n'+name;
+// 字号已改为步进按钮。连续放大到短章超过一屏。
+async function enlarge(page){
+  const plus=page.getByRole('button',{name:'增加字号',exact:true});
+  for(let i=0;i<10;i++)await plus.click();
+}
 const restyled=[[1270,760,false],[390,760,true],[880,700,false,true]].flatMap(([width,height,phone,mixed])=>(mixed?['关上再退','马上刷新','改回再刷新']:['关上再退','连按返回','翻过再关','只开关','马上刷新','改回再刷新','切到后台','加书签']).map(way=>async is=>{
   const name=`${phone?'手机':'网页'} ${width}${mixed?' 长短段':''} 换字号${way}`,{page}=await begin(name,tale(name,mixed),width,height,{phone}),row=()=>progress(page,page.book,true);
   // 某个字现在离屏幕顶多高。
@@ -418,7 +423,7 @@ restyled.push(async is=>{
   await who(page);await source(page);await shut(page);
   await page.locator('#reader-tutor').evaluate(b=>b.click());await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(400);
   const before=await row();
-  await page.locator('#tune').evaluate(b=>b.click());await page.locator('#panel .option-row',{hasText:'字号'}).getByRole('button').nth(5).click();
+  await page.locator('#tune').evaluate(b=>b.click());await enlarge(page);
   await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(1000);
   await shut(page);await page.click('#return-position');await page.waitForTimeout(1200);
   await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));});await page.waitForTimeout(500);
@@ -434,7 +439,7 @@ restyled.push(...['简体再字号','字号再简体'].flatMap(way=>[[1270,760,f
   await page.locator('#reader-tutor').evaluate(b=>b.click());await page.locator('.tutor:not([hidden])').waitFor();await page.waitForTimeout(400);
   await page.locator('#tune').evaluate(b=>b.click());
   for(const what of way.split('再')){
-    if(what==='字号')await page.locator('#panel .option-row',{hasText:'字号'}).getByRole('button').nth(5).click();
+    if(what==='字号')await enlarge(page);
     else{await page.locator('#panel .option-row',{hasText:'文字'}).getByRole('button',{name:'简体'}).click();await page.waitForFunction(()=>!document.querySelector('#text').textContent.includes('邊'));}
     await page.waitForTimeout(900);
   }
@@ -449,7 +454,7 @@ restyled.push(...['简体再字号','字号再简体'].flatMap(way=>[[1270,760,f
   await page.getByRole('button',{name:'读完本书'}).evaluate(b=>b.click());await page.waitForTimeout(1100);
   const small=await room(),before=await row();
   await page.locator('#reader-tutor').evaluate(b=>b.click());await page.locator('.tutor:not([hidden])').waitFor();
-  await page.locator('#tune').evaluate(b=>b.click());await page.locator('#panel .option-row',{hasText:'字号'}).getByRole('button').nth(5).click();
+  await page.locator('#tune').evaluate(b=>b.click());await enlarge(page);
   await page.locator('#panel').getByRole('button',{name:'关闭',exact:true}).click();await page.waitForTimeout(1000);
   const large=await room();
   if(way==='关上'){await shut(page);await page.waitForTimeout(1200);}

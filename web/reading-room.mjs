@@ -45,7 +45,7 @@ function repaintEntries() {
 
 async function readingModule() {
   // 由书房独立打包，失败后换一个 URL，避免浏览器记住上次断网的模块。
-  const path = "/reading/app.js?v=410" + (moduleAttempt ? "&retry=" + moduleAttempt : "");
+  const path = "/reading/app.js?v=412" + (moduleAttempt ? "&retry=" + moduleAttempt : "");
   try { return await import(path); }
   catch (error) { moduleAttempt++; throw error; }
 }

@@ -11,13 +11,13 @@ const packNote=({id:_,revision:_r,pendingChat:_p,...note})=>({
   ...Object.fromEntries(Object.entries(note).filter(([,value])=>value!==undefined&&value!==null&&value!==''&&value!==false)),
   thought:trim(note.thought),ai:trim(note.ai),created:note.created||note.updated||1,updated:note.updated||note.created||1});
 const round=n=>Math.round((Number(n)||0)*1e4)/1e4;
-const packPlace=row=>({chapter:row.chapter||0,offset:round(row.offset),progress:round(row.progress),
+const packPlace=row=>({...(row.anchor?{anchor:row.anchor}:{}),chapter:row.chapter||0,offset:round(row.offset),progress:round(row.progress),
   ...(row.seen?{seen:row.seen}:{}),...(row.reach?{reach:{chapter:row.reach.chapter,offset:round(row.reach.offset)}}:{}),...(row.other?{other:row.other}:{})});
 async function mark(data){
   if(!data)return 'gone';
   const {updated:_,...rest}=data;
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(rest,Object.keys(rest).sort().concat(
-    'quote','bookId','title','author','chapter','chapterTitle','offset','paragraph','start','simplified','from','progress','at'))));
+    'quote','bookId','title','author','chapter','chapterTitle','offset','paragraph','gap','start','simplified','from','progress','at'))));
   return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
 }
 const usable=data=>data&&typeof data==='object'&&data.source&&typeof data.source.bookId==='string'&&typeof data.source.title==='string'&&
