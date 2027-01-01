@@ -67,9 +67,12 @@ try{
           assert.equal(tutor.asked.length,before);
           await page.locator('#tune').click();
           await option('深入').click();
+          // 面板 close 事件异步刷新段落。旧的 data-covered 仍可能可见，先等本次接单。
+          const resumed=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/buddy/chat/reader'&&r.request().method()==='POST');
           await option('继续').click();
+          await resumed;
           await page.locator('[data-covered]').first().waitFor();
-          assert.match(tutor.asked.at(-1).body.question,/深度深入/);
+          assert.match(tutor.asked[before].body.question,/深度深入/);
         }
         await toggle.click();
         await page.locator('#back').click();
