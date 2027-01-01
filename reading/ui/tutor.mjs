@@ -7,7 +7,8 @@ import {createView,halfway,tidy} from './answer-view.mjs';
 import {createLecture} from './lecture.mjs';
 import {pointTo} from './point-to.mjs';
 import {illustrated,pictureHint,drawCards,spoken} from './illustrations.mjs';
-import {locationPattern,webRequest} from '../question.mjs';
+import {confirmWeb,webRequest} from '../web-request.mjs';
+import {locationPattern} from '../question.mjs';
 import {verifiedCitations} from '../citations.mjs';
 import {kitten} from './cat.mjs';
 import {nearby} from './known.mjs';
@@ -75,7 +76,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
    * spec：id、kind、label（存笔记和追问时叫什么）、title（卡上的标题，可以没有）、mine（本人写的问题）、shape、pace、build、below、keep、after；loose 是不记进这一处的问答。
    * held 是以前答过的，直接放出来，不提问。near 是紧跟在哪张卡后面。
    */
-  function card(spec,{held,near,into=list,show=false,mend='',newFollow=false}={}){
+  function card(spec,{held,near,into=list,show=false,mend='',confirmed=''}={}){
     const {signal}=spec.lesson?.controller||session,here=now,{id,kind,label,title='',mine='',shape='core',pace='quick',below,keep:instead,after}=spec;
     // 再打开时有的已经没法重新备料（别处划过的那条），就照当时发出去的原样。
     const build=spec.build||(held?.sending&&(()=>held.sending));
@@ -160,8 +161,8 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
       open.setAttribute('aria-expanded','false');
       more.append(button('复制',()=>ui.copy(content.plain)));
       if(!here.shelf&&!instead&&!after)more.append(keep);
-      if(build)more.append(button('重新回答',()=>void run(true)));
-      if(build&&!item.personal&&!spec.of&&pace!=='deep'&&(extra||!fields&&deep[kind]))more.append(deeper=button('讲深一点',()=>{
+      if(build&&!webRequest(mine||label))more.append(button('重新回答',()=>void run(true)));
+      if(build&&!webRequest(mine||label)&&!item.personal&&!spec.of&&pace!=='deep'&&(extra||!fields&&deep[kind]))more.append(deeper=button('讲深一点',()=>{
         deeper.disabled=true;
         open.click();
         card(deepOf(spec,fields&&{...fields,question:extra}),{near:node,show:true});
@@ -202,10 +203,11 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
     // back：再打开时，上次问出去还没写完的接着取。已经没有了就由本人决定，不自己重问。
     async function run(fresh=false,back=false){
       if(busy)return;
+      if(webRequest(mine||label)&&!confirmed&&!back)return ui.notify('请重新输入并确认公开关键词。');
       busy=true;
       // 仅本人刚提交的首轮有效，重答、讲深、断线重取和恢复旧卡都不继承。
-      const webOnce=newFollow&&!fresh&&!back&&webRequest(mine);
-      newFollow=false;
+      const webQuery=!fresh&&!back?confirmed:'';
+      confirmed='';
       const own=new AbortController(),quit=()=>own.abort(),stopped=own.signal;
       let sent=false,shown='';
       const writing=()=>shown?'正在写…':'正在想…';
@@ -216,13 +218,13 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
       if(spec.lesson)spec.lesson.stop=stop;
       node.setAttribute('aria-busy','true');
       try{
-        const {was,before,recent,deep:finer,...made}=await build();
+        const {was,before,recent,deep:finer,...made}=webQuery?{question:mine,quote:''}:await build();
         // 接着取时照当时发出去的原样去认，中间多问过几句也对得上。
-        fields=back&&item.sending||{title:here.source.title.slice(0,300),chapterTitle:here.source.chapterTitle.slice(0,300),...made};
+        fields=webQuery?{title:'',chapterTitle:'',...made}:back&&item.sending||{title:here.source.title.slice(0,300),chapterTitle:here.source.chapterTitle.slice(0,300),...made};
         const source=item.about||here.source;
         const location=source.bookId+' '+source.chapter;
-        if(!back&&locationPattern.test(location))fields.location=location;
-        if(!back&&!spec.of){
+        if(!webQuery&&!back&&locationPattern.test(location))fields.location=location;
+        if(!webQuery&&!back&&!spec.of){
           // 东京给直问补充的「翻到的原文」带章号，但不像鱼搭子那样自动附出处。
           const cite=kind==='follow'&&here.source.bookId&&/原话|原文|原句|出处|哪一?章|哪里(?:说|写|提)|在哪(?:说|写|提|出现)|怎么写的|前面(?:说|写|提)过/.test(label)?
             '\n只在「翻到的原文」有确切章号时，用「」括起逐字原文并紧跟 [1]。末尾空一行写「出处」，下一行按「[1] 《书名》第 N 章 章名」格式填入实际书名、原有章号和章名，多条依次编号。资料不足不加编号和出处。':'';
@@ -230,7 +232,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
           if(hint&&fields.question.length+hint.length<=1000)fields={...fields,question:fields.question+hint};
         }
         // 补译以前缺句的，不带个人资料：译文用不上，答完也才能存下，不会每次打开都再译。
-        const contextual=!back&&!spec.of&&!mend&&mind?.enrich(fields,item.about||here.source,kind,label);
+        const contextual=!webQuery&&!back&&!spec.of&&!mend&&mind?.enrich(fields,item.about||here.source,kind,label);
         if(contextual)fields=contextual.fields;
         item.personal=!!contextual?.personal;
         extra=finer||'';
@@ -239,7 +241,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
         if(mend&&!back)store.keep(thread,{...item,...last,mended:true,sending:fields});
         stopped.throwIfAborted();
         const {location:unusedLocation,...old}=fields;
-        let answer=webOnce||fresh||item.personal?null:await store.recall([fields,...(unusedLocation?[old]:[]),
+        let answer=webQuery||fresh||item.personal?null:await store.recall([fields,...(unusedLocation?[old]:[]),
           ...(recent?[{...old,question:fields.question.replace(made.question,()=>recent)}]:[]),...(was?[{...old,question:was}]:[]),
           ...(before?[{...old,question:fields.question.replace(made.question,()=>before)}]:[])]);
         stopped.throwIfAborted();
@@ -255,7 +257,7 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
           say('正在想…');
           pet?.mood('think');
           once();
-          answer=await chat.ask(fields,{stop:stopped,fresh,pace,webOnce,only:back,privateAnswer:item.personal,
+          answer=await chat.ask(fields,{stop:stopped,fresh,pace,webQuery,only:back,privateAnswer:item.personal,
             consent:item.personal?contextual.consent:null,cancelOnAbort:!!spec.lesson,
             tell:message=>{
               if(stopped.aborted)return;
@@ -479,11 +481,13 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
     const submit=()=>{
       const question=input.value.trim();
       if(!question)return;
-      if(shelf&&find){
+      const online=webRequest(question),confirmed=online?confirmWeb(question,ui.notify):'';
+      if(online&&!confirmed)return;
+      if(!online&&shelf&&find){
         const hit=/^(?:帮我)?(找书|搜新书|在书架(?:里|上)?找)[\s，:：]*[《]?([^》]{1,80})[》]?$/u.exec(question);
         if(hit&&hit[2].trim())return find(hit[2].trim(),hit[1]==='搜新书');
       }
-      const learned=mind?.command(question,source.bookId);
+      const learned=!online&&mind?.command(question,source.bookId);
       if(learned){
         send.disabled=true;
         void learned.then(()=>{
@@ -498,9 +502,10 @@ export function createTutor({ui,chat,mind,notebook,library,currentBook,jump,scop
         if(place)store.draft.write(place,'');
         // 手机上收起键盘，让出地方看回答。
         if(coarse.matches)input.blur();
-        card(make.follow(question,undefined,point),{show:true,newFollow:true});
-        mind?.learn(question);
+        card(make.follow(question,undefined,point),{show:true,confirmed});
+        if(!online)mind?.learn(question);
       };
+      if(online)return sendQuestion();
       const discussing=lecture?.point();
       if(discussing)sendQuestion(discussing);
       else if(target)target.ask(question,sendQuestion);
