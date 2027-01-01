@@ -16,7 +16,7 @@ try{
     p.setDefaultTimeout(8000);
     p.on('pageerror',e=>errors.push(e.message));
     p.on('dialog',d=>d.accept());
-    let id,revoked=false;
+    let id,revoked=false,journalDate='2026-12-21';
     const entry='12345678-1111-2222-3333-123456789000';
     const date=new Date(Date.now()+28800000).toISOString().slice(0,8)+'01';
     await p.route('**/buddy/chat/reader**',async route=>{
@@ -46,7 +46,7 @@ try{
       const snapshot={at:date,state,current:id,actions:'refresh noteDetails journalDetails pause resume read priority pauseBook reread settings forbid backfill update'.split(' '),
         diary:['organized','pending','unread','forbidden','read'].map((state,i)=>({id:'a'.repeat(32),date:date.slice(0,9)+(i+1),state})),
         notes:state==='paused'||revoked?[]:['read','organized','unknown'].map((state,i)=>({
-          id:i?entry.slice(0,-1)+i:entry,date,created_at:date+'T0'+(3-i)+':24:00Z',state,version:3,category:i===1?'work':'life'})),books:{[id]:{notes:['小船归港。']}},
+          id:i?entry.slice(0,-1)+i:entry,date:'2026-12-20',journalDate:i?undefined:journalDate,created_at:'2026-12-20T0'+(3-i)+':24:00Z',state,version:3,category:i===1?'work':'life'})),books:{[id]:{notes:['小船归港。']}},
         journal:[{date,read:['第一章 · 海湾'],ideas:['已整理 1 条'],questions:[]}],
         settings:{books:true,diary:false,notes:true,time:'08:30',amount:24000,model:'cli-astra'}};
       return route.fulfill({json:{data:{activity,available:true,base:last?.id||'',grant:'fixture',study:{[id]:{state:'partial',read:1,total:3}},
@@ -97,7 +97,18 @@ try{
     await p.getByRole('button',{name:/生活 · 已读/}).click();
     await p.getByText('你喜欢沿着河岸观鸟。').waitFor();
     assert.deepEqual([actions.at(-1).entry,actions.at(-1).version],[entry,3]);
-    await shot('note');
+    const learning=p.getByText('学习日期 · 2026-12-21',{exact:true});
+    await learning.waitFor();await shot('note');
+    await p.click('#close');await p.click('#shelf-cat');
+    await btn('暂停').waitFor();await btn('碎碎念').click();
+    assert.equal(await learning.count(),0);
+    await p.getByRole('button',{name:/生活 · 已读/}).click();
+    await learning.waitFor();
+    await p.getByRole('button',{name:/生活 · 已读/}).click();
+    journalDate=undefined;
+    await p.getByRole('button',{name:/生活 · 已读/}).click();
+    await p.getByText('你喜欢沿着河岸观鸟。').waitFor();
+    assert.equal(await p.getByText(/学习日期/).count(),0);
     await p.getByRole('button',{name:/生活 · 已读/}).click();
     assert.equal(await p.getByText(/今早在河边/).count(),0);
     revoked=true;

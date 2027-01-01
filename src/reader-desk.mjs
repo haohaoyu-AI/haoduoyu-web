@@ -60,7 +60,7 @@ export async function deskPage(db,owner,device,desk,study,receipt){
       if(ids.length){
         const {results}=await db.prepare("SELECT id,version,date,created_at,category FROM matrix_note_entries WHERE user_id=? AND deleted_at IS NULL AND category IN ('life','work') AND id IN (SELECT value FROM json_each(?)) AND "+noteAccess+" AND "+chatGrantGuard).bind(owner,JSON.stringify(ids),'reading-prefs:'+owner,...chatGrantArgs(device,owner)).all();
         const current=new Map(results.map(r=>[r.id,r]));
-        snapshot.notes=notes.filter(n=>current.get(n.id)?.version===n.version).map(n=>({...current.get(n.id),state:n.state}));
+        snapshot.notes=notes.filter(n=>current.get(n.id)?.version===n.version).map(n=>({...current.get(n.id),...n}));
       }
     }
   }
@@ -236,7 +236,7 @@ function noteSummary(snapshot){
     seen.add(n.id);
   }
   snapshot.notes=snapshot.settings?.notes===true&&snapshot.state!=='paused'?rows.filter(n=>!duplicates.has(n.id)).map(({id,version,state,journalDate})=>({
-    id,version,...(day(journalDate)?{journalDate}:{}),state:['read','organized'].includes(state)?state:'unknown'
+    id,version,...(['read','organized'].includes(state)?{state,...(day(journalDate)?{journalDate}:{})}:{state:'unknown'})
   })):[];
 }
 function noteDetail(c,details){

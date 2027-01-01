@@ -186,8 +186,9 @@ test('碎碎念逐条核验，只允许原设备在有效期内查看当前版�
   const text='河堤上的白鸟。'+'舟'.repeat(180);
   await db.prepare("INSERT INTO matrix_note_entries(user_id,id,category,date,text,version,change_seq,created_at,updated_at) VALUES(?,?,'life',?,?,1,1,?,?)")
     .bind(owner,entry,date,text,created_at,created_at).run();
+  const journalDate='2026-12-21';
   const snapshot={state:'idle',settings:{notes:true},actions:['noteDetails','pause'],notes:[
-    {id:entry,version,state:'read',memory:['不得放进摘要'],text},{id:randomUUID(),version,state:'organized'}]};
+    {id:entry,version,state:'read',journalDate,memory:['不得放进摘要'],text},{id:randomUUID(),version,state:'organized'}]};
   const report=(id,extra={})=>desk({op:'deskReport',state:'done',id,snapshot:{...snapshot,...extra}});
   const details={refs:[{id:entry,version}],ideas:['合成关联记忆'],questions:['还记得它吗？']};
   await pull();
@@ -202,7 +203,18 @@ test('碎碎念逐条核验，只允许原设备在有效期内查看当前版�
   }
   await start('refresh');await report(base);
   const summary=await get(b);
-  assert.deepEqual(summary.snapshot.notes,[{id:entry,version,date,created_at,category:'life',state:'read'}]);
+  const expected={id:entry,version,date,created_at,category:'life',state:'read'};
+  assert.deepEqual(summary.snapshot.notes,[{...expected,journalDate}]);
+  assert.deepEqual((await get(b)).snapshot.notes,summary.snapshot.notes);
+  for(const item of [{},{journalDate:'2026-02-29'},{journalDate:date+'T00:00Z'}]){
+    await start('refresh');
+    assert.equal((await report(base,{notes:[{id:entry,version,state:'read',...item}]})).status,200);
+    assert.deepEqual((await get(b)).snapshot.notes,[expected]);
+  }
+  await start('refresh');await report(base,{settings:{notes:false}});
+  assert.deepEqual((await get(b)).snapshot.notes,[]);
+  await start('refresh');await report(base);
+  assert.deepEqual((await get(b)).snapshot.notes,summary.snapshot.notes);
   const send=over=>post(a,{action:'noteDetails',id:randomUUID(),base,entry,version,...over});
   assert.equal((await send({version:2})).status,409);
   assert.equal((await send({entry:randomUUID()})).status,409);
@@ -234,12 +246,13 @@ test('碎碎念逐条核验，只允许原设备在有效期内查看当前版�
   assert.deepEqual((await get(b)).snapshot.notes,[]);
   await db.prepare('UPDATE matrix_note_entries SET deleted_at=NULL WHERE user_id=? AND id=?').bind(owner,entry).run();
   await start('refresh');
-  await report(base,{notes:[{id:entry,version,state:'unverified'}]});
-  assert.equal((await get(a)).snapshot.notes[0].state,'unknown');
+  await report(base,{notes:[{id:entry,version,state:'unverified',journalDate}]});
+  assert.deepEqual((await get(a)).snapshot.notes,[{...expected,state:'unknown'}]);
   assert.equal((await send({})).status,409);
   await start('refresh');await report(base);
   const revoked=await start();await report(base,{details});
   assert.equal((await a.web('POST','/auth/buddy-chat-devices/revoke',{id:deviceId})).status,200);
   assert.equal((await post(a,revoked)).status,403);
+  assert.equal((await a.chat('GET','/reader?desk=1')).status,403);
   assert.equal((await post(b,revoked)).status,409);
 });
