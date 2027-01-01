@@ -1,7 +1,7 @@
 import {openDesk} from "./desk.mjs";
 export {checkBookCitations} from './check-citations.mjs';
 import {startSkin} from '../../web/core/skin.mjs';
-import {createSync,latestReading,fileID,openStore} from './store.mjs';
+import {createSync,fileID,openStore} from './store.mjs';
 import {button,el,createUI} from './common.mjs';
 import {icon,jacket} from './art.mjs';
 import {kitten} from './cat.mjs';
@@ -554,7 +554,7 @@ function chooseDevice(row){
   return new Promise(resolve=>{
     let picked=null;
     $('panel').addEventListener('close',()=>resolve(picked),{once:true});
-    const day=at=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+    const day=at=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
     const choice=(place,at,main)=>button('第 '+(place.chapter+1)+' 节 · '+day(at),()=>{picked=place;$('panel').close();},main?'primary':'line');
     panel('从哪里接着读？',el('p','两台设备都读过这本，位置不一样。'),choice(row,row.updatedAt,true),choice(row.other,row.other.at,false));
   });
@@ -629,13 +629,12 @@ async function open(book,file,source){
     signal.throwIfAborted();
     const pending=sync.read(book.id);
     if(pending.recovery&&!source){
-      const latest=latestReading(pending);
-      const which=latest?latest===pending.recovery:await choosePosition(pending);
+      const which=await choosePosition(pending);
       signal.throwIfAborted();
       if(which===null){doc.close?.();return;}
       sync.choose(book.id,which);
     }
-    if(!pending.recovery&&pending.other&&!source&&!latestReading(pending)){
+    if(pending.other&&!source){
       const place=await chooseDevice(pending);
       signal.throwIfAborted();
       if(!place){doc.close?.();return;}

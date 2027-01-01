@@ -54,7 +54,7 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
   async function local(){
     const items=new Map();
     for(const note of await notes(scope,signal))items.set('n:'+note.id,{note,at:note.updated||note.created||1,data:packNote(note)});
-    for(const row of await places.latest())if(row.updatedAt>0)items.set('p:'+row.id,{at:row.readAt??row.updatedAt,snapshot:row.updatedAt,data:packPlace(row)});
+    for(const row of await places.latest())if(row.updatedAt>0)items.set('p:'+row.id,{at:row.updatedAt,data:packPlace(row)});
     return items;
   }
   async function pass(){
@@ -86,10 +86,8 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
         // 没送到的那次先记着，下次原样重送；又改了就接在它后面，不会和自己打架。
         const same=row?.sent&&row.sent.mark===item.mark?row.sent.event:null;
         const kept=!same&&drive&&!record&&row?.mark===item.mark&&!row.sent;          // 云盘那份不见了，把原来那版补回去
-        // 旧窗口补传进度时，不能冒充接着新位置翻过，也不能把时间抬到新位置之后。
-        const stale=!isNote(id)&&item.at<=row?.at;
-        const event=same||{id,stamp:kept?row.stamp:uuid(),past:kept||stale?[]:[...new Set([...(row?[...(row.past||[]),row.stamp]:[]),
-          ...(row?.sent?[...row.sent.event.past,row.sent.event.stamp]:[])].filter(Boolean))].slice(-80),at:kept?row.at||item.at:!isNote(id)?item.at:Math.max(item.at||1,(row?.at||0)+1),data:item.data};
+        const event=same||{id,stamp:kept?row.stamp:uuid(),past:kept?[]:[...new Set([...(row?[...(row.past||[]),row.stamp]:[]),
+          ...(row?.sent?[...row.sent.event.past,row.sent.event.stamp]:[])].filter(Boolean))].slice(-80),at:kept?row.at||item.at:Math.max(item.at||1,(row?.at||0)+1),data:item.data};
         if(JSON.stringify(event).length>200000||!validEvent(event)){left.add(id);long++;continue;}   // 传不了的留在本机，也不拿旧的盖它
         rows.set(id,{...(row||{id,stamp:event.stamp,at:0,mark:''}),sent:{event,mark:item.mark}});
         if(!same)await work(db,'rows','readwrite',s=>s.put(rows.get(id)));
@@ -135,7 +133,7 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
         if(busy(id)){put++;continue;}
         if(!isNote(id)){
           const beside=record.data.other?.stamp,fresh=!!beside&&!row?.past?.includes(beside);   // 选掉过的那一处不再塞回来
-          if(!places.adopt(id.slice(2),{...record.data,updatedAt:record.at,from:record.stamp},fresh,item?.snapshot||0)){
+          if(!places.adopt(id.slice(2),{...record.data,updatedAt:record.at,from:record.stamp},fresh,item?.at||0)){
             put++;
             if(fresh){
               const kept=await work(db,'rows','readonly',s=>s.get(id))||{id,stamp:'',at:0,mark:''};
