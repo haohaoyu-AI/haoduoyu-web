@@ -242,7 +242,7 @@ export function createChat({scope,check,signal}){
       if(age>=245000)pause=Math.min(pause*2,30000);
     }
   }
-  async function send(fields,text,key,{tell,stop,grow,pace,only,privateAnswer,consent,cancelOnAbort=false}){
+  async function send(fields,text,key,{tell,stop,grow,pace,only,privateAnswer,consent,webOnce,cancelOnAbort=false}){
     let entry=receipt.read(key);
     // 只是接着取的，轮到时回执已经没有了，就由本人决定，不替他再问。
     if(!entry&&only){
@@ -277,7 +277,7 @@ export function createChat({scope,check,signal}){
         try{receipt.write(key,entry);}catch{throw fault('本机存储不可用，没有发送');}
         watch();
         tell('已交给 '+names[engine]+(live?'…':'，通常要等十几秒…'));
-        const put=()=>request(stop,grant,'',{id:entry.id,model:engine,...fields,...(consent?{memory:JSON.stringify(consent.versions)}:{}),...(live?{pace}:{})});
+        const put=()=>request(stop,grant,'',{id:entry.id,model:engine,...fields,...(webOnce?{webOnce:true}:{}),...(consent?{memory:JSON.stringify(consent.versions)}:{}),...(live?{pace}:{})});
         try{
           const sent=await put().catch(async error=>{
             // 明确没收下的才会走到这里再交一次，编号不变，不会问两遍。
@@ -306,17 +306,17 @@ export function createChat({scope,check,signal}){
   }
   // fields：书名、章节、摘录、问题。再问同一句时优先用答过的；fresh 只在本人点「重新回答」时用。
   // grow(目前全文)：还没写完时反复调用。pace：quick 短问快答，deep 想深一点。
-  async function ask(raw,{stop=signal,tell=()=>{},fresh=false,grow=()=>{},pace='quick',only=false,privateAnswer=false,consent=null,cancelOnAbort=false}={}){
+  async function ask(raw,{stop=signal,tell=()=>{},fresh=false,grow=()=>{},pace='quick',only=false,privateAnswer=false,consent=null,webOnce=false,cancelOnAbort=false}={}){
     const fields=Object.fromEntries(Object.entries(raw).map(([name,value])=>[name,plain(value)]));
     const text=readingQuestion(fields);
     if(!text)throw fault('这段太长了，少选一点再问');
     const key=await hash(text);
-    if(!fresh&&!privateAnswer){
+    if(!webOnce&&!fresh&&!privateAnswer){
       const old=await answers(scope,{key}).catch(()=>null);
       if(old)return {...old,cached:true};
     }
     // 服务端同一时间只接一句，本页先排好队。取消这一句不影响后面的。
-    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,only,privateAnswer,consent,cancelOnAbort,pace:pace==='deep'?'deep':'quick'});});
+    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,only,privateAnswer,consent,webOnce:!only&&!fresh&&webOnce===true,cancelOnAbort,pace:pace==='deep'?'deep':'quick'});});
     if(!receipt.read(key))tell('排队中…');
     else{
       const leave=()=>wanted.delete(key);

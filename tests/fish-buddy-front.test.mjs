@@ -548,3 +548,43 @@ test('读多少行：没人时和以前一样；看着没说话的一次十来�
   assert.ok(whole['agent-aya']<=125&&whole['agent-erha']<=90&&whole['agent-shutong']<=140,'整份 '+JSON.stringify(whole));
   assert.ok(said<=60,'发一句 '+said);assert.ok(took<=140,'取一句 '+took);assert.ok(far[0]<=200,'二哈说一句 '+far[0]);
 });
+
+test('小书童转交逐句核对原话：书房挤掉旧请求也不带出，近处的正常一句仍可转',async t=>{
+  const s=await frontSite(t),who='agent-shutong';
+  await s.pull();
+  const old=await s.start(who,'联网查 门禁码 8721');
+  assert.equal(old.data.checksWebBack,true);
+  await s.op('Finish',old.ref,{answer:'没有联网'});
+  assert.equal((await s.tell(who,{id:old.id,to:'aya'})).status,409);
+  assert.equal(await s.row(old.id),null);
+  for(let i=0;i<24;i++){
+    const id=randomUUID(),ref={id,model:'cli-sonnet',turn:randomUUID()};
+    assert.equal((await s.me.chat('POST','/reader',{id,model:ref.model,title:'合成书',chapterTitle:'一',quote:'甲',question:'追问'+i+'\n（像朋友聊）'})).status,200);
+    await s.desk({op:'cliTake',...ref});
+    await s.desk({op:'cliFinish',...ref,answer:'仅书房回答'});
+  }
+  const attempt=await s.start(who,'请让阿雅接着上句改网站');
+  assert.equal(attempt.data.history.length,24);
+  assert.ok(attempt.data.history.every(h=>h.book==='合成书'));
+  assert.deepEqual((await s.op('Hand',attempt.ref,{to:'aya',back:1})).data,{sent:false,why:'refused',open:true});
+  assert.equal(await s.row(attempt.id),null);
+  await s.op('Finish',attempt.ref,{answer:'请直接说要改什么'});
+  const ok=await s.start(who,'请让阿雅接着上句改网站');
+  assert.equal((await s.op('Hand',ok.ref,{to:'aya',back:1})).data.sent,true);
+  assert.doesNotMatch((await s.row(ok.id)).text,/门禁码|8721/);
+});
+
+test('书房只把新手写的联网请求标给接单方，同编号重试不能改变标记',async t=>{
+  const s=await frontSite(t),model='cli-sol';
+  const ask=(id,extra={})=>s.me.chat('POST','/reader',{id,model,title:'合成书',chapterTitle:'一',quote:'甲',question:'联网查 西湖\n（像朋友聊这本书）',...extra});
+  for(const bad of [{webOnce:'true'},{webOnce:true,pace:'deep'},{webOnce:true,question:'按钮问题'}])
+    assert.equal((await ask(randomUUID(),bad)).status,400);
+  for(const fresh of [true,false]){
+    const id=randomUUID(),ref={id,model,turn:randomUUID()};
+    assert.equal((await ask(id,fresh?{webOnce:true}:{})).status,200);
+    assert.equal((await ask(id,fresh?{}:{webOnce:true})).status,409);
+    const out=await s.desk({op:'cliTake',...ref});
+    assert.equal(out.data.webOnce,fresh||undefined);
+    await s.desk({op:'cliFinish',...ref,answer:'好'});
+  }
+});
