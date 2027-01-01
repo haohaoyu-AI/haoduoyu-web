@@ -4405,16 +4405,16 @@ async function acquire(context, scope3, generation2, historyDate2) {
     active3(context, scope3, generation2);
     const key = entityKey(scope3, "snapshot-window-gate"), old = (await tx.get("meta", key))?.value || {}, time3 = context.now();
     if (old.retry_at > time3 || old.lease_until > time3 || !historyDate2 && old.next_auto_at > time3) return null;
-    const token = context.uuid(), gate = {
+    const token2 = context.uuid(), gate = {
       ...old,
-      lease_token: token,
+      lease_token: token2,
       lease_until: time3 + LEASE_MS,
       ...!historyDate2 ? { next_auto_at: time3 + WINDOW_REFRESH_MS } : {}
     };
     await tx.put("meta", { key, value: gate });
     const rows2 = (await tx.getAll("entities")).filter((row) => row.scope === scope3);
     const proofs = await Promise.all(legacy.map((name) => tx.get("meta", entityKey(scope3, name))));
-    return { key, token, gate, rows: rows2, proofs };
+    return { key, token: token2, gate, rows: rows2, proofs };
   });
 }
 async function verifiedBatch(context, value, scope3, historyDate2) {
@@ -6984,15 +6984,15 @@ async function readTodoMonthSnapshot(context, month) {
     throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
   return result;
 }
-async function acceptMovedTodo(context, { source, todo }, token) {
-  const active6 = () => token && context.state.scope === token.scope && context.state.verifiedScope === token.scope && context.generation === token.generation;
+async function acceptMovedTodo(context, { source, todo }, token2) {
+  const active6 = () => token2 && context.state.scope === token2.scope && context.state.verifiedScope === token2.scope && context.generation === token2.generation;
   if (!active6() || !source?.id || source.id !== todo?.id) return "refresh";
   const ids = ["unscheduled_todo:" + source.id, "todo:" + source.id];
   return context.db.transaction(["entities", "outbox", "conflicts", "meta"], "readwrite", async (tx) => {
     if (!active6()) return "refresh";
     const [operations, conflicts] = await Promise.all([tx.getAll("outbox"), tx.getAll("conflicts")]);
-    if (operations.some((op) => op.scope === token.scope && ids.includes(op.entity_id) && !["done", "archived"].includes(op.status)) || conflicts.some((conflict) => conflict.scope === token.scope && conflict.resolved_at === null && ids.includes(conflict.operation?.entity_id || conflict.entity_id))) return "pending";
-    const keys = ids.map((id2) => entityKey(token.scope, id2));
+    if (operations.some((op) => op.scope === token2.scope && ids.includes(op.entity_id) && !["done", "archived"].includes(op.status)) || conflicts.some((conflict) => conflict.scope === token2.scope && conflict.resolved_at === null && ids.includes(conflict.operation?.entity_id || conflict.entity_id))) return "pending";
+    const keys = ids.map((id2) => entityKey(token2.scope, id2));
     const old = await Promise.all(keys.map((key) => tx.get("entities", key)));
     if (!active6()) return "refresh";
     if (old.some((entity) => entity?.dirty)) return "pending";
@@ -7001,7 +7001,7 @@ async function acceptMovedTodo(context, { source, todo }, token) {
       await tx.put("entities", {
         ...old[i],
         key: keys[i],
-        scope: token.scope,
+        scope: token2.scope,
         entity_id: ids[i],
         server: structuredClone(row),
         remote_missing: false,
@@ -7009,19 +7009,19 @@ async function acceptMovedTodo(context, { source, todo }, token) {
       });
     }
     if (!active6()) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
-    const day11 = await tx.get("meta", entityKey(token.scope, "get:/todos?date=" + encodeURIComponent(todo.date)));
+    const day11 = await tx.get("meta", entityKey(token2.scope, "get:/todos?date=" + encodeURIComponent(todo.date)));
     if (!active6()) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
     return Array.isArray(day11?.data?.items) ? "saved" : "refresh";
   });
 }
-async function acceptTodoNote(context, type, row, token) {
-  const active6 = () => token && context.state.scope === token.scope && context.state.verifiedScope === token.scope && context.generation === token.generation;
+async function acceptTodoNote(context, type, row, token2) {
+  const active6 = () => token2 && context.state.scope === token2.scope && context.state.verifiedScope === token2.scope && context.generation === token2.generation;
   if (!active6() || !["todo", "unscheduled_todo"].includes(type) || !row?.id || !Number.isSafeInteger(row.version)) return "refresh";
-  const id2 = type + ":" + row.id, key = entityKey(token.scope, id2);
+  const id2 = type + ":" + row.id, key = entityKey(token2.scope, id2);
   const result = await context.db.transaction(["entities", "outbox", "conflicts"], "readwrite", async (tx) => {
     if (!active6()) return "refresh";
     const [operations, conflicts] = await Promise.all([tx.getAll("outbox"), tx.getAll("conflicts")]);
-    if (operations.some((op) => op.scope === token.scope && op.entity_id === id2 && !["done", "archived"].includes(op.status)) || conflicts.some((conflict) => conflict.scope === token.scope && conflict.resolved_at === null && (conflict.operation?.entity_id || conflict.entity_id) === id2)) return "pending";
+    if (operations.some((op) => op.scope === token2.scope && op.entity_id === id2 && !["done", "archived"].includes(op.status)) || conflicts.some((conflict) => conflict.scope === token2.scope && conflict.resolved_at === null && (conflict.operation?.entity_id || conflict.entity_id) === id2)) return "pending";
     const old = await tx.get("entities", key);
     if (!old?.server) return "missing";
     if (old.dirty) return "pending";
@@ -7069,26 +7069,26 @@ function createOfflineRuntime(options3) {
     const scope3 = context.state.scope;
     return scope3 && context.state.verifiedScope === scope3 ? { scope: scope3, generation: context.generation } : null;
   }
-  async function recordRateLimit(token, delay2) {
+  async function recordRateLimit(token2, delay2) {
     const active6 = () => {
-      if (!token || context.generation !== token.generation || context.state.scope !== token.scope || context.state.verifiedScope !== token.scope) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
+      if (!token2 || context.generation !== token2.generation || context.state.scope !== token2.scope || context.state.verifiedScope !== token2.scope) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
     };
     try {
       active6();
       const deadline = Math.min(context.now() + STORED_COOLDOWN_MAX_MS, retryUntil(context.now(), delay2));
       context.cooldownUntil = Math.max(context.cooldownUntil || 0, deadline);
-      await context.outbox.setCooldown(token.scope, context.cooldownUntil, active6);
+      await context.outbox.setCooldown(token2.scope, context.cooldownUntil, active6);
       active6();
       if (!context.stopped) context.scheduleRetry();
     } catch {
     }
   }
   async function callWithRateLimit(path3, options4) {
-    const token = captureRateLimitContext();
+    const token2 = captureRateLimitContext();
     try {
       return await context.call(path3, options4);
     } catch (error2) {
-      if (error2.status === 429) await recordRateLimit(token, error2.retryAfterMs);
+      if (error2.status === 429) await recordRateLimit(token2, error2.retryAfterMs);
       throw error2;
     }
   }
@@ -7119,8 +7119,8 @@ function createOfflineRuntime(options3) {
       return structuredClone(offlineValue(entity) || null);
     },
     // Confirmed server moves are reflected without discarding local edits.
-    acceptMovedTodo: (move, token) => acceptMovedTodo(context, move, token),
-    acceptTodoNote: (type, row, token) => acceptTodoNote(context, type, row, token),
+    acceptMovedTodo: (move, token2) => acceptMovedTodo(context, move, token2),
+    acceptTodoNote: (type, row, token2) => acceptTodoNote(context, type, row, token2),
     todoSettled: (type, id2) => todoSettled(context, type, id2),
     deletedNotes: () => deletedNotes(context),
     searchRows: () => searchableRows(context),
@@ -7164,8 +7164,8 @@ async function forgetOfflineLogin() {
   await dropReadCopies(db);
 }
 function captureOfflineRateLimitContext() {
-  const token = singleton?.captureRateLimitContext();
-  return token ? { runtime: singleton, token } : null;
+  const token2 = singleton?.captureRateLimitContext();
+  return token2 ? { runtime: singleton, token: token2 } : null;
 }
 async function recordOfflineRateLimit(captured, delay2) {
   if (captured?.runtime === singleton) await singleton.recordRateLimit(captured.token, delay2);
@@ -10670,8 +10670,8 @@ async function scheduleUnscheduledTodo(id2, { complete = false } = {}) {
   v.error = "";
   v.notice = "";
   paintUnscheduledTodos();
-  const offline = getOfflineRuntime(), token = offline?.captureRateLimitContext();
-  if (!offline || !token) {
+  const offline = getOfflineRuntime(), token2 = offline?.captureRateLimitContext();
+  if (!offline || !token2) {
     v.pending = false;
     paintUnscheduledTodos();
     toast("未执行移动：请联网并确认数据后重试", true);
@@ -10679,7 +10679,7 @@ async function scheduleUnscheduledTodo(id2, { complete = false } = {}) {
   }
   const guard2 = () => {
     const currentToken = offline?.captureRateLimitContext();
-    if (v.owner !== key || owner() !== key || !token || !currentToken || currentToken.scope !== token.scope || currentToken.generation !== token.generation)
+    if (v.owner !== key || owner() !== key || !token2 || !currentToken || currentToken.scope !== token2.scope || currentToken.generation !== token2.generation)
       throw Object.assign(new Error("账号或数据范围已变化"), { staleSession: true });
   };
   const readSource = (sourceId) => timedNetwork("/unscheduled-todos/" + encodeURIComponent(sourceId));
@@ -10694,7 +10694,7 @@ async function scheduleUnscheduledTodo(id2, { complete = false } = {}) {
       guard2();
       const index = await timedNetwork("/workbench-snapshot/scope");
       guard2();
-      if (index?.complete !== true || index.projection !== "current" || index.scope_id !== token.scope) throw new Error("无法核对当前数据范围");
+      if (index?.complete !== true || index.projection !== "current" || index.scope_id !== token2.scope) throw new Error("无法核对当前数据范围");
       const queue = await offline.queue();
       guard2();
       const ids = ["unscheduled_todo:" + item.id, "todo:" + item.id];
@@ -10727,7 +10727,7 @@ async function scheduleUnscheduledTodo(id2, { complete = false } = {}) {
       if (result.next?.id && !v.items.some((item) => item.id === result.next.id)) v.items = [...v.items, result.next];
       let cacheStatus = "refresh";
       try {
-        cacheStatus = await offline.acceptMovedTodo({ source: result.source, todo: result.todo }, token);
+        cacheStatus = await offline.acceptMovedTodo({ source: result.source, todo: result.todo }, token2);
       } catch {
       }
       if (v.owner !== key || owner() !== key) return;
@@ -12154,14 +12154,14 @@ async function editPlan(model, job) {
     }
   }
 }
-async function changeStars(model, ids, on2, source, token = crypto.randomUUID()) {
+async function changeStars(model, ids, on2, source, token2 = crypto.randomUUID()) {
   const changes = ids.map((id2) => ({ id: id2, on: on2, version: model.stars.find((row) => row.id === id2)?.version || 0 }));
   if (!changes.length) return;
-  const saved = await planRequest("/star", { date: model.today, source, token, changes }, model);
+  const saved = await planRequest("/star", { date: model.today, source, token: token2, changes }, model);
   model.seq++;
   model.stars = saved;
   if (on2) model.collapsed.delete("priority");
-  if (source === "suggestion") model.undo = token;
+  if (source === "suggestion") model.undo = token2;
   if (!saved.some((x) => x.on && x.token === model.undo)) model.undo = null;
 }
 async function saveHabitGoal(goal, previous, model = planView()) {
@@ -12280,7 +12280,7 @@ async function reschedule(row, to, model = planView()) {
   const ready = await Promise.all(["todo", "unscheduled_todo"].map((kind) => settleQueuedTodo(kind, row.id)));
   check2(model);
   if (ready.includes(false)) throw new Error("这项待办还在同步，等一下再改期。");
-  const offline = getOfflineRuntime(), token = offline?.captureRateLimitContext?.();
+  const offline = getOfflineRuntime(), token2 = offline?.captureRateLimitContext?.();
   model.seq++;
   const result = await sendSchedule({ id: row.id, date: row.date, version: row.version, to }, model);
   markCalendarChanged();
@@ -12291,9 +12291,9 @@ async function reschedule(row, to, model = planView()) {
   }
   keepOtherDayTodo({ ...result.todo, date: row.date, deleted_at: result.todo.updated_at });
   if (to) keepOtherDayTodo(result.todo);
-  if (result.source && token) await offline.acceptMovedTodo(result, token).catch(() => {
+  if (result.source && token2) await offline.acceptMovedTodo(result, token2).catch(() => {
   });
-  else if (to && token) void api("/todos?date=" + to, { requireNetwork: true, silent: true }).catch(() => {
+  else if (to && token2) void api("/todos?date=" + to, { requireNetwork: true, silent: true }).catch(() => {
   });
   check2(model);
   const future = futureTodoView();
@@ -12336,7 +12336,7 @@ function toggle(set, id2) {
   else set.add(id2);
 }
 function planClick(target) {
-  const model = planView(), { tp, id: id2, token, date: date2 } = target.dataset;
+  const model = planView(), { tp, id: id2, token: token2, date: date2 } = target.dataset;
   if (!currentPlan(model)) return;
   const habit = model.habits.find((x) => x.id === id2);
   if (tp === "fold" || tp === "trail") {
@@ -12361,7 +12361,7 @@ function planClick(target) {
       return changeStars(model, ids, false, "undo", model.undo);
     }
     if (habit?.completed && tp === "resume-habit") return resumeHabit(habit, model);
-    if (habit && (tp === "log" || tp === "undo-log")) return recordHabit(habit, token || null, date2 || model.today, model);
+    if (habit && (tp === "log" || tp === "undo-log")) return recordHabit(habit, token2 || null, date2 || model.today, model);
     const row = scheduledRows().find((x) => x.id === id2);
     if (row && tp === "return") return reschedule(row, null, model);
     if (row && tp === "schedule") chooseSchedule(row, model);
@@ -15690,7 +15690,7 @@ function createEntryElement(item, editing) {
   node3.className = "note-entry " + (editing ? "note-entry-editing" : "note-entry-saved");
   node3.dataset.noteEntry = item.id;
   node3.dataset.category = item.category;
-  node3.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend class="sr-only">标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() : `<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多操作" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button><button class="icon-btn plain note-entry-bin" type="button" data-note-entry-action="delete" aria-label="删除这条碎碎念" title="删除" hidden>${icon("trash", 19)}</button><div class="note-entry-confirm note-entry-bin-confirm notes-confirm" role="group" aria-label="确认删除这条碎碎念" hidden><p>删除这条碎碎念？</p><span class="note-entry-bin-buttons"><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn note-entry-bin-ok" type="button" data-note-entry-action="confirm-delete">确认删除</button></span></div>`);
+  node3.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话… 输入 # 搜索或新建标签" rows="3"></textarea><fieldset class="note-entry-labels"><legend class="sr-only">标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() + '<div class="note-picker-anchor"><div class="note-label-picker" role="group" aria-label="常用标签，可多选" hidden></div></div>' : `<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多操作" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button><button class="icon-btn plain note-entry-bin" type="button" data-note-entry-action="delete" aria-label="删除这条碎碎念" title="删除" hidden>${icon("trash", 19)}</button><div class="note-entry-confirm note-entry-bin-confirm notes-confirm" role="group" aria-label="确认删除这条碎碎念" hidden><p>删除这条碎碎念？</p><span class="note-entry-bin-buttons"><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn note-entry-bin-ok" type="button" data-note-entry-action="confirm-delete">确认删除</button></span></div>`);
   return node3;
 }
 function paintEntrySummary(node3, item) {
@@ -15763,7 +15763,10 @@ function paintEntryEditor(node3, item, confirmId, labels5, labelsVerified) {
       return label;
     }));
   }
-  for (const input of options3.querySelectorAll("input")) input.checked = (item.labels || []).includes(input.value);
+  for (const input of options3.querySelectorAll("input")) {
+    input.checked = (item.labels || []).includes(input.value);
+    input.parentElement.hidden = !input.checked;
+  }
   const reader2 = find(".note-entry-reader");
   reader2.textContent = item.deleted ? "这条记录已删除。" : item.serverText;
   reader2.hidden = !item.deleted;
@@ -15961,6 +15964,156 @@ var init_daily_notes = __esm({
     IDEA_LABEL2 = "想法池";
     editorNodes = /* @__PURE__ */ new WeakMap();
     NOTES_WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  }
+});
+
+// web/note-label-picker.mjs
+function token(editor) {
+  const end = editor.selectionStart;
+  if (end !== editor.selectionEnd) return null;
+  const match = /[#＃]([^\s#＃]*)$/u.exec(editor.value.slice(0, end));
+  return match && { start: match.index, end, name: match[1].normalize("NFC") };
+}
+function fitPanel(editor, panel2) {
+  const viewport = window.visualViewport;
+  const bottom = viewport ? viewport.height + viewport.offsetTop : innerHeight;
+  const nav2 = document.querySelector(".mobile-nav")?.getBoundingClientRect();
+  const edge = nav2?.height ? Math.min(bottom, nav2.top) : bottom;
+  const room2 = edge - panel2.getBoundingClientRect().top - 12;
+  if (room2 < 96 && editor.getBoundingClientRect().top > 12) {
+    window.scrollBy(0, Math.min(108 - room2, editor.getBoundingClientRect().top - 12));
+  }
+  panel2.style.maxHeight = Math.max(96, Math.min(240, room2)) + "px";
+}
+function renderChoices(editor, field2, panel2) {
+  const query = token(editor), name = query?.name || "";
+  const options3 = [...field2.querySelectorAll("[data-note-label]")];
+  const key = JSON.stringify([name, options3.map((input) => [input.value, input.checked])]);
+  if (!panel2.hidden && panel2.dataset.key === key) return false;
+  panel2.dataset.key = key;
+  const children = [];
+  function add(value, checked3, fresh = false) {
+    const button3 = document.createElement("button");
+    button3.type = "button";
+    button3.dataset.choice = value;
+    if (fresh) button3.dataset.create = "true";
+    else button3.setAttribute("aria-pressed", String(checked3));
+    button3.textContent = fresh ? "+ 新建「" + value + "」" : (checked3 ? "✓ " : "# ") + value;
+    children.push(button3);
+  }
+  if (validCustomNoteLabel(name) && !options3.some((input) => input.value === name)) add(name, false, true);
+  for (const input of options3) {
+    if (input.value.toLowerCase().includes(name.toLowerCase())) add(input.value, input.checked);
+  }
+  panel2.replaceChildren(...children.length ? children : ["没有匹配的标签，请检查名称（最多 32 字）"]);
+  panel2.scrollTop = 0;
+  panel2.hidden = false;
+  return true;
+}
+function bindPickerEvents(active6, { close, show, choose: choose2, fit }) {
+  for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, (event) => {
+    if (!event.target.closest(".note-label-picker, [data-note-entry-editor], .note-entry-label-options")) close();
+    if (type === "focusin" && event.target.dataset.noteEntryEditor) show(event.target);
+  }, true);
+  document.addEventListener("mousedown", (event) => {
+    if (event.target.closest(".note-label-picker")) event.preventDefault();
+  });
+  document.addEventListener("click", (event) => {
+    if (event.target.dataset.noteEntryEditor) show(event.target);
+    const button3 = event.target.closest(".note-label-picker button");
+    if (button3) void choose2(button3);
+  });
+  for (const type of ["input", "compositionend", "change"]) document.addEventListener(type, (event) => {
+    if (event.isComposing) return;
+    if (event.target.dataset.noteEntryEditor && type !== "change") show(event.target);
+    if (active6() && event.target.dataset.noteLabel) show(active6().editor);
+  });
+  document.addEventListener("keydown", (event) => {
+    const current4 = active6();
+    if (current4 && event.key === "Escape" && current4.editor.dataset.composing !== "true" && !event.isComposing && event.keyCode !== 229) {
+      event.stopPropagation();
+      close();
+    }
+  }, true);
+  document.addEventListener("keyup", (event) => {
+    if (active6()?.editor === event.target && /^(Arrow|Home|End)/.test(event.key)) show(event.target);
+  });
+  window.addEventListener("resize", fit);
+  window.visualViewport?.addEventListener("resize", fit);
+  window.visualViewport?.addEventListener("scroll", fit);
+}
+function registerLabelPicker(create, change3) {
+  let current4, revision2 = 0;
+  for (const type of ["input", "compositionstart", "blur"]) document.addEventListener(type, (event) => {
+    if (current4?.editor === event.target) revision2++;
+  }, true);
+  function close() {
+    if (!current4) return;
+    current4.panel.hidden = true;
+    current4 = null;
+  }
+  function fit() {
+    if (!current4) return;
+    const { editor, panel: panel2 } = current4;
+    if (!editor.getClientRects().length) return close();
+    fitPanel(editor, panel2);
+  }
+  function show(editor) {
+    if (editor.dataset.composing === "true") return;
+    const node3 = editor.closest(".note-entry-editing");
+    const field2 = node3.querySelector(".note-entry-labels");
+    if (field2.disabled || field2.hidden) {
+      close();
+      if (!field2.hidden && !editor.readOnly) current4 = { editor, panel: node3.querySelector(".note-label-picker") };
+      return;
+    }
+    const panel2 = node3.querySelector(".note-label-picker");
+    if (current4?.editor !== editor) {
+      close();
+      current4 = { editor, panel: panel2 };
+    }
+    if (renderChoices(editor, field2, panel2)) fit();
+  }
+  document.addEventListener("note-labels-ready", () => {
+    if (current4?.editor.isConnected) show(current4.editor);
+  });
+  async function choose2(button3) {
+    if (!current4 || !current4.panel.contains(button3)) return;
+    const session = current4, { editor, panel: panel2 } = session;
+    const value = button3.dataset.choice, query = token(editor), original = editor.value;
+    if (editor.dataset.composing === "true") return;
+    if (button3.dataset.create && query?.name !== value) return show(editor);
+    if (button3.dataset.create) {
+      if (document.activeElement === button3) editor.focus({ preventScroll: true });
+      const started = revision2;
+      button3.disabled = true;
+      const error2 = await create(editor.closest("#daily-notes"), value);
+      button3.disabled = false;
+      if (session !== current4 || !editor.isConnected || !editor.getClientRects().length || started !== revision2 || document.activeElement !== editor || editor.value !== original || editor.selectionStart !== query.end || editor.selectionEnd !== query.end || editor.dataset.composing === "true") return;
+      if (error2) {
+        button3.textContent = error2;
+        return;
+      }
+    }
+    const field2 = editor.closest(".note-entry-editing").querySelector(".note-entry-labels");
+    if (field2.disabled) return;
+    const selected = [...field2.querySelectorAll("input:checked")].map((input) => input.value);
+    const next = selected.includes(value) ? query ? selected : selected.filter((label) => label !== value) : [...selected, value];
+    if (!change3(editor, next)) return;
+    if (query) {
+      editor.setRangeText("", query.start, query.end, "end");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const scroll = panel2.scrollTop;
+    editor.focus({ preventScroll: true });
+    show(editor);
+    if (!query) panel2.scrollTop = scroll;
+  }
+  bindPickerEvents(() => current4, { close, show, choose: choose2, fit });
+}
+var init_note_label_picker = __esm({
+  "web/note-label-picker.mjs"() {
+    init_note_entries_state();
   }
 });
 
@@ -26159,6 +26312,8 @@ function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = tr
     historyActiveLoad = null;
     scoreByDate = /* @__PURE__ */ new Map();
     resetHistoryRange();
+    labelUsage.clear();
+    usageLoaded = false;
     notesLabels = [];
     notesArchivedLabels = [];
     notesLabelsVerified = false;
@@ -26349,7 +26504,15 @@ function paintDailyNotesPage() {
     mixedStore,
     mixed,
     legacy2,
-    { drafts: retainedDrafts(), confirmId: notesConfirmEntry, active: selected.active, otherLegacy, otherCategory, labels: activeLabels, labelsVerified: notesLabelsVerified }
+    {
+      drafts: retainedDrafts(),
+      confirmId: notesConfirmEntry,
+      active: selected.active,
+      otherLegacy,
+      otherCategory,
+      labels: [...activeLabels].sort((a3, b) => (labelUsage.get(b) || 0) - (labelUsage.get(a3) || 0)),
+      labelsVerified: notesLabelsVerified
+    }
   );
   syncRecordBar({
     canEdit: current4.loaded ? Boolean(current4.canEdit) : void 0,
@@ -26373,16 +26536,25 @@ async function readNoteLabels({ afterWrite = false } = {}) {
   if (notesLabelBusy && !afterWrite) return false;
   const expected = notesIdentityNow(), sequence3 = ++notesLabelSequence;
   try {
-    const data2 = await apiNetwork("/note-entries/labels", { headers: { "X-Note-Labels-Version": "3", "X-Note-Labels-Archive": "1" } });
+    const data2 = await apiNetwork("/note-entries/labels", { headers: {
+      "X-Note-Labels-Version": "3",
+      "X-Note-Labels-Archive": "1",
+      ...!usageLoaded && { "X-Note-Label-Usage": "1" }
+    } });
     if (expected !== notesIdentityNow() || sequence3 !== notesLabelSequence) return;
     if (data2?.labels_version !== 3 || !Array.isArray(data2?.labels) || !Array.isArray(data2?.archived_labels) || data2.labels.some((row) => !validCustomNoteLabel(row?.name)) || data2.archived_labels.some((row) => typeof row?.name !== "string" || !(row.name === "生活" || row.name === "工作" || validCustomNoteLabel(row.name)) || typeof row.archived_at !== "string" || !Number.isFinite(Date.parse(row.archived_at))))
       throw new Error("服务器未提供可核实的归档状态。");
+    if (Array.isArray(data2.usage)) {
+      labelUsage = new Map(data2.usage);
+      usageLoaded = true;
+    }
     notesLabels = [...new Set(data2.labels.map((row) => row.name))];
     notesArchivedLabels = [...new Map(data2.archived_labels.map((row) => [row.name, row])).values()];
     notesLabelsVerified = true;
     notesLabelMessage = "";
     keepLabelNames(getOfflineRuntime()?.state.scope, notesLabels, notesArchivedLabels);
     paintDailyNotesPage();
+    document.dispatchEvent(new Event("note-labels-ready"));
     return true;
   } catch (error2) {
     if (expected !== notesIdentityNow() || sequence3 !== notesLabelSequence) return;
@@ -26435,18 +26607,18 @@ async function deleteNoteLabel(name) {
     if (expected === notesIdentityNow()) paintDailyNotesPage();
   }
 }
-async function createNoteLabel(root2) {
-  if (notesLabelBusy || !notesLabelsVerified) return;
-  const input = root2.querySelector("#notes-new-label"), label = input.value.trim().normalize("NFC");
+async function createNoteLabel(root2, inline3) {
+  if (notesLabelBusy || !notesLabelsVerified) return "请稍后再试";
+  const input = root2.querySelector("#notes-new-label"), label = inline3 || input.value.trim().normalize("NFC");
   if (!validCustomNoteLabel(label)) {
     notesLabelMessage = "标签须为 1–32 个字符，且不能叫生活或工作。";
     paintDailyNotesPage();
-    return;
+    return notesLabelMessage;
   }
   if (notesArchivedLabels.some((row) => row.name === label)) {
     notesLabelMessage = "该标签名称暂不可用。";
     paintDailyNotesPage();
-    return;
+    return notesLabelMessage;
   }
   if (!notesLabelIntent || notesLabelIntent.name !== label) notesLabelIntent = { name: label, save_id: crypto.randomUUID() };
   const expected = notesIdentityNow(), intent2 = notesLabelIntent;
@@ -26461,10 +26633,11 @@ async function createNoteLabel(root2) {
     notesLabels = [.../* @__PURE__ */ new Set([...notesLabels, label])];
     notesLabelIntent = null;
     notesLabelMessage = "";
-    input.value = "";
-    void findOldNotes(label);
+    if (!inline3) input.value = "";
+    if (!inline3) void findOldNotes(label);
   } catch (error2) {
     if (expected === notesIdentityNow()) notesLabelMessage = "添加失败，输入已保留，可重试：" + (error2.message || "请联网后重试。");
+    return notesLabelMessage || "请重试";
   } finally {
     notesLabelBusy = false;
     if (expected === notesIdentityNow()) paintDailyNotesPage();
@@ -27173,6 +27346,7 @@ function registerDailyNotesEvents() {
   if (notesEventsRegistered) return;
   notesEventsRegistered = true;
   registerNotesInputEvents();
+  registerLabelPicker(createNoteLabel, (editor, labels5) => entryStores.get(editor.dataset.category)?.relabelDraft(editor.dataset.noteEntryEditor, labels5));
   document.addEventListener("click", (event) => {
     const selector = ".notes-date-label input[type=date], .ui-day-label input[type=date], .ui-day-label input[type=month], #notes-history-month";
     const field2 = event.target.matches?.(selector) ? event.target : null;
@@ -27668,9 +27842,10 @@ async function checkFloatingNote(retry = false) {
   else if (item.phase === "unknown") await store.reconcile(item.id);
   paintDailyNotesPage();
 }
-var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyExtra, historyPaging, historyObserver, historyLinks, historyExpanded, historyLabel, scoreByDate, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, draftFields, hydrationReady, touchedEarly, entryIdentities, entryDraftRevision, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, unarchivedVoiceEdits, pendingDraftHooks, NOTE_V3_TRUST_MS, olderThan, onlyScopeArrived, noteClock, WEEKDAYS2, node, rowLabels, byTime, monthTitle, monthRequest, deletedNoteHooks, findNote, currentNotesView, VOICE_PREPARE_START_MS, VOICE_PREPARE_REUSE_MS, VOICE_PREPARE_FRESH_MS, voicePrepared;
+var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyExtra, historyPaging, historyObserver, historyLinks, historyExpanded, historyLabel, scoreByDate, historyActiveLoad, labelUsage, usageLoaded, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, draftFields, hydrationReady, touchedEarly, entryIdentities, entryDraftRevision, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, unarchivedVoiceEdits, pendingDraftHooks, NOTE_V3_TRUST_MS, olderThan, onlyScopeArrived, noteClock, WEEKDAYS2, node, rowLabels, byTime, monthTitle, monthRequest, deletedNoteHooks, findNote, currentNotesView, VOICE_PREPARE_START_MS, VOICE_PREPARE_REUSE_MS, VOICE_PREPARE_FRESH_MS, voicePrepared;
 var init_daily_notes_controller = __esm({
   "web/daily-notes-controller.mjs"() {
+    init_note_label_picker();
     init_api();
     init_dom();
     init_sort_order();
@@ -27711,6 +27886,7 @@ var init_daily_notes_controller = __esm({
     historyLinks = /* @__PURE__ */ new Map(), historyExpanded = /* @__PURE__ */ new Set(), historyLabel = "";
     scoreByDate = /* @__PURE__ */ new Map();
     historyActiveLoad = null;
+    labelUsage = /* @__PURE__ */ new Map(), usageLoaded = false;
     notesSelectedLabel = "生活", notesLabels = [], notesArchivedLabels = [], notesLabelsVerified = false, notesLabelIntent = null, notesArchiveIntent = null, notesLabelBusy = false, notesLabelMessage = "", notesLabelSequence = 0;
     notesStores = /* @__PURE__ */ new Map(), entryStores = /* @__PURE__ */ new Map(), editorViews = createNotesEditorView();
     floatingNoteObservers = /* @__PURE__ */ new Set();
@@ -30168,7 +30344,7 @@ function safeReviewUrl(value) {
 function inline2(value, depth = 0) {
   const text = String(value);
   if (depth >= 8) return e(text);
-  const last2 = new Map(["[/red]", "[/blue]", "[/green]", "[/amber]", "**", "`"].map((token) => [token, text.lastIndexOf(token)]));
+  const last2 = new Map(["[/red]", "[/blue]", "[/green]", "[/amber]", "**", "`"].map((token2) => [token2, text.lastIndexOf(token2)]));
   let out = "", plain3 = 0, pos = 0;
   let linkMiddle = text.indexOf("]("), linkEnd = linkMiddle < 0 ? -1 : text.indexOf(")", linkMiddle + 2);
   const emit2 = (end, html) => {
@@ -30186,10 +30362,10 @@ function inline2(value, depth = 0) {
         continue;
       }
     }
-    const token = text.startsWith("**", pos) ? "**" : text[pos] === "`" ? "`" : "";
-    if (token && last2.get(token) > pos + token.length) {
-      const end = text.indexOf(token, pos + token.length), content3 = text.slice(pos + token.length, end);
-      emit2(end + token.length, token === "`" ? `<code>${e(content3)}</code>` : `<strong>${inline2(content3, depth + 1)}</strong>`);
+    const token2 = text.startsWith("**", pos) ? "**" : text[pos] === "`" ? "`" : "";
+    if (token2 && last2.get(token2) > pos + token2.length) {
+      const end = text.indexOf(token2, pos + token2.length), content3 = text.slice(pos + token2.length, end);
+      emit2(end + token2.length, token2 === "`" ? `<code>${e(content3)}</code>` : `<strong>${inline2(content3, depth + 1)}</strong>`);
       continue;
     }
     if (text[pos] === "[") {
@@ -30793,13 +30969,13 @@ function normalizeAccountProfile(value, expectedPlatform) {
     profile_url = `https://www.zhihu.com/${match[1]}/${match[2]}`;
     platform_identity = `zhihu:${match[1]}:${match[2]}`;
   } else if (["toutiao.com", "www.toutiao.com", "m.toutiao.com"].includes(host)) {
-    const token = /^\/c\/user\/token\/([A-Za-z0-9_-]{8,512})((?:=|%3[dD]){0,2})\/?$/.exec(url.pathname);
+    const token2 = /^\/c\/user\/token\/([A-Za-z0-9_-]{8,512})((?:=|%3[dD]){0,2})\/?$/.exec(url.pathname);
     const numeric = /^\/(?:user(?:\/profile)?|c\/user)\/(\d{1,30})\/?$/.exec(url.pathname);
-    if (!token && !numeric) unsupported();
+    if (!token2 && !numeric) unsupported();
     platform = "toutiao";
-    const tokenIdentity = token ? token[1] + token[2].replace(/%3d/gi, "=") : null;
-    profile_url = token ? `https://www.toutiao.com/c/user/token/${tokenIdentity}/` : `https://www.toutiao.com/user/${numeric[1]}/`;
-    platform_identity = token ? `toutiao:token:${tokenIdentity}` : `toutiao:user:${numeric[1]}`;
+    const tokenIdentity = token2 ? token2[1] + token2[2].replace(/%3d/gi, "=") : null;
+    profile_url = token2 ? `https://www.toutiao.com/c/user/token/${tokenIdentity}/` : `https://www.toutiao.com/user/${numeric[1]}/`;
+    platform_identity = token2 ? `toutiao:token:${tokenIdentity}` : `toutiao:user:${numeric[1]}`;
   } else if (host === "mp.weixin.qq.com") {
     const actions2 = url.searchParams.getAll("action"), identities = url.searchParams.getAll("__biz");
     if (!/^\/mp\/profile_ext\/?$/.test(url.pathname) || actions2.length !== 1 || actions2[0] !== "home" || identities.length !== 1 || !/^[A-Za-z0-9+/]{4,160}={0,2}$/.test(identities[0])) unsupported();
@@ -47891,9 +48067,9 @@ function actionRevokeKey({ target, id: id2 }) {
   openModal("撤销 AI 凭证", `<p class="revoke-context">撤销「${e(target.dataset.name)}」后凭证立即失效，已有数据保留。</p><form id="revoke-form" data-id="${e(id2)}">${formEnd("确认撤销")}</form>`);
 }
 async function actionCopyToken({}) {
-  const token = $("#created-token").textContent;
+  const token2 = $("#created-token").textContent;
   try {
-    await navigator.clipboard.writeText(token);
+    await navigator.clipboard.writeText(token2);
     toast("凭证已复制，请在安全位置保存。");
   } catch {
     const range2 = document.createRange();
@@ -51623,11 +51799,11 @@ async function toggleTask(button3) {
     if (!node3.isConnected) return;
     const route2 = (task.kind === "future" ? "/unscheduled-todos/" : "/todos/") + encodeURIComponent(task.id);
     if (task.kind === "future" && !task.completed) {
-      const offline = getOfflineRuntime(), token = offline?.captureRateLimitContext?.();
+      const offline = getOfflineRuntime(), token2 = offline?.captureRateLimitContext?.();
       const { todo, source, next } = await apiNetwork(route2 + "/complete-today", { method: "POST", body: { date: bjtDate(), version: task.version } });
       assertNoteScope(entry.session);
       try {
-        await offline?.acceptMovedTodo?.({ source, todo }, token);
+        await offline?.acceptMovedTodo?.({ source, todo }, token2);
       } catch {
       }
       assertNoteScope(entry.session);
