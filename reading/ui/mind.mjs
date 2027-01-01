@@ -208,5 +208,10 @@ export function createMind({ui,preferences:prefs,remote,store,books=()=>[]}){
     const choice=guideFeedback(question);
     return choice&&feedbackCard(prefs,book,choice);
   }
-  return {feedback,refresh,manage,learn,enrich,guide,command,stamp,reset};
+  function canRelate(book,quote){
+    if(!prefs.verified()||settings().quiet)return false;
+    return !!selectContext({settings:{...settings(),style:''},book,quote,question:'结合我已授权的个人记录',
+      memories:memories().map(r=>r.value).filter(m=>m.kind!=='阅读偏好'),recent:recent()});
+  }
+  return {canRelate,feedback,refresh,manage,learn,enrich,guide,command,stamp,reset};
 }

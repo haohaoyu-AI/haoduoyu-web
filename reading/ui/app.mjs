@@ -140,13 +140,25 @@ async function request(path,options={},consume){
     for(const source of sources)source.removeEventListener('abort',cancel);
   }
 }
-async function callCloud(path,body){
-  const options=body?{method:'PUT',slow:true,body:JSON.stringify(body)}:{slow:true};
+async function callCloud(path,body,keepalive=false){
+  const options=body?{method:'PUT',slow:true,keepalive,body:JSON.stringify(body)}:{slow:true};
   return request(path,options,async response=>{
     if(!response.ok)throw Object.assign(new Error('暂时没有同步上'),{full:response.status===507});
     const result=await response.json();
     return path==='records'?{version:response.headers.get('x-reading-version'),records:result.records}:result;
   });
+}
+async function guideArchive(data){
+  try{
+    return await request('guide',{method:'PUT',body:JSON.stringify(data)},async response=>{
+      if(!response.ok)throw new Error('译注暂时无法同步');
+      return response.json();
+    });
+  }catch(error){
+    if(error instanceof TypeError&&ui.readingCsrf()&&preferences?.synced('deskControls')&&
+      preferences.get('deskControls')?.guide!==false)error.offline=true;
+    throw error;
+  }
 }
 async function remote(path,options){
   return request(path,options,async response=>{
@@ -187,14 +199,14 @@ function collect(){
 function displayPercent(progress){return progress===100?100:Math.min(99.9,Math.max(.1,Math.round(progress*10)/10));}
 function showResume(){
   const box=$('resume');
-  const recent=shelf.find(b=>category(b)==='在读'&&b.now.progress>0&&b.now.progress<100&&b.now.at);
+  const recent=shelf.find(b=>b.now.at&&b.now.progress<100&&(category(b)==='在读'||!b.manual&&sync.read(b.id).anchor?.length));
   box.hidden=organizer.active()||!recent||!!query.value||filter!=='全部';
   box.replaceChildren();
   if(box.hidden)return;
   const link=button('',()=>choose(recent),'resume');
   const art=jacket(recent);
   covers(recent,art);
-  link.append(art,el('strong',recent.short),el('small',displayPercent(recent.now.progress)+'%'),el('span','接着读 ›'));
+  link.append(art,el('strong',recent.short),el('small',displayPercent(recent.now.progress)+'%'),el('span','继续阅读 ›'));
   box.append(link);
 }
 const today=at=>new Date(at+8*3600000).toISOString().slice(0,10);
@@ -394,7 +406,7 @@ function comeBack(){
   if(lastFocus)Array.from(root.querySelectorAll('.open')).find(b=>b.dataset.book===lastFocus)?.focus({preventScroll:true});
   void countOwn().then(draw);
 }
-function fromReader(){comeBack();cloud?.soon(1200);}
+function fromReader(){comeBack();cloud?.soon(0);}
 const choose=book=>book.bodyless?showRecord(book):open(book);
 // 没有正文的书：先看封面、进度、划线和想法，再决定去不去微信读书接着读。
 const recordSource=(book,item,chapter)=>({bookId:book.id,title:book.title,author:book.author||'',chapter:Math.max(0,chapter?.index||0),
@@ -628,6 +640,8 @@ async function open(book,file,source){
       book=shelf.find(b=>b.id===book.id)||book;
     }
     signal.throwIfAborted();
+    // 新设备点书很快时，给已经发出的首次进度同步一点时间，离线也能打开。
+    if(cloud)await Promise.race([cloud.pending(),new Promise(resolve=>setTimeout(resolve,700))]);
     await sync.look(book.id).catch(()=>{});
     signal.throwIfAborted();
     const pending=sync.read(book.id);
@@ -661,7 +675,7 @@ async function open(book,file,source){
     mark(!switching&&!resume);
     // 原件交给阅读器后，返回键应退出阅读，不能再由加载框中止 PDF。
     finishOpening();
-    const ready=reader.open(book,doc,controller,source,exact?.source);
+    const ready=reader.open(book,doc,controller,source,exact);
     clock?.look();
     if(source){
       const found=await ready;
@@ -733,7 +747,7 @@ async function bootstrap(){
   await preferences.init();
   const settings=await store.get('prefs','reader');
   if(locked)return;
-  sync=createSync({store,remote,notify,redraw:draw,enabled:settings?.progressSync!==false,cloud:session.sync!==false,scope:session.scope,moved:()=>cloud?.soon(document.hidden?0:90000)});
+  sync=createSync({store,remote,notify,redraw:draw,enabled:settings?.progressSync!==false,cloud:session.sync!==false,scope:session.scope,moved:id=>cloud?.progress(id)});
   let generation=0;
   ui.readingCsrf=()=>locked||document.hidden||app.dataset.checking?null:session.csrf;
   async function check(signal,memory){
@@ -762,7 +776,7 @@ async function bootstrap(){
   companion=createCompanion({ui,review,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});
   covers=createCovers({store,request,range:partsOf,signal:ui.signal});
   organizer=createOrganizer({ui,preferences,draw,all:()=>shelf,render:card,choose,cover:covers,read:choice});
-  reader=createReader({ui,owner:()=>ui.readingCsrf()?session.scope:null,clock:()=>clock,syncState:()=>cloud?.state(),redraw:draw,chat,mind,sync,settings,preferences,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),gathered,leave:fromReader,back:onBack||(()=>history.back()),
+  reader=createReader({ui,archive:guideArchive,owner:()=>ui.readingCsrf()?session.scope:null,clock:()=>clock,syncState:()=>cloud?.state(),redraw:draw,chat,mind,sync,settings,preferences,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),gathered,leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
   if(!widget)clock=createTimer({ui,scope:session.scope,csrf:()=>session.csrf,embedded:!!onBack,shown:()=>!paused&&!!reader.active(),
     // 正文上不弹东西：手机上把收着的栏露出来，按钮自己写着「到点」。在书架上才用一行小字。
@@ -771,7 +785,18 @@ async function bootstrap(){
       else if(!paused)notify('定时到了，读了 '+time);
       try{navigator.vibrate?.([120,80,120]);}catch{/* 不让震就算了 */}
     }});
-  const closeReading=()=>clock?.stop()??Promise.resolve('idle');
+  function finishProgress(){
+    if(locked)return;
+    reader?.remember();
+    sync.hold();
+    return cloud?.sendLast();
+  }
+  const closeReading=async()=>{
+    const timer=clock?.stop()??Promise.resolve('idle');
+    const saving=finishProgress();
+    if(saving)await Promise.race([saving,new Promise(resolve=>setTimeout(resolve,1600))]);
+    return timer;
+  };
   window.addEventListener('reading-close',closeReading,{signal:ui.signal});
   window.addEventListener('pagehide',closeReading,{signal:ui.signal});
   if(!onBack){
@@ -975,6 +1000,7 @@ async function bootstrap(){
   // 收起内容，回来核对过登录才放出来。电脑上两个标签页来回看，离开不久的就不遮，核对照做；别处退出登录时那边会马上告诉这里。
   let left=0;
   function cover(event){
+    finishProgress();
     mind?.reset();
     cloud?.flush();
     generation++;
@@ -1060,6 +1086,7 @@ return {back,destroy,
     paused=true;
     mind?.reset();
     reader?.pause();
+    finishProgress();
     ui.app.dataset.paused='true';
     cloud?.flush();
   },

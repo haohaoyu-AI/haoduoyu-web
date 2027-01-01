@@ -1,3 +1,4 @@
+import {addSpot,removeSpot} from './bookmark-actions.mjs';
 // node tests/windows-browser.mjs  同一个浏览器开两个窗口看同一本书，另一台读到的位置不能丢。先 node build.mjs。全是合成的。
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -25,6 +26,8 @@ async function turn(page,n){
   await page.click('#toc');
   await page.locator('#panel').getByText(chapters[n-1]).click();
   await page.getByRole('heading',{name:chapters[n-1]}).waitFor();
+  // 目录打开只算临时跳转，明确留下才代表真的读到这里。
+  await page.getByRole('button',{name:'不用回去',exact:true}).click();
   await page.waitForTimeout(1000);
 }
 // 来回切一下网络，让它马上同步一次。
@@ -57,7 +60,7 @@ try{
   {
     const {desktop,phone,old,end}=await scene();
     // 第一轮走过以后两台都在第 6 章附近，旧窗口往回翻到第 3 章。
-    await old.click('#mark-spot');
+    await addSpot(old);
     await old.waitForSelector('#mark-spot[aria-pressed="true"]');
     await turn(old,3);await leave(old);
     const next=await open(desktop);
@@ -71,8 +74,7 @@ try{
     await last.getByRole('heading',{name:chapters[2]}).waitFor();
     assert.equal(await ask(last).isVisible(),false,'回读不再问');
     // 主动点旧书签仍然跳到书签，不受普通续读的时间判断影响。
-    await last.click('#toc');
-    await last.locator('#panel').getByRole('tab',{name:/^书签/}).click();
+    await last.click('#mark-spot');
     await last.locator('#panel .contents-go').filter({hasText:chapters[1]}).first().click();
     await last.getByRole('heading',{name:chapters[1]}).waitFor();
     await end();

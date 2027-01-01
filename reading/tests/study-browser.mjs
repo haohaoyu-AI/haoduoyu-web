@@ -165,7 +165,9 @@ try{
   await btn(p,'关闭小书童').click();
   await clickLine(p,4);
   await selectText(p,4,0,9);
-  await p.click('#mark-spot');
+  await p.locator('.pick-menu:not([hidden]) [data-act=pin]').click();
+  await selectText(p,4,0,9);
+  await p.locator('.pick-menu:not([hidden]) [data-act=star]').click();
   await p.locator('#mark-spot[aria-pressed=true]').waitFor();
   await p.click('#reader-tutor');
   await ask(p,'这段话是什么意思？',1);
@@ -217,7 +219,7 @@ try{
   assert.equal(await b.locator('#recall').isVisible(),false);
   await shot(b,'09-mobile-pin');
   await b.click('#mark-spot');
-  await b.locator('#panel').getByText(/^取消书签 · 江上的风/).waitFor();
+  await b.locator('#panel').getByText(/^江上的风/).first().waitFor();
   await b.click('#close');
   await b.click('#reader-tutor');await ask(b,'苏轼是谁？',1);
   await b.locator('.person-page').waitFor();
@@ -254,7 +256,7 @@ try{
   await b.getByText(/^已记住这句话/).waitFor();
   assert.ok(!await b.locator('#library').evaluate(e=>e.scrollWidth>innerWidth+1));
   await b.click('#mark-spot');
-  const here=b.locator('#panel').getByText(/^取消书签 · /);
+  const here=b.locator('#panel .contents-off');
   await here.first().waitFor();
   assert.equal(await here.count(),1,'同一句选区和原书签在同一位置');
   await here.first().click();

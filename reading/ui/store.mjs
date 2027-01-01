@@ -230,7 +230,9 @@ export function createSync({store,remote,notify,redraw,cloud=true,enabled=true,m
   // 等云盘回话的工夫，本人又在这本上翻过（这一页或另一页），就不能拿云端那份盖掉，记在旁边由本人选。
   function adopt(id,place,fresh,at=read(id).updatedAt){
     if(stopped)return false;
-    if(id===active){
+    if(id===active&&place.anchor&&place.updatedAt>(read(id).readAt??read(id).updatedAt)&&read(id).updatedAt<=at){
+      notify('另一台设备有更新的续读位置，点书签可回到原句');
+    }else if(id===active){
       // 眼前不挪，但别的设备读到哪、最远读到哪要先记下，下次打开时才问得出来。
       const now=read(id),far=now.reach,to=place.reach,other=fresh&&place.other,seen=joinSeen(now.seen,place.seen),further=to&&(!far||to.chapter+to.offset>far.chapter+far.offset);
       if(other||further||seen!==(now.seen||''))

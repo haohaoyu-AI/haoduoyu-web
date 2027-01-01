@@ -16,7 +16,7 @@ export function guideSettings(value={}){
   const old=value?.mode;
   const chosen=kinds.filter(k=>Array.isArray(value?.chosen)&&value.chosen.includes(k));
   const mode=!old||old==='混合'?'混合':kinds.includes(old)||old==='自定义'||old==='自选'?'自选':'智能';
-  return {mode,chosen:kinds.includes(old)?[old]:chosen.length?chosen:mode==='混合'?['逐句翻译']:kinds.slice(1),
+  return {preload:value?.preload!==false,mode,chosen:kinds.includes(old)?[old]:chosen.length?chosen:mode==='混合'?['逐句翻译']:kinds.slice(1),
     alternate:kinds.filter(k=>Array.isArray(value?.alternate)&&value.alternate.includes(k)),
     tone:Object.hasOwn(colors,value?.tone)?value.tone:undefined,
     level:Object.hasOwn(levels,value?.level)?value.level:'适中',custom:String(value?.custom||'').slice(0,180),
@@ -142,8 +142,29 @@ export function guideControls({settings,save,parallel,ask,close,tone,allowed=tru
   input.maxLength=180;
   input.value=state.supplement?state.custom:'';
   input.oninput=()=>patch({custom:input.value,supplement:true});
+  row('提前准备下一章',['开启','关闭'],v=>(v==='开启')===state.preload,v=>patch({preload:v==='开启'}));
+  box.append(el('small','读到 70% 后只提前一章，使用现有订阅额度。'));
+  const chapters=parallel.enabled()&&parallel.progress?.();
+  if(chapters){
+    const status=el('div',null,'guide-actions guide-progress');
+    for(const [index,part] of chapters.entries()){
+      if(!part||!part.total)continue;
+      const name=index?'下章':'本章',label=el('div',null,'guide-meter');
+      const meter=el('progress');
+      meter.max=part.total;
+      meter.value=part.done;
+      meter.setAttribute('aria-label',name+'陪读进度');
+      label.append(el('b',name+' '+Math.floor(100*part.done/part.total)+'%'),
+        el('span',part.done+' / '+part.total+' 句'),meter);
+      status.append(label);
+    }
+    status.append(button('重新生成本章',()=>{close();void parallel.clear(true);}),button('清除本章陪读',()=>{if(confirm('清除已保存的本章译注？')){close();void parallel.clear(false);}}));
+    status.append(el('small','更改偏好保留旧稿。整章陪读不使用个人记忆。'));
+    box.prepend(status);
+  }
   const actions=el('div',null,'guide-actions');
   actions.append(el('small','仅对这本书生效'));
+  if(allowed&&!parallel.enabled())actions.append(button('开启陪读',()=>{close();toggle();}));
   if(parallel.enabled())actions.append(button(parallel.paused()?'继续':'暂停',()=>{parallel.pause();close();}));
   if(allowed)actions.append(button('跟段详讲',()=>{close();ask('讲书');}));
   actions.append(button('完成',close,'primary'));

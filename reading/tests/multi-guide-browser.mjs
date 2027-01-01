@@ -89,7 +89,7 @@ try{
       }
       assert.equal(geometry.pose,'sit');
       assert.deepEqual(rows,notes);
-      assert.equal(tutor.asked.length,1);
+      assert.equal(tutor.asked.filter(r=>/【\d+】[^\n]*州试/u.test(r.body.quote)).length,1,'首句只生成一次');
       if(width===1440){
         for(let i=0;i<3;i++){
           await page.locator('.guide-note').nth(i).click();
