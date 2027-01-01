@@ -47,7 +47,7 @@ export function guideManager(prefs,book,books=[]){
   }
   scope.value=book||'all';
   box.classList.add('guide-manager');
-  box.append(el('summary','我的陪读偏好'),el('p','只影响智能陪读。每项单独保存，本书未设置的项目跟随所有书籍。'),scope,message,rows);
+  box.append(el('summary','我的陪读偏好'),el('p','影响智能陪读和智能补充。每项单独保存，本书未设置的项目跟随所有书籍。'),scope,message,rows);
   function render(){
     rows.replaceChildren();
     const id=scope.value;

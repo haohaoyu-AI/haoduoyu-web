@@ -68,3 +68,6 @@
 .guide-manager select{max-width:100%;min-width:0;min-height:36px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:4px}
 .guide-manager label select{max-width:62%}
 .answers .mind-item button{padding:4px 8px;min-height:40px}
+.guide-tabs button:first-child{flex-basis:100%}
+#text .guide-note[data-category=音]{color:#65469a}
+[data-theme=night] #text .guide-note[data-category=音]{color:#cfb4ff}

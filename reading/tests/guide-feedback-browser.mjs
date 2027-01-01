@@ -7,7 +7,7 @@ import {startPreview} from '../preview.mjs';
 
 const dir=process.argv[2]||'artifacts/guide-feedback';
 await mkdir(dir,{recursive:true});
-const answer=(_,body)=>body.quote.match(/【\d+】/g)?.map(id=>id+'略').join('\n')||'以后多翻译翻译';
+const answer=(_,body)=>body.quote.match(/【\d+】/g)?.map(id=>id+(body.question.includes('自选＋智能补充')?'译 日暮归来。':'略')).join('\n')||'以后多翻译翻译';
 const {origin,drive,tutor,env,close}=await startPreview(0,{answer});
 const browser=await chromium.launch({args:['--disable-gpu']});
 const titles=['北宋行记','江南杂记'],errors=[],log=[];
