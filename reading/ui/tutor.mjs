@@ -586,7 +586,7 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
         if(talk)talk.hidden=!location.atEnd?.();
         topics.replaceChildren();
         if(!point||ui.app.dataset.topics==='off'||start||list.childElementCount){topics.hidden=true;return;}
-        const rows=[...location.list()].sort((a,b)=>a.paragraph-b.paragraph);
+        const rows=location.list().filter(r=>r.chapter===point.chapter).sort((a,b)=>a.paragraph-b.paragraph);
         const idx=rows.findIndex(r=>r.chapter===point.chapter&&r.paragraph===point.paragraph);
         const previousText=idx>0?rows[idx-1].quote:'';
         const opening=buildOpening({
@@ -594,7 +594,8 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
           annotations:typeof annotations==='function'?annotations():[],
           previousText,
           notes:typeof marks==='function'?marks(point):Array.isArray(marks)?marks:[],
-          guidePick:pinned,
+          guidePick:point.gloss&&pinned&&point.chapter===pinned.chapter&&point.paragraph===pinned.paragraph&&
+            point.start===pinned.start&&point.quote===pinned.quote?pinned:null,
           bookTitle:source.title
         });
         if(!opening){topics.hidden=true;return;}

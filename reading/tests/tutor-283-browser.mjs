@@ -12,6 +12,8 @@ const script=(await build({stdin:{resolveDir:fileURLToPath(base),contents:`
   import {createUI} from './common.mjs';
   import {createChat} from './chat.mjs';
   import {createTutor} from './tutor.mjs';
+  import {inlineTranslation} from './inline-translation.mjs';
+  window.inlineTranslation=inlineTranslation;
   import {createNotebook} from './notebook.mjs';
   const root=document.body.attachShadow({mode:'open'});
   root.innerHTML='<style>'+window.css+'</style><main id="reading-app"><p id="toast" hidden></p><dialog id="panel"><button id="close"></button><div id="panel-body"></div></dialog></main>';
@@ -138,5 +140,42 @@ for(const {name,width,height,mobile} of [
     assert.equal(await page.evaluate(()=>window.mindCalls),1,'点联系自己后才按授权走 mind.enrich');
     assert.ok(posts[0].memory,'应携带授权记忆版本');
     assert.equal(await box.locator('.tutor-opening').isHidden(),true,'开始聊天后应收起推荐');
+  });
+}
+
+for(const choice of ['原句','另一段','跨章同句']){
+  test('从音进入再选择'+choice+'，推荐和实际发送的原文只跟随当前选句',async t=>{
+    const {page,box,posts}=await openHarness(t,{width:1280,height:800});
+    const old='岸边泊着一只船。',other='渔民收起了渔网。';
+    await page.evaluate(({old,other})=>{
+      const pick={chapter:1,chapterTitle:'渡口',paragraph:0,start:0,quote:old,kind:'音',gloss:'音 · 泊读 bó'};
+      const rows=[{chapter:1,chapterTitle:'渡口',paragraph:1,start:0,quote:other},
+        {chapter:2,chapterTitle:'归途',paragraph:0,start:0,quote:old}];
+      const text=document.createElement('article');
+      text.innerHTML='<p><span data-covered data-gloss="音 · 泊读 bó"><button class="guide-note" data-label="音" data-note="泊读 bó"></button></span></p>';
+      text.querySelector('span').prepend(old);
+      document.body.shadowRoot.append(text);
+      const inline=inlineTranslation({text,cacheScope:()=>({chapter:1}),screen:()=>({top:-Infinity,bottom:Infinity})});
+      tutor.open({kind:'book',guidePick:pick,source:{bookId:'local-283',title:'岸边',chapter:1,chapterTitle:'渡口',offset:0,quote:''},
+        annotations:inline.annotations,location:{list:()=>rows,update(){},light(){},listen(){}}});
+    },{old,other});
+    const first=box.locator('.tutor-opening-questions button').first();
+    assert.match(await first.innerText(),/为什么这里这样读/);
+    if(choice!=='原句'){
+      await box.getByLabel('切换当前段落').click();
+      await box.locator('.point-options button').nth(choice==='另一段'?1:2).click();
+      assert.doesNotMatch(await first.innerText(),/读/);
+      assert.doesNotMatch(await box.locator('.tutor-opening').innerText(),/泊读|追问 · 音/);
+    }
+    const selected=choice==='另一段'?other:old;
+    assert.equal(await box.locator('.tutor-opening-quote').innerText(),selected);
+    await first.click();
+    await box.getByText('这是结合原文的回答。').waitFor();
+    assert.equal(posts.length,1);
+    assert.ok(posts[0].quote.includes(selected));
+    if(choice==='另一段')assert.ok(!posts[0].quote.includes(old));
+    assert.equal(posts[0].question.includes('「音」'),choice==='原句');
+    assert.equal(posts[0].quote.includes('泊读'),choice==='原句');
+    assert.equal(posts[0].chapterTitle,choice==='跨章同句'?'归途':'渡口');
   });
 }

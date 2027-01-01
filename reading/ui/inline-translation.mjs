@@ -314,12 +314,12 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
     schedule();
   }
   function annotations(){
-    const area=screen();
+    const area=screen(),index=cacheScope?.()?.chapter;
     const lines=Array.from(text.querySelectorAll('p'));
     return Array.from(text.querySelectorAll('[data-covered][data-gloss]')).filter(span=>{
       const rect=span.getBoundingClientRect();
       return rect.bottom>(area?.top??0)&&rect.top<(area?.bottom??innerHeight);
-    }).map(span=>({paragraph:lines.indexOf(span.parentElement),quote:span.textContent,gloss:span.dataset.gloss,
+    }).map(span=>({chapter:index,paragraph:lines.indexOf(span.parentElement),quote:span.textContent,gloss:span.dataset.gloss,
       items:Array.from(span.querySelectorAll('.guide-note'),note=>({kind:note.dataset.label,text:note.dataset.note}))}));
   }
   async function clear(regenerate){
