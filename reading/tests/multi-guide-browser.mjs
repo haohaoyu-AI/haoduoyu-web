@@ -1,3 +1,4 @@
+import {openGuide} from './open-guide.mjs';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
@@ -67,7 +68,7 @@ try{
         await page.locator('[data-theme=night]').first().waitFor({state:'attached'});
       }
       const original=await page.locator('#text').textContent();
-      await page.locator('#guide-options').click();
+      await openGuide(page);
       for(const name of ['自选内容','逐句翻译','完成'])await page.getByRole('button',{name,exact:true}).click();
       await page.locator('#translate').click();
       await page.mouse.move(1,1);

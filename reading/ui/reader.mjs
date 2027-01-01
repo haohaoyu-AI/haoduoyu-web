@@ -760,6 +760,10 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     press=setTimeout(()=>{if(current?.ready&&textual()){long=true;configure(true);}},520);
   };
   companionButton.onpointerup=companionButton.onpointerleave=companionButton.onpointercancel=cancelPress;
+  // 长按弹窗后松手，阻止浏览器把合成点击送到刚出现的遮罩。
+  companionButton.addEventListener("touchend",event=>{
+    if(long&&event.cancelable)event.preventDefault();
+  },{passive:false,signal});
   companionButton.oncontextmenu=e=>e.preventDefault();
   companionButton.onclick=e=>{
     cancelPress();
