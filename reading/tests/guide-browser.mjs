@@ -44,7 +44,6 @@ try{
       await page.goto(origin+'/reading/');
       for(const [i,[title,,expected]] of books.entries()){
         await open(title);
-        await openGuide(page);await option('智能陪读').click();await option('完成').click();
         if(title==='山中札记'){
           await openGuide(page);
           await panel.getByLabel('自定义陪读').fill('以后多翻译些');

@@ -733,9 +733,9 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
   const guide=()=>guideSettings(prefs.guides?.[current.book.id]);
   const {attend}=kitten($('reader-tutor'),{signal});
   let appliedBias='';
-  const bias=()=>preferences&&current&&guide().mode!=='自选'?guideBias(preferences,current.book.id):'';
+  const bias=()=>preferences&&current&&guide().mode==='智能'?guideBias(preferences,current.book.id):'';
   function preferencesChanged(){
-    if(!current?.ready||!parallel.enabled()||guide().mode==='自选')return;
+    if(!current?.ready||!parallel.enabled()||guide().mode!=='智能')return;
     const next=bias();
     if(next===appliedBias)return;
     appliedBias=next;

@@ -9,14 +9,14 @@ const browser=await chromium.launch();
 try{
   for(const width of [1280,360]){
     const context=await browser.newContext({viewport:{width,height:640},isMobile:width===360,hasTouch:width===360});
-    async function open(restore=false,hybrid=false){
+    async function open(restore=false){
       const page=await context.newPage();
       page.setDefaultTimeout(4000);
       await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:
         '<meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>p{height:800px;margin:0}</style><button></button><article><p>甲。</p><p>乙。丙。丁。</p><p>戊。</p><p>己。</p></article>'}));
       await page.goto('https://synthetic.invalid/');
       await page.addScriptTag({content:bundle.outputFiles[0].text});
-      await page.evaluate(({restore,hybrid})=>{
+      await page.evaluate(restore=>{
         const text=document.querySelector('article'),button=document.querySelector('button');
         window.calls=[];
         window.account='one';
@@ -24,12 +24,12 @@ try{
           cacheScope:()=>account&&({scope:account,bookId:'book',chapter:0}),
           enrich:fields=>({fields,consent:{valid:()=>true}}),
           chat:{model:()=>window.privateMode?'cli-sol':'mock',ask:(fields,options)=>new Promise((resolve,reject)=>calls.push({fields,options,resolve,reject}))},
-          context:()=>({}),settings:()=>window.smart?{mode:'智能'}:({mode:hybrid?'混合':'自选',chosen:['逐句翻译']}),
+          context:()=>({}),settings:()=>window.smart?{mode:'智能'}:({mode:'自选',chosen:['逐句翻译']}),
           screen:()=>({lines:text.children,first:0,top:0,bottom:innerHeight})});
         window.move=i=>{text.children[i].scrollIntoView();ui.schedule(0);};
         if(restore){ui.restore();ui.reset();ui.prepare();move(1);}
         else ui.toggle();
-      },{restore,hybrid});
+      },restore);
       return page;
     }
     const page=await open();
@@ -103,24 +103,6 @@ try{
     assert.equal(await next.evaluate(()=>JSON.stringify(localStorage).includes('私密样例')),false);
     await next.evaluate(()=>{account=null;ui.schedule(0);});
     await next.locator('.guide-note').waitFor({state:'detached'});
-    const mix=await open(false,true);
-    await mix.waitForFunction(()=>calls.length===1);
-    await mix.evaluate(()=>move(1));
-    await mix.waitForFunction(()=>calls.length===2);
-    assert.ok(await mix.evaluate(()=>calls[0].options.stop.aborted));
-    await mix.evaluate(()=>calls[1].resolve({text:'【1】译 二｜解 段中误解｜拓 新知\n【2】译 三｜拓 新知\n【3】音 缺译'}));
-    await mix.waitForFunction(()=>calls.length===3);
-    assert.equal(await mix.evaluate(()=>calls[2].fields.quote.split('【')[1]),'1】丁。 （段末）');
-    await mix.evaluate(()=>calls[2].resolve({text:'【1】译 四'}));
-    await mix.waitForFunction(()=>document.querySelectorAll('[data-gloss]').length===3);
-    assert.deepEqual(await mix.locator('.guide-note').evaluateAll(ns=>ns.map(n=>n.dataset.note)),['二','新知','三','四']);
-    await mix.close();
-    const reopened=await open(true,true);
-    await reopened.waitForFunction(()=>document.querySelectorAll('[data-gloss]').length===3);
-    assert.equal(await reopened.evaluate(()=>calls.length),0);
-    await reopened.evaluate(()=>{move(2);ui.resumeOnScroll();});
-    await reopened.waitForFunction(()=>calls.length===1);
-    assert.match(await reopened.evaluate(()=>calls[0].fields.quote),/【1】戊/);
     await context.close();
     console.log(width,'滚动取消、补漏、重开、失败跳过、账号隔离通过');
   }
