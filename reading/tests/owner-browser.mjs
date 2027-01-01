@@ -1,3 +1,4 @@
+import {addSpot,removeSpot} from './bookmark-actions.mjs';
 // node tests/owner-browser.mjs [截图目录]  一百来本书的书架，从头到尾用一遍。站内弹层和独立页都走。先 node build.mjs。书和划线全是现编的。
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
@@ -129,7 +130,7 @@ async function walk(name,width,height,{mobile=false,inside=false}={}){
   await page.locator('.tutor:not([hidden]) header .control').click();
   await page.locator('#reader-notes').click();
   await page.locator('dialog.companion[open]').getByRole('button',{name:'关闭',exact:true}).click();
-  await page.click('#mark-spot');
+  await addSpot(page);
   assert.equal(await page.locator('#mark-spot').getAttribute('aria-pressed'),'true');
   const place=await title(),line=(await firstWord()).line;
   await page.waitForTimeout(1200);
@@ -184,8 +185,8 @@ async function walk(name,width,height,{mobile=false,inside=false}={}){
   await card(longBook,there).filter({hasText:/\d%/}).waitFor();
   await card(longBook,there).click();
   await there.locator('#text h1',{hasText:place}).waitFor();
-  await there.click('#toc');
-  await there.locator('#panel').getByRole('tab',{name:/^书签\s*1$/}).waitFor();
+  await there.click('#mark-spot');
+  await there.locator('#panel .contents-off').waitFor();
   await there.screenshot({path:dir+'/'+name+'-另一台.png'});
   assert.deepEqual(errors,[]);
   await other.close();

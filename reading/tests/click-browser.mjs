@@ -1,3 +1,4 @@
+import {addSpot,removeSpot} from './bookmark-actions.mjs';
 // node build.mjs && node tests/click-browser.mjs  点一下正文不变色、不影响书签；选中一句才记那一句。鼠标和触屏各走一遍，书是现编的。
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -45,13 +46,12 @@ async function walk(touch){
   assert.equal(await page.locator('.pick-menu:not([hidden])').count(),0);
   if(touch&&await page.locator('#reader').getAttribute('data-bars')==='off')await tap(3);
   // 没选字：记这一屏，不是刚点过的那句。
-  await page.click('#mark-spot');
+  await addSpot(page);
   await page.getByText('已加书签',{exact:true}).waitFor();
   const [screen]=await notes(page);
   assert.equal(screen.precise,false);
   assert.match(screen.quote,/^第1段先说/,'记的是这一屏的开头');
-  await page.click('#mark-spot');
-  await page.getByText('已取消书签',{exact:true}).waitFor();
+  await removeSpot(page);
   assert.equal(await pressed(),'false');
   // 小书童仍知道刚点的是哪一段。
   await tap(3);
@@ -87,31 +87,23 @@ async function walk(touch){
   await page.locator('.pick-menu:not([hidden])').waitFor();
   const chosen=await page.evaluate(()=>String(getSelection()));
   assert.match(chosen,/^第6段/);
-  await page.locator('.pick-menu').getByText('读到这里',{exact:true}).click();
+  await page.locator('[data-act=pin]').click();
   await page.getByText(/^已记住这句话/).waitFor();
-  const saved=(await notes(page)).find(n=>n.precise);
-  assert.equal(saved.quote,chosen,'选中了才记那一句');
-  assert.equal(await pressed(),'true');
+  assert.equal(await pressed(),'false','续读不自动加收藏');
   const pin=()=>page.evaluate(()=>[...CSS.highlights.get('hdy-pin')||[]].map(range=>range.toString()).join(''));
+  assert.equal(await pin(),chosen);
   await page.waitForTimeout(3100);
-  assert.equal(await pin(),chosen,'高亮保留到本人点击');
+  assert.equal(await pin(),'','续读提示三秒淡出');
   await page.locator('#back').click();
   await page.getByRole('button',{name:touch?'阅读《轻触》':'阅读《点一下》',exact:true}).click();
   await page.waitForFunction(()=>CSS.highlights.get('hdy-pin')?.size);
   assert.equal(await pin(),chosen,'再次进书仍有标记');
-  await page.locator('#text p').nth(6).click();
-  assert.equal(await pin(),'');
-  assert.equal((await notes(page)).find(n=>n.precise).quote,chosen,'收起高亮保留书签');
-  await page.locator('#toc').click();
-  const panel=page.locator('#panel');
-  await panel.getByRole('tab',{name:/^书签/}).click();
-  await panel.getByText('读到这里',{exact:true}).first().click();
-  await page.waitForFunction(()=>CSS.highlights.get('hdy-pin')?.size);
-  await page.locator('#toc').click();
-  await panel.getByRole('tab',{name:/^书签/}).click();
-  await panel.getByRole('button',{name:'取消书签',exact:true}).first().click();
-  await page.waitForFunction(()=>!CSS.highlights.get('hdy-pin')?.size);
-  assert.equal(await pin(),'','从目录取消书签后高亮也要消失');
+  await page.locator('#text p').nth(5).evaluate(el=>getSelection().setBaseAndExtent(el.firstChild,0,el.firstChild,8));
+  await page.locator('.pick-menu:not([hidden]) [data-act=star]').click();
+  await page.locator('#mark-spot[aria-pressed=true]').waitFor();
+  assert.equal((await notes(page))[0].quote,lines[5].slice(0,8));
+  await removeSpot(page);
+  assert.equal((await notes(page)).length,0);
   await context.close();
   console.log('✓ '+(touch?'触屏':'鼠标')+'：单击不变色，书签没选字记这一屏、选中才记那句');
 }
