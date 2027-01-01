@@ -715,7 +715,7 @@ export function createReader({ui,chat,mind,sync,settings,preferences,leave,back,
   });
   function switchTranslation(){
     if(!current?.ready||!textual())return;
-    if(!parallel.enabled()&&preferences?.get('deskControls')?.guide===false)return notify('随文陪读已在小书童的书桌关闭');
+    if(!parallel.enabled()&&preferences?.get('deskControls')?.guide===false)return notify('随文陪读已关闭');
     clearRange(text);
     menu.hide();
     parallel.toggle();

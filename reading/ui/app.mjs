@@ -1,4 +1,3 @@
-import {openDesk} from "./desk.mjs";
 export {checkBookCitations} from './check-citations.mjs';
 import {startSkin} from '../../web/core/skin.mjs';
 import {createSync,fileID,openStore} from './store.mjs';
@@ -825,13 +824,7 @@ async function bootstrap(){
   for(const node of [query,$('shelf-cat'),$('shelf-companion'),$('organize'),$('import'),$('discover')])node.disabled=false;
   const napper=$('shelf-cat');
   kitten(napper,{signal:ui.signal});
-  napper.title='小书童的书桌';
   napper.onclick=()=>{
-    if(tutor.close())return;
-    const current=shelf.find(b=>category(b)==='在读'&&b.now.progress>0&&b.now.progress<100&&b.now.at);
-    openDesk({ui,mind,shelf,current,ask,check,chapter:id=>sync.read(id).chapter,preferences});
-  };
-  function ask(){
     if(tutor.close())return;
     tutor.open({kind:'shelf',source:{bookId:'',title:'书房',chapterTitle:'书架',quote:''},
       find:(name,online)=>{
