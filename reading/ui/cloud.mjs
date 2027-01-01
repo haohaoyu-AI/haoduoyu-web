@@ -17,7 +17,7 @@ async function mark(data){
   if(!data)return 'gone';
   const {updated:_,...rest}=data;
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(rest,Object.keys(rest).sort().concat(
-    'quote','bookId','title','author','chapter','chapterTitle','offset','paragraph','gap','start','simplified','from','progress','at'))));
+    'quote','bookId','title','author','chapter','chapterTitle','offset','paragraph','gap','start','length','device','history','simplified','from','progress','at'))));
   return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
 }
 const usable=data=>data&&typeof data==='object'&&data.source&&typeof data.source.bookId==='string'&&typeof data.source.title==='string'&&
@@ -191,10 +191,18 @@ export function createCloud({scope,signal,call,places,busy=()=>false,changed=()=
     due=when;
     timer=setTimeout(()=>{due=0;void run();},ms);
   }
+  // 连续滚动先写本机，停下约一秒就送出。关书或切后台仍走立即同步。
+  let idle;
+  function progress(){
+    clearTimeout(idle);
+    soon(document.hidden?0:90000);
+    if(!document.hidden)idle=setTimeout(()=>{if(due)soon(0);},1050);
+  }
+  signal.addEventListener('abort',()=>clearTimeout(idle),{once:true});
   window.addEventListener('online',()=>soon(800),{signal});
   signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
   // 要离开页面时，有没传的就马上传。
-  return {run,soon,flush:()=>{if(due)void run();},state:()=>({...state}),
+  return {run,soon,progress,pending:()=>running,flush:()=>{if(due)void run();},state:()=>({...state}),
     // 回到书房时看一眼别的设备有没有新的；二十秒内不重复问。
     look:()=>{if(Date.now()-last>20000)return run();}};
 }

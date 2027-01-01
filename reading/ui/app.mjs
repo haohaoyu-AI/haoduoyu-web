@@ -187,14 +187,14 @@ function collect(){
 function displayPercent(progress){return progress===100?100:Math.min(99.9,Math.max(.1,Math.round(progress*10)/10));}
 function showResume(){
   const box=$('resume');
-  const recent=shelf.find(b=>category(b)==='在读'&&b.now.progress>0&&b.now.progress<100&&b.now.at);
+  const recent=shelf.find(b=>b.now.at&&b.now.progress<100&&(category(b)==='在读'||!b.manual&&sync.read(b.id).anchor?.length));
   box.hidden=organizer.active()||!recent||!!query.value||filter!=='全部';
   box.replaceChildren();
   if(box.hidden)return;
   const link=button('',()=>choose(recent),'resume');
   const art=jacket(recent);
   covers(recent,art);
-  link.append(art,el('strong',recent.short),el('small',displayPercent(recent.now.progress)+'%'),el('span','接着读 ›'));
+  link.append(art,el('strong',recent.short),el('small',displayPercent(recent.now.progress)+'%'),el('span','继续阅读 ›'));
   box.append(link);
 }
 const today=at=>new Date(at+8*3600000).toISOString().slice(0,10);
@@ -394,7 +394,7 @@ function comeBack(){
   if(lastFocus)Array.from(root.querySelectorAll('.open')).find(b=>b.dataset.book===lastFocus)?.focus({preventScroll:true});
   void countOwn().then(draw);
 }
-function fromReader(){comeBack();cloud?.soon(1200);}
+function fromReader(){comeBack();cloud?.soon(0);}
 const choose=book=>book.bodyless?showRecord(book):open(book);
 // 没有正文的书：先看封面、进度、划线和想法，再决定去不去微信读书接着读。
 const recordSource=(book,item,chapter)=>({bookId:book.id,title:book.title,author:book.author||'',chapter:Math.max(0,chapter?.index||0),
@@ -628,6 +628,8 @@ async function open(book,file,source){
       book=shelf.find(b=>b.id===book.id)||book;
     }
     signal.throwIfAborted();
+    // 新设备点书很快时，给已经发出的首次进度同步一点时间，离线也能打开。
+    if(cloud)await Promise.race([cloud.pending(),new Promise(resolve=>setTimeout(resolve,700))]);
     await sync.look(book.id).catch(()=>{});
     signal.throwIfAborted();
     const pending=sync.read(book.id);
@@ -661,7 +663,7 @@ async function open(book,file,source){
     mark(!switching&&!resume);
     // 原件交给阅读器后，返回键应退出阅读，不能再由加载框中止 PDF。
     finishOpening();
-    const ready=reader.open(book,doc,controller,source,exact?.source);
+    const ready=reader.open(book,doc,controller,source,exact);
     clock?.look();
     if(source){
       const found=await ready;
@@ -733,7 +735,7 @@ async function bootstrap(){
   await preferences.init();
   const settings=await store.get('prefs','reader');
   if(locked)return;
-  sync=createSync({store,remote,notify,redraw:draw,enabled:settings?.progressSync!==false,cloud:session.sync!==false,scope:session.scope,moved:()=>cloud?.soon(document.hidden?0:90000)});
+  sync=createSync({store,remote,notify,redraw:draw,enabled:settings?.progressSync!==false,cloud:session.sync!==false,scope:session.scope,moved:()=>cloud?.progress()});
   let generation=0;
   ui.readingCsrf=()=>locked||document.hidden||app.dataset.checking?null:session.csrf;
   async function check(signal,memory){
