@@ -8,7 +8,7 @@ export const names={
 const errors={
   VALIDATION_ERROR:'这段文字里有不支持的隐藏字符，换一段再试',
   CHAT_DEVICE:'这台设备还没开通鱼搭子聊天。回工作台点「鱼搭子」开通一次，就能问了',
-  CHAT_GRANT:'设备授权有变化，请再点一次',
+  DESK_DISABLED:'这项功能已在小书童的书桌关闭',CHAT_GRANT:'设备授权有变化，请再点一次',
   CHAT_OFFLINE:'这个模型现在不在线，换一个再问',CHAT_BUSY:'上一句还在回答，等它答完再问',
   CHAT_TOO_LONG:'这段太长了，少选一点再问',BUDDY_CHAT_CLOSED:'鱼搭子聊天还没开启'
 };
@@ -21,6 +21,7 @@ const failures={
 const fault=(message,more)=>Object.assign(new Error(message),{friendly:true,...more});
 
 // path 接在书房这个口后面：查一条带 ?id=，另有 /ready 和 /cancel。带 seen 的查询服务端会等几秒，所以多给些时间。
+export {request as readerRequest};
 async function request(signal,grant,path='',body){
   const controller=new AbortController(),abort=()=>controller.abort();
   signal.throwIfAborted();
@@ -242,7 +243,7 @@ export function createChat({scope,check,signal}){
       if(age>=245000)pause=Math.min(pause*2,30000);
     }
   }
-  async function send(fields,text,key,{tell,stop,grow,pace,only,privateAnswer,consent,cancelOnAbort=false}){
+  async function send(fields,text,key,{tell,stop,grow,pace,only,privateAnswer,consent,webQuery,cancelOnAbort=false}){
     let entry=receipt.read(key);
     // 只是接着取的，轮到时回执已经没有了，就由本人决定，不替他再问。
     if(!entry&&only){
@@ -269,6 +270,7 @@ export function createChat({scope,check,signal}){
         const recent=grant&&models.length&&Date.now()-loaded<60000;
         const [allowed]=await Promise.all([check(stop,consent?.versions),recent?null:load(),clear()]);
         const engine=model();
+        if(webQuery&&!['cli-astra','cli-sol'].includes(engine))throw fault('联网请先选择 Astra 或 Sol，再重新输入公开关键词');
         if(consent&&!['cli-astra','cli-sol'].includes(engine))throw fault('带个人记忆的提问请选 Codex，或在「性格与记忆」暂停个人记忆',{again:true});
         if(!engine)throw fault('模型直连都不在线，稍后再问',{again:true});
         if(!allowed||stop.aborted)throw fault(navigator.onLine===false?'没有连上网，这次没有发送':'暂时无法确认登录，这次没有发送',{again:true});
@@ -277,7 +279,7 @@ export function createChat({scope,check,signal}){
         try{receipt.write(key,entry);}catch{throw fault('本机存储不可用，没有发送');}
         watch();
         tell('已交给 '+names[engine]+(live?'…':'，通常要等十几秒…'));
-        const put=()=>request(stop,grant,'',{id:entry.id,model:engine,...fields,...(consent?{memory:JSON.stringify(consent.versions)}:{}),...(live?{pace}:{})});
+        const put=()=>request(stop,grant,'',{id:entry.id,model:engine,...fields,...(webQuery?{webOnce:true,webQuery}:{}),...(consent?{memory:JSON.stringify(consent.versions)}:{}),...(live?{pace}:{})});
         try{
           const sent=await put().catch(async error=>{
             // 明确没收下的才会走到这里再交一次，编号不变，不会问两遍。
@@ -306,17 +308,17 @@ export function createChat({scope,check,signal}){
   }
   // fields：书名、章节、摘录、问题。再问同一句时优先用答过的；fresh 只在本人点「重新回答」时用。
   // grow(目前全文)：还没写完时反复调用。pace：quick 短问快答，deep 想深一点。
-  async function ask(raw,{stop=signal,tell=()=>{},fresh=false,grow=()=>{},pace='quick',only=false,privateAnswer=false,consent=null,cancelOnAbort=false}={}){
+  async function ask(raw,{stop=signal,tell=()=>{},fresh=false,grow=()=>{},pace='quick',only=false,privateAnswer=false,consent=null,webQuery=false,cancelOnAbort=false}={}){
     const fields=Object.fromEntries(Object.entries(raw).map(([name,value])=>[name,plain(value)]));
     const text=readingQuestion(fields);
     if(!text)throw fault('这段太长了，少选一点再问');
     const key=await hash(text);
-    if(!fresh&&!privateAnswer){
+    if(!webQuery&&!fresh&&!privateAnswer){
       const old=await answers(scope,{key}).catch(()=>null);
       if(old)return {...old,cached:true};
     }
     // 服务端同一时间只接一句，本页先排好队。取消这一句不影响后面的。
-    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,only,privateAnswer,consent,cancelOnAbort,pace:pace==='deep'?'deep':'quick'});});
+    const turn=queue.catch(()=>{}).then(()=>{stop.throwIfAborted();return send(fields,text,key,{tell,stop,grow,only,privateAnswer,consent,webQuery:!only&&!fresh?webQuery:'',cancelOnAbort,pace:pace==='deep'?'deep':'quick'});});
     if(!receipt.read(key))tell('排队中…');
     else{
       const leave=()=>wanted.delete(key);
@@ -338,4 +340,19 @@ export function createChat({scope,check,signal}){
     return follow(entry,key,tell,stop,grow);
   }
   return {ask,recover,warm,halt,load:()=>load().then(found=>{void warm();return found;}),choose,model,models:()=>models,name:key=>names[key]||key};
+}
+
+// 每次开书只查一次。只认这份文件，网络失败或旧网站都不推断为未开始。
+export async function showStudy(label,id,count,signal){
+  label.textContent='小书童预读状态未知';
+  if(!/^local-[a-f0-9]{64}$/.test(id))return;
+  try{
+    const {study}=await request(signal,'','?study='+id);
+    if(signal.aborted||!study)return;
+    const {state,read,total}=study;
+    if(state==='waiting'){label.textContent='小书童尚未开始预读';return;}
+    if(!Number.isInteger(total)||total<=0||total!==count||!Number.isInteger(read)||read<0)return;
+    if(state==='complete'&&read===total)label.textContent='小书童已读完整本书';
+    if(state==='partial'&&read<total)label.textContent='小书童已预读 '+read+'/'+total+' 章';
+  }catch{/* 保留未知 */}
 }

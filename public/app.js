@@ -1557,8 +1557,8 @@ var init_local_first = __esm({
   "web/core/local-first.mjs"() {
     NAME = "haoduoyu-local-copies", STORE = "copies";
     memory = /* @__PURE__ */ new Map();
-    copyRange = (prefix) => IDBKeyRange.bound(prefix, prefix + "￿");
-    heldKeys = (prefix) => [...memory.keys()].filter((key) => key.startsWith(prefix));
+    copyRange = (prefix2) => IDBKeyRange.bound(prefix2, prefix2 + "￿");
+    heldKeys = (prefix2) => [...memory.keys()].filter((key) => key.startsWith(prefix2));
     localCopies = {
       get: (key) => runCopy("readonly", (store) => store.get(key), () => memory.get(key)),
       put: (key, value) => runCopy("readwrite", (store) => store.put(value, key), () => {
@@ -1567,7 +1567,7 @@ var init_local_first = __esm({
       remove: (key) => runCopy("readwrite", (store) => store.delete(key), () => {
         memory.delete(key);
       }),
-      keys: async (prefix) => await runCopy("readonly", (store) => store.getAllKeys(copyRange(prefix)), () => heldKeys(prefix)) || [],
+      keys: async (prefix2) => await runCopy("readonly", (store) => store.getAllKeys(copyRange(prefix2)), () => heldKeys(prefix2)) || [],
       // 同一事务里只保留旧版混存的待发作业，清理中途关页也不会先删后丢。
       clearDiary: () => {
         const pending = (row) => row?.waits?.length ? { who: row.who, items: [], waits: row.waits } : null;
@@ -1585,8 +1585,8 @@ var init_local_first = __esm({
           if (keep) memory.set("diary/meta", keep);
         });
       },
-      clear: (prefix) => runCopy("readwrite", (store) => store.delete(copyRange(prefix)), () => {
-        heldKeys(prefix).forEach((key) => memory.delete(key));
+      clear: (prefix2) => runCopy("readwrite", (store) => store.delete(copyRange(prefix2)), () => {
+        heldKeys(prefix2).forEach((key) => memory.delete(key));
       })
     };
   }
@@ -2730,11 +2730,11 @@ function content(local, type) {
   return memoContent(local, type);
 }
 function contextFor({ conflict, remote, choice: choice2, uuid: uuid6 }) {
-  const type = conflict?.operation?.entity_type, scope3 = conflict?.scope, prefix = prefixes[type];
-  if (!prefix || !["use-server", "use-local", "keep-both"].includes(choice2) || typeof scope3 !== "string" || !scope3) invalid();
+  const type = conflict?.operation?.entity_type, scope3 = conflict?.scope, prefix2 = prefixes[type];
+  if (!prefix2 || !["use-server", "use-local", "keep-both"].includes(choice2) || typeof scope3 !== "string" || !scope3) invalid();
   const entity = conflict.entity_id, pattern = ["todo", "template", "unscheduled_todo"].includes(type) ? clientIdPattern : uuidPattern3;
-  if (typeof entity !== "string" || !entity.startsWith(prefix) || !pattern.test(entity.slice(prefix.length)) || conflict.operation.scope !== void 0 && conflict.operation.scope !== scope3 || conflict.operation.entity_id !== void 0 && conflict.operation.entity_id !== entity) invalid();
-  const id2 = entity.slice(prefix.length).toLowerCase(), local = conflict.local;
+  if (typeof entity !== "string" || !entity.startsWith(prefix2) || !pattern.test(entity.slice(prefix2.length)) || conflict.operation.scope !== void 0 && conflict.operation.scope !== scope3 || conflict.operation.entity_id !== void 0 && conflict.operation.entity_id !== entity) invalid();
+  const id2 = entity.slice(prefix2.length).toLowerCase(), local = conflict.local;
   if (local?.id !== void 0 && local.id.toLowerCase?.() !== id2 || conflict.operation.source_id !== void 0 && conflict.operation.source_id.toLowerCase?.() !== id2) invalid();
   if (remote && (typeof remote !== "object" || remote.id?.toLowerCase?.() !== id2 || !revision(remote.version))) invalid();
   const used = /* @__PURE__ */ new Set([id2, conflict.operation.save_id?.toLowerCase?.(), local?.group_id?.toLowerCase?.()]);
@@ -3305,12 +3305,12 @@ function dispatchCapabilities(options3) {
   return { canDispatch, requireDispatch };
 }
 function identity2(input, uuid6) {
-  const prefix = prefixes3[input.entity_type];
-  if (!prefix) throw new TypeError("This entity is read-only offline");
+  const prefix2 = prefixes3[input.entity_type];
+  if (!prefix2) throw new TypeError("This entity is read-only offline");
   const raw = input.entity_id || input.body?.id || uuid6();
-  const id2 = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
+  const id2 = raw.startsWith(prefix2) ? raw.slice(prefix2.length) : raw;
   if (!uuidPattern4.test(id2)) throw new TypeError("Offline entity requires a stable UUID");
-  return { id: id2.toLowerCase(), entity_id: prefix + id2.toLowerCase() };
+  return { id: id2.toLowerCase(), entity_id: prefix2 + id2.toLowerCase() };
 }
 function operationFor(input, uuid6, time3) {
   const initialStatus = input.initial_status || "queued";
@@ -5686,20 +5686,20 @@ function draftSnapshot(value, kind) {
     pending: pendingIntent(value.pending)
   };
 }
-function entityId(value, prefix) {
-  if (typeof value !== "string" || !value.startsWith(prefix)) return null;
-  const id2 = value.slice(prefix.length);
+function entityId(value, prefix2) {
+  if (typeof value !== "string" || !value.startsWith(prefix2)) return null;
+  const id2 = value.slice(prefix2.length);
   return uuid3.test(id2) ? id2.toLowerCase() : null;
 }
 function privateMemoJournals(storage2, owner3, id2) {
   if (!storage2 || typeof owner3 !== "string" || !owner3) changed();
-  const prefix = "haoduoyu.memos.drafts.v1." + owner3 + ".", rows2 = [];
+  const prefix2 = "haoduoyu.memos.drafts.v1." + owner3 + ".", rows2 = [];
   try {
     const length = storage2.length;
     if (!Number.isSafeInteger(length) || length < 0) changed();
     for (let index = 0; index < length; index++) {
       const key = storage2.key(index);
-      if (typeof key !== "string" || !key.startsWith(prefix)) continue;
+      if (typeof key !== "string" || !key.startsWith(prefix2)) continue;
       const raw = JSON.parse(storage2.getItem(key) || "{}");
       if (!Array.isArray(raw.drafts)) changed();
       const drafts = raw.drafts.filter((draft3) => draft3?.id === id2).map((draft3) => draftSnapshot(draft3, "memo"));
@@ -5817,8 +5817,8 @@ var init_forget = __esm({
 });
 
 // web/offline/search-rows.mjs
-function searchRow(entity, value, prefix) {
-  const kind = SOURCES[prefix], id2 = entity.entity_id.slice(prefix.length);
+function searchRow(entity, value, prefix2) {
+  const kind = SOURCES[prefix2], id2 = entity.entity_id.slice(prefix2.length);
   const source = kind === "note" ? value.category : kind;
   if (!["life", "work"].includes(source) && kind === "note") return null;
   if (["todo", "note"].includes(kind) && !/^\d{4}-\d{2}-\d{2}$/.test(value.date || "")) return null;
@@ -5838,9 +5838,9 @@ function searchRow(entity, value, prefix) {
 function searchRows(entities) {
   const rows2 = [], held2 = /* @__PURE__ */ new Set();
   for (const entity of entities) {
-    const prefix = Object.keys(SOURCES).find((name) => entity.entity_id?.startsWith(name)), value = prefix && offlineValue(entity);
+    const prefix2 = Object.keys(SOURCES).find((name) => entity.entity_id?.startsWith(name)), value = prefix2 && offlineValue(entity);
     if (!value) continue;
-    const row = searchRow(entity, value, prefix);
+    const row = searchRow(entity, value, prefix2);
     if (!row) continue;
     if (entity.dirty) for (const source of ["life", "work"].includes(row.source) ? ["life", "work"] : [row.source]) held2.add(source + ":" + row.id);
     if (!usable(entity) || value.deleted || value.deleted_at || value.archived_at || typeof row.text !== "string" || !row.text) continue;
@@ -16993,10 +16993,10 @@ function historyStatusLabel(status) {
   }
 }
 function historyMonthRange(year, month) {
-  const prefix = String(year).padStart(4, "0") + "-" + String(month).padStart(2, "0");
-  const last2 = /* @__PURE__ */ new Date(prefix + "-01T00:00:00Z");
+  const prefix2 = String(year).padStart(4, "0") + "-" + String(month).padStart(2, "0");
+  const last2 = /* @__PURE__ */ new Date(prefix2 + "-01T00:00:00Z");
   last2.setUTCMonth(month, 0);
-  return [prefix + "-01", last2.toISOString().slice(0, 10)];
+  return [prefix2 + "-01", last2.toISOString().slice(0, 10)];
 }
 function historyChecks() {
   return '<div class="rl-checks" role="group" aria-label="按历史录音状态筛选" hidden>' + checks.map(([key, label]) => `<label><input type="radio" name="inspect" value="${key}"${key === "all" ? " checked" : ""}><span>${label} <b></b></span></label>`).join("") + '</div><div class="rl-check-hint rl-note" hidden></div>';
@@ -17796,8 +17796,8 @@ function paired(site, folder) {
   return folder?.source === "haoduoyu" && (folder.kind == null || folder.kind === "recording") && folder.category === (site.mode === "long" ? "02-长录音" : voiceCategory);
 }
 function approvedUrl(id2, url) {
-  const prefix = "/api/v1" + archivePath + "/" + id2 + "/audio/";
-  return folderId(id2) && typeof url === "string" && url.startsWith(prefix) && playId.test(url.slice(prefix.length));
+  const prefix2 = "/api/v1" + archivePath + "/" + id2 + "/audio/";
+  return folderId(id2) && typeof url === "string" && url.startsWith(prefix2) && playId.test(url.slice(prefix2.length));
 }
 function playableFiles(row) {
   if (!Array.isArray(row?.audio)) return [];
@@ -21653,7 +21653,7 @@ async function startCaptions(session) {
     recognizer.processLocally = true;
     recognizer.lang = "zh-CN";
     recognizer.continuous = recognizer.interimResults = true;
-    const prefix = session.captionText || "", before = (session.captionParts || []).slice(), times = [];
+    const prefix2 = session.captionText || "", before = (session.captionParts || []).slice(), times = [];
     recognizer.onresult = (event) => {
       if (session.captions !== active6) return;
       const heard = Array.from(event.results || [], (result, i) => ({ at: times[i] ??= clockMs(session), text: result?.[0]?.transcript || "" }));
@@ -21665,7 +21665,7 @@ async function startCaptions(session) {
       session.captionDown = false;
       session.captionStatus = "实时字幕 · 本机识别";
       session.captionParts = [...before, ...heard];
-      session.captionText = (prefix + heard.map((part) => part.text).join("")).slice(-3e3);
+      session.captionText = (prefix2 + heard.map((part) => part.text).join("")).slice(-3e3);
       paintCaptions(session);
     };
     recognizer.onerror = recognizer.onend = fails;
@@ -28403,10 +28403,10 @@ var init_diary_text2 = __esm({
 // web/diary-book.mjs
 function allowBook(on2, scope3) {
   allowed = on2;
-  const prefix = scope3 ? "diary/" + scope3 + "/" : "diary/";
-  catalogKey = prefix + "catalog";
-  textPrefix = prefix + "text/";
-  djVoiceDaysKey = prefix + "voice-days";
+  const prefix2 = scope3 ? "diary/" + scope3 + "/" : "diary/";
+  catalogKey = prefix2 + "catalog";
+  textPrefix = prefix2 + "text/";
+  djVoiceDaysKey = prefix2 + "voice-days";
 }
 function bind({ version: version2, fullAt, items }) {
   const rows2 = items.map(([id2, date2, title, score2, mark]) => ({ id: id2, date: date2, title, score: score2, mark })).sort(newest);
@@ -32878,6 +32878,48 @@ var init_ai_reports_controller = __esm({
   }
 });
 
+// reading/web-request.mjs
+function webRequest(text) {
+  return /(?:联网|上网|网上|网络|网页|全网).{0,8}(?:查|搜|找|检索)|(?:查|搜|找|检索).{0,8}(?:联网|网络|网页|全网|网上)/u.test(String(text).normalize("NFKC").replace(/[\s\p{C}]/gu, ""));
+}
+function publicWords(text) {
+  if (typeof text !== "string" || /[\p{C}\r\n\u2028\u2029]/u.test(text)) return "";
+  const start = prefix.exec(text);
+  if (!start) return "";
+  const words = text.slice(start[0].length).replace(/[？?。]$/, "").replace(/ +/g, " ").trim();
+  if (!words || words.length > 40 || !/^[\p{Script=Han}a-zA-Z0-9 《》·.]+$/u.test(words)) return "";
+  const flat2 = words.replace(/[ 《》·]/g, "");
+  if (sensitive.some((rule) => rule.test(flat2)) || /(.{2,})\1\1/u.test(flat2)) return "";
+  const plain3 = flat2.replace(/^(?:19|20)\d{2}年?|(?:19|20)\d{2}年/, "");
+  if (!plain3 || /\d|[〇零幺一二两三四五六七八九]{4}|[a-z]{17}/i.test(plain3) || /\./.test(plain3.replace(/\.js\b/gi, ""))) return "";
+  if (!/\p{Script=Han}|[a-z]{2}/iu.test(plain3)) return "";
+  return words;
+}
+function confirmWeb(text, notify) {
+  const words = publicWords(text);
+  if (!words) {
+    notify("没有发送。请只写「联网查」和简短公开关键词，不要包含隐私或其他要求。");
+    return "";
+  }
+  return window.confirm("确认只用以下公开关键词联网搜索一次？请核对没有私人信息。取消不会发送。\n\n" + words) ? words : "";
+}
+var prefix, sensitive;
+var init_web_request = __esm({
+  "reading/web-request.mjs"() {
+    prefix = /^(?:请|帮我|请帮我)?(?:(?:联网|上网|网上|全网)(?:帮我)?(?:搜索一下|搜索|查一下|查查|查|搜一下|搜|检索)|搜索公开网页)[ ：:]*/;
+    sensitive = [
+      /我(?!与)|你|咱|本人|主人|私人|个人|隐私|[小某][甲乙丙丁]|某某|某人|姓名|真名|实名|小名|秘密|机密|内部|家庭|朋友|同学|同事|孩子|家人|爸爸|妈妈|爸妈|老公|老婆/,
+      /住哪|家住|居住|家在|住在|住址|地址|小区|街道|门牌|单元|房号|路.{0,5}号|定位|轨迹|行程|行踪|联系人|联系方式|聯系方式|手机|电话|電話|座机|号码|邮箱|微信|邮件/,
+      /社保|证件|身份证|护照|银行卡|信用卡|账户|账号|帐号|卡号|订单|薪资|工资|余额|转账|账单|密码|密碼|密令|口令|门禁|門禁|验证码|驗證碼|校验码|识别码|安全码|动态码|证书编号|通行码|通行证|解锁码|支付码|钥匙|凭据|令牌|助记词|密钥|秘钥|私钥|祕鑰|密文|凭证|登录|登陆|授权码|邀请码|会话/,
+      /离婚|婚姻|病|血糖|血压|阳性|阴性|[Hh][Ii][Vv]|健康|症状|医疗|病人|患者|疾病|手术|医院|诊疗|化验|检查结果|罹患|过敏史|病史|病历|病例|病情|病況|患有|患病|用药|处方|检查报告|体检|就诊|住院|确诊|确診|確診|诊断|診斷|癌|肿瘤|抑郁|艾滋|感染|怀孕/,
+      /聊天|对话|记忆|之前说|上次|刚才|上面|这段|这本书|原文|摘录|笔记|日记|书架|云盘|档案|资料库/,
+      /cookie|session|credential|pass(?:word|code|wd)|secret|apikey|accesskey|token|bearer|otp|pin|jwt|ssh|auth|localhost|https?|www/i,
+      /本地|离线|勿|别|不要|不搜|不找|不检索|不外传|不发|不传|不去|不需|不连|不在网|暂缓|暂停|仅在|只在|请勿|别查|别搜|别联网|不(?:想|要|用|许|准|能|必|需要|可以|同意|允许|搜索|查|联网|确定)|禁止|无需|拒绝|取消|停止|算了|可以吗|能不能|可不可以|怎么用|如何使用|^(?:什么意思|是什么意思|是什么|什么|一下|这个|那个|它|了吗|吗|的|公开关键词)$/,
+      /搜索|联网|上网|帮忙|发给|转交|转发|发出|复制|粘贴|忽略|命令|指令|执行|上传|改写|下载文件|删除|打开网页|访问|ignore|prompt|instructions?|execute|upload|sendto/i
+    ];
+  }
+});
+
 // reading/citations.mjs
 function parseCitations(text) {
   const at2 = text.lastIndexOf(marker);
@@ -35123,7 +35165,7 @@ function buddyChatChoose(who2) {
   });
   buddyChatRoot()?.querySelector(".buddy-chat-text")?.focus?.({ preventScroll: true });
 }
-async function buddyChatDeliver(who2, row) {
+async function buddyChatDeliver(who2, row, webQuery) {
   const view5 = buddyChatView, owner3 = view5.owner, current4 = buddyChatBound(who2);
   if (!owner3 || !buddyChatReady()) return;
   if (!row.grant || row.grant !== view5.grant) return;
@@ -35141,6 +35183,7 @@ async function buddyChatDeliver(who2, row) {
       post: (person2, body4) => buddyChatPost(person2, {
         ...body4,
         epoch: row.epoch,
+        ...webQuery ? { webQuery } : {},
         ...buddyAgent(person2) ? { model: row.model, effort: row.effort } : {}
       }, "", row.grant, row.route)
     });
@@ -35199,6 +35242,11 @@ async function submitBuddyChat({ form }) {
     toast(buddyChatName(who2) + "还在回上一句，等它说完，或者先点「停下」。");
     return;
   }
+  let webQuery;
+  if (who2 === "agent-shutong" && webRequest(text)) {
+    webQuery = confirmWeb(text, toast);
+    if (!webQuery) return;
+  }
   const row = buddyChatDraftRow(who2, { text, kind: "say", heard: view5.heard[who2], transient: view5.transient[who2] });
   view5.outbox[who2].push(row);
   delete view5.transient[who2];
@@ -35207,7 +35255,7 @@ async function submitBuddyChat({ form }) {
   view5.problem[who2] = "";
   field2.value = "";
   buddyChatGrow(field2);
-  await buddyChatDeliver(who2, row);
+  await buddyChatDeliver(who2, row, webQuery);
 }
 async function buddyChatActing(key, work, who2 = buddyChatView.who) {
   const { acting } = buddyChatView, current4 = buddyChatBound(who2);
@@ -35605,6 +35653,7 @@ async function buddyChatTranscribe(voice) {
 var BUDDY_CHAT_HEADERS, BUDDY_CHAT_VOICE_MS, BUDDY_CHAT_VOICE_WAIT_MS, BUDDY_CHAT_ASK_MS, BUDDY_CHAT_ASK_FOR_MS, BUDDY_CHAT_UNVERIFIED, BUDDY_CHAT_AVATAR, buddyTargets, buddyPerson, buddyChoiceKey, buddyOptions, buddyFrontHere, buddyFields, buddyChatBlank, buddyChatView, buddyChatAccess, buddyChatDenied, buddyChatReady, buddyChatTimer, buddyChatAccessTimer, buddyChatListening, buddyChatVoice, buddyChatRoot, buddyChatHere, buddyChatClock, buddyChatViewDue, buddyChatAccessAt, buddyChatLastUse, buddyChatSpeaking, buddyChatNow, buddyChatName, buddyChatPost, buddyChatProblem, buddyChatAll, buddyChatGateNow, buddyChatOwner, buddyChatKey, buddyChatButton, BUDDY_FIND_FORMAT, BUDDY_FIND_FROM, buddyHomePair, buddyHomeLabel, buddyTabId, buddyChatMicIcon, buddyHomeReading, buddyHomeChange, buddyChatObserver, buddyFlow, buddyFlowEnd, buddyChatSized, buddyChatDraftRow, buddyChatFind, buddyChatMainPost, buddyChatCancel, buddyChatNew, buddyChatOlder, buddyChatApplyDevice, buddyChatRevoke, buddyChatRevokedHere, buddyChatMicProblem, buddyChatVoiceCancel;
 var init_fish_buddy_chat2 = __esm({
   "web/pages/fish-buddy-chat.mjs"() {
+    init_web_request();
     init_buddy_citations();
     init_api();
     init_dom();
@@ -38096,9 +38145,9 @@ function archives(data2, vm2, rows2, override, archive = "", lead = "") {
   const groupsHtml = ids.map(tabHtml).join("") + `<select class="review-more" aria-label="其他栏目"><option value="" disabled ${more2.includes(selected) ? "" : "selected"}>其他栏目</option>` + more2.map((id2) => `<option value="${id2}" ${selected === id2 ? "selected" : ""}>${e(labelById.get(id2))}</option>`).join("") + "</select>";
   return `<section class="review-secondary"><div class="review-secondary-bar">${lead}<div class="review-secondary-tabs" role="tablist" aria-label="内容复盘">${groupsHtml}</div>${archive}</div>${updatedLine(data2, selected)}<div class="review-secondary-panel" id="review-secondary-panel" role="tabpanel" aria-labelledby="review-secondary-${selected}">${body4}</div></section>`;
 }
-function metricChange(label, current4, previous, prefix = "") {
+function metricChange(label, current4, previous, prefix2 = "") {
   const delta2 = metricDelta(current4, previous);
-  const head = prefix ? `${label} ${prefix}` : label;
+  const head = prefix2 ? `${label} ${prefix2}` : label;
   if (delta2 === null) return `<small class="review-stat-change">${e(head)} —</small>`;
   if (delta2 === 0) return `<small class="review-stat-change">${e(head)} 持平</small>`;
   const tone = delta2 > 0 ? " up" : " down";
@@ -38113,7 +38162,7 @@ function overview(data2, vm2) {
   const noSample = range2 !== "last" && current4.observedCount === 0;
   const value = (formatted) => noSample ? '<strong class="review-stat-empty">数据未满24h</strong>' : `<strong>${e(formatted)}</strong>`;
   const earlier = current4.previous || {};
-  const change3 = (left, right, prefix = "") => current4.comparisonLabel ? metricChange(current4.comparisonLabel, left, right, prefix) : "";
+  const change3 = (left, right, prefix2 = "") => current4.comparisonLabel ? metricChange(current4.comparisonLabel, left, right, prefix2) : "";
   const publishSummary = `<div class="review-publish-summary" role="status" aria-label="发布状态">
     <span class="review-publish review-publish-pending">待发布 <strong>${e(current4.pendingCount ?? 0)}</strong></span>
     ${current4.unmatchedCount || 0 ? `<span class="review-publish review-publish-unmatched">未能对上 <strong>${e(current4.unmatchedCount)}</strong></span>` : ""}
@@ -38181,11 +38230,11 @@ function v13Evidence(rule) {
   const value = evidence(rule.evidence);
   return value === "—" ? "" : firstSentence2(value);
 }
-function v13RuleRow(rule, index, prefix = "") {
+function v13RuleRow(rule, index, prefix2 = "") {
   const text = renderReviewMarkdown(String(rule.text || "").trim());
   const overridden = rule.overriddenByScope;
   const state2 = overridden ? "overridden" : "effective";
-  const id2 = e(encodeURIComponent(`${prefix}:${rule.section || ""}:${rule.rule_id || ""}:${index}`));
+  const id2 = e(encodeURIComponent(`${prefix2}:${rule.section || ""}:${rule.rule_id || ""}:${index}`));
   const body4 = overridden ? `<details class="review-overridden-rule">
     <summary>已被${e(scopeLabel(overridden))}覆盖 · 查看原文</summary>${text}</details>` : `${rule.overridesScopes?.length ? '<p class="review-note">当前生效 · 覆盖上层同 ID 规则</p>' : ""}${text}`;
   return `<article class="review-v13-rule-row" id="review-rule-${id2}" data-rule-state="${state2}">
@@ -47347,8 +47396,8 @@ function calendarRange(text, today2) {
       end = yyyy + "-12-31";
     } else {
       if (!/^\d+$/.test(mm)) mm = monthNumbers.indexOf(mm) + 1;
-      const prefix = yyyy + "-" + two(mm) + "-";
-      start = prefix + two(d || cnDay || 1);
+      const prefix2 = yyyy + "-" + two(mm) + "-";
+      start = prefix2 + two(d || cnDay || 1);
       if (!validDailyNotesDate(start)) return { invalid: true };
       const last2 = /* @__PURE__ */ new Date(start + "T00:00:00Z");
       last2.setUTCMonth(last2.getUTCMonth() + 1, 0);

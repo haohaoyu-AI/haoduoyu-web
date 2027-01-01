@@ -377,10 +377,11 @@ test('switching playback segments waits for the new file and keeps the speed', a
 async function playback(source) {
   const {run,shared}=await client();
   shared.source=source;
+  shared.audioPrefix='/api/v1/drive-archive/recordings/'+source+'/audio/';
   shared.notices=[];
   run(`init_recording_library(); init_diary_controller();
-    const archiveId=shared.source, prefix='/api/v1/drive-archive/recordings/'+archiveId+'/audio/';
-    const files=[1,3].map(n=>({name:'音频-0'+n+'.m4a',url:prefix+'11111111-1111-4111-9111-11111111111'+n}));
+    const archiveId=shared.source;
+    const files=[1,3].map(n=>({name:'音频-0'+n+'.m4a',url:shared.audioPrefix+'11111111-1111-4111-9111-11111111111'+n}));
     const row={id:archiveId,source:shared.source,date:'2026-12-11',category:'02-长录音',title:'合成录音',
       duration_ms:23000,transcript:'[0:06] 文字甲 [0:13] 文字乙',audio:files};
     const media=Object.assign(new EventTarget(),{isConnected:true,dataset:{},paused:true,currentTime:0,
@@ -554,7 +555,7 @@ async function renameFixture() {
 
 test('关联归档的录音改名后只播重新核准的原声，撤回后不从旧列表补回',async()=>{
   const {run,shared}=await renameFixture();
-  await run(`grants=[{...files[1],url:prefix+'22222222-2222-4222-9222-222222222222'}]; rename('site')`);
+  await run(`grants=[{...files[1],url:shared.audioPrefix+'22222222-2222-4222-9222-222222222222'}]; rename('site')`);
   assert.match(run('pane.innerHTML'),/改后的标题/);
   assert.match(run('pane.innerHTML'),/rl-player/);
   assert.doesNotMatch(run('pane.innerHTML'),/暂无原声/);

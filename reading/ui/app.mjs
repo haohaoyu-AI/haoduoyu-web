@@ -1,3 +1,4 @@
+import {openDesk} from "./desk.mjs";
 export {checkBookCitations} from './check-citations.mjs';
 import {startSkin} from '../../web/core/skin.mjs';
 import {createSync,fileID,openStore} from './store.mjs';
@@ -724,7 +725,7 @@ async function bootstrap(){
   if(locked)return;
   store=await openStore(session.scope);
   if(locked)return store.close();
-  preferences=studyPreferences({store,remote,notify,signal:ui.signal,changed:()=>{if(organizer)draw();if(mind&&!paused&&!document.hidden)void mind.refresh();}});
+  preferences=studyPreferences({store,remote,notify,signal:ui.signal,changed:()=>{if(preferences.get('deskControls')?.guide===false)reader?.stopGuide();if(organizer)draw();if(mind&&!paused&&!document.hidden)void mind.refresh();}});
   await preferences.init();
   const settings=await store.get('prefs','reader');
   if(locked)return;
@@ -757,7 +758,7 @@ async function bootstrap(){
   companion=createCompanion({ui,review,synced:()=>cloud?.state(),scope:session.scope,locate,check,chat,notebook});
   covers=createCovers({store,request,range:partsOf,signal:ui.signal});
   organizer=createOrganizer({ui,preferences,draw,all:()=>shelf,render:card,choose,cover:covers,read:choice});
-  reader=createReader({ui,chat,mind,sync,settings,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),gathered,leave:fromReader,back:onBack||(()=>history.back()),
+  reader=createReader({ui,chat,mind,sync,settings,preferences,companion,tutor,notebook,bookIds,openNotes,returnTo:s=>locate(s,true),jumpTo:s=>locate(s),gathered,leave:fromReader,back:onBack||(()=>history.back()),
     saveSettings:opts=>store.put([['prefs','reader',opts]]).catch(()=>notify('无法保存偏好'))});
   if(!widget)clock=createTimer({ui,scope:session.scope,csrf:()=>session.csrf,embedded:!!onBack,shown:()=>!paused&&!!reader.active(),
     // 正文上不弹东西：手机上把收着的栏露出来，按钮自己写着「到点」。在书架上才用一行小字。
@@ -824,7 +825,13 @@ async function bootstrap(){
   for(const node of [query,$('shelf-cat'),$('shelf-companion'),$('organize'),$('import'),$('discover')])node.disabled=false;
   const napper=$('shelf-cat');
   kitten(napper,{signal:ui.signal});
+  napper.title='小书童的书桌';
   napper.onclick=()=>{
+    if(tutor.close())return;
+    const current=shelf.find(b=>category(b)==='在读'&&b.now.progress>0&&b.now.progress<100&&b.now.at);
+    openDesk({ui,mind,shelf,current,ask,check,chapter:id=>sync.read(id).chapter,preferences});
+  };
+  function ask(){
     if(tutor.close())return;
     tutor.open({kind:'shelf',source:{bookId:'',title:'书房',chapterTitle:'书架',quote:''},
       find:(name,online)=>{

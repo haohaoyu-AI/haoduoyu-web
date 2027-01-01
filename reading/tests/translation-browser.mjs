@@ -41,6 +41,7 @@ try{
     assert.equal(await first.textContent(),before);
     assert.equal(tutor.asked[count].body.model,'cli-astra');
     assert.equal(tutor.asked[count].body.webOnce,undefined);
+    assert.equal(tutor.asked[count].body.webQuery,undefined);
     assert.ok(tutor.asked[count].body.quote.split('\n').length<=16);
     const style=()=>gloss.first().evaluate(n=>{
       const css=getComputedStyle(n,'::after');

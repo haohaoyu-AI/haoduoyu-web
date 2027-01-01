@@ -67,9 +67,12 @@ try{
           assert.equal(tutor.asked.length,before);
           await page.locator('#tune').click();
           await option('深入').click();
+          // 面板 close 事件异步刷新段落。旧的 data-covered 仍可能可见，先等本次接单。
+          const resumed=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/buddy/chat/reader'&&r.request().method()==='POST');
           await option('继续').click();
+          await resumed;
           await page.locator('[data-covered]').first().waitFor();
-          assert.match(tutor.asked.at(-1).body.question,/深度深入/);
+          assert.match(tutor.asked[before].body.question,/深度深入/);
         }
         await toggle.click();
         await page.locator('#back').click();
@@ -81,7 +84,7 @@ try{
       await panel.getByLabel('自定义陪读').fill('只讲水边植物，联网搜一下');
       await option('开').click();
       await page.locator('[data-covered]').first().waitFor();
-      assert.match(tutor.asked.at(-1).body.question,/只讲水边植物，联网搜一下/);
+      assert.doesNotMatch(tutor.asked.at(-1).body.question,/只讲水边植物|联网搜一下/);
       await page.locator('#tune').click();
       await option('追问').click();
       const tutorBox=page.locator('.tutor:not([hidden])');
@@ -90,7 +93,7 @@ try{
       await page.locator('#tune').click();
       await option('讲书').click();
       await tutorBox.locator('.lecture-toggle[aria-pressed=true]').waitFor();
-      assert.ok(tutor.asked.every(({body})=>body.webOnce===undefined));
+      assert.ok(tutor.asked.every(({body})=>body.webOnce===undefined&&body.webQuery===undefined));
       assert.deepEqual(errors,[]);
       await page.close();
       console.log('✓ '+width+' 混合传记、小说、外文、观点、暂停续读及每书记忆');

@@ -1,6 +1,7 @@
 // 鱼搭子三位的前台：阿雅、二哈、小书童。前台只管快快说话；要动手的事转进那一位的主聊天，由网站从库里取主人原话去送。
 // 三件事都在这里：把前台聊天、主聊天的进展、书房里问过小书童的话排成一条；转交；小书童自己能办的几样。
 // 不加表：前台的话和直连同在 who='-' 那些行里（agent:编号），转出去的那句在主聊天那边沿用同一个编号，所以一句话只会转一次。
+import {webRequest} from '../reading/web-request.mjs';
 import {latestLetter} from './buddy-memory.mjs';
 import {chatGrantArgs,chatGrantGuard} from './ayah-devices.mjs';
 import {READER_LIVE,agentCapabilities,agentDesks,agentEpochArgs,agentEpochSql,agentStateId,claimed,healAgent,identities,markFront,markRange,noteAgent,receipt,settled,stampSql,ttl,visible,warmId} from './buddy-cli.mjs';
@@ -204,6 +205,11 @@ export function frontContext(db,owner,model,row) {
     let size=0;
     const history=[],rows=[...own,...(model===SHUTONG?more[1]:[])].sort((a,b)=>a.created_at<b.created_at?1:a.created_at>b.created_at?-1:0).slice(0,24);
     for(const old of rows.map(typed)) {
+      // 回退到不懂联网的接单方时，历史也不能夹带网页或拒绝词。
+      if(model===SHUTONG&&(webRequest(old.text)||old.answer?.startsWith('搜到的公开网页摘要'))){
+        history.push({at:old.created_at,text:'（联网请求已隔离）',answer:'',isolated:true});
+        continue;
+      }
       size+=old.text.length+(old.answer||'').length;
       if(size>24000)break;
       history.push({id:old.id.slice(old.id.indexOf(':')+1),at:old.created_at,text:old.text,answer:old.answer||'',
@@ -277,6 +283,9 @@ async function hand(db,owner,{key,id,device,to,back=0,from,turn=null,create=null
       said.shift();
     }
   }
+  // 东京看到的混合历史可能已截断。自动转交和手动重试都按实际要送出的原话核对。
+  if(model===SHUTONG&&(webRequest(text)||(!answering&&said.some(line=>webRequest(line.text)))))
+    return {sent:false,why:'refused',open:true};
   // 前台自己听出来要转的，再按主人的原话核一遍：引号里、贴进来的话不算主人要办。主人自己点的不核。
   if(turn&&!answering&&!mayHand(text,said.map(line=>line.text)))return {sent:false,why:'refused',open:true};
   const why=kit.available(kit.reach(desk.results[0],signal.results[0],now,device.generation),to,now,epoch);

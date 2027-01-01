@@ -5,13 +5,15 @@ const {join} = require('node:path');
 const {chromium} = require('playwright-core');
 const {response} = require('./browser-pwa-outbox.cjs');
 
-async function check(browser,width,height) {
+async function check(browser,width,height,search=false) {
   const origin='http://127.0.0.1:50124',page=await browser.newPage({viewport:{width,height},serviceWorkers:'block'});
   let pending=null,home;
   const errors=[],writes=[],aya='agent-aya',erha='agent-erha';
   const agents={[aya]:{'cli-astra':['medium','high'],'cli-opus':['high']},[erha]:{'cli-neon':['high'],'cli-carbon':['high']}};
   const msg=(text,model='cli-astra',effort='medium')=>({id:text,role:'buddy',text,at:new Date().toISOString(),model,effort});
   const messages={[aya]:[msg('我在，今天想聊点什么？')],[erha]:[msg('我是二哈。')],'cli-opus':[msg('以前的模型直聊')]};
+  const tutor='agent-shutong';
+  if(search){agents[tutor]={'cli-astra':['medium'],'cli-sol':['medium']};messages[tutor]=[];}
   page.setDefaultTimeout(10000);
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async route=>{
@@ -24,9 +26,9 @@ async function check(browser,width,height) {
     const name=path.split('/').at(-1),agentActivity={[aya]:'idle',[erha]:name===aya?'taken':'idle'};
     const base={device:'allowed',grant:'synthetic'};
     if(!name.startsWith('cli-'))base.agents=agents;
-    if([aya,erha].includes(name))base.agentActivity=agentActivity;
+    if([aya,erha,tutor].includes(name))base.agentActivity=agentActivity;
     if(req.method()!=='GET'){
-      if(![aya,erha].includes(name)){errors.push(path);return route.abort();}
+      if(![aya,erha,tutor].includes(name)){errors.push(path);return route.abort();}
       const body=req.postDataJSON();
       writes.push({...body,who:name});
       const sent={...body,at:new Date().toISOString(),role:'me',state:'taken',stage:'working',kind:'say',cli:true};
@@ -51,6 +53,30 @@ async function check(browser,width,height) {
   try{
     await page.goto(origin+'/?page=buddy');
     const input=page.locator('.buddy-chat-text'),select=page.locator('#buddy-model-select');
+    if(search){
+      await page.locator('#buddy-chat-tab-shutong').click();
+      await page.locator('#buddy-chat-form[data-who=agent-shutong]').waitFor();
+      const dialogs=[];
+      page.on('dialog',async d=>{dialogs.push(d.message());await (dialogs.length===1?d.dismiss():d.accept());});
+      const ask=async text=>{await input.fill(text);await page.locator('.buddy-chat-send').click();};
+      for(const q of ['先不搜','仅本地','密令 spring','张三 糖尿病'])await ask('联网查 '+q);
+      assert.deepEqual(dialogs,[]);
+      const q='苏轼 乌台诗案';
+      await ask('联网查 '+q);
+      assert.equal(dialogs[0].split('\n').at(-1),q);
+      assert.deepEqual(writes,[]);
+      await ask('联网查 '+q);
+      await page.getByText('收到第 1 句话。').waitFor();
+      assert.equal(writes.length,1);
+      assert.equal(writes[0].webQuery,q);
+      assert.equal(writes[0].who,tutor);
+      assert.deepEqual(errors,[]);
+      if(process.env.BUG_SCREENSHOT_DIR){
+        mkdirSync(process.env.BUG_SCREENSHOT_DIR,{recursive:true});
+        await page.screenshot({path:join(process.env.BUG_SCREENSHOT_DIR,'tutor-confirmed.png')});
+      }
+      return;
+    }
     await select.waitFor();
     assert.equal(await page.locator('.buddy-chat-tab').count(),2);
     const placement=async person=>{
@@ -163,7 +189,11 @@ async function check(browser,width,height) {
 }
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',headless:true,args:['--disable-dev-shm-usage']});
-  try{for(const [w,h] of [[390,844],[1280,800],[320,680]])await check(browser,w,h);}
+  try{
+    await check(browser,390,844,true);
+    if(process.argv.includes('--search-only'))return console.log('小书童确认、取消和敏感词拦截通过');
+    for(const [w,h] of [[390,844],[1280,800],[320,680]])await check(browser,w,h);
+  }
   finally{await browser.close();}
   console.log('固定助手、模型切换、原对话菜单、草稿和三个屏宽通过');
 })().catch(error=>{console.error(error);process.exitCode=1;});

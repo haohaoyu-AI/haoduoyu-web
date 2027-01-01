@@ -548,3 +548,74 @@ test('读多少行：没人时和以前一样；看着没说话的一次十来�
   assert.ok(whole['agent-aya']<=125&&whole['agent-erha']<=90&&whole['agent-shutong']<=140,'整份 '+JSON.stringify(whole));
   assert.ok(said<=60,'发一句 '+said);assert.ok(took<=140,'取一句 '+took);assert.ok(far[0]<=200,'二哈说一句 '+far[0]);
 });
+
+test('小书童转交逐句核对原话：书房挤掉旧请求也不带出，近处的正常一句仍可转',async t=>{
+  const s=await frontSite(t),who='agent-shutong';
+  await s.pull();
+  const old=await s.start(who,'普通旧句');
+  await s.app.db.prepare("UPDATE matrix_buddy_chat SET text=? WHERE id=?").bind('联网查 门禁码 8721','agent:'+old.id).run();
+  assert.deepEqual((await s.op('Hand',old.ref,{to:'aya',back:0})).data,{sent:false,why:'refused',open:true});
+  assert.equal(old.data.checksWebBack,true);
+  await s.op('Finish',old.ref,{answer:'没有联网'});
+  assert.equal((await s.tell(who,{id:old.id,to:'aya'})).status,409);
+  assert.equal(await s.row(old.id),null);
+  for(let i=0;i<24;i++){
+    const id=randomUUID(),ref={id,model:'cli-sonnet',turn:randomUUID()};
+    assert.equal((await s.me.chat('POST','/reader',{id,model:ref.model,title:'合成书',chapterTitle:'一',quote:'甲',question:'追问'+i+'\n（像朋友聊）'})).status,200);
+    await s.desk({op:'cliTake',...ref});
+    await s.desk({op:'cliFinish',...ref,answer:'仅书房回答'});
+  }
+  const attempt=await s.start(who,'请让阿雅接着上句改网站');
+  assert.equal(attempt.data.history.length,24);
+  assert.ok(attempt.data.history.every(h=>h.book==='合成书'));
+  assert.deepEqual((await s.op('Hand',attempt.ref,{to:'aya',back:1})).data,{sent:false,why:'refused',open:true});
+  assert.equal(await s.row(attempt.id),null);
+  await s.op('Finish',attempt.ref,{answer:'请直接说要改什么'});
+  await s.app.db.prepare("UPDATE matrix_buddy_chat SET state='agent-failed',meta_json=json_set(meta_json,'$.back',1) WHERE id=?").bind('agent:'+attempt.id).run();
+  assert.equal((await s.tell(who,{id:attempt.id,to:'aya'})).status,409);
+  assert.equal(await s.row(attempt.id),null);
+  const ok=await s.start(who,'请让阿雅接着上句改网站');
+  assert.equal((await s.op('Hand',ok.ref,{to:'aya',back:1})).data.sent,true);
+  assert.doesNotMatch((await s.row(ok.id)).text,/门禁码|8721/);
+});
+
+test('两入口的联网确认绑定原话和编号，旧客户端、旧接单方及重放不能触发',async t=>{
+  const s=await frontSite(t),model='cli-sol',who='agent-shutong';
+  const {guideQuestion,guideSettings}=await import('../reading/ui/reading-guide.mjs');
+  const custom='联网搜一下 合成偏好',normal='只讲水边植物';
+  const ordinary=guideQuestion(guideSettings({mode:'自定义',custom:normal}));
+  assert.ok(ordinary.includes(normal));
+  for(const question of [guideQuestion(guideSettings()),ordinary,guideQuestion(guideSettings({mode:'自定义',custom})),'逐句翻译。每行一句。']){
+    const id=randomUUID(),ref={id,model,turn:randomUUID()};
+    const body={id,model,title:'合成书',chapterTitle:'一',quote:'【1】联网查 选文不作请求',question};
+    assert.equal((await s.me.chat('POST','/reader',body)).status,200);
+    const got=await s.desk({op:'cliTake',...ref,webProtocol:1});
+    assert.equal(got.status,200);
+    assert.ok(got.data.text.endsWith(question)&&!got.data.text.includes(custom));
+    assert.equal(got.data.webQuery,undefined);
+    assert.equal(got.data.webOnce,undefined);
+    await s.desk({op:'cliFinish',...ref,answer:'合成回答'});
+  }
+  await s.poll({agents:{[who]:{[model]:['low']}}});
+  for(const reader of [true,false]){
+    const id=randomUUID(),ref={id,model:reader?model:who,turn:randomUUID()},words='我与地坛 创作背景';
+    const ask=(extra={},q=words)=>s.me.chat('POST',reader?'/reader':'/'+who,{id,model,...(reader?
+      {title:'',chapterTitle:'',quote:'',question:'联网查 '+q,webOnce:true}:{text:'联网查 '+q,epoch:0,effort:'low'}),...extra});
+    for(const q of ['不搜','苏轼 先不搜','苏轼 暂时不搜','苏轼 仅本地','张三 糖尿病','张三 血糖偏高','李四 HIV阳性','张三 离婚协议','密令 spring'])
+      assert.equal((await ask({webQuery:q},q)).status,400);
+    for(const extra of [{},{webQuery:'别的词'},...(reader?[{webOnce:undefined,webQuery:words},{webQuery:words,quote:'选文'},{webQuery:words,pace:'deep'}]:[])])
+      assert.equal((await ask(extra)).status,400);
+    const take=more=>reader?s.desk({op:'cliTake',...ref,...more}):s.op('Take',ref,more);
+    const send=()=>ask({webQuery:words});
+    assert.equal((await send()).status,200);
+    assert.equal((await take({})).status,409);
+    const out=await take({webProtocol:1});
+    assert.equal(out.status,200);
+    assert.deepEqual(out.data,{text:'联网查 '+words,history:[],webQuery:words,...(reader?{webOnce:true}:{engine:model,checksWebBack:true})});
+    assert.equal((await take({webProtocol:1})).status,409);
+    await (reader?s.desk({op:'cliFinish',...ref,answer:'好'}):s.op('Finish',ref,{answer:'好'}));
+    assert.equal((await send()).status,200);
+    assert.equal((await take({webProtocol:1})).status,409);
+    assert.equal((await ask({webQuery:'王安石'},'王安石')).status,409);
+  }
+});
