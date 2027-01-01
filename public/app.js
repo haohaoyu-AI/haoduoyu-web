@@ -32995,7 +32995,7 @@ function watchBuddyCitations(log, rich) {
       const texts = [...new Set(visible3.map((node3) => node3.textContent))].filter((text) => !cache2.has(text));
       if (texts.length) {
         const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 3e4);
-        const path3 = "/reading/app.js?v=414";
+        const path3 = "/reading/app.js?v=412";
         const checked3 = import(path3).then((mod) => mod.checkBookCitations(texts, controller.signal)).catch(() => /* @__PURE__ */ new Map()).finally(() => clearTimeout(timer));
         for (const text of texts) cache2.set(text, checked3.then((result) => result.get(text)));
         while (cache2.size > 80) cache2.delete(cache2.keys().next().value);
@@ -33083,7 +33083,7 @@ function repaintEntries() {
   }
 }
 async function readingModule() {
-  const path3 = "/reading/app.js?v=414" + (moduleAttempt ? "&retry=" + moduleAttempt : "");
+  const path3 = "/reading/app.js?v=412" + (moduleAttempt ? "&retry=" + moduleAttempt : "");
   try {
     return await import(path3);
   } catch (error2) {

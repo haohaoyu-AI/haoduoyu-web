@@ -103,13 +103,6 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
           span.setAttribute('data-covered','');
           if(row===null)return;
           const items=pure?[{kind:'译',text:row}]:[row].flat();
-          if(prefs.mode==='混合'){
-            // 同批或跨批都只比对紧邻的已显示补充，绝不省略译文。
-            const previous=span.previousElementSibling||span.parentElement.previousElementSibling?.lastElementChild;
-            const shown=new Set(Array.from(previous?.querySelectorAll('.guide-note')||[],n=>n.dataset.note));
-            for(let i=items.length-1;i>=0;i--)if(items[i].kind!=='译'&&shown.has(items[i].text))items.splice(i,1);
-            if(!items.length)return;
-          }
           if(!pure)span.dataset.kind=items[0].kind;
           span.dataset.gloss=pure?row:items.map(item=>item.kind+' · '+item.text).join('｜');
           // 只在属性里放讲解，保持正文选区和位置不变。
@@ -117,9 +110,9 @@ export function inlineTranslation({chat,text,button,notify,screen,layout,context
             const note=el('button',null,'guide-note');
             note.append(el('i'));
             note.dataset.label=kind;
-            if(!pure&&prefs.mode!=='智能')note.dataset.category=kind;
+            if(!pure&&prefs.mode==='自选')note.dataset.category=kind;
             note.type='button';
-            note.dataset.heading=({音:'字音词义',译:'逐句翻译',解:'段落讲解',拓:'知识拓展',引:'知识拓展',理:'段落讲解',思:'启发'})[kind]||'逐句翻译';
+            note.dataset.heading=({译:'逐句翻译',解:'段落讲解',拓:'知识拓展',引:'知识拓展',理:'段落讲解',思:'启发'})[kind]||'逐句翻译';
             note.dataset.note=content;
             note.setAttribute('aria-label','追问 · '+note.dataset.heading+' · '+note.dataset.note);
             note.onclick=event=>{
