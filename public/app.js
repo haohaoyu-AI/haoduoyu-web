@@ -15974,6 +15974,74 @@ function token(editor) {
   const match = /[#＃]([^\s#＃]*)$/u.exec(editor.value.slice(0, end));
   return match && { start: match.index, end, name: match[1].normalize("NFC") };
 }
+function fitPanel(editor, panel2) {
+  const viewport = window.visualViewport;
+  const bottom = viewport ? viewport.height + viewport.offsetTop : innerHeight;
+  const nav2 = document.querySelector(".mobile-nav")?.getBoundingClientRect();
+  const edge = nav2?.height ? Math.min(bottom, nav2.top) : bottom;
+  const room2 = edge - panel2.getBoundingClientRect().top - 12;
+  if (room2 < 96 && editor.getBoundingClientRect().top > 12) {
+    window.scrollBy(0, Math.min(108 - room2, editor.getBoundingClientRect().top - 12));
+  }
+  panel2.style.maxHeight = Math.max(96, Math.min(240, room2)) + "px";
+}
+function renderChoices(editor, field2, panel2) {
+  const query = token(editor), name = query?.name || "";
+  const options3 = [...field2.querySelectorAll("[data-note-label]")];
+  const key = JSON.stringify([name, options3.map((input) => [input.value, input.checked])]);
+  if (!panel2.hidden && panel2.dataset.key === key) return false;
+  panel2.dataset.key = key;
+  const children = [];
+  function add(value, checked3, fresh = false) {
+    const button3 = document.createElement("button");
+    button3.type = "button";
+    button3.dataset.choice = value;
+    if (fresh) button3.dataset.create = "true";
+    else button3.setAttribute("aria-pressed", String(checked3));
+    button3.textContent = fresh ? "+ 新建「" + value + "」" : (checked3 ? "✓ " : "# ") + value;
+    children.push(button3);
+  }
+  if (validCustomNoteLabel(name) && !options3.some((input) => input.value === name)) add(name, false, true);
+  for (const input of options3) {
+    if (input.value.toLowerCase().includes(name.toLowerCase())) add(input.value, input.checked);
+  }
+  panel2.replaceChildren(...children.length ? children : ["没有匹配的标签，请检查名称（最多 32 字）"]);
+  panel2.scrollTop = 0;
+  panel2.hidden = false;
+  return true;
+}
+function bindPickerEvents(active6, { close, show, choose: choose2, fit }) {
+  for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, (event) => {
+    if (!event.target.closest(".note-label-picker, [data-note-entry-editor], .note-entry-label-options")) close();
+    if (type === "focusin" && event.target.dataset.noteEntryEditor) show(event.target);
+  }, true);
+  document.addEventListener("mousedown", (event) => {
+    if (event.target.closest(".note-label-picker")) event.preventDefault();
+  });
+  document.addEventListener("click", (event) => {
+    if (event.target.dataset.noteEntryEditor) show(event.target);
+    const button3 = event.target.closest(".note-label-picker button");
+    if (button3) void choose2(button3);
+  });
+  for (const type of ["input", "compositionend", "change"]) document.addEventListener(type, (event) => {
+    if (event.isComposing) return;
+    if (event.target.dataset.noteEntryEditor && type !== "change") show(event.target);
+    if (active6() && event.target.dataset.noteLabel) show(active6().editor);
+  });
+  document.addEventListener("keydown", (event) => {
+    const current4 = active6();
+    if (current4 && event.key === "Escape" && current4.editor.dataset.composing !== "true" && !event.isComposing && event.keyCode !== 229) {
+      event.stopPropagation();
+      close();
+    }
+  }, true);
+  document.addEventListener("keyup", (event) => {
+    if (active6()?.editor === event.target && /^(Arrow|Home|End)/.test(event.key)) show(event.target);
+  });
+  window.addEventListener("resize", fit);
+  window.visualViewport?.addEventListener("resize", fit);
+  window.visualViewport?.addEventListener("scroll", fit);
+}
 function registerLabelPicker(create, change3) {
   let current4, revision2 = 0;
   for (const type of ["input", "compositionstart", "blur"]) document.addEventListener(type, (event) => {
@@ -15988,15 +16056,7 @@ function registerLabelPicker(create, change3) {
     if (!current4) return;
     const { editor, panel: panel2 } = current4;
     if (!editor.getClientRects().length) return close();
-    const viewport = window.visualViewport;
-    const bottom = viewport ? viewport.height + viewport.offsetTop : innerHeight;
-    const nav2 = document.querySelector(".mobile-nav")?.getBoundingClientRect();
-    const edge = nav2?.height ? Math.min(bottom, nav2.top) : bottom;
-    const room2 = edge - panel2.getBoundingClientRect().top - 12;
-    if (room2 < 96 && editor.getBoundingClientRect().top > 12) {
-      window.scrollBy(0, Math.min(108 - room2, editor.getBoundingClientRect().top - 12));
-    }
-    panel2.style.maxHeight = Math.max(96, Math.min(240, room2)) + "px";
+    fitPanel(editor, panel2);
   }
   function show(editor) {
     if (editor.dataset.composing === "true") return;
@@ -16012,29 +16072,7 @@ function registerLabelPicker(create, change3) {
       close();
       current4 = { editor, panel: panel2 };
     }
-    const query = token(editor), name = query?.name || "";
-    const options3 = [...field2.querySelectorAll("[data-note-label]")];
-    const key = JSON.stringify([name, options3.map((input) => [input.value, input.checked])]);
-    if (!panel2.hidden && panel2.dataset.key === key) return;
-    panel2.dataset.key = key;
-    const children = [];
-    function add(value, checked3, fresh = false) {
-      const button3 = document.createElement("button");
-      button3.type = "button";
-      button3.dataset.choice = value;
-      if (fresh) button3.dataset.create = "true";
-      else button3.setAttribute("aria-pressed", String(checked3));
-      button3.textContent = fresh ? "+ 新建「" + value + "」" : (checked3 ? "✓ " : "# ") + value;
-      children.push(button3);
-    }
-    if (validCustomNoteLabel(name) && !options3.some((input) => input.value === name)) add(name, false, true);
-    for (const input of options3) {
-      if (input.value.toLowerCase().includes(name.toLowerCase())) add(input.value, input.checked);
-    }
-    panel2.replaceChildren(...children.length ? children : ["没有匹配的标签，请检查名称（最多 32 字）"]);
-    panel2.scrollTop = 0;
-    panel2.hidden = false;
-    fit();
+    if (renderChoices(editor, field2, panel2)) fit();
   }
   document.addEventListener("note-labels-ready", () => {
     if (current4?.editor.isConnected) show(current4.editor);
@@ -16071,35 +16109,7 @@ function registerLabelPicker(create, change3) {
     show(editor);
     if (!query) panel2.scrollTop = scroll;
   }
-  for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, (event) => {
-    if (!event.target.closest(".note-label-picker, [data-note-entry-editor], .note-entry-label-options")) close();
-    if (type === "focusin" && event.target.dataset.noteEntryEditor) show(event.target);
-  }, true);
-  document.addEventListener("mousedown", (event) => {
-    if (event.target.closest(".note-label-picker")) event.preventDefault();
-  });
-  document.addEventListener("click", (event) => {
-    if (event.target.dataset.noteEntryEditor) show(event.target);
-    const button3 = event.target.closest(".note-label-picker button");
-    if (button3) void choose2(button3);
-  });
-  for (const type of ["input", "compositionend", "change"]) document.addEventListener(type, (event) => {
-    if (event.isComposing) return;
-    if (event.target.dataset.noteEntryEditor && type !== "change") show(event.target);
-    if (current4 && event.target.dataset.noteLabel) show(current4.editor);
-  });
-  document.addEventListener("keydown", (event) => {
-    if (current4 && event.key === "Escape" && current4.editor.dataset.composing !== "true" && !event.isComposing && event.keyCode !== 229) {
-      event.stopPropagation();
-      close();
-    }
-  }, true);
-  document.addEventListener("keyup", (event) => {
-    if (current4?.editor === event.target && /^(Arrow|Home|End)/.test(event.key)) show(event.target);
-  });
-  window.addEventListener("resize", fit);
-  window.visualViewport?.addEventListener("resize", fit);
-  window.visualViewport?.addEventListener("scroll", fit);
+  bindPickerEvents(() => current4, { close, show, choose: choose2, fit });
 }
 var init_note_label_picker = __esm({
   "web/note-label-picker.mjs"() {
@@ -32868,7 +32878,7 @@ var init_ai_reports_controller = __esm({
   }
 });
 
-// ../../var/lib/orca-mobile/orca/workspaces/haoduoyu-web/fusilier/reading/citations.mjs
+// reading/citations.mjs
 function parseCitations(text) {
   const at2 = text.lastIndexOf(marker);
   if (at2 <= 0) return null;
@@ -32906,7 +32916,7 @@ function verifiedCitations(text, book3, chapters) {
 }
 var marker, plain2;
 var init_citations = __esm({
-  "../../var/lib/orca-mobile/orca/workspaces/haoduoyu-web/fusilier/reading/citations.mjs"() {
+  "reading/citations.mjs"() {
     marker = "\n\n出处\n";
     plain2 = (text) => text.normalize("NFKC").replace(/[\s\u200b\u00ad]/gu, "").replace(/(\d[.,:/-](?=\d))|\p{P}/gu, "$1");
   }

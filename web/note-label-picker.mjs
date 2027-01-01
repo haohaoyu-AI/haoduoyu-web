@@ -7,6 +7,77 @@ function token(editor) {
   return match && {start:match.index, end, name:match[1].normalize('NFC')};
 }
 
+function fitPanel(editor, panel) {
+  const viewport = window.visualViewport;
+  const bottom = viewport ? viewport.height + viewport.offsetTop : innerHeight;
+  const nav = document.querySelector('.mobile-nav')?.getBoundingClientRect();
+  const edge = nav?.height ? Math.min(bottom, nav.top) : bottom;
+  const room = edge - panel.getBoundingClientRect().top - 12;
+  if (room < 96 && editor.getBoundingClientRect().top > 12) {
+    window.scrollBy(0, Math.min(108 - room, editor.getBoundingClientRect().top - 12));
+  }
+  panel.style.maxHeight = Math.max(96, Math.min(240, room)) + 'px';
+}
+
+function renderChoices(editor, field, panel) {
+  const query = token(editor), name = query?.name || '';
+  const options = [...field.querySelectorAll('[data-note-label]')];
+  const key = JSON.stringify([name, options.map(input => [input.value, input.checked])]);
+  if (!panel.hidden && panel.dataset.key === key) return false;
+  panel.dataset.key = key;
+  const children = [];
+  function add(value, checked, fresh = false) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.choice = value;
+    if (fresh) button.dataset.create = 'true';
+    else button.setAttribute('aria-pressed', String(checked));
+    button.textContent = fresh ? '+ 新建「' + value + '」' : (checked ? '✓ ' : '# ') + value;
+    children.push(button);
+  }
+  if (validCustomNoteLabel(name) && !options.some(input => input.value === name)) add(name, false, true);
+  for (const input of options) {
+    if (input.value.toLowerCase().includes(name.toLowerCase())) add(input.value, input.checked);
+  }
+  panel.replaceChildren(...(children.length ? children : ['没有匹配的标签，请检查名称（最多 32 字）']));
+  panel.scrollTop = 0;
+  panel.hidden = false;
+  return true;
+}
+
+function bindPickerEvents(active, {close, show, choose, fit}) {
+  for (const type of ['pointerdown', 'focusin']) document.addEventListener(type, event => {
+    if (!event.target.closest('.note-label-picker, [data-note-entry-editor], .note-entry-label-options')) close();
+    if (type === 'focusin' && event.target.dataset.noteEntryEditor) show(event.target);
+  }, true);
+  document.addEventListener('mousedown', event => {
+    if (event.target.closest('.note-label-picker')) event.preventDefault();
+  });
+  document.addEventListener('click', event => {
+    if (event.target.dataset.noteEntryEditor) show(event.target);
+    const button = event.target.closest('.note-label-picker button');
+    if (button) void choose(button);
+  });
+  for (const type of ['input','compositionend','change']) document.addEventListener(type, event => {
+    if (event.isComposing) return;
+    if (event.target.dataset.noteEntryEditor && type !== 'change') show(event.target);
+    if (active() && event.target.dataset.noteLabel) show(active().editor);
+  });
+  document.addEventListener('keydown', event => {
+    const current = active();
+    if (current && event.key === 'Escape' && current.editor.dataset.composing !== 'true' && !event.isComposing && event.keyCode !== 229) {
+      event.stopPropagation();
+      close();
+    }
+  }, true);
+  document.addEventListener('keyup', event => {
+    if (active()?.editor === event.target && /^(Arrow|Home|End)/.test(event.key)) show(event.target);
+  });
+  window.addEventListener('resize', fit);
+  window.visualViewport?.addEventListener('resize', fit);
+  window.visualViewport?.addEventListener('scroll', fit);
+}
+
 export function registerLabelPicker(create, change) {
   let current, revision = 0;
   // A late creation may update the catalogue, but never consume text after an edit or blur.
@@ -22,15 +93,7 @@ export function registerLabelPicker(create, change) {
     if (!current) return;
     const {editor, panel} = current;
     if (!editor.getClientRects().length) return close();
-    const viewport = window.visualViewport;
-    const bottom = viewport ? viewport.height + viewport.offsetTop : innerHeight;
-    const nav = document.querySelector('.mobile-nav')?.getBoundingClientRect();
-    const edge = nav?.height ? Math.min(bottom, nav.top) : bottom;
-    const room = edge - panel.getBoundingClientRect().top - 12;
-    if (room < 96 && editor.getBoundingClientRect().top > 12) {
-      window.scrollBy(0, Math.min(108 - room, editor.getBoundingClientRect().top - 12));
-    }
-    panel.style.maxHeight = Math.max(96, Math.min(240, room)) + 'px';
+    fitPanel(editor, panel);
   }
   function show(editor) {
     if (editor.dataset.composing === 'true') return;
@@ -46,29 +109,7 @@ export function registerLabelPicker(create, change) {
       close();
       current = {editor, panel};
     }
-    const query = token(editor), name = query?.name || '';
-    const options = [...field.querySelectorAll('[data-note-label]')];
-    const key = JSON.stringify([name, options.map(input => [input.value, input.checked])]);
-    if (!panel.hidden && panel.dataset.key === key) return;
-    panel.dataset.key = key;
-    const children = [];
-    function add(value, checked, fresh = false) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.choice = value;
-      if (fresh) button.dataset.create = 'true';
-      else button.setAttribute('aria-pressed', String(checked));
-      button.textContent = fresh ? '+ 新建「' + value + '」' : (checked ? '✓ ' : '# ') + value;
-      children.push(button);
-    }
-    if (validCustomNoteLabel(name) && !options.some(input => input.value === name)) add(name, false, true);
-    for (const input of options) {
-      if (input.value.toLowerCase().includes(name.toLowerCase())) add(input.value, input.checked);
-    }
-    panel.replaceChildren(...(children.length ? children : ['没有匹配的标签，请检查名称（最多 32 字）']));
-    panel.scrollTop = 0;
-    panel.hidden = false;
-    fit();
+    if (renderChoices(editor, field, panel)) fit();
   }
   document.addEventListener('note-labels-ready', () => {
     if (current?.editor.isConnected) show(current.editor);
@@ -104,33 +145,5 @@ export function registerLabelPicker(create, change) {
     show(editor);
     if (!query) panel.scrollTop = scroll;
   }
-  for (const type of ['pointerdown', 'focusin']) document.addEventListener(type, event => {
-    if (!event.target.closest('.note-label-picker, [data-note-entry-editor], .note-entry-label-options')) close();
-    if (type === 'focusin' && event.target.dataset.noteEntryEditor) show(event.target);
-  }, true);
-  document.addEventListener('mousedown', event => {
-    if (event.target.closest('.note-label-picker')) event.preventDefault();
-  });
-  document.addEventListener('click', event => {
-    if (event.target.dataset.noteEntryEditor) show(event.target);
-    const button = event.target.closest('.note-label-picker button');
-    if (button) void choose(button);
-  });
-  for (const type of ['input','compositionend','change']) document.addEventListener(type, event => {
-    if (event.isComposing) return;
-    if (event.target.dataset.noteEntryEditor && type !== 'change') show(event.target);
-    if (current && event.target.dataset.noteLabel) show(current.editor);
-  });
-  document.addEventListener('keydown', event => {
-    if (current && event.key === 'Escape' && current.editor.dataset.composing !== 'true' && !event.isComposing && event.keyCode !== 229) {
-      event.stopPropagation();
-      close();
-    }
-  }, true);
-  document.addEventListener('keyup', event => {
-    if (current?.editor === event.target && /^(Arrow|Home|End)/.test(event.key)) show(event.target);
-  });
-  window.addEventListener('resize', fit);
-  window.visualViewport?.addEventListener('resize', fit);
-  window.visualViewport?.addEventListener('scroll', fit);
+  bindPickerEvents(() => current, {close, show, choose, fit});
 }
