@@ -1,3 +1,4 @@
+import {cat} from './cat.mjs';
 import {shortTitle} from './short-title.mjs';
 import {button,el} from './common.mjs';
 import {readerRequest} from './chat.mjs';
@@ -52,6 +53,9 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
   head.append(button('问小书童',()=>{dialog.close();ask();},'line'),button('性格与记忆',()=>{clearDetail();mind.manage({bookId:''});},'line'));
   root.append(head,tabs,message,body);
   ui.panel('小书童的书桌',root);
+  const icon=el('span',null,'desk-cat');
+  icon.innerHTML=cat('sit');
+  ui.$('panel-title').prepend(icon);
 
   const request=(path,body)=>readerRequest(signal,data.grant,path,body);
   async function load(action,args={}){

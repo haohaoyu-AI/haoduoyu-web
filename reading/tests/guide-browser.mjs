@@ -94,6 +94,7 @@ try{
       await note.click();
       const tutorBox=page.locator('.tutor:not([hidden])');
       await tutorBox.locator('.guide-topics button').first().waitFor();
+      await page.locator('#toast').waitFor({state:'hidden'});
       await shot('side');
       assert.equal(await tutorBox.locator('.lecture-toggle').count(),0);
       await tutorBox.getByLabel('接着问').fill('再解释一下');

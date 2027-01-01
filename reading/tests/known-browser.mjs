@@ -48,12 +48,12 @@ async function known(browser,width,height,mobile){
     assert.equal(tutor.asked.length,before+times);
     return tutor.asked.at(-1).body.quote;
   };
-  const recap=async()=>{
+  const recap=async(times=1)=>{
     await page.click('#reader-tutor');
     const quote=await ask(async()=>{
       await box.getByLabel('接着问').fill('概括读过的内容');
       await box.getByLabel('接着问').press('Enter');
-    });
+    },times);
     return quote;
   };
   const follow=()=>ask(async()=>{
@@ -131,7 +131,7 @@ async function known(browser,width,height,mobile){
   await page.locator('#books').getByRole('button',{name:'阅读《夜航船》',exact:true}).click();
   await page.locator('#text p').first().waitFor();
   assert.equal(await page.locator('#recall').isVisible(),false);
-  sent=await recap();
+  sent=await recap(0);
   assert.match(sent,/标记5甲/);assert.doesNotMatch(sent,/标记[4678]甲|凶手/);
   await shut();
   // 一晃而过的不算：第六章翻开马上翻走。

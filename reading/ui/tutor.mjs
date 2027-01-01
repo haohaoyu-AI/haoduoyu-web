@@ -508,7 +508,7 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
         if(!online)mind?.learn(question);
       };
       if(online)return sendQuestion();
-      const current=target?.current();
+      const current=target&&target.current();
       const discussing=lecture?.point()||(current?.gloss?current:null);
       if(discussing)sendQuestion(discussing);
       else if(target)target.ask(question,sendQuestion);
@@ -567,14 +567,18 @@ export function createTutor({ui,desk,chat,mind,notebook,library,currentBook,jump
       const guide=offered.get('开书导读');
       if(guide&&!start)foot.append(guide);
       const notes=offered.get('一页总结');
-      if(notes&&!start){notes.title='把划线和想法整理成一页';foot.append(notes);}
+      if(notes&&!start){notes.textContent='一页总结 · 划线和想法';foot.append(notes);}
+      for(const tool of [notes,guide])tool?.addEventListener('click',()=>{config.open=false;});
       refreshTopics=point=>{
         page.hidden=!location.list().length;
         if(talk)talk.hidden=!location.atEnd?.();
         topics.replaceChildren();
         if(!point||ui.app.dataset.topics==='off'||start||list.childElementCount)return;
         const parts=point.quote.split(/[，。！？；、,.!?\n]/u).map(s=>s.trim()).filter(s=>s.length>1);
-        const excerpt=s=>'「'+s.slice(0,16)+(s.length>16?'…':'')+'」';
+        const excerpt=s=>{
+          const phrase=s.replace(/^[「『“‘]+|[」』”’]+$/gu,'');
+          return '「'+phrase.slice(0,16)+(phrase.length>16?'…':'')+'」';
+        };
         if(!parts.length)return;
         topics.append(el('h3','这段里，你想聊聊什么？'));
         const questions=[excerpt(parts[0])+'怎么理解？',
