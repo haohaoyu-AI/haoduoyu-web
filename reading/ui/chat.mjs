@@ -21,6 +21,7 @@ const failures={
 const fault=(message,more)=>Object.assign(new Error(message),{friendly:true,...more});
 
 // path 接在书房这个口后面：查一条带 ?id=，另有 /ready 和 /cancel。带 seen 的查询服务端会等几秒，所以多给些时间。
+export {request as readerRequest};
 async function request(signal,grant,path='',body){
   const controller=new AbortController(),abort=()=>controller.abort();
   signal.throwIfAborted();

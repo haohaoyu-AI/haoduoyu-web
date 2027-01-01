@@ -893,3 +893,28 @@ html[data-reading-tools] #reader#reader[data-bars=off]>.reader-bar:first-child #
  #library .shelf-actions{gap:3px}
 }
 @media(max-width:359px){#library #heading small{display:none}}
+
+/* 小书童的书桌 */
+dialog:has(.reader-desk){width:min(590px,95vw)}
+.reader-desk{font-size:15px;line-height:1.65;overflow-wrap:anywhere}
+.reader-desk .desk-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.reader-desk .desk-row:nth-child(2){gap:2px;border-bottom:1px solid var(--line)}
+.reader-desk button[aria-pressed]{padding:9px 10px;color:var(--muted);border-bottom:2px solid transparent}
+.reader-desk button[aria-pressed=true]{color:var(--accent);border-color:currentColor}
+.reader-desk .line{padding:0 13px;min-height:39px}
+.reader-desk h3{font:600 18px var(--serif);margin:22px 0 9px}
+.reader-desk p{margin:6px 0 12px}
+.reader-desk details{border-bottom:1px solid var(--line);padding:6px 0}
+.reader-desk summary{padding:8px 0;cursor:pointer}
+.reader-desk label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0}
+.reader-desk input,.reader-desk select{max-width:63%;min-width:0;padding:8px;color:inherit;font:inherit;background:var(--fill);border-radius:var(--nook)}
+.reader-desk input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}
+.reader-desk .desk-days{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;gap:4px;margin:16px 0}
+.reader-desk .desk-days button{border-radius:var(--nook);padding:5px 0;background:var(--fill)}
+.reader-desk .desk-days small{display:block;color:var(--muted);font-size:12px}
+.reader-desk .desk-days button:focus{outline:2px solid var(--accent)}
+@media(max-width:500px){
+ .reader-desk button[aria-pressed]{padding:9px 5px;font-size:14px}
+ .reader-desk .desk-days{gap:2px}
+ .reader-desk .desk-days small{font-size:11px}
+}

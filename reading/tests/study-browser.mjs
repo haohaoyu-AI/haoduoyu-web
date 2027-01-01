@@ -87,6 +87,7 @@ try{
   await shot(p,'01-shelf');
   const local=async q=>{
     await p.click('#shelf-cat');
+    await btn(p,'问小书童').click();
     await p.locator('.tutor textarea').fill(q);
     await btn(p,'问').click();
     await p.locator('.tutor').waitFor({state:'hidden'});
