@@ -1,3 +1,5 @@
+import {legalPreference} from '../reading/preferences.mjs';
+import {deskPage,deskReport,deliverDesk,enqueueDesk} from './reader-desk.mjs';
 import {memoryFor} from './buddy-memory.mjs';
 import {measure,buddyBatch} from './read-meter.mjs';
 // 模型直聊不占用两位助手的会话或队列。每轮问题和答案同一行，状态和编号有独立前缀。
@@ -146,6 +148,10 @@ export function studyMap(desk,device,now=Date.now()){
 }
 async function readerPage(db,owner,request,device){
   const query=new URL(request.url).searchParams;
+  if(query.get('desk')==='1'&&(query.size===1||query.size===2&&uuid.test(query.get('receipt')))){
+    const desk=await db.prepare('SELECT * FROM matrix_buddy_chat WHERE id=?').bind(deskId(owner)).first();
+    return deskPage(db,owner,device,desk,studyMap(desk,device),query.get('receipt'));
+  }
   if(query.has('study')){
     const id=query.get('study');
     if(query.size!==1||!edition.test(id))throw bad();
@@ -210,6 +216,15 @@ async function readerStop(db,owner,body,device,at){
   return reply({cancelled:!!(updated.meta.changes||marked.meta.changes)});
 }
 
+// 只对明确的联网或随文陪读请求核对版本。关闭再开启不会放行先前排队的请求。
+const policySql="SELECT request_hash,response_json FROM matrix_idempotency WHERE actor=? AND key='deskControls'";
+async function controlVersion(db,owner,kind){
+  const row=await db.prepare(policySql).bind('reading-prefs:'+owner).first();
+  if(!row)return '';
+  const value=JSON.parse(row.response_json);
+  return legalPreference('deskControls',value)&&value[kind]?row.request_hash:null;
+}
+const guided=q=>typeof q==='string'&&/^(?:随文陪读。|逐句翻译。摘录里每行是一句原文)/u.test(q.trimStart());
 export async function cliChat(db,request,owner,model,action,device,sayInput) {
   const agent=identities.includes(model),prefix=agent?'agent':'cli';
   const reader=model==='reader';
@@ -220,6 +235,7 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
   if(request.method==='GET')return page(db,owner,model,new URL(request.url),device,now);
   if(request.headers.get('X-Buddy-Grant')!==device.tag)throw fail(409,'CHAT_GRANT','聊天授权已变化');
   const body=await bodyFor(request);
+  if(reader&&action==='desk')return enqueueDesk(db,owner,device,body);
   if(reader&&action==='ready')return readerReady(db,owner,body,device,at);
   if(reader&&action==='cancel')return readerStop(db,owner,body,device,at);
   if(action==='cancel'){
@@ -256,6 +272,13 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
     if(reader&&(body.webOnce!==true||body.pace==='deep'||body.title||body.quote||body.chapterTitle||'location' in body||'memory' in body))throw bad();
     details.webQuery=webQuery;
   }else if('webQuery' in body||'webOnce' in body)throw bad();
+  const control=details.webQuery?'web':reader&&guided(question)?'guide':null;
+  if(control){
+    const version=await controlVersion(db,owner,control);
+    if(version===null)throw fail(409,'DESK_DISABLED',control==='web'?'联网已关闭':'陪读已关闭');
+    details.control=version;
+    if(control==='guide')details.guide=true;
+  }
   if(reader){
     const {pace,location,memory,webOnce,webQuery:confirmed,...fields}=body;
     if(memory!==undefined){
@@ -300,7 +323,9 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
 // 带 wait 的是新东京程序：在这一次请求里等，有新问题马上回。know 是它上次听到的情形：空的是没人在书房，shelf 是在看书架，其余是开着书选中的模型。
 // 和现在的情形对不上也马上回，两次取话之间变的不会漏。没带 know 的，只在开着书时才等。
 async function cliPull(db,owner,input,env,stamp) {
-  const {agents,instance,study,studyRef,studyAt,...plain}=input,waits='wait' in input,front=agents!==undefined;
+  const {agents,instance,study,studyRef,studyAt,desk,...plain}=input,waits='wait' in input,front=agents!==undefined;
+  if(desk!==undefined&&desk!==true)throw bad();
+  const enabled=desk&&env.READING_ENABLED!=='0';
   // 主人在看鱼搭子时，know 后面多一个 +front。只有会当前台的东京程序才收到，老的照旧。
   const near=front&&input.know?.endsWith('+front'),know=near?input.know.slice(0,-6):input.know;
   if(front){
@@ -320,15 +345,17 @@ async function cliPull(db,owner,input,env,stamp) {
     throw bad();
   }
   const proof=confirmed?{studyRef,studyAt}:study!==undefined?{studyAt:stamp}:{};
-  const info=JSON.stringify({models:input.models,generation,...proof,...(front?{agents,instance}:{})}),from=Date.now();
+  const info=JSON.stringify({models:input.models,generation,...proof,...(enabled?{desk:true}:{}),...(front?{agents,instance}:{})}),from=Date.now();
   const look=()=>db.prepare(`SELECT * FROM (SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE user_id=? AND who='-' AND created_at>?
-    AND state ${front?"IN ('cli-queued','agent-queued','agent-taken')":"='cli-queued'"} ORDER BY created_at LIMIT 8) UNION ALL SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE id=?`)
-    .bind(owner,recent(Date.now()),warmId(owner));
+    AND state ${front?"IN ('cli-queued','agent-queued','agent-taken')":"='cli-queued'"} ORDER BY created_at LIMIT 8) UNION ALL SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE id=?`+
+    (enabled?" UNION ALL SELECT id,state,meta_json,created_at,updated_at FROM matrix_buddy_chat WHERE id=? AND state='desk-pending' AND updated_at>?":""))
+    .bind(owner,recent(Date.now()),warmId(owner),...(enabled?['reader-desk:'+owner,iso(Date.now()-90000)]:[]));
   const lost=[],sort=({results})=>{
     const items=[],now=Date.now();
-    let warm=null,here=false;
+    let warm=null,here=false,pending;
     for(const row of results){
       const m=rowMeta(row),reader=m.model==='reader',model=reader?m.engine:m.model;
+      if(row.state==='desk-pending'){pending=m;continue;}
       if(row.state==='cli-warm'){
         if(m.generation!==generation)continue;
         if(now-Math.min(Date.parse(m.at??row.updated_at),Date.parse(row.updated_at))<READER_LIVE.warm)warm={model:m.engine||null};
@@ -341,7 +368,7 @@ async function cliPull(db,owner,input,env,stamp) {
       }
       else if(input.models.includes(model))items.push({id:row.id.slice(4),model,...(waits&&reader?{reader,...(m.pace?{pace:m.pace}:{})}:{})});
     }
-    return {items,warm,...(front?{front:here}:{}),...reset};
+    return {items,warm,pending,...(front?{front:here}:{}),...reset};
   };
   const [saved,first]=await buddyBatch(db,[
     // 只在版本进度变化时捎带字典。保留同一接单进程的上次快照，换进程即清空。
@@ -355,17 +382,22 @@ async function cliPull(db,owner,input,env,stamp) {
   // 上一个东京程序写到一半没了：那几句不会再有下文，马上算没答完，主人好接着说。
   if(lost.length)await buddyBatch(db,lost.map(id=>db.prepare("UPDATE matrix_buddy_chat SET state='agent-failed',updated_at=?,meta_json=json_set("+settled+
     ",'$.why','crashed') WHERE id=? AND state='agent-taken' AND json_extract(meta_json,'$.instance')<>?").bind(at,id,instance)));
-  if(!waits)return reply({items:found.items});
+  async function finish(){
+    const {pending,...data}=found;
+    const command=pending&&await deliverDesk(db,owner,pending,generation);
+    return reply({...(waits?data:{items:data.items}),...(command?{desk:command}:{})});
+  }
+  if(!waits||found.pending)return finish();
   const at0=(warm,here)=>warm+(here?'+front':''),state=()=>at0(found.warm?found.warm.model||'shelf':'',found.front);
   const now=state(),known=know===undefined?now:at0(know,near);
   const pace=now.endsWith('+front')?(found.warm?.model?READER_LIVE:READER_LIVE.front):!now?(input.wait<=5?{look:2200,hold:5000}:READER_LIVE.idle):now==='shelf'?READER_LIVE.shelf:READER_LIVE,end=from+Math.min(input.wait*1000,pace.hold);
   if(know===undefined&&!found.warm?.model)return reply(found);
   // 主人进了书房、打开了书、换了模型，都早点回，好让东京跟着换。
-  while(!found.items.length&&state()===known&&Date.now()+pace.look<end){
+  while(!found.pending&&!found.items.length&&state()===known&&Date.now()+pace.look<end){
     await sleep(pace.look);
     found=sort(measure(db,'buddy',await look().all()));
   }
-  return reply(found);
+  return finish();
 }
 function validateAgents(agents){
   if(!agents||Array.isArray(agents)||typeof agents!=='object')throw bad();
@@ -426,12 +458,20 @@ async function cliWork(db,owner,input,env,stamp,context) {
   if(part&&!reader&&!agent)throw bad();
   const guard=chatGrantArgs(device,owner);
   if(take){
-    const claimSql=
-      db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.turn',?"+(agent?",'$.instance',?":'')+"),updated_at=? WHERE id=? AND state=? AND "+chatGrantGuard)
-        .bind(prefix+'-taken',turn,...(agent?[instance]:[]),at,key,prefix+'-queued',...guard);
-    // 老接单方不认识确认，不能把这句当普通聊天。旧记录也不补授权。
     const own=reader?row.text.slice(row.text.indexOf('\n问题：')+4):row.text;
-    if((reader||model==='agent-shutong')&&(m.webQuery||webRequest(own))){
+    const control=(reader||model==='agent-shutong')&&(m.webQuery||webRequest(own))?'web':reader&&(m.guide||guided(own))?'guide':null;
+    const revision=m.control??'';
+    if(control&&await controlVersion(db,owner,control)!==revision){
+      await db.prepare("UPDATE matrix_buddy_chat SET state=?,updated_at=?,meta_json=json_set(meta_json,'$.why','stopped') WHERE id=? AND state=? AND "+chatGrantGuard)
+        .bind(prefix+'-failed',at,key,prefix+'-queued',...guard).run();
+      throw gone();
+    }
+    const gate=control?" AND COALESCE((SELECT request_hash FROM matrix_idempotency WHERE actor=? AND key='deskControls'),'')=?":'';
+    const claimSql=
+      db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.turn',?"+(agent?",'$.instance',?":'')+"),updated_at=? WHERE id=? AND state=? AND "+chatGrantGuard+gate)
+        .bind(prefix+'-taken',turn,...(agent?[instance]:[]),at,key,prefix+'-queued',...guard,...(control?['reading-prefs:'+owner,revision]:[]));
+    // 老接单方不认识确认，不能把这句当普通聊天。旧记录也不补授权。
+    if(control==='web'){
       if(webProtocol!==1||!m.webQuery||m.webQuery!==publicWords(own))throw gone();
       if(!(await claimSql.run()).meta.changes)throw gone();
       return reply({text:own,history:[],webQuery:m.webQuery,...(reader?{webOnce:true}:{engine:m.engine,checksWebBack:true})});
@@ -478,4 +518,4 @@ async function cliWork(db,owner,input,env,stamp,context) {
   if(!done.meta.changes)throw gone();
   return reply({saved:true});
 }
-export const cliDeskOps={cliPull,cliTake:cliWork,cliCheck:cliWork,cliPart:cliWork,cliFinish:cliWork,agentPull,agentTake:cliWork,agentCheck:cliWork,agentPart:cliWork,agentFinish:cliWork};
+export const cliDeskOps={deskReport,cliPull,cliTake:cliWork,cliCheck:cliWork,cliPart:cliWork,cliFinish:cliWork,agentPull,agentTake:cliWork,agentCheck:cliWork,agentPart:cliWork,agentFinish:cliWork};

@@ -54,6 +54,7 @@ export function createOrganizer({ui,preferences,all,render,draw,choose,cover,rea
     if(!row)return;
     const [area,id]=row.key.split(':'),book=all().find(b=>b.id===id);
     const label=data=>data===null?'默认':typeof data==='string'?(data==='-'?'单独显示':data):
+      area==='deskControls'?'联网'+(data.web?'开':'关')+' · 陪读'+(data.guide?'开':'关'):
       data.text||[data.style,data.notes?'碎碎念':'',data.diary?'日记':'',data.learn?'学习偏好':'',data.quiet?'暂停关联':''].filter(Boolean).join(' · ')||'默认设置';
     const decide=async keep=>{
       try{
@@ -61,7 +62,7 @@ export function createOrganizer({ui,preferences,all,render,draw,choose,cover,rea
         $('panel').close();if(preferences.conflicts().length)resolve();
       }catch(error){notify(error.message);}
     };
-    panel('两台设备改了同一项',el('p',book?.short||({memory:'小书童的记忆',tutor:'小书童偏好'})[area]||'书架归类'),
+    panel('两台设备改了同一项',el('p',book?.short||({deskControls:'书桌开关',memory:'小书童的记忆',tutor:'小书童偏好'})[area]||'书架归类'),
       button('保留本机 · '+label(row.value),()=>void decide(true),'line'),
       button('保留另一台 · '+label(preferences.get(row.key)),()=>void decide(false),'line'));
   }

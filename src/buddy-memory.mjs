@@ -49,7 +49,7 @@ export async function memoryFor(db,owner,engine,env,refs) {
 export async function memoryDesk(db,owner,input,env) {
   const {op,day,topic,tone,stamp}=input,now=Date.now(),at=new Date(now).toISOString(),today=beijingDay(now);
   const keys=Object.keys(input).sort().join(),feed=op==='memoryFeed';
-  if(keys!==(op==='letterPost'?'day,op,stamp,tone,topic':'day,op')||typeof day!=='string')throw bad();
+  if(keys!==(op==='letterPost'?'day,op,stamp,tone,topic':feed&&input.refs===true?'day,op,refs':'day,op')||typeof day!=='string')throw bad();
   if(env.READING_ENABLED==='0')throw denied();
   const hour=(now+28800000)%86400000/3600000;
   if(feed?(hour>=8.5&&hour<22||day!==beijingDay(now-(hour<8.5?86400000:0))):day!==today)throw bad();
@@ -57,13 +57,14 @@ export async function memoryDesk(db,owner,input,env) {
   if(!device)throw denied();
   if(feed){
     // 晚间云盘未更新，限定当日生活和工作两类。过零点补查上个晚间时段。
-    const entries=[];
+    const entries=[],refs=[];
     for(const category of ['life','work']){
-      const {results}=await db.prepare(`SELECT text FROM matrix_note_entries WHERE user_id=? AND category=? AND date=?
+      const {results}=await db.prepare(`SELECT id,version,created_at,text FROM matrix_note_entries WHERE user_id=? AND category=? AND date=?
         AND deleted_at IS NULL AND ${chatGrantGuard} ORDER BY created_at,id LIMIT 200`).bind(owner,category,day,...chatGrantArgs(device,owner)).all();
       entries.push(...results.map(r=>r.text));
+      if(input.refs)refs.push(...results.map(({id,version,created_at})=>({id,version,created_at})));
     }
-    return reply({entries});
+    return reply(input.refs?{entries,refs}:{entries});
   }
   const {settings,revision}=await tutor(db,owner),id=dayId(owner,day);
   if(settings.quiet||settings.letters===false||!(await db.prepare('SELECT '+activeDesk+' AS active').bind(...signalArgs(now)).first()).active)return reply({disabled:true,enabled:false});

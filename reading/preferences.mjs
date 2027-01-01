@@ -13,6 +13,7 @@ export function legalPreference(key,value){
     if(value===null)return true;
     return area==='state'?['读完','在读','未读'].includes(value):simple(value,60)&&!!value.trim();
   }
+  if(key==='deskControls')return only(value,['web','guide'])&&flag(value.web)&&flag(value.guide);
   if(key==='tutor')return value===null||only(value,['style','learn','notes','diary','quiet','relate','letters','archive'])&&
     ['relate','letters','archive'].every(name=>value[name]===undefined||flag(value[name]))&&
     simple(value.style,400)&&[value.learn,value.notes,value.diary,value.quiet].every(flag);
