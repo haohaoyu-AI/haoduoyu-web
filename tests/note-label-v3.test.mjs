@@ -28,6 +28,7 @@ test('v3 labels round-trip and preserve legacy client edits',async()=>{
  const env={DAILY_NOTES_OWNER_ID:owner,PUBLIC_BUSINESS_MODE:'1'};
  async function call(path,method='GET',body,version='3') {
   const headers=new Headers({Origin:'http://localhost','X-Public-Business':'1','X-Note-Labels-Version':version});if(body)headers.set('Content-Type','application/json');
+  if(path==='/note-entries/labels')headers.set('X-Note-Label-Usage','1');
   const request=new Request('http://localhost'+path,{method,headers,body:body?JSON.stringify(body):undefined});
   return (await (await handleNoteEntries(db,request,new URL(request.url).pathname,env,'http://localhost')).json()).data;
  }
@@ -36,6 +37,8 @@ test('v3 labels round-trip and preserve legacy client edits',async()=>{
  assert.deepEqual((await call(path(life))).labels,['生活','旧标签'].sort());
  assert.deepEqual((await call(path(work))).labels,['工作']);
  assert.deepEqual((await update(work,'work',1,['生活','工作','旧标签'])).labels,['工作','生活','旧标签'].sort());
+ const counts=new Map((await call('/note-entries/labels')).usage);
+ assert.deepEqual(Object.fromEntries(counts),{'生活':2,'工作':1,'旧标签':2});
  assert.deepEqual((await call(path(work),'GET',undefined,'2')).labels,[]);
  assert.deepEqual((await update(life,'life',1,['生活','工作','旧标签'])).labels,['工作','生活','旧标签'].sort());
  assert.deepEqual((await call(path(life),'GET',undefined,'2')).labels,['旧标签']);
