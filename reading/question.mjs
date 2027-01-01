@@ -12,8 +12,3 @@ export function readingQuestion({title,chapterTitle,quote,question,location}){
     '书名：'+lines(title)+(location?'\n定位：'+location:'')+'\n章节：'+lines(chapterTitle)+'\n摘录：\n│ '+lines(quote)+'\n问题：'+question.replace(/\r\n?/g,'\n').trim();
   return text.length<=READING_LIMITS.text?text:'';
 }
-
-// 只标记明确提到网络的查询。搜书架、记忆和原文仍走本地。转交要用数据库里的原话再判一次。
-export function webRequest(text){
-  return /(?:联网|上网|网上|网络|网页|全网).{0,8}(?:查|搜|找|检索)|(?:查|搜|找|检索).{0,8}(?:联网|网络|网页|全网|网上)/u.test(String(text).normalize('NFKC').replace(/[\s\p{C}]/gu,''));
-}

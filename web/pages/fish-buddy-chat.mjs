@@ -1,3 +1,4 @@
+import {confirmWeb, webRequest} from "../../reading/web-request.mjs";
 import {buddyCitations, watchBuddyCitations} from "../buddy-citations.mjs";
 // 顶栏三位是东京的前台：闲聊直接回，边写边出；要办的事由它转进那一位的 Orca 主聊天，进度和结果回到同一屏。
 // 前台没连上时，阿雅和二哈的头像打开主聊天，照旧能用。模型直连和原来的记录在「⋯」里，各有自己的记录与草稿。
@@ -1415,7 +1416,7 @@ export function buddyChatChoose(who) {
   buddyChatRoot()?.querySelector(".buddy-chat-text")?.focus?.({preventScroll: true});
 }
 /** 把一句存到网站。row 是本机那一份（编号早就定好了）；回来以后只动它自己那一位的那一句，换没换人都不会落到别处。 */
-async function buddyChatDeliver(who, row) {
+async function buddyChatDeliver(who, row, webQuery) {
   const view = buddyChatView, owner = view.owner, current = buddyChatBound(who);
   if (!owner || !buddyChatReady()) return;
   if (!row.grant || row.grant !== view.grant) return;
@@ -1425,7 +1426,7 @@ async function buddyChatDeliver(who, row) {
   let done;
   try {
     done = await buddyChatSend({who, id: row.id, text: row.text, stop: row.kind === "stop" ? row.target : null,
-      post: (person, body) => buddyChatPost(person, {...body, epoch: row.epoch,
+      post: (person, body) => buddyChatPost(person, {...body, epoch: row.epoch, ...(webQuery ? {webQuery} : {}),
         ...(buddyAgent(person) ? {model: row.model, effort: row.effort} : {})}, "", row.grant, row.route)});
   } catch (error) {
     done = {sent: false, keep: true, problem: "没收到网站回话，请先核对原编号。"};
@@ -1481,12 +1482,17 @@ export async function submitBuddyChat({form}) {
   if (buddyDirect(who) && buddyChatAll(who).some(r => r.role === "me" && !r.via && ["queued", "taken", "sending"].includes(r.state))) {
     toast(buddyChatName(who) + "还在回上一句，等它说完，或者先点「停下」。"); return;
   }
+  let webQuery;
+  if (who === "agent-shutong" && webRequest(text)) {
+    webQuery = confirmWeb(text, toast);
+    if (!webQuery) return;
+  }
   const row = buddyChatDraftRow(who, {text, kind: "say", heard: view.heard[who], transient: view.transient[who]});
   view.outbox[who].push(row);
   delete view.transient[who];
   Object.assign(view.drafts, {[who]: ""}); view.heard[who] = false; view.problem[who] = "";
   field.value = ""; buddyChatGrow(field);
-  await buddyChatDeliver(who, row);
+  await buddyChatDeliver(who, row, webQuery);
 }
 const buddyChatFind = id => {
   if (!buddyChatReady()) return null;

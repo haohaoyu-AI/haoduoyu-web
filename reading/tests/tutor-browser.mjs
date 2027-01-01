@@ -936,24 +936,32 @@ test('选中的原文只占一行，点一下看全；话题最多先露三个�
   assert.equal((await asked()).length,3);
 });
 
-test('新手写联网标记只随第一次提交，重答、讲深和普通追问均不继承',async t=>{
-  const s=service(['原文回答','搜到的公开网页摘要（未核对全文）\n\n「合成网页」\nhttps://sample.org/','重答提示','加深提示','普通回答','再次手写'].map(done));
-  const {box,open}=await setup(t,s);
+test('新手写联网先核对关键词，取消不送、重放不查，普通追问不带网页',async t=>{
+  const s=service(['原文回答','搜到的公开网页摘要（未核对全文）\n\n「合成网页」\nhttps://sample.org/','普通回答','再次手写'].map(done));
+  const {box,open,page}=await setup(t,s);
   await open();
   await box.getByText('原文回答').waitFor();
+  await box.getByLabel('用哪个模型回答').selectOption('cli-sol',{force:true});
   const ask=async value=>{await box.getByLabel('接着问').fill(value);await box.getByLabel('接着问').press('Enter');};
-  await ask('联网查《春日》的写作背景');
+  const dialogs=[];
+  page.on('dialog',async d=>{dialogs.push(d.message());await (dialogs.length===1?d.dismiss():d.accept());});
+  for(const q of ['不搜','张三 血糖偏高','密令 spring','苏轼 仅本地'])await ask('联网查 '+q);
+  assert.equal(dialogs.length,0);
+  const question='联网查《春日》的写作背景';
+  await ask(question);
+  assert.equal(s.sent.length,1);
+  assert.equal(dialogs[0].split('\n').at(-1),'《春日》的写作背景');
+  await ask(question);
   await box.getByText(/合成网页/).first().waitFor();
-  const last=box.locator('.answer').last(),click=name=>last.getByRole('button',{name,exact:true}).click();
-  await click('回答操作');await click('重新回答');
-  await box.getByText('重答提示').waitFor();
-  await click('回答操作');await click('讲深一点');
-  await box.getByText('加深提示').waitFor();
+  assert.deepEqual(s.sent[1],{id:s.sent[1].id,model:'cli-sol',title:'',chapterTitle:'',quote:'',question,webOnce:true,webQuery:'《春日》的写作背景'});
+  const last=box.locator('.answer').last();
+  assert.equal(await last.getByText(/重新回答|讲深一点/).count(),0);
   await ask('搜索一下这本书里的原文');
   await box.getByText('普通回答').waitFor();
-  assert.deepEqual(s.sent.map(q=>q.webOnce),[undefined,true,undefined,undefined,undefined]);
-  assert.doesNotMatch(s.sent.at(-1).quote,/合成网页|sample.org|联网查|重答提示|加深提示/);
-  await ask('联网查《春日》的写作背景');
+  assert.deepEqual(s.sent.map(q=>q.webOnce),[undefined,true,undefined]);
+  assert.doesNotMatch(s.sent.at(-1).quote,/合成网页|sample.org|联网查/);
+  await ask(question);
   await box.getByText('再次手写').waitFor();
-  assert.equal(s.sent.at(-1).webOnce,true);
+  assert.equal(dialogs.length,3);
+  assert.notEqual(s.sent.at(-1).id,s.sent[1].id);
 });
