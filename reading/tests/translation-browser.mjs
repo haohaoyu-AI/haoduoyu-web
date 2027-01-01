@@ -24,13 +24,10 @@ try{
     await page.waitForTimeout(300);
     const before=await first.textContent(),count=tutor.asked.length;
     assert.equal(before,lines[0]);
-    assert.equal(await toggle.isVisible(),true,'窄屏与桌面都露出一键「伴」');
+    assert.equal(await toggle.isVisible(),true,'窄屏与桌面都露出一键「译」');
     assert.equal(await toggle.getAttribute('aria-pressed'),'false');
     assert.equal(await toggle.getAttribute('aria-keyshortcuts'),'T');
     assert.match(await toggle.getAttribute('title')||'',/T/);
-    await page.locator('#tune').click();
-    await page.getByRole('button',{name:'逐句翻译',exact:true}).click();
-    await page.keyboard.press('Escape');
     await toggle.click();
     const gloss=first.locator('[data-gloss]');
     await gloss.nth(1).waitFor();
@@ -40,7 +37,6 @@ try{
     assert.equal(await gloss.nth(1).getAttribute('data-gloss'),'客人问船夫，第1天能过河吗？');
     assert.equal(await first.textContent(),before);
     assert.equal(tutor.asked[count].body.model,'cli-astra');
-    assert.equal(tutor.asked[count].body.webOnce,undefined);
     assert.ok(tutor.asked[count].body.quote.split('\n').length<=16);
     const style=()=>gloss.first().evaluate(n=>{
       const css=getComputedStyle(n,'::after');
@@ -103,7 +99,7 @@ try{
     assert.equal(await first.textContent(),before);
     assert.equal(await first.locator('.sentence').count(),0);
     await page.locator('#tune').click();
-    const aaOff=page.locator('#panel .option-row',{hasText:'陪读'}).getByRole('button',{name:'关'});
+    const aaOff=page.locator('#panel .option-row',{hasText:'逐句翻译'}).getByRole('button',{name:'关'});
     assert.equal(await aaOff.getAttribute('aria-pressed'),'true');
     await page.keyboard.press('Escape');
     await page.locator('#viewport').focus();

@@ -31,9 +31,6 @@ try{
       await page.waitForTimeout(300);
 
       // 与逐句翻译并用
-      await page.locator('#tune').click();
-      await page.getByRole('button',{name:'逐句翻译',exact:true}).click();
-      await page.keyboard.press('Escape');
       await page.locator('#translate').click();
       await page.locator('#text p').first().locator('[data-gloss]').first().waitFor();
 
@@ -129,9 +126,6 @@ try{
 
       // 关窗取消不影响独立逐句翻译照常工作
       holdLecture=false;
-      await page.locator('#tune').click();
-      await page.getByRole('button',{name:'逐句翻译',exact:true}).click();
-      await page.keyboard.press('Escape');
       await page.locator('#translate').click();
       await page.locator('#text p').first().locator('[data-gloss]').first().waitFor();
       assert.deepEqual(cancelled,[lectureId],'独立逐句翻译未被误停');

@@ -198,9 +198,5 @@ export function createMind({ui,preferences:prefs,remote,store}){
     }
     panel('小书童的记忆',box);
   }
-  function guide(fields,bookId){
-    if(!prefs.verified()||settings().quiet||!settings().relate)return null;
-    return enrich(fields,{bookId},'part','随文陪读');
-  }
-  return {refresh,manage,learn,enrich,guide,command,stamp,reset};
+  return {refresh,manage,learn,enrich,command,stamp,reset};
 }
