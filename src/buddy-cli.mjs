@@ -2,6 +2,7 @@ import {memoryFor} from './buddy-memory.mjs';
 import {measure,buddyBatch} from './read-meter.mjs';
 // 模型直聊不占用两位助手的会话或队列。每轮问题和答案同一行，状态和编号有独立前缀。
 import {chatDevicesAllowed,chatGeneration,chatGrantArgs,chatGrantGuard} from './ayah-devices.mjs';
+import {webRequest,publicWords} from '../reading/web-request.mjs';
 import {READING_LIMITS,readingQuestion} from '../reading/question.mjs';
 import {bodyFor,fail} from './security.mjs';
 import {storeFor} from './storage.mjs';
@@ -248,9 +249,15 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
     if(!result.meta.changes)throw busy();
     return reply({started:true});
   }
-  const {model:engine,effort,...message}=body;
+  const {model:engine,effort,webQuery,...message}=body;
+  const question=reader?body.question:body.text;
+  if((reader||model==='agent-shutong')&&webRequest(question)){
+    if(!['cli-astra','cli-sol'].includes(engine)||!webQuery||webQuery!==publicWords(question))throw bad();
+    if(reader&&(body.webOnce!==true||body.pace==='deep'||body.title||body.quote||body.chapterTitle||'location' in body||'memory' in body))throw bad();
+    details.webQuery=webQuery;
+  }else if('webQuery' in body||'webOnce' in body)throw bad();
   if(reader){
-    const {pace,location,memory,...fields}=body;
+    const {pace,location,memory,webOnce,webQuery:confirmed,...fields}=body;
     if(memory!==undefined){
       if(typeof memory!=='string'||!['cli-astra','cli-sol'].includes(engine)||memory.length>800)throw bad();
       details.memory=memory;
@@ -285,7 +292,7 @@ export async function cliChat(db,request,owner,model,action,device,sayInput) {
         .bind(owner,iso(now-86400000),recent(now))]:[])]);
   const row=rest[agent?1:0].results[0];
   if(!written.meta.changes&&(!row||row.text!==msg.text||row.epoch!==msg.epoch||rowMeta(row).grant!==device.grant||
-    (reader&&rowMeta(row).engine!==engine)||(agent&&(rowMeta(row).engine!==engine||rowMeta(row).effort!==effort))))throw busy();
+    (reader&&(rowMeta(row).engine!==engine||rowMeta(row).webQuery!==details.webQuery))||(agent&&(rowMeta(row).engine!==engine||rowMeta(row).effort!==effort||rowMeta(row).webQuery!==details.webQuery))))throw busy();
   return reply({message:visible(row,now)[0]});
 }
 
@@ -407,8 +414,9 @@ export async function claimed(db,owner,ref,instance,prefix,states,env) {
 }
 async function cliWork(db,owner,input,env,stamp,context) {
   const agent=input.op.startsWith('agent'),prefix=agent?'agent':'cli';
-  const {instance,...ref}=input,{model,op,turn}=ref,now=Date.now(),at=iso(now);
+  const {instance,webProtocol,...ref}=input,{model,op,turn}=ref,now=Date.now(),at=iso(now);
   const take=op===prefix+'Take',part=op===prefix+'Part';
+  if('webProtocol' in input&&(!take||webProtocol!==1))throw bad();
   const keys=Object.keys(ref).sort().join();
   if(op===prefix+'Finish'?!['answer,id,model,op,turn','id,model,op,turn,why',...(agent?['answer,ask,id,model,op,turn','answer,id,model,ok,op,turn']:[])].includes(keys):
     keys!==(part?'id,model,op,seq,text,turn':'id,model,op,turn'))throw bad();
@@ -421,6 +429,13 @@ async function cliWork(db,owner,input,env,stamp,context) {
     const claimSql=
       db.prepare("UPDATE matrix_buddy_chat SET state=?,meta_json=json_set(meta_json,'$.turn',?"+(agent?",'$.instance',?":'')+"),updated_at=? WHERE id=? AND state=? AND "+chatGrantGuard)
         .bind(prefix+'-taken',turn,...(agent?[instance]:[]),at,key,prefix+'-queued',...guard);
+    // 老接单方不认识确认，不能把这句当普通聊天。旧记录也不补授权。
+    const own=reader?row.text.slice(row.text.indexOf('\n问题：')+4):row.text;
+    if((reader||model==='agent-shutong')&&(m.webQuery||webRequest(own))){
+      if(webProtocol!==1||!m.webQuery||m.webQuery!==publicWords(own))throw gone();
+      if(!(await claimSql.run()).meta.changes)throw gone();
+      return reply({text:own,history:[],webQuery:m.webQuery,...(reader?{webOnce:true}:{engine:m.engine,checksWebBack:true})});
+    }
     if(reader){
       const memory=m.memory===undefined?null:await memoryFor(db,owner,model,env,m.memory);
       if(memory?.quiet)throw gone();
@@ -433,7 +448,7 @@ async function cliWork(db,owner,input,env,stamp,context) {
       const memory=model==='agent-shutong'&&['cli-astra','cli-sol'].includes(m.engine)?await memoryFor(db,owner,m.engine,env):null;
       const {list,read}=context(db,owner,model,row),[done,...found]=await buddyBatch(db,[claimSql,...list]);
       if(!done.meta.changes)throw gone();
-      return reply({epoch:row.epoch,text:row.text,engine:m.engine,effort:m.effort,...(memory?{memory}:{}),...read(found.map(result=>result.results))});
+      return reply({epoch:row.epoch,text:row.text,engine:m.engine,effort:m.effort,...(model==='agent-shutong'?{checksWebBack:true}:{}),...(memory?{memory}:{}),...read(found.map(result=>result.results))});
     }
     const [claim,history]=await buddyBatch(db,[claimSql,
       db.prepare("SELECT text,json_extract(meta_json,'$.answer') AS answer FROM matrix_buddy_chat WHERE changes()=1 AND "+thread+

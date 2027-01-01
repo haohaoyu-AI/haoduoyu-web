@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMind} from '../ui/mind.mjs';
 import {guideQuestion,guideRows,guideSettings} from '../ui/reading-guide.mjs';
+import {webRequest} from '../web-request.mjs';
 import {READING_LIMITS} from '../question.mjs';
 
 test('默认智能适中，偏好只影响选定模式，不让自定义文字进入其他模式',()=>{
@@ -12,7 +13,8 @@ test('默认智能适中，偏好只影响选定模式，不让自定义文字�
   for(const [mode,re] of [['段落讲解',/自然段/],['知识拓展',/术语/],['自定义',/自己的提示/]]){
     const question=guideQuestion({...opts,mode});
     assert.match(question,re);
-    assert.match(question,/不可剧透.*不联网.*不搜索/);
+    assert.equal(webRequest(question),false);
+    assert.match(question,/不可剧透.*不联网.*只用已有资料/);
   }
   assert.ok(guideQuestion(guideSettings({mode:'自定义',custom:'长'.repeat(500)})).length<READING_LIMITS.question);
 });
