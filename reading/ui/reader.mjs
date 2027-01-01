@@ -3,6 +3,8 @@ import {kitten} from './cat.mjs';
 import {icon} from './art.mjs';
 import {chapterRange,clearRange,excerpt,joinLines,locateQuote,textPoint,paragraphOffset} from './reader-selection.mjs';
 import {clickedLine,onPage} from './focus-text.mjs';
+import {guideControls,guideSettings} from './reading-guide.mjs';
+import {locationPattern} from '../question.mjs';
 import {inlineTranslation} from './inline-translation.mjs';
 import {createPickMenu} from './pick-menu.mjs';
 import {createBars} from './bars.mjs';
@@ -24,7 +26,7 @@ export function canLocate(doc,{chapter,paragraph,offset}){
     (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
 }
 
-export function createReader({ui,chat,sync,settings,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
+export function createReader({ui,chat,mind,sync,settings,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const {rest,look:chosen}=readLook(settings),prefs={zoom:100,script:'original',tone:'jade',...rest};
@@ -678,15 +680,22 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
   }
   const canFollow=()=>current?.ready&&textual()&&!root.hidden&&!document.hidden&&!app.dataset.paused&&
     !$('panel').open&&!companion.active&&!menu.open&&!chapterRange(text);
+  const guide=()=>guideSettings(prefs.guides?.[current.book.id]);
   const parallel=inlineTranslation({
     chat,text,button:$('translate'),notify,
     screen(){
-      if(!canFollow())return;
+      if(!canFollow()||tutor.active)return;
       const area=onScreen();
       area.bottom=Math.min(area.bottom,tutor.top?.()??Infinity);
       return area;
     },
-    context:()=>({title:current.book.title.slice(0,300),chapterTitle:current.doc.chapters[current.index].title.slice(0,300)}),
+    settings:guide,
+    enrich:fields=>mind?.guide(fields,current.book.id),
+    context(pure){
+      const {book,index,doc}=current,location=book.id+' '+index;
+      return {title:book.title.slice(0,300),chapterTitle:doc.chapters[index].title.slice(0,300),
+        ...(!pure&&locationPattern.test(location)?{location}:{})};
+    },
     layout(change,wrapped){
       const still=unmoved();
       hold(change,true);
@@ -708,9 +717,33 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
     menu.hide();
     parallel.toggle();
   }
-  $('translate').onclick=switchTranslation;
+  // 追问或进入讲书时只让书童接单。收起后从原文停留处恢复。
+  const observer=new MutationObserver(()=>{
+    if(!parallel.enabled())return;
+    if(tutor.active)parallel.reset();
+    else parallel.schedule();
+  });
+  observer.observe(app,{attributes:true,attributeFilter:['data-tutor']});
+  signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
+  const companionButton=$('translate');
+  let press,long=false;
+  const cancelPress=()=>clearTimeout(press);
+  companionButton.onpointerdown=e=>{
+    if(e.button!==0)return;
+    long=false;
+    cancelPress();
+    press=setTimeout(()=>{if(current?.ready&&textual()){long=true;configure(true);}},520);
+  };
+  companionButton.onpointerup=companionButton.onpointerleave=companionButton.onpointercancel=cancelPress;
+  companionButton.oncontextmenu=e=>e.preventDefault();
+  companionButton.onclick=e=>{
+    cancelPress();
+    if(!long||!e.detail)switchTranslation();
+    long=false;
+  };
+  signal.addEventListener('abort',cancelPress,{once:true});
   signal.addEventListener('abort',()=>parallel.reset(true),{once:true});
-  function configure(){
+  function configure(onlyGuide=false){
     const pdf=!!current.doc.renderPage;
     const controls=el('div',null,'options');
     // 字体、字号、行距选回默认时不记，以后跟着默认走。纸张点了哪张就记哪张，点「自动」才跟着皮肤。
@@ -759,19 +792,21 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
       row('行距','line',spacings);
       row('文字','script',[['original','原文'],['cn','简体']]);
       if(textual()){
-        const group=el('div',null,'option-row');
-        const label=el('span','逐句翻译');
-        label.title='快捷键 T';
-        group.append(label);
-        for(const [enabled,name] of [[false,'关'],[true,'开']]){
-          const toggle=button(name,()=>{
-            $('panel').close();
-            if(enabled!==parallel.enabled())switchTranslation();
-          });
-          toggle.setAttribute('aria-pressed',String(enabled===parallel.enabled()));
-          group.append(toggle);
-        }
-        controls.append(group);
+        const book=current.book,settings=guide();
+        let changed=false;
+        const close=()=>$('panel').close();
+        const options=guideControls({settings,parallel,toggle:switchTranslation,ask:openBook,close,
+          save:patch=>{
+            const next={...guide(),...patch};
+            prefs.guides={...prefs.guides,[book.id]:next};
+            changed=JSON.stringify(settings)!==JSON.stringify(next);
+            keep();
+          }});
+        $('panel').addEventListener('close',()=>{
+          if(changed&&current?.book===book&&parallel.enabled())parallel.refresh();
+        },{once:true});
+        if(onlyGuide)return panel('陪读设置',options);
+        controls.append(options);
         row('译文颜色','tone',[['jade','松绿'],['blue','靛蓝'],['ochre','赭石']]);
       }
     }
@@ -998,7 +1033,7 @@ export function createReader({ui,chat,sync,settings,leave,back,saveSettings,comp
   };
   $('recall').onclick=()=>openBook($('recall').dataset.start);
   $('reader-notes').onclick=()=>current&&openNotes(current.book);
-  $('tune').onclick=configure;
+  $('tune').onclick=()=>configure();
   $('mark-spot').title='书签 · 记住这一屏，选中一句再点就记住那句';
   $('mark-spot').onclick=()=>void toggleSpot();
   $('toc').onclick=toc;

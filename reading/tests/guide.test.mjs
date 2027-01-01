@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createMind} from '../ui/mind.mjs';
+import {guideQuestion,guideRows,guideSettings} from '../ui/reading-guide.mjs';
+import {READING_LIMITS} from '../question.mjs';
+
+test('默认智能适中，偏好只影响选定模式，不让自定义文字进入其他模式',()=>{
+  assert.deepEqual(guideSettings(),{mode:'智能',level:'适中',custom:''});
+  const opts=guideSettings({mode:'错误',level:'错误',custom:'自己的提示'});
+  assert.doesNotMatch(guideQuestion(opts),/自己的提示/);
+  assert.match(guideQuestion(opts),/传记.*诗词.*外文.*小说.*观点/);
+  for(const [mode,re] of [['段落讲解',/自然段/],['知识拓展',/术语/],['自定义',/自己的提示/]]){
+    const question=guideQuestion({...opts,mode});
+    assert.match(question,re);
+    assert.match(question,/不可剧透.*不联网.*不搜索/);
+  }
+  assert.ok(guideQuestion(guideSettings({mode:'自定义',custom:'长'.repeat(500)})).length<READING_LIMITS.question);
+});
+test('安静句保留位置，无法识别的回答整批拒绝',()=>{
+  assert.deepEqual(guideRows(['略','译 船回来了','引：汀（tīng）','理 人物','思 问题']),
+    [null,{kind:'译',text:'船回来了'},{kind:'引',text:'汀（tīng）'},{kind:'理',text:'人物'},{kind:'思',text:'问题'}]);
+  for(const rows of [null,['略','其它'],['译'],['略过']])assert.equal(guideRows(rows),null);
+});
+test('自动陪读仅在核准主动联想时引用记忆，撤销后旧任务的授权失效',()=>{
+  const flags={quiet:false,relate:false,notes:true};
+  let verified=true,revision='a';
+  const preferences={verified:()=>verified,get:()=>flags,stamp:()=>revision,
+    all:()=>[{key:'memory:sample',value:{text:'曾在渡口学习撑船',kind:'我说的'}}]};
+  const ui={signal:new AbortController().signal};
+  const mind=createMind({ui,preferences});
+  const enrich=()=>mind.guide({question:'随文陪读',quote:'在渡口学习撑船'},'local-book');
+  assert.equal(enrich(),null);
+  flags.relate=true;
+  verified=false;
+  assert.equal(enrich(),null);
+  verified=true;
+  const result=enrich();
+  assert.ok(result.personal&&result.consent.valid());
+  assert.match(result.fields.quote,/曾在渡口学习撑船/);
+  flags.quiet=true;
+  revision='b';
+  assert.equal(enrich(),null);
+  assert.equal(result.consent.valid(),false);
+});
