@@ -17,20 +17,10 @@
 .guide-options textarea{min-height:46px;font-size:16px}
 #text:not([data-measuring]) .sentence[data-gloss]::after{display:none}
 #text[data-measuring] .guide-note{display:none}
-#text .guide-note{display:block;position:relative;width:100%;padding:10px 38px 10px 48px;text-align:start;white-space:pre-wrap;overflow-wrap:anywhere;font:400 max(.76em,14px)/1.72 var(--sans);color:var(--gloss);background:color-mix(in srgb,var(--page-ink) 4%,transparent);border-radius:0;user-select:none}
-#text .guide-note:first-child{margin-top:.5em;border-start-start-radius:10px;border-start-end-radius:10px}
-#text .guide-note:last-child{margin-bottom:.7em;border-end-start-radius:10px;border-end-end-radius:10px}
-#text .guide-note+.guide-note{border-top:1px solid color-mix(in srgb,var(--page-ink) 10%,transparent)}
-#text .guide-note:before{content:attr(data-label);position:absolute;left:14px;top:11px;border:1px solid;border-radius:50%;width:22px;text-align:center;font:500 14px/22px var(--sans)}
-#text .guide-note:after{content:attr(data-note)}
-#text .guide-note:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
-#text .guide-note:hover{background:color-mix(in srgb,currentColor 9%,transparent)}
-#text .guide-note i:before{content:"↗";position:absolute;top:10px;right:14px;font-style:normal;opacity:.8}
-#text .guide-note[data-category=解]{color:#24715e}
-#text .guide-note[data-category=拓]{color:#984d15}
-[data-theme=night] #text .guide-note[data-category=解]{color:#89d3b7}
-[data-theme=night] #text .guide-note[data-category=拓]{color:#ffbc83}
-#text[data-personal] .sentence[data-kind=译]{--gloss:inherit}
+#text .sentence[data-kind]{--gloss:inherit}
+#text .guide-note{display:block;width:100%;margin:.8em 0;padding:12px 16px;text-align:start;white-space:pre-wrap;overflow-wrap:anywhere;font:400 max(.76em,14px)/1.7 var(--sans);color:var(--gloss);background:color-mix(in srgb,var(--gloss) 8%,transparent);border-left:3px solid;border-radius:0 9px 9px 0;user-select:none}
+.guide-note:before{content:attr(data-heading) "　 ·　追问 ↗";display:block;font-size:13px;font-weight:600;margin-bottom:5px}
+.guide-note:after{content:attr(data-note)}
 .guide-topics h3{font:600 19px var(--serif);margin:32px 0 16px}
 .guide-topics button{display:block;margin:10px 0;border:1px solid var(--line);border-radius:22px;color:var(--accent);padding:10px 14px;text-align:left;line-height:1.5}
 .point-to .tutor-quote small{max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

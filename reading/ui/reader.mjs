@@ -361,7 +361,6 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     parallel.reset();
     followPage?.(true);
     $('guide-options').hidden=$('translate').hidden=!textual();
-    text.toggleAttribute('data-personal',!!guide().tone);
     text.dataset.tone=guide().tone||prefs.tone;
     // 本人翻章、拖进度条，算翻动过。
     if(explicit)parked=null;
@@ -690,9 +689,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
   const canFollow=()=>current?.ready&&textual()&&!root.hidden&&!document.hidden&&!app.dataset.paused&&
     !$('panel').open&&!companion.active&&!menu.open&&!chapterRange(text);
   const guide=()=>guideSettings(prefs.guides?.[current.book.id]);
-  const {attend}=kitten($('reader-tutor'),{signal});
   const parallel=inlineTranslation({
-    attend,
     chat,text,follow:pick=>openBook('',pick),button:$('translate'),notify,
     screen(){
       if(!canFollow()||tutor.active)return;
@@ -782,7 +779,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
         save:patch=>{
           const next={...guide(),...patch};
           prefs.guides={...prefs.guides,[book.id]:next};
-          if(patch.tone){text.dataset.tone=patch.tone;text.toggleAttribute('data-personal',true);}
+          if(patch.tone)text.dataset.tone=patch.tone;
           changed=JSON.stringify(settings)!==JSON.stringify(next);
           keep();
         }});
@@ -1066,6 +1063,7 @@ export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,
     arm();
   };
   $('back').onclick=back;
+  kitten($('reader-tutor'),{signal});
   $('reader-tutor').title='问小书童';
   $('reader-tutor').onclick=()=>{
     if(tutor.close())return;
