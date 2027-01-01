@@ -943,11 +943,7 @@ dialog:has(.reader-desk){width:min(590px,95vw)}
 #reader[data-no-meter] :is(#seek,#percent,#section-count){display:none}
 #reader .controls #guide-options{min-width:26px;padding:0}
 @container(max-width:860px){
- #section-count,#timer:not([data-state=idle]) .icon,#timer[data-state=idle] .timer-label{display:none}
- @media(pointer:coarse){
-  #reader .controls #guide-options{display:none}
-  #reader .reader-bar .controls .control{min-width:clamp(36px,11cqw,44px);padding-inline:2px}
- }
+ #section-count,#timer .icon:has(+.timer-label:not(:empty)){display:none}
  #timer .timer-label{font-size:12px}
 }
 @container(min-width:861px){
@@ -1018,9 +1014,7 @@ dialog:has(.reader-desk){width:min(590px,95vw)}
 }
 
 @container(max-width:360px){
- @media not (pointer:coarse){
-  #reader .reader-bar .controls .control{min-width:32px;padding-inline:2px}
-  #reader .reader-bar .controls #guide-options{min-width:22px}
- }
+ #reader .reader-bar .controls .control{min-width:32px;padding-inline:2px}
+ #reader .reader-bar .controls #guide-options{min-width:22px}
  #reader .pager{gap:4px;padding-inline:8px}
 }

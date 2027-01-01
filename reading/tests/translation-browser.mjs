@@ -1,4 +1,3 @@
-import {openGuide} from './open-guide.mjs';
 // 合成书、合成回答，正文、选区、字号和位置都从浏览器里核对。
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -29,7 +28,7 @@ try{
     assert.equal(await toggle.getAttribute('aria-pressed'),'false');
     assert.equal(await toggle.getAttribute('aria-keyshortcuts'),'T');
     assert.match(await toggle.getAttribute('title')||'',/T/);
-    await openGuide(page);
+    await page.locator('#guide-options').click();
     for(const name of ['自选内容','逐句翻译','段落讲解','知识拓展'])await page.getByRole('button',{name,exact:true}).click();
     await page.keyboard.press('Escape');
     await toggle.click();
@@ -50,7 +49,7 @@ try{
     });
     const old=await style();
     assert.ok(old.smaller&&old.block);
-    await openGuide(page);
+    await page.locator('#guide-options').click();
     await page.getByRole('button',{name:'靛蓝'}).click();
     await page.keyboard.press('Escape');
     assert.notEqual((await style()).color,old.color);
@@ -104,7 +103,7 @@ try{
     assert.equal(await toggle.getAttribute('aria-pressed'),'false','按 T 关闭逐句翻译');
     assert.equal(await first.textContent(),before);
     assert.equal(await first.locator('.sentence').count(),0);
-    await openGuide(page);
+    await page.locator('#guide-options').click();
     assert.equal(await page.locator('#panel').getByRole('button',{name:'逐句翻译'}).getAttribute('aria-pressed'),'true');
     await page.keyboard.press('Escape');
     await page.locator('#viewport').focus();

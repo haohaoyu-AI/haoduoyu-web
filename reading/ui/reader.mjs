@@ -30,7 +30,7 @@ export function canLocate(doc,{chapter,paragraph,offset}){
     (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
 }
 
-export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,settings,preferences,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
+export function createReader({ui,clock,syncState,redraw,chat,mind,sync,settings,preferences,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const {rest,look:chosen}=readLook(settings),prefs={zoom:100,script:'original',tone:'jade',...rest};
@@ -128,18 +128,15 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
   }
   // 只是换了排法、没往下读的，最远处不动。
   function remember(read=true){
-    clearTimeout(timer);timer=null;
+    clearTimeout(timer);
     if(!current?.ready||current.review||!current.changed)return;
     current.changed=false;
-    const anchor=originalAnchor(reading()),next=savedPosition();
-    const movedAt=current.movedAt;
-    current.movedAt=null;
+    const next=savedPosition();
     const old=sync.read(current.book.id);
-    if(old.chapter===next.chapter&&Math.abs(old.offset-next.offset)<=.00001&&
-      (!read||old.anchor?.paragraph===anchor?.paragraph&&old.anchor?.start===anchor?.start))return;
+    if(old.chapter===next.chapter&&Math.abs(old.offset-next.offset)<=.00001)return;
     // 读到过的最远处单独记，往回翻不会变小。以后「只讲读过的部分」都以它为准。
     const far=old.reach,further=!far||read&&(next.chapter>far.chapter||next.chapter===far.chapter&&next.offset>far.offset);
-    sync.change(current.book.id,{...next,anchor,saved:true,reach:further?{chapter:next.chapter,offset:next.offset}:far},movedAt??Date.now());
+    sync.change(current.book.id,{...next,saved:true,reach:further?{chapter:next.chapter,offset:next.offset}:far});
   }
   const textual=()=>!current.doc.renderPage&&!current.doc.pictures;
   // 进度始终按原文排版保存。只在落盘时量一次，避免每次滚动引起重排。
@@ -154,9 +151,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     const at=shownFrom(p,top),y=letter(p,at).top;
     text.dataset.measuring='';
     try{
-      // 隐去译文后浏览器可能已把滚动位置限制到新的章尾，先量再取实际位置。
-      const delta=letter(p,at).top-y;
-      view.scrollTop+=delta;
+      view.scrollTop=was+letter(p,at).top-y;
       return position();
     }finally{
       delete text.dataset.measuring;
@@ -274,8 +269,6 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
   }
   // 照现在的排法马上记一次。一屏就放得下的章没有位置可算，读完了就还是读完了。正在回看别处的不记。
   function jot({fits}){
-    // 收起小书童或重排造成的滚动事件不算本人翻页，短章也要同步基准。
-    current.top=view.scrollTop;
     if(fits)return;
     meter();
     if(current.review)return;
@@ -302,42 +295,19 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     while(from<to){const mid=from+to>>1;if(letter(line,mid).top<edge-3)from=mid+1;else to=mid;}
     return from;
   }
-  // 只存原文段号、字序和行距，不存书中文字。旧记录、图片和章首尾沿用比例。
-  function originalAnchor({offset}){
-    if(!textual()||offset<=0||offset>=1&&!parallel.enabled())return null;
-    if(unmoved()&&parked.word)return {paragraph:parked.word.n,start:parked.word.from,gap:Math.round(parked.wordTop-view.getBoundingClientRect().top)};
-    const {lines,first,top}=onScreen();
-    let paragraph=first;
-    while(lines[paragraph]){
-      const line=lines[paragraph],start=shownFrom(line,top),gap=Math.round(letter(line,start).top-top);
-      if(gap>=-3&&line.textContent)return {paragraph,start,gap:Math.round(gap+top-view.getBoundingClientRect().top)};
-      paragraph++;
-    }
-    return null;
-  }
-  function restoreAnchor(anchor){
-    if(!anchor||!textual())return;
-    const {paragraph,start,gap}=anchor;
-    if(![paragraph,start,gap].every(Number.isSafeInteger)||paragraph<0||start<0)return;
-    const line=text.getElementsByTagName('p')[paragraph];
-    if(line&&start<line.textContent.length)
-      view.scrollTop+=letter(line,start).top-Math.max(bars.pane().top-3,view.getBoundingClientRect().top+Math.min(gap,view.clientHeight/3));
-  }
   function schedule(){
     $('recall').hidden=true;
     if(current.review)return;
-    current.restoring=null;
     current.changed=true;
-    current.movedAt=Date.now();
-    // 持续滚动也要落盘，不能一直等松手。
-    timer??=setTimeout(remember,850);
+    clearTimeout(timer);
+    timer=setTimeout(remember,850);
   }
   function exit(restore=true){
     void clock()?.stop();
     clearPoint();
     if(restore)remember();
     parallel.reset(true);
-    clearTimeout(timer);timer=null;
+    clearTimeout(timer);
     clearTimeout(reflow);
     clearTimeout(watch);
     watch=0;
@@ -386,7 +356,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     body.append(count,button(last?'读完本书':'下一章　→',()=>last?completion():go(index+1),'line end'));
     text.replaceChildren(body);
   }
-  async function go(index,offset=0,explicit=true,paragraph=null,anchor=null){
+  async function go(index,offset=0,explicit=true,paragraph=null){
     if(!current||!Number.isInteger(index)||!current.doc.chapters[index])return;
     if(current.doc.renderPage)remember();
     parallel.reset();
@@ -397,7 +367,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     // 本人翻章、拖进度条，算翻动过。
     if(explicit)parked=null;
     if(index!==current.index)passed(Math.sign(index-current.index));
-    clearTimeout(timer);timer=null;
+    clearTimeout(timer);
     rendering?.abort();
     rendering=new AbortController();
     const {signal}=rendering;
@@ -459,8 +429,6 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
       const delta=target.getBoundingClientRect().top-bars.pane().top;
       view.scrollTop+=delta-16;
     }
-    current.restoring=parallel.enabled()?anchor:null;
-    restoreAnchor(anchor);
     const placed=view.scrollTop,initialHeight=view.scrollHeight;
     meter();
     await frame();
@@ -475,10 +443,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     void decorate();
     if(explicit||moved)schedule();
     followPage?.();
-    if(parallel.enabled()&&!chat.model()){
-      const active=current;
-      void chat.load().then(()=>{if(current===active&&chat.model())parallel.schedule();}).catch(()=>{});
-    }else parallel.schedule();
+    parallel.schedule();
     arm();
     return true;
   }
@@ -504,10 +469,6 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     const state=latest===row.other&&latest?{...row,...latest,updatedAt:latest.at}:row;
     current={book,doc,controller,index:0,ready:false,changed:false};
     // 屏幕上只画短书名。文字仍是完整的：Windows 小窗拿它去书架上找同一本。
-    const key=guideKey();
-    if(key&&textual()){
-      try{if(localStorage.getItem(key)==='on')parallel.restore();}catch{}
-    }
     const brief=book.short||shortTitle(book.title);
     $('current').textContent=book.title;
     void showStudy($('study-status'),book.id,doc.chapters.length,controller.signal);
@@ -529,7 +490,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
       current.changed=false;
       return true;
     });
-    return go(clamp(state.chapter,doc.chapters.length-1),state.offset,false,null,state.anchor);
+    return go(clamp(state.chapter,doc.chapters.length-1),state.offset,false);
   }
   // 从目录、书签、划线跳走：位置照常记成进度，另外记住从哪来的，上面留一个小按钮能回去。
   // 在外面又跳一次，记着的还是最初读的地方。离开跳到的地方三屏以上，就当接着读了，按钮自己收起。
@@ -561,7 +522,6 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     if(Math.abs(trip.moved)>=3)tripTimer=setTimeout(settle,300);
   }
   function moveTo(scroll){
-    current.restoring=null;
     view.scrollTop=scroll;
     current.top=view.scrollTop;
     meter();
@@ -741,16 +701,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     appliedBias=next;
     parallel.refresh();
   }
-  function cacheScope(){
-    const scope=owner?.();
-    return scope&&current&&preferences?.get('deskControls')?.guide!==false?{scope,bookId:current.book.id,chapter:current.index}:null;
-  }
-  function guideKey(){
-    const info=cacheScope();
-    return info&&'hdy-reading-guide:'+JSON.stringify([info.scope,info.bookId]);
-  }
   const parallel=inlineTranslation({
-    cacheScope,
     attend,
     chat,text,follow:pick=>openBook('',pick),button:$('translate'),notify,
     screen(){
@@ -771,9 +722,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     },
     layout(change,wrapped){
       const still=unmoved();
-      const anchor=current.restoring;
       hold(change,true);
-      if(anchor&&!wrapped&&!still&&!resumePin)restoreAnchor(anchor);
       if(still)Object.assign(parked,{still:view.scrollTop,restyled:true});
       current.top=view.scrollTop;
       tall=view.scrollHeight;
@@ -791,13 +740,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     if(!parallel.enabled()&&preferences?.get('deskControls')?.guide===false)return notify('随文陪读已在小书童的书桌关闭');
     clearRange(text);
     menu.hide();
-    current.restoring=null;
     parallel.toggle();
-    saveGuide();
-  }
-  function saveGuide(){
-    const key=guideKey();
-    try{if(key)localStorage.setItem(key,parallel.enabled()&&!parallel.paused()?'on':'off');}catch{}
   }
   // 追问或进入讲书时只让书童接单。收起后从原文停留处恢复。
   const observer=new MutationObserver(()=>{
@@ -817,10 +760,6 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     press=setTimeout(()=>{if(current?.ready&&textual()){long=true;configure(true);}},520);
   };
   companionButton.onpointerup=companionButton.onpointerleave=companionButton.onpointercancel=cancelPress;
-  // 长按弹窗后松手，阻止浏览器把合成点击送到刚出现的遮罩。
-  companionButton.addEventListener("touchend",event=>{
-    if(long&&event.cancelable)event.preventDefault();
-  },{passive:false,signal});
   companionButton.oncontextmenu=e=>e.preventDefault();
   companionButton.onclick=e=>{
     cancelPress();
@@ -852,7 +791,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
       if(!current||!textual())return;
       const book=current.book,settings=guide();
       let changed=false;
-      const options=guideControls({settings,allowed:preferences?.get('deskControls')?.guide!==false,parallel:{...parallel,pause(){parallel.pause();saveGuide();}},tone:prefs.tone,toggle:switchTranslation,ask:openBook,close:()=>$('panel').close(),
+      const options=guideControls({settings,allowed:preferences?.get('deskControls')?.guide!==false,parallel,tone:prefs.tone,toggle:switchTranslation,ask:openBook,close:()=>$('panel').close(),
         save:patch=>{
           const next={...guide(),...patch};
           prefs.guides={...prefs.guides,[book.id]:next};
@@ -1162,17 +1101,10 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     const index=Math.min(current.doc.chapters.length-1,Math.floor(target));
     go(index,target-index);
   };
-  // 只在主动滚动后恢复跟译，程序定位、排版和切回前台不触发。
-  function intent(e){
-    if(current&&e.isTrusted)current.scrollUntil=performance.now()+800;
-  }
-  for(const type of ['wheel','touchmove','pointerdown'])view.addEventListener(type,intent,{passive:true,signal});
   view.onscroll=()=>{
     if(!current?.ready||app.dataset.paused)return;
     if(!unmoved())parked=null;
     if(current.top===view.scrollTop)return;
-    current.restoring=null;
-    if(tall===view.scrollHeight&&performance.now()<current.scrollUntil&&cacheScope())parallel.resumeOnScroll?.();
     followPage?.();
     // 换字号会带着位置跳，那不是读过去的。
     if(tall===view.scrollHeight){chosenLine=hoverLine=null;clearTimeout(hoverTimer);}
@@ -1211,7 +1143,6 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
     const noFocus=ui.root===document&&e.target===document.body&&!document.querySelector('dialog[open]');
     if(!current||root.hidden||(!root.contains(e.target)&&!noFocus)||$('panel').open||e.defaultPrevented||
       e.isComposing||e.metaKey||e.altKey||e.ctrlKey||e.shiftKey||e.target===seek)return;
-    if(['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' '].includes(e.key))intent(e);
     if((e.key==='t'||e.key==='T')&&!e.repeat&&e.keyCode!==229&&!app.dataset.paused&&!companion.active&&
       !e.target?.isContentEditable&&!e.target?.closest?.('input,textarea,select,[role=textbox],[contenteditable],dialog')&&canFollow()){
       e.preventDefault();
@@ -1234,7 +1165,7 @@ export function createReader({ui,owner,clock,syncState,redraw,chat,mind,sync,set
   },{signal});
   $('panel').addEventListener('close',()=>{parallel.schedule();followPage?.();},{signal});
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden){remember();sync.hold();}
+    if(document.hidden)remember();
     else {arm();followPage?.();parallel.schedule();}
   },{signal});
   window.addEventListener('pagehide',()=>{remember();sync.hold();},{signal});

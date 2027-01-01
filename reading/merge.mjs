@@ -51,7 +51,7 @@ export function fold(record,event){
   const past=both(older.past,newer.past,older.stamp);
   if(!isNote(event.id)){
     // 进度只能有一个：用后动过的那台的，另一台的位置记在旁边，打开时由本人选。
-    const {data}=older,left={...(data.anchor?{anchor:data.anchor}:{}),chapter:data.chapter,offset:data.offset,progress:data.progress,at:older.at,stamp:older.stamp};
+    const {data}=older,left={chapter:data.chapter,offset:data.offset,progress:data.progress,at:older.at,stamp:older.stamp};
     return {record:{...newer,past,data:carry({...older,data:{...data,other:apart(left,newer.data)?left:data.other}},newer)}};
   }
   // 一边删了一边还在改：改过的留下，不替本人决定丢掉。
