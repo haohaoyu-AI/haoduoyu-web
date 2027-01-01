@@ -1,0 +1,56 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {beijingDay} from '../src/lib/time.mjs';
+import {chatSite,approverKeys} from './buddy-chat-site.mjs';
+
+const model='agent-shutong',engine='cli-astra',effort='low';
+const settings={style:'默认用白话',notes:true,diary:false,archive:true,learn:false,relate:true,quiet:false};
+test('只给本人授权设备。今天一条小书童留言，可接着说，双端重开不重复，换模型重新取最新偏好，关闭和撤权有效',async t=>{
+  const s=await chatSite(t,{READING_ENABLED:'1'}),day=beijingDay(Date.now()),gate=()=>s.desk({op:'letterGate',day});
+  const set=(key,value,stamp=randomUUID())=>s.app.db.prepare("INSERT OR REPLACE INTO matrix_idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)")
+    .bind('reading-prefs:'+s.owner,key,stamp,JSON.stringify(value),new Date().toISOString()).run();
+  assert.equal((await gate()).status,403);
+  const a=await s.device({chat:true}),b=await s.device({chat:true}),untrusted=await s.device();
+  const instance=randomUUID(),engines=[engine,'cli-sol'],agents={[model]:Object.fromEntries(engines.map(k=>[k,[effort]]))};
+  const signal=()=>s.desk({op:'cliPull',models:engines,wait:1,know:'',agents,instance});
+  const page=async(device,who=model)=>device.web('GET','/buddy/chat/'+who);
+  const setup=await signal();assert.equal(setup.status,200,setup.text);
+  const post=async(stamp,more={})=>s.desk({op:'letterPost',day,topic:'坚持',tone:1,stamp,...more});
+  const before=await gate();assert.ok(before.data.enabled);
+  assert.equal((await s.desk({op:'letterGate',day},{key:approverKeys.keys.privateKey})).status,401);
+  assert.equal((await post(before.data.stamp,{text:'@@转 阿雅'})).status,400);
+  assert.equal((await post(before.data.stamp,{day:'2000-01-01'})).status,400);
+  await set('tutor',{...settings,letters:false});
+  assert.equal((await post(before.data.stamp)).data?.disabled,true);
+  await set('tutor',settings);
+  assert.equal((await post(before.data.stamp)).data?.disabled,true);
+  const {stamp}=(await gate()).data;
+  for(const row of await Promise.all([post(stamp),post(stamp),post(stamp)]))assert.equal(row.data?.sent,true,row.text);
+  assert.equal((await gate()).data.sent,true);
+  assert.equal((await page(untrusted)).status,403);
+  for(const me of [a,b]){
+    const opened=await page(me);assert.equal(opened.status,200,opened.text);
+    const list=opened.data.chats[model].messages;
+    assert.equal(list.length,1);assert.equal(list[0].role,'buddy');assert.match(list[0].text,/坚持/);
+    assert.ok((await page(me,'agent-aya')).data.news[model]);
+  }
+  const key='memory:'+randomUUID();
+  await set(key,{text:'合成喜好：用图例解释',at:Date.now(),kind:'阅读偏好',book:''});
+  for(const [i,me] of [a,b].entries()){
+    const id=randomUUID(),turn=randomUUID();
+    const sent=await me.chat('POST','/'+model,{id,text:'接着聊聊吧',epoch:0,model:engines[i],effort});
+    assert.equal(sent.status,200,sent.text);
+    const take=await s.desk({op:'agentTake',id,turn,instance,model});
+    assert.equal(take.status,200,take.text);
+    assert.match(take.data.history[0].answer,/坚持/);
+    assert.equal(take.data.memory.items.length,1-i);
+    assert.equal((await s.desk({op:'agentFinish',id,turn,instance,model,answer:'合成回信'})).status,200);
+    await set(key,null);
+  }
+  await set('tutor',{...settings,quiet:true});
+  assert.equal((await gate()).data.enabled,false);
+  assert.equal((await a.chat('POST','/'+model+'/reset',{epoch:0})).status,200);
+  await set('tutor',settings);assert.equal((await gate()).data.sent,true);
+  assert.equal((await page(a)).data.chats[model].messages.filter(m=>m.letter).length,0);
+});

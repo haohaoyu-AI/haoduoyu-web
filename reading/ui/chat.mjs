@@ -256,6 +256,7 @@ export function createChat({scope,check,signal}){
         const recent=grant&&models.length&&Date.now()-loaded<60000;
         const [allowed]=await Promise.all([check(stop,consent?.versions),recent?null:load(),clear()]);
         const engine=model();
+        if(consent&&!['cli-astra','cli-sol'].includes(engine))throw fault('带个人记忆的提问请选 Codex，或在「性格与记忆」暂停个人记忆',{again:true});
         if(!engine)throw fault('模型直连都不在线，稍后再问',{again:true});
         if(!allowed||stop.aborted)throw fault(navigator.onLine===false?'没有连上网，这次没有发送':'暂时无法确认登录，这次没有发送',{again:true});
         if(allowed==='changed'||consent&&!consent.valid())throw fault('记忆已更新，这次没有发送。请再问一次。',{again:true});
@@ -263,7 +264,7 @@ export function createChat({scope,check,signal}){
         try{receipt.write(key,entry);}catch{throw fault('本机存储不可用，没有发送');}
         watch();
         tell('已交给 '+names[engine]+(live?'…':'，通常要等十几秒…'));
-        const put=()=>request(stop,grant,'',{id:entry.id,model:engine,...fields,...(live?{pace}:{})});
+        const put=()=>request(stop,grant,'',{id:entry.id,model:engine,...fields,...(consent?{memory:JSON.stringify(consent.versions)}:{}),...(live?{pace}:{})});
         try{
           const sent=await put().catch(async error=>{
             // 明确没收下的才会走到这里再交一次，编号不变，不会问两遍。
