@@ -133,6 +133,28 @@ try{
   await a.waitForTimeout(250);
   assert.equal(focus.active(),undefined);
   console.log('return to shelf stopped');
+  const external=focus.start({planned_minutes:25,todo_text:'仅供工作台核验的标题'});
+  const countBefore=focus.all.length,requestsBefore=ends().length;
+  const desk=await open(context);
+  await desk.waitForSelector('#timer[data-state=running]');
+  assert.equal(await desk.evaluate(()=>JSON.stringify(localStorage).includes('仅供工作台核验的标题')),false);
+  assert.equal(await close(desk),'idle');
+  await desk.click('#back');
+  await desk.waitForSelector('#books .open');
+  assert.equal(focus.active().id,external.id);
+  assert.equal(focus.all.length,countBefore);
+  assert.equal(ends().length,requestsBefore);
+  console.log('existing 25-minute workbench timer preserved, no todo stored');
+  focus.act('finish');
+  for(const status of [403,404]){
+    focus.status=status;
+    const denied=await open(context);
+    await denied.waitForSelector('#timer',{state:'hidden'});
+    assert.equal(await close(denied),'idle');
+    await denied.close();
+    console.log(status,'timer hidden');
+  }
+  focus.status=0;
   assert.deepEqual(errors,[]);
   await context.close();
 }finally{await browser.close();preview.close();}
