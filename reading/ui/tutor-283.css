@@ -1,0 +1,17 @@
+/* 283 D组：小书童对话独立样式（不改 style.css 与 guide.css 主体） */
+.tutor-opening{margin:2px 0 14px;display:flex;flex-direction:column;gap:10px}
+.tutor-opening-meta{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);line-height:1.5}
+.tutor-opening-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;background:var(--pale);color:var(--accent);font-size:11px;font-weight:600}
+.tutor-opening-quote{margin:0;padding:8px 12px;border-left:3px solid var(--accent);border-radius:2px 8px 8px 2px;background:var(--pale);font:14px/1.65 var(--read);color:var(--ink)}
+.tutor-opening-heading{margin:2px 0 0;font-size:16px;line-height:1.45;font-weight:700;color:var(--ink)}
+.tutor-opening-insight{margin:0;font-size:14px;line-height:1.7;color:var(--ink)}
+.tutor-opening-link{padding:10px 12px;border-radius:10px;background:var(--pale);border:1px solid var(--line)}
+.tutor-opening-link b{display:block;font-size:12px;color:var(--accent);margin-bottom:4px}
+.tutor-opening-link p{margin:0;font-size:13px;line-height:1.65;color:var(--ink)}
+.tutor-opening-facets,.tutor-opening-questions{display:flex;flex-wrap:wrap;gap:8px 6px}
+.tutor-opening-facets button{border:1px solid var(--line);border-radius:16px;min-height:30px;padding:0 10px;font-size:12px;color:var(--accent);background:var(--pale);cursor:pointer}
+.tutor-opening-questions button{border:1px solid var(--line);border-radius:20px;min-height:36px;padding:0 13px;font-size:13px;color:var(--ink);background:var(--fill);cursor:pointer;text-align:left}
+.tutor-opening-questions button:hover,.tutor-opening-facets button:hover{border-color:var(--accent);color:var(--accent)}
+.tutor-opening-actions{display:flex;align-items:center;gap:14px;padding-top:2px}
+.tutor-opening-actions button{border:0;background:transparent;padding:4px 0;font-size:13px;color:var(--accent);cursor:pointer}
+.tutor-opening-actions button:hover{text-decoration:underline}
