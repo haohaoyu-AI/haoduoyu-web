@@ -492,11 +492,23 @@ export function wireDiaryTimepost(doc = typeof document !== 'undefined' ? docume
   };
   doc.addEventListener('diary:mounted', onEvent, true);
   doc.addEventListener('diary:rendered', onEvent, true);
+  const onAppReady = () => {
+    const owner = appState.me?.id ? String(appState.me.id) : '';
+    if (owner) void checkAppTimepostNotices({ owner });
+  };
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('haoduoyu:session-ready', onAppReady);
+    window.addEventListener('online', onAppReady);
+  }
   return {
     getBridge: () => bridge,
     destroy() {
       doc.removeEventListener('diary:mounted', onEvent, true);
       doc.removeEventListener('diary:rendered', onEvent, true);
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('haoduoyu:session-ready', onAppReady);
+        window.removeEventListener('online', onAppReady);
+      }
       if (bridge) bridge.destroy();
       bridge = null;
       boundRoot = null;
@@ -505,15 +517,64 @@ export function wireDiaryTimepost(doc = typeof document !== 'undefined' ? docume
 }
 
 let appCheckedKey = '';
+let appCheckInFlight = null;
 
 function periodHandled(st, id) {
   return Boolean(st?.notified?.[id] || st?.read?.[id]);
 }
 
+async function runAppTimepostCheck({ owner, nowMs, fetcher, stateFetcher, deviceId, checkKey }) {
+  const store = initTimepostStore({ owner });
+  const bj = beijingParts(nowMs);
+  const { prevMonday, prevMonth } = targetSummaryPeriods(bj.dateStr);
+  const wId = `weekly:${prevMonday}`, mId = `monthly:${prevMonth}`;
+  const sf = stateFetcher || fetcher;
+  let tpState = store.state, prefs = store.prefs, prefsUpdatedAt = store.prefsUpdatedAt;
+  try {
+    const remote = await sf('/assistant/timepost-state', { silent: true, headers: verifiedOwnerHeaders() });
+    if (remote) {
+      tpState = mergeTimepostStates(tpState, remote.state);
+      writeStorageJson(store.keyOf('state'), tpState);
+      const at = Number(remote.prefsUpdatedAt) || 0;
+      if (remote.prefs && at > prefsUpdatedAt) {
+        prefs = normalizeNotificationPrefs(remote.prefs); prefsUpdatedAt = at;
+        writeStorageJson(store.keyOf('prefs'), { prefs, updatedAt: at });
+      }
+    }
+  } catch { return { checked: true, fetchedSummaries: false, dispatched: 0 }; }
+  if (!prefs.enabled || (periodHandled(tpState, wId) && periodHandled(tpState, mId))) {
+    appCheckedKey = checkKey;
+    return { checked: true, fetchedSummaries: false, dispatched: 0 };
+  }
+  const summaries = await fetchTimepostSummaries({ today: bj.dateStr, fetcher });
+  const delivery = evaluateTimepostDelivery({
+    nowMs, weekly: summaries.weekly, monthly: summaries.monthly, yearly: null,
+    sundayDiaryReady: summaries.sundayDiaryReady, enableAnnual: false, state: tpState, prefs,
+  });
+  if (!delivery.pendingNotices.length) {
+    appCheckedKey = checkKey;
+    return { checked: true, fetchedSummaries: true, dispatched: 0 };
+  }
+  const candidate = buildNotifiedCandidate(tpState, delivery.pendingNotices, { nowMs, deviceId });
+  try {
+    const res = await sf('/assistant/timepost-state', {
+      method: 'POST', silent: true, headers: verifiedOwnerHeaders(),
+      body: { state: candidate, prefs, prefsUpdatedAt },
+    });
+    if (!res) return { checked: true, fetchedSummaries: true, dispatched: 0 };
+    tpState = mergeTimepostStates(tpState, res.state);
+    writeStorageJson(store.keyOf('state'), tpState);
+    appCheckedKey = checkKey;
+    const claimed = res.newlyNotified || [];
+    dispatchSystemNotices(delivery.pendingNotices, claimed, false);
+    return { checked: true, fetchedSummaries: true, dispatched: claimed.length };
+  } catch { return { checked: true, fetchedSummaries: true, dispatched: 0 }; }
+}
+
 /**
  * 应用级（未进入日记页）一次性来信提醒检查：
  * 仅在已授权、提醒开启且当前周/月存在本地未处理来信时，才向后端核对状态并按需拉取周/月摘要；
- * 无后台轮询，同一会话同一周期至多核对一次，绝不夹带年度。
+ * 无后台轮询，仅成功核对后才记录本会话周期，失败不锁死，绝不夹带年度。
  */
 export async function checkAppTimepostNotices({
   owner = '', nowMs = Date.now(), fetcher = apiNetwork, stateFetcher = null, deviceId = 'web', force = false,
@@ -531,42 +592,8 @@ export async function checkAppTimepostNotices({
   }
   const checkKey = `${owner}|${prevMonday}|${prevMonth}`;
   if (!force && appCheckedKey === checkKey) return { checked: false, fetchedSummaries: false, dispatched: 0 };
-  appCheckedKey = checkKey;
-
-  const sf = stateFetcher || fetcher;
-  let tpState = store.state, prefs = store.prefs, prefsUpdatedAt = store.prefsUpdatedAt;
-  try {
-    const remote = await sf('/assistant/timepost-state', { silent: true, headers: verifiedOwnerHeaders() });
-    if (remote) {
-      tpState = mergeTimepostStates(tpState, remote.state);
-      writeStorageJson(store.keyOf('state'), tpState);
-      const at = Number(remote.prefsUpdatedAt) || 0;
-      if (remote.prefs && at > prefsUpdatedAt) {
-        prefs = normalizeNotificationPrefs(remote.prefs); prefsUpdatedAt = at;
-        writeStorageJson(store.keyOf('prefs'), { prefs, updatedAt: at });
-      }
-    }
-  } catch { return { checked: true, fetchedSummaries: false, dispatched: 0 }; }
-  if (!prefs.enabled || (periodHandled(tpState, wId) && periodHandled(tpState, mId))) {
-    return { checked: true, fetchedSummaries: false, dispatched: 0 };
-  }
-  const summaries = await fetchTimepostSummaries({ today: bj.dateStr, fetcher });
-  const delivery = evaluateTimepostDelivery({
-    nowMs, weekly: summaries.weekly, monthly: summaries.monthly, yearly: null,
-    sundayDiaryReady: summaries.sundayDiaryReady, enableAnnual: false, state: tpState, prefs,
-  });
-  if (!delivery.pendingNotices.length) return { checked: true, fetchedSummaries: true, dispatched: 0 };
-  const candidate = buildNotifiedCandidate(tpState, delivery.pendingNotices, { nowMs, deviceId });
-  try {
-    const res = await sf('/assistant/timepost-state', {
-      method: 'POST', silent: true, headers: verifiedOwnerHeaders(),
-      body: { state: candidate, prefs, prefsUpdatedAt },
-    });
-    if (!res) return { checked: true, fetchedSummaries: true, dispatched: 0 };
-    tpState = mergeTimepostStates(tpState, res.state);
-    writeStorageJson(store.keyOf('state'), tpState);
-    const claimed = res.newlyNotified || [];
-    dispatchSystemNotices(delivery.pendingNotices, claimed, false);
-    return { checked: true, fetchedSummaries: true, dispatched: claimed.length };
-  } catch { return { checked: true, fetchedSummaries: true, dispatched: 0 }; }
+  if (appCheckInFlight) return appCheckInFlight;
+  const task = runAppTimepostCheck({ owner, nowMs, fetcher, stateFetcher, deviceId, checkKey });
+  appCheckInFlight = task;
+  try { return await task; } finally { if (appCheckInFlight === task) appCheckInFlight = null; }
 }
