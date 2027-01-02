@@ -15,35 +15,66 @@
 </head>
 <body class="reading-surface">
  <div id="reading-app">
-  <div id="library">
+  <div id="library" data-view="home">
     <header class="mast"><div class="wrap top">
-      <div class="brand"><a href="/" id="return-home" aria-label="返回工作台"><i data-icon="back"></i><b>工作台</b></a><span>书房</span></div>
+      <div class="brand">
+        <a href="/" id="return-home" aria-label="返回工作台"><i data-icon="back"></i><b>工作台</b></a>
+        <i class="brand-divider" aria-hidden="true"></i>
+        <button id="brand-home" type="button">书房</button>
+      </div>
       <form role="search" id="search">
         <i data-icon="search"></i>
-        <input autocomplete="off" aria-label="在书架里找书" placeholder="在书架找书名或作者" id="query" type="search" maxlength="120" disabled>
+        <input autocomplete="off" aria-label="在全部藏书中搜索" placeholder="搜索书名或作者" id="query" type="search" maxlength="120" disabled>
       </form>
+      <button id="search-trigger" type="button" aria-label="搜索藏书" disabled><i data-icon="search"></i></button>
       <button id="discover" class="line" aria-haspopup="dialog" disabled>搜新书</button>
       <button id="import" class="line" aria-label="添加书籍" disabled><i data-icon="add"></i><span>加书</span></button>
+      <button id="room-settings" class="control" aria-label="书房设置" disabled></button>
       <input type="file" accept=".epub,.txt,.pdf" id="file" hidden>
     </div></header>
     <main class="wrap library-main">
-      <section id="resume" hidden></section>
-      <section id="quote" aria-label="今日金句" hidden></section>
-      <div class="rail">
-        <h2 id="heading">书架</h2>
-        <div id="filters" aria-label="筛选"></div>
-        <div class="shelf-actions">
-          <button id="room-settings" class="control" aria-label="书房设置" disabled>⚙</button>
-          <button id="shelf-cat" class="control" aria-label="小书童" title="问小书童" disabled></button>
-          <button id="organize" class="control" aria-label="整理书架" aria-pressed="false" disabled>整理</button>
-          <button id="shelf-companion" class="control companion-link" aria-haspopup="dialog" disabled><i data-icon="note"></i>全部笔记</button>
-        </div>
+      <div id="home-view">
+        <section id="resume" hidden></section>
+        <section id="quote" class="studio-quote-bar" aria-label="今日金句" hidden></section>
+        <section id="recent-section" hidden>
+          <div class="studio-rec-head">
+            <h2>最近阅读</h2>
+            <span class="studio-swipe">左滑查看更多</span>
+          </div>
+          <div id="recent-books" class="studio-stack"></div>
+        </section>
+        <nav id="studio-doors" class="studio-doors" aria-label="书房入口">
+          <button id="open-shelf" class="studio-door main" type="button" disabled></button>
+          <button id="shelf-cat" class="studio-door" type="button" aria-label="小书童的书桌" title="小书童的书桌" disabled></button>
+          <button id="shelf-companion" class="studio-door" type="button" aria-haspopup="dialog" aria-label="全部笔记" disabled></button>
+        </nav>
       </div>
-      <div id="organize-bar" hidden></div>
+      <div id="shelf-view" hidden>
+        <button id="shelf-return" class="studio-return" type="button"><i data-icon="back"></i><span>返回书房</span></button>
+        <div class="studio-shelf-head">
+          <h2 id="heading">我的书架</h2>
+          <div class="studio-shelf-head-actions">
+            <button id="shelf-discover" class="control" type="button" aria-haspopup="dialog">搜新书</button>
+            <button id="organize" class="control" aria-label="整理书架" aria-pressed="false" disabled>整理</button>
+          </div>
+        </div>
+        <label class="studio-searchbox">
+          <i data-icon="search"></i>
+          <input autocomplete="off" aria-label="在全部藏书中找书名或作者" placeholder="在全部藏书中找书名或作者" id="shelf-query" type="search" maxlength="120">
+        </label>
+        <div id="filters" aria-label="筛选"></div>
+        <div id="organize-bar" hidden></div>
+        <div id="shelf-sort-bar" class="studio-sort-bar">
+          <span id="shelf-count" class="studio-dim"></span>
+          <select id="shelf-sort" aria-label="排序"></select>
+        </div>
+        <div id="booklists" class="studio-bookset" hidden></div>
+        <div class="grid" id="books"></div>
+        <button id="shelf-more" class="studio-more" type="button" hidden>加载更多 ↓</button>
+        <button id="find-more" class="text-button" hidden></button>
+      </div>
       <div id="source-status" role="status"></div>
       <p id="note" role="status">正在打开书房…</p>
-      <div class="grid" id="books"></div>
-      <button id="find-more" class="text-button" hidden></button>
       <section id="problems" hidden></section>
     </main>
   </div>

@@ -6,7 +6,7 @@ import {recordingCapabilities,recordingPath,recordingTools} from './mcp-recordin
 import {addBody,withdrawBody,bodyEnabled,bodyTool} from './diary-body.mjs';
 import {transfers,transferEnabled,transferFor} from './mcp-transfer-tools.mjs';
 import {diaryTransfer,downloadDiaryAudio} from './mcp-transfer.mjs';
-import {weekly,monthly,recordingDate} from './diary-weekly.mjs';
+import {weekly,monthly,recordingDate,timepostState} from './diary-weekly.mjs';
 import {enqueueDiary,dispatchDiary} from './diary-delivery.mjs';
 import {driveBinding,museGrant} from './muse.mjs';
 import {museWeek} from './muse-week.mjs';
@@ -464,13 +464,14 @@ async function handle(request,env,trace) {
     }
     const monthlyRoute=route==='/assistant/monthly'&&['GET','POST'].includes(method);
     const weeklyRoute=route==='/assistant/weekly'&&['GET','POST'].includes(method);
+    const timepostRoute=route==='/assistant/timepost-state'&&['GET','POST'].includes(method);
     const moveRoute=route==='/assistant/recording-date'&&method==='POST';
     const daysRoute=route==='/assistant/days'&&method==='GET';
     const heartRoute=route==='/assistant/heart-dialogue'&&['GET','POST','PATCH'].includes(method);
     const lineRoute=route==='/assistant/day-line'&&['GET','POST','PUT'].includes(method);
     const bodyRoute=method==='POST'&&['/assistant/diary-body','/assistant/withdraw-body'].includes(route);
     const replaceRoute=route==='/assistant/text-replace'&&['GET','POST'].includes(method);
-    if(replaceRoute||bodyRoute||heartRoute||lineRoute||weeklyRoute||monthlyRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
+    if(replaceRoute||bodyRoute||heartRoute||lineRoute||weeklyRoute||monthlyRoute||timepostRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
       route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
       let grant=museGrant(request);
       if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
@@ -495,6 +496,12 @@ async function handle(request,env,trace) {
         if(!grant.session||request.headers.get('X-Diary-Owner')!==recordingScope(grant.userId))
           throw fail(403,'FORBIDDEN','仅限本人登录网站');
         return withdrawBody(db,request,grant);
+      }
+      if(timepostRoute) {
+        if(!grant.session||(request.headers.has('X-Diary-Owner')&&
+          request.headers.get('X-Diary-Owner')!==recordingScope(grant.userId)))
+          throw fail(403,'FORBIDDEN','仅限本人登录网站');
+        return timepostState(db,request,grant);
       }
       if(heartRoute||lineRoute) {
         // 与周总结共用主人会话和已核实的 MCP 身份。独立服务钥匙不可用。

@@ -1265,10 +1265,11 @@ test('录音库两类筛选不混入随手记或待归类，待处理原声仍�
       id:'demo-'+n,business_day:sampleDay,mode,pendingKind:n===3,source:'app'
     }))}];`);
   for(const flag of [true,false]) {
-    run('state.diaryPage='+flag+'; ui.filter="all"');
-    assert.equal(run('visibleGroups().flatMap(g=>g.items).length'),2);
-    assert.equal(run('ui.filter="diary";visibleGroups()[0].items[0].id'),'demo-1');
-    assert.equal(run('ui.filter="long";visibleGroups()[0].items[0].id'),'demo-2');
+    run('state.diaryPage='+flag+'; ui.filter="long"');
+    assert.equal(run('visibleGroups().flatMap(g=>g.items).length'),1);
+    assert.equal(run('visibleGroups()[0].items[0].id'),'demo-2');
+    assert.equal(run('ui.filter="diary";visibleGroups().flatMap(g=>g.items).length'),1);
+    assert.equal(run('visibleGroups()[0].items[0].id'),'demo-1');
     assert.equal(run('allItems().length'),4);
   }
 });
