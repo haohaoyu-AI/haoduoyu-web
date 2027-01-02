@@ -2,6 +2,7 @@
 // 视觉风格与响应式断点对齐 timepost-4m7.html；样式完全隔离在 .tp-book 命名空间，不污染正常日记页。
 
 import {
+  beijingParts,
   buildPrivacyNotice,
   createTimepostState,
   defaultNotificationPrefs,
@@ -12,7 +13,9 @@ import {
   mergeTimepostStates,
   normalizeNotificationPrefs,
   parseTimepostPages,
+  shiftDateStr,
 } from '../shared/diary-timepost.mjs';
+import { apiNetwork } from './core/api.mjs';
 
 const STYLE_ID = 'dj-timepost-style';
 const STORAGE_PREFIX = 'haoduoyu:timepost:';
@@ -224,10 +227,15 @@ export function mountDiaryTimepost(container, initialOptions = {}) {
     render();
   }
 
-  function toggleNotifyPrefs() {
-    prefs = { ...prefs, enabled: !prefs.enabled };
+  async function toggleNotifyPrefs() {
+    const nextEnabled = !prefs.enabled;
+    prefs = { ...prefs, enabled: nextEnabled };
     persistPrefs();
-    if (!prefs.enabled) showNoticePanel = false;
+    if (!prefs.enabled) {
+      showNoticePanel = false;
+    } else if (typeof window !== 'undefined' && typeof window.Notification?.requestPermission === 'function' && window.Notification.permission === 'default' && !opts.skipPermissionPrompt) {
+      try { await window.Notification.requestPermission(); } catch { /* 静默降级为页内安静提醒 */ }
+    }
     render();
   }
 
@@ -369,6 +377,158 @@ export function mountDiaryTimepost(container, initialOptions = {}) {
     },
     getState() {
       return { state: tpState, prefs, delivery: lastDelivery };
+    },
+  };
+}
+
+/**
+ * 计算相对于北京时间 today 的上一周周一（YYYY-MM-DD）与上一月（YYYY-MM）。
+ */
+export function targetSummaryPeriods(todayStr) {
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(todayStr || '')) ? todayStr : beijingParts().dateStr;
+  const [y, m, d] = today.split('-').map(Number);
+  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun, 1=Mon
+  const daysSinceMonday = (wd + 6) % 7;
+  const thisMonday = shiftDateStr(today, -daysSinceMonday);
+  const prevMonday = shiftDateStr(thisMonday, -7);
+  const py = m === 1 ? y - 1 : y;
+  const pm = m === 1 ? 12 : m - 1;
+  const prevMonth = `${py}-${String(pm).padStart(2, '0')}`;
+  return { prevMonday, prevMonth };
+}
+
+/**
+ * 接通实际周/月小结读取接口（/assistant/weekly、/assistant/monthly），
+ * 仅读取最新一版，失败或未生成时静默返回 null，绝不空推。
+ */
+export async function fetchTimepostSummaries({ today, owner, fetcher = apiNetwork, signal } = {}) {
+  const { prevMonday, prevMonth } = targetSummaryPeriods(today);
+  const reqOpts = { silent: true, signal, headers: owner ? { 'X-Diary-Owner': owner } : undefined };
+  const safeGet = async (path) => {
+    try {
+      const data = await fetcher(path, reqOpts);
+      return data && Number(data.version) > 0 && typeof data.markdown === 'string' && data.markdown.trim() ? data : null;
+    } catch {
+      return null;
+    }
+  };
+  const [weekly, monthly] = await Promise.all([
+    safeGet(`/assistant/weekly?week=${prevMonday}`),
+    safeGet(`/assistant/monthly?month=${prevMonth}`),
+  ]);
+  return { weekly, monthly, prevMonday, prevMonth };
+}
+
+/**
+ * 按 B 组约定监听 `#diary` 的 `diary:mounted` / `diary:rendered` 事件，
+ * 挂载到单一容器 `[data-dj-slot="timepost"]`（兼容 `[data-dj-timepost]`），
+ * 自动接通 `/assistant/weekly` 与 `/assistant/monthly` 读取，切月与返回无漏卡、无重复。
+ */
+export function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
+  if (!diaryRoot) return null;
+  let controller = null;
+  let mountedSlot = null;
+  let fetchedKey = '';
+  let fetchedData = { weekly: null, monthly: null };
+  let inflight = null;
+
+  async function ensureFetched(detail, baseOpts) {
+    if (baseOpts.autoFetch === false || baseOpts.weekly !== undefined || baseOpts.monthly !== undefined) return;
+    const key = `${detail.owner || ''}|${detail.today || ''}`;
+    if (fetchedKey === key || inflight) return;
+    fetchedKey = key;
+    const job = inflight = fetchTimepostSummaries({
+      today: detail.today,
+      owner: detail.owner,
+      fetcher: baseOpts.fetcher || apiNetwork,
+    }).then((res) => {
+      if (fetchedKey !== key) return;
+      fetchedData = res;
+      if (controller) controller.update({ weekly: res.weekly, monthly: res.monthly });
+    }).finally(() => {
+      if (inflight === job) inflight = null;
+    });
+    await job;
+  }
+
+  function sync(ev) {
+    const detail = ev?.detail || {};
+    const root = detail.root || diaryRoot;
+    const slot = root.querySelector('[data-dj-slot="timepost"], [data-dj-timepost]');
+    if (!slot) return;
+    if (detail.mode && detail.mode !== 'list') {
+      slot.hidden = true;
+      return;
+    }
+    slot.hidden = false;
+    const baseOpts = typeof resolveOptions === 'function' ? (resolveOptions(detail) || {}) : (resolveOptions || {});
+    const merged = {
+      owner: detail.owner,
+      today: detail.today,
+      weekly: baseOpts.weekly !== undefined ? baseOpts.weekly : fetchedData.weekly,
+      monthly: baseOpts.monthly !== undefined ? baseOpts.monthly : fetchedData.monthly,
+      ...baseOpts,
+    };
+    if (controller && mountedSlot === slot) {
+      controller.update(merged);
+    } else {
+      if (controller) controller.destroy();
+      mountedSlot = slot;
+      controller = mountDiaryTimepost(slot, merged);
+    }
+    void ensureFetched(detail, baseOpts);
+  }
+
+  diaryRoot.addEventListener('diary:mounted', sync);
+  diaryRoot.addEventListener('diary:rendered', sync);
+
+  return {
+    sync,
+    getController: () => controller,
+    destroy() {
+      diaryRoot.removeEventListener('diary:mounted', sync);
+      diaryRoot.removeEventListener('diary:rendered', sync);
+      if (controller) controller.destroy();
+      controller = null;
+      mountedSlot = null;
+    },
+  };
+}
+
+/**
+ * 供 G 合流使用的唯一入口：在应用启动时调用一次 `wireDiaryTimepost()` 即可。
+ */
+export function wireDiaryTimepost(doc = typeof document !== 'undefined' ? document : null, resolveOptions = null) {
+  if (!doc) return null;
+  let boundRoot = null;
+  let bridge = null;
+
+  const ensureBound = (root) => {
+    if (!root || root === boundRoot) return bridge;
+    if (bridge) bridge.destroy();
+    boundRoot = root;
+    bridge = attachDiaryTimepost(root, resolveOptions);
+    return bridge;
+  };
+
+  const existing = doc.querySelector('#diary');
+  if (existing) ensureBound(existing);
+
+  const onEvent = (ev) => {
+    const root = ev?.detail?.root || doc.querySelector('#diary');
+    if (root) ensureBound(root)?.sync(ev);
+  };
+  doc.addEventListener('diary:mounted', onEvent, true);
+  doc.addEventListener('diary:rendered', onEvent, true);
+
+  return {
+    getBridge: () => bridge,
+    destroy() {
+      doc.removeEventListener('diary:mounted', onEvent, true);
+      doc.removeEventListener('diary:rendered', onEvent, true);
+      if (bridge) bridge.destroy();
+      bridge = null;
+      boundRoot = null;
     },
   };
 }
