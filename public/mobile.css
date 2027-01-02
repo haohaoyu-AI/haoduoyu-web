@@ -1075,6 +1075,9 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 .dj-sunday > button[data-value],.dj-month-cell > button[data-value] { width:100%; height:100%; }
 .dj-sunday:has(> :only-child) { border-radius:10px; box-shadow:inset 0 0 0 1px var(--dj-line,#e9dac7); }
 .dj-calendar .dj-bookmark { display:block; width:24px; height:24px; }
+.dj-calendar .dj-year-tag { display:inline-flex; align-items:center; gap:3px; margin-inline-start:8px; padding:0 8px; white-space:nowrap;
+  font-size:14px; color:var(--dj-month-ink,#915a07); background:var(--dj-on,#fffcf8); }
+.dj-year-tag .dj-bookmark { width:18px; height:18px; }
 .dj-calendar button.dj-week-tag,.dj-calendar button.dj-month-tag {
   display:grid; place-items:center; padding:0; min-width:0; min-height:0; width:34px; height:34px; border-radius:8px;
   color:var(--dj-month-ink,#a36608); background:transparent; box-shadow:none; }
@@ -1095,6 +1098,16 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 .dj-summary-reader .dj-markdown { line-height:1.85; font-size:16px; overflow-wrap:anywhere; }
 .dj-summary-reader .dj-markdown p { line-height:1.85; margin-block:10px 18px; }
 .dj-summary-reader .dj-markdown h3 { line-height:1.45; }
+.dj-year-edit { margin-inline-start:auto; flex:none; }
+.dj-year-empty { margin:18dvh auto 0; text-align:center; color:var(--ink-2); }
+.dj-year-empty p { margin:0 0 20px; }
+#yearly textarea { height:clamp(160px,53dvh,600px); margin-top:10px; font-size:16px; line-height:1.7; }
+#yearly [role=alert] { color:var(--danger); overflow-wrap:anywhere; }
+#yearly .hint { margin-top:8px; color:var(--ink-2); font-size:14px; }
+.dj-year-compare:not(:empty) { padding:0 0 16px; margin:0 0 16px; border-bottom:1px solid var(--line); }
+.dj-year-compare details { padding-block:10px; }
+.dj-year-compare summary { cursor:pointer; font-weight:600; }
+.dj-year-compare label { display:block; line-height:1.8; }
 .dj-days > span { color:var(--dj-muted,#795e49); font-size:13px; padding:2px 0; }
 .dj-days button { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0; gap:2px;
   min-height:60px; min-width:0; font-size:13px; box-shadow:inset 0 0 0 1px var(--dj-line,#e9dac7); color:var(--dj-muted,#816a54); }
@@ -1136,6 +1149,8 @@ body > .app-voice-button:not(.is-floating) { display:none; }
   .dj-calendar .dj-month-cell button.dj-month-tag { width:28px; height:28px; }
   .dj-month-cell .dj-bookmark { width:20px; height:20px; }
   .dj-calendar .dj-calendar-title { padding-inline:16px; }
+  .dj-calendar .dj-year-tag { padding-inline:5px; font-size:13px; }
+  .dj-calendar .dj-calendar-title:has(+ .dj-year-tag) { padding-inline-start:6px; }
   .dj-calendar-title::after { right:2px; }
   .dj-calendar strong { font-size:clamp(16px,4.9vw,19px); }
   :is(.dj-calendar,.dj-scores) header div { display:flex; }
@@ -1656,3 +1671,25 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
 @media (max-height:560px) {
   #daily-notes .note-label-picker:not([hidden]) { position:relative; margin-bottom:12px; }
 }
+
+/* 年度时间来信卡片与元旦拆信仪式样式（#665 静态样式，遵循严格 CSP） */
+.tp-tile.tp-year{margin-top:14px;width:100%;background:#632821;color:#ffe6b4;min-height:225px;height:auto;padding:25px;justify-content:center}
+.tp-tile.tp-year h2{font-size:clamp(23px,4cqw,30px);margin:11px 0}
+.tp-tile.tp-year .tp-action{color:#743022;background:#f5dfb2;margin-top:23px}
+.tp-tile.tp-year .tp-envelope{position:absolute;right:6%;width:36%;transform:rotate(-7deg);top:50%;translate:0 -50%;max-width:285px}
+.tp-tile.tp-year .tp-time{margin-left:10px}
+.tp-fine{font-size:12px;letter-spacing:.04em;opacity:.88}
+.tp-stage.tp-greet{background:#302c2a;color:#f6e7cf;min-height:490px}
+.tp-scene{max-width:620px;margin:0 auto;text-align:center;position:relative;padding:34px 0 20px}
+.tp-scene h2{font-size:clamp(23px,5.1cqw,33px);font-weight:500;letter-spacing:.09em;margin:8px 0}
+.tp-scene .tp-yearnum{font:italic 19px Georgia,serif;letter-spacing:.21em;color:#e6bd7c}
+.tp-scene p{font-family:var(--tp-serif);line-height:2;font-size:15px}
+.tp-letter{display:block;position:relative;isolation:isolate;width:76%;max-width:350px;margin:20px auto 19px;transition:transform .35s}
+.tp-letter:hover{transform:translateY(-5px)}
+.tp-envelope{width:100%;display:block;filter:drop-shadow(0 10px 10px #180b083b)}
+.tp-goldbtn{background:linear-gradient(115deg,#f4dfb9,#e6bf83)!important;border-radius:30px;padding:10px 28px!important;color:#5d2b1c!important;letter-spacing:.12em;font-weight:600}
+.tp-opening .tp-letter{animation:tp-unseal .66s ease-in forwards}
+.tp-opening .tp-wax{transform-origin:160px 105px;animation:tp-wax .48s forwards}
+@keyframes tp-wax{to{transform:translateY(-38px) rotate(-18deg);opacity:0}}
+@keyframes tp-unseal{50%{transform:scale(1.04)}100%{transform:translateY(74px);opacity:0}}
+@container(max-width:620px){.tp-tile.tp-year{margin-top:11px;min-height:195px;padding:18px 16px}.tp-tile.tp-year .tp-envelope{width:34%;right:3%;top:70%}.tp-tile.tp-year h2{font-size:21px}}

@@ -38,6 +38,9 @@
 | list_monthly_summaries | 按从新到旧列出已有月小结的月份和版号。 |
 | get_monthly_summary | 按 month 读当前稿。指定 version 可回读旧稿，首次写入前读到空稿和版本 0。 |
 | save_monthly_summary ✎ | 写入或修订同一个月的月小结。传 month、刚读到的 version 和 markdown。 |
+| list_yearly_summaries | 从新到旧列出有年度总结的年份和版号，不含正文。 |
+| get_yearly_summary | 按四位字符串 year 读当前年稿。指定正整数 version 可回读旧稿。 |
+| save_yearly_summary ✎ | 按 year、刚读到的 version 和 markdown 保存年度总结。保留旧版。 |
 | list_weekly_summaries | 列出写过周总结的各周。 |
 | get_weekly_summary | 读某一周的周总结和版本。 |
 | save_weekly_summary ✎ | 写入或修改周总结，带刚读到的版本。每次修改存成新的一版，旧版保留。 |
@@ -57,6 +60,16 @@
 4. 回读最新稿确认。日记列表、月历和全年视图共用一份月稿。没有稿件的月份不显示书签。打开日历不会请求模型，也不会自动补写过往月份。
 
 原来的连接看不到新工具时，可用 `api_request` 调用下方的 `/assistant/monthly` 路径。先用 `GET /assistant/me` 的 `monthly_summary` 核对。连接权限不变。
+
+### 保存已经写好的年度总结
+
+1. 收到保存要求后，用 `get_yearly_summary` 传 `{"year":"2024"}` 读取指定年份。首次返回空正文和版本 0。年份按北京时间计算，支持当年及往年。
+2. 用 `save_yearly_summary` 传同一个年份、刚读到的版本和用户指定的 Markdown 正文。上限为 6000 字，包含标记和换行。不要截断长稿。相同正文重试不增加版本。
+3. 保存后按年份回读核对。若版本冲突，先读新版并核对差异，避免用旧文覆盖新改动。只有本人和已授权的生活助理可读写，没有删除接口。
+
+网站入口在「日记 → 日历 → 全年 → 年度总结」。全年视图保留书签，即使当年还没有日记也可以写。点书签才读取这一年的正文，翻年不查年稿目录或正文。保存现稿无需遍历全年日记，也不会触发模型调用。年稿独立于周月小结、日记和打分。
+
+连接器尚未刷新工具列表时，可用 `api_request` 读取 `GET /assistant/me` 返回的 `yearly_summary`，按下面的路径操作。
 
 ### 用已有的 `api_request` 检查权限和删除业务记录
 
@@ -100,6 +113,8 @@
 - `GET /assistant/week?from=2026-12-07&to=2026-12-13` 一周清单。
 - `GET /assistant/monthly` 列出已有月小结及版本。用 `?month=2025-09` 读最新稿，追加 `&version=1` 可读第一版。用 `?from=2025-01&to=2025-12` 取闭区间内各月最新稿，范围可跨年，至多 12 个月。
 - `POST /assistant/monthly` 传 `{"month":"2025-09","version":0,"markdown":"这个月的回顾"}`。只可写入当月及以前的有效月份。保留来源与旧版，不提供删除接口。
+- `GET /assistant/yearly` 仅列年份和版本。加 `?year=2024` 读单年最新版，追加 `&version=1` 读第一版。年稿不支持跨年批量读正文。
+- `POST /assistant/yearly` 传 `{"year":"2024","version":0,"markdown":"## 这一年\n\n春天播下了种子。"}`。示例中的 0 只用于初稿。
 - `GET /assistant/weekly` 列出写过的各周；加 `?week=2026-12-07`（必须是周一）读一周，没写过时 version 为 0；加 `?from=2026-11-30&to=2026-12-28` 一次读一段日期里各周的最新一版，最多跨 366 天，日记列表用它。
 - `POST /assistant/weekly` 传 week、刚读到的 version、markdown。
 - `POST /assistant/recording-date` 传 id、date、version，规则同上面的「改录音归属日期」。

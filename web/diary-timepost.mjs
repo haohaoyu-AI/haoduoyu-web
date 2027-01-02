@@ -96,6 +96,40 @@ export function nightArt() {
   );
 }
 
+export function redArt() {
+  const waves = seq(16, i =>
+    `<path d="M-20 ${175 + i * 6} C130 ${132 + i * 8} 208 ${260 + i * 3} 405 ${158 + i * 7} ` +
+    `S600 ${135 + i * 10} 735 ${96 + i * 6}" fill="none" stroke="#d39a63" opacity=".3" stroke-width=".8"/>`
+  );
+  const sparks = seq(40, i =>
+    `<circle cx="${(i * 111) % 690}" cy="${(i * i * 17) % 245}" ` +
+    `r="${(i % 3) * 0.52 + 0.4}" fill="#ffdc9d" opacity=".5"/>`
+  );
+  return svg(690, 250,
+    '<rect width="690" height="250" fill="#742e26"/>' +
+    '<circle cx="522" cy="85" r="191" fill="#943e2d"/>' + waves + sparks
+  );
+}
+
+export function envelopeArt(year = '2026') {
+  const body = '<rect x="5" y="6" width="310" height="198" rx="6" fill="#e9cf9e"/>' +
+    '<path d="M5 6L160 119L315 6" fill="#b28b5e"/>' +
+    '<path d="M5 204L143 84Q160 69 177 84L315 204" fill="#f4dfb6" stroke="#c9a574"/>' +
+    '<path d="M5 6L150 127Q160 136 170 127L315 6" fill="#c29e6a" opacity=".5"/>' +
+    '<path d="M5 6L148 117Q160 129 172 117L315 6" fill="#fdf0d3" stroke="#c5a574"/>' +
+    '<path d="M17 12L149 111Q160 119 171 111L303 12" stroke="#c39d5a" fill="none"/>' +
+    '<rect x="14" y="15" width="292" height="180" rx="2" fill="none" stroke="#bb985c" opacity=".62"/>' +
+    `<text x="160" y="49" font-family="Georgia,serif" font-size="25" text-anchor="middle" ` +
+    `letter-spacing="5" fill="#946a36">${esc(year)}</text>`;
+  const wax = '<g class="tp-wax"><circle cx="160" cy="109" r="31" fill="#5f231a" opacity=".3"/>' +
+    '<path d="M158 76Q171 75 179 83T191 103T185 126T162 138T139 130T129 108T138 86T158 76" ' +
+    'fill="#a83524" stroke="#7e2819" stroke-width="2"/>' +
+    '<circle cx="160" cy="107" r="24" fill="#8d281b" stroke="#d57450" stroke-width="1.4"/>' +
+    '<path d="M142 107Q158 89 174 108Q157 125 142 107L139 98L139 116Z" fill="none" ' +
+    'stroke="#e9ac73" stroke-width="2"/><circle cx="167" cy="105" r="1.8" fill="#e9ac73"/></g>';
+  return svg(320, 210, body + wax, 'xMidYMid meet', 'tp-envelope');
+}
+
 function ensureStyles() { /* 样式已静态打包至 public/workbench.css，避免被严格 CSP 拦截 */ }
 
 function readStorageJson(key, fallback) {
@@ -119,17 +153,28 @@ function verifiedOwnerHeaders() {
 }
 
 function renderTile(item) {
-  const isMonth = item.kind === 'monthly';
-  const art = isMonth ? nightArt() : greenArt();
-  const stampLabel = isMonth ? '月小结' : '周小结';
-  const cls = isMonth ? 'tp-month' : 'tp-week';
+  const isMonth = item.kind === 'monthly', isYear = item.kind === 'yearly';
+  const art = isYear ? redArt() : (isMonth ? nightArt() : greenArt());
+  const stampLabel = isYear ? '年小结' : (isMonth ? '月小结' : '周小结');
+  const cls = isYear ? 'tp-year' : (isMonth ? 'tp-month' : 'tp-week');
   const actionText = item.read ? '再次阅读' : item.actionLabel;
   return `<button type="button" class="tp-grain tp-tile ${cls} ${item.read ? 'tp-read' : ''}" ` +
     `data-tp-open="${esc(item.letterId)}">${art}` +
     `<span class="tp-cardtop"><span class="tp-stamp">${stampLabel}</span>` +
     `<span class="tp-time">${esc(item.deliveryLabel)}</span></span>` +
-    `<h2>${esc(item.title)}</h2><span class="tp-date">${esc(item.dateLabel)}</span>` +
+    `<h2>${esc(item.title)}</h2><span class="${isYear ? 'tp-fine' : 'tp-date'}">${esc(item.dateLabel)}</span>` +
+    `${isYear ? envelopeArt(item.period) : ''}` +
     `<span class="tp-action">${esc(actionText)}　→</span></button>`;
+}
+
+function renderGreet(item) {
+  return `<div class="tp-stage tp-greet tp-grain" data-tp-stage>${redArt()}` +
+    '<div class="tp-flex"><span class="tp-fine">元旦　·　年度惊喜</span>' +
+    '<button type="button" class="tp-close tp-push" data-tp-close>稍后再看　×</button></div>' +
+    `<div class="tp-scene"><div class="tp-yearnum">—　${esc(item.period)}　—</div>` +
+    '<h2>这是你的这一年</h2><p>有些画面，你也许已经忘了。<br>翻开这一封信，再去看看吧。</p>' +
+    `<button type="button" class="tp-letter" aria-label="拆开信封" data-tp-unseal>${envelopeArt(item.period)}</button>` +
+    '<button type="button" class="tp-goldbtn" data-tp-unseal>拆开这封信</button></div></div>';
 }
 
 function renderNoticeBox(delivery, prefs, showNoticePanel) {
@@ -171,19 +216,24 @@ function renderReader(item, pageIndex) {
 function renderHome(delivery, prefs, showNoticePanel) {
   const caps = detectNotificationCapabilities(typeof window !== 'undefined' ? window : null);
   const noticeHtml = renderNoticeBox(delivery, prefs, showNoticePanel);
-  const singleCls = delivery.visibleItems.length === 1 ? ' tp-single' : '';
+  const pairItems = delivery.visibleItems.filter(it => it.kind !== 'yearly');
+  const yearItem = delivery.visibleItems.find(it => it.kind === 'yearly');
+  const singleCls = pairItems.length === 1 ? ' tp-single' : '';
   const permText = !prefs.enabled ? '提醒已关' : (caps.canUseSystemNotification ? '提醒已开' : '安静提醒');
   const toggleBtn = prefs.enabled && delivery.visibleItems.length > 0
     ? `<button type="button" class="tp-pill" data-tp-toggle-notice>${showNoticePanel ? '隐藏通知' : '看通知'}</button>`
     : '';
+  const subtitle = yearItem ? '日记里的周、月、年小结' : '日记里的周、月小结';
+  const greetBtn = yearItem ? '　·　<button type="button" data-tp-greet>模拟元旦首次打开</button>' : '';
   return `<div class="tp-home"><div class="tp-flex tp-lead">` +
-    '<div><h1>时间来信</h1><span class="tp-muted">日记里的周、月小结</span></div>' +
+    `<div><h1>时间来信</h1><span class="tp-muted">${subtitle}</span></div>` +
     `<div class="tp-controls">${toggleBtn}` +
     `<button type="button" class="tp-pill" data-tp-toggle-pref ` +
     `aria-pressed="${prefs.enabled ? 'true' : 'false'}">${permText}</button></div></div>` +
     `<div class="tp-notice-box" ${noticeHtml ? '' : 'hidden'}>${noticeHtml}</div>` +
-    `<div class="tp-pair${singleCls}">${delivery.visibleItems.map(renderTile).join('')}</div>` +
-    '<div class="tp-smallline">拆过的信随时可重读</div></div>';
+    (pairItems.length ? `<div class="tp-pair${singleCls}">${pairItems.map(renderTile).join('')}</div>` : '') +
+    (yearItem ? `<div class="tp-annual">${renderTile(yearItem)}</div>` : '') +
+    `<div class="tp-smallline">拆过的信随时可重读${greetBtn}</div></div>`;
 }
 
 async function requestNotifyPermission(skip) {
@@ -271,7 +321,24 @@ function makeClickHandler(root, ctx) {
     else if (btn.hasAttribute('data-tp-page')) ctx.turnPage(Number(btn.getAttribute('data-tp-page')));
     else if (btn.hasAttribute('data-tp-toggle-notice')) ctx.toggleNotice();
     else if (btn.hasAttribute('data-tp-toggle-pref')) await ctx.togglePref();
+    else if (btn.hasAttribute('data-tp-greet')) ctx.greet();
+    else if (btn.hasAttribute('data-tp-unseal')) ctx.unseal();
   };
+}
+
+async function toggleNotifyPref(prefs, opts, savePrefs, clearNotice) {
+  const needPerm = prefs.enabled && !opts.skipPermissionPrompt && typeof window !== 'undefined' &&
+    typeof window.Notification?.requestPermission === 'function' && window.Notification.permission === 'default';
+  if (needPerm) { await requestNotifyPermission(opts.skipPermissionPrompt); return prefs; }
+  const next = { ...prefs, enabled: !prefs.enabled }; savePrefs(next);
+  if (!next.enabled) clearNotice(); else await requestNotifyPermission(opts.skipPermissionPrompt);
+  return next;
+}
+
+function scheduleUnseal(root, onDone) {
+  root.querySelector('[data-tp-stage]')?.classList.add('tp-opening');
+  const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  setTimeout(onDone, reduced ? 0 : 660);
 }
 
 function initTimepostStore(opts) {
@@ -322,10 +389,14 @@ export function mountDiaryTimepost(container, initialOptions = {}) {
   function render() {
     lastDelivery = evaluateTimepostDelivery({
       nowMs: opts.nowMs ?? Date.now(), weekly: opts.weekly || null, monthly: opts.monthly || null,
-      yearly: null, sundayDiaryReady: Boolean(opts.sundayDiaryReady), enableAnnual: false, state: tpState, prefs,
+      yearly: opts.enableAnnual ? (opts.yearly || null) : null,
+      sundayDiaryReady: Boolean(opts.sundayDiaryReady), enableAnnual: Boolean(opts.enableAnnual), state: tpState, prefs,
     });
     root.hidden = !lastDelivery.visibleItems.length;
-    root.innerHTML = root.hidden ? '' : (activeView ? renderReader(activeView.item, activeView.pageIndex) : renderHome(lastDelivery, prefs, showNoticePanel));
+    if (root.hidden) { root.innerHTML = ''; return; }
+    root.innerHTML = activeView
+      ? (activeView.mode === 'greet' ? renderGreet(activeView.item) : renderReader(activeView.item, activeView.pageIndex))
+      : renderHome(lastDelivery, prefs, showNoticePanel);
     void flush();
   }
   const saveState = () => { writeStorageJson(keyOf('state'), tpState); opts.onStateChange?.(tpState); void remote.push(); };
@@ -333,24 +404,20 @@ export function mountDiaryTimepost(container, initialOptions = {}) {
     prefsUpdatedAt = opts.nowMs ?? Date.now();
     writeStorageJson(keyOf('prefs'), { prefs, updatedAt: prefsUpdatedAt }); opts.onPrefsChange?.(prefs); void remote.push();
   };
+  const openGreet = item => { activeView = { mode: 'greet', item, pageIndex: 0 }; render(); };
+  const openItem = (item, skip = false) => {
+    if (item.kind === 'yearly' && !item.read && !skip) return openGreet(item);
+    const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || 'web' };
+    tpState = markLetterNotified(markLetterRead(tpState, item.letterId, item.version, m), item.letterId, item.version, m);
+    saveState(); showNoticePanel = false; activeView = { mode: 'reader', item, pageIndex: 0 }; render();
+  };
   const onClick = makeClickHandler(root, {
-    delivery: () => lastDelivery,
-    openItem(item) {
-      const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || 'web' };
-      tpState = markLetterNotified(markLetterRead(tpState, item.letterId, item.version, m), item.letterId, item.version, m);
-      saveState(); showNoticePanel = false; activeView = { item, pageIndex: 0 }; render();
-    },
-    close: () => { activeView = null; render(); },
+    delivery: () => lastDelivery, openItem, close: () => { activeView = null; render(); },
     turnPage: n => { if (activeView) { activeView = { ...activeView, pageIndex: n }; render(); } },
     toggleNotice: () => { showNoticePanel = !showNoticePanel; render(); },
-    togglePref: async () => {
-      const needPerm = prefs.enabled && !opts.skipPermissionPrompt && typeof window !== 'undefined' &&
-        typeof window.Notification?.requestPermission === 'function' && window.Notification.permission === 'default';
-      if (needPerm) { await requestNotifyPermission(opts.skipPermissionPrompt); render(); return; }
-      prefs = { ...prefs, enabled: !prefs.enabled }; savePrefs();
-      if (!prefs.enabled) showNoticePanel = false; else await requestNotifyPermission(opts.skipPermissionPrompt);
-      render();
-    },
+    togglePref: async () => { prefs = await toggleNotifyPref(prefs, opts, p => { prefs = p; savePrefs(); }, () => { showNoticePanel = false; }); render(); },
+    greet: () => { const y = lastDelivery?.visibleItems.find(i => i.kind === 'yearly'); if (y) openGreet(y); },
+    unseal: () => { const t = activeView?.mode === 'greet' && activeView.item; if (t) scheduleUnseal(root, () => activeView?.item === t && openItem(t, 1)); },
   });
   const onKeydown = ev => { if (ev.key === 'Escape' && activeView) { activeView = null; render(); } };
   const onOnline = () => { void remote.pull(); };
@@ -380,30 +447,31 @@ export function targetSummaryPeriods(todayStr) {
   const prevSunday = shiftDateStr(prevMonday, 6);
   const py = m === 1 ? y - 1 : y;
   const pm = m === 1 ? 12 : m - 1;
-  return { prevMonday, prevSunday, prevMonth: `${py}-${String(pm).padStart(2, '0')}` };
+  return { prevMonday, prevSunday, prevMonth: `${py}-${String(pm).padStart(2, '0')}`, prevYear: String(y - 1) };
 }
 
 /**
- * 接通普通网页会话合法接口（/assistant/weekly、/assistant/monthly、/assistant/day-line）
- * 并优先复用日记页已有本地日期数据（rowsOfDay/hasVoiceDay）判定周日落盘，绝不调用仅限 MCP 的 /assistant/days。
+ * 接通普通网页会话合法接口（/assistant/weekly、/assistant/monthly、/assistant/yearly、/assistant/day-line）
+ * 并优先复用日记页已有本地日期数据（rowsOfDay/hasVoiceDay）判定周日落盘，绝不加载全年日记。
  */
-export async function fetchTimepostSummaries({ today, fetcher = apiNetwork, signal } = {}) {
-  const { prevMonday, prevSunday, prevMonth } = targetSummaryPeriods(today);
+export async function fetchTimepostSummaries({ today, fetcher = apiNetwork, signal, enableAnnual = true } = {}) {
+  const { prevMonday, prevSunday, prevMonth, prevYear } = targetSummaryPeriods(today);
   const reqOpts = { silent: true, signal, headers: verifiedOwnerHeaders() };
   const safeGet = async path => {
     try { return await fetcher(path, reqOpts); } catch { return null; }
   };
   let localSunday = false;
   try { localSunday = rowsOfDay(prevSunday).length > 0 || hasVoiceDay(prevSunday); } catch { /* 未载入日记本 */ }
-  const [wRaw, mRaw, lRaw] = await Promise.all([
+  const [wRaw, mRaw, lRaw, yRaw] = await Promise.all([
     safeGet(`/assistant/weekly?week=${prevMonday}`),
     safeGet(`/assistant/monthly?month=${prevMonth}`),
     localSunday ? Promise.resolve(null) : safeGet(`/assistant/day-line?date=${prevSunday}`),
+    enableAnnual ? safeGet(`/assistant/yearly?year=${prevYear}`) : Promise.resolve(null),
   ]);
   const valid = r => r && Number(r.version) > 0 && typeof r.markdown === 'string' && r.markdown.trim() ? r : null;
   const lineReady = Boolean(lRaw && (Number(lRaw.version) > 0 || (typeof lRaw.text === 'string' && lRaw.text.trim())));
   const sundayDiaryReady = localSunday || lineReady;
-  return { weekly: valid(wRaw), monthly: valid(mRaw), sundayDiaryReady, prevMonday, prevSunday, prevMonth };
+  return { weekly: valid(wRaw), monthly: valid(mRaw), yearly: valid(yRaw), sundayDiaryReady, prevMonday, prevSunday, prevMonth, prevYear };
 }
 
 export function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
@@ -411,23 +479,24 @@ export function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
   let controller = null;
   let mountedSlot = null;
   let fetchedKey = '';
-  let fetchedData = { weekly: null, monthly: null, sundayDiaryReady: false };
+  let fetchedData = { weekly: null, monthly: null, yearly: null, sundayDiaryReady: false };
   let inflight = null;
 
   async function ensureFetched(detail, baseOpts) {
-    if (baseOpts.autoFetch === false || baseOpts.weekly !== undefined || baseOpts.monthly !== undefined) return;
+    if (baseOpts.autoFetch === false || (baseOpts.weekly !== undefined && baseOpts.monthly !== undefined && baseOpts.yearly !== undefined)) return;
     const key = `${detail.owner || ''}|${detail.today || ''}`;
     if (fetchedKey === key || inflight) return;
     fetchedKey = key;
     const job = inflight = fetchTimepostSummaries({
       today: detail.today,
       fetcher: baseOpts.fetcher || apiNetwork,
+      enableAnnual: baseOpts.enableAnnual !== false,
     }).then(res => {
       if (fetchedKey !== key) return;
       fetchedData = res;
       if (controller) {
         const ready = baseOpts.sundayDiaryReady !== undefined ? baseOpts.sundayDiaryReady : res.sundayDiaryReady;
-        controller.update({ weekly: res.weekly, monthly: res.monthly, sundayDiaryReady: ready });
+        controller.update({ weekly: res.weekly, monthly: res.monthly, yearly: res.yearly, sundayDiaryReady: ready });
       }
     }).finally(() => { if (inflight === job) inflight = null; });
     await job;
@@ -444,8 +513,10 @@ export function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
     const merged = {
       owner: detail.owner,
       today: detail.today,
+      enableAnnual: baseOpts.enableAnnual !== false,
       weekly: baseOpts.weekly !== undefined ? baseOpts.weekly : fetchedData.weekly,
       monthly: baseOpts.monthly !== undefined ? baseOpts.monthly : fetchedData.monthly,
+      yearly: baseOpts.yearly !== undefined ? baseOpts.yearly : fetchedData.yearly,
       sundayDiaryReady: baseOpts.sundayDiaryReady !== undefined ? baseOpts.sundayDiaryReady : fetchedData.sundayDiaryReady,
       ...baseOpts,
     };
@@ -526,8 +597,8 @@ function periodHandled(st, id) {
 async function runAppTimepostCheck({ owner, nowMs, fetcher, stateFetcher, deviceId, checkKey }) {
   const store = initTimepostStore({ owner });
   const bj = beijingParts(nowMs);
-  const { prevMonday, prevMonth } = targetSummaryPeriods(bj.dateStr);
-  const wId = `weekly:${prevMonday}`, mId = `monthly:${prevMonth}`;
+  const { prevMonday, prevMonth, prevYear } = targetSummaryPeriods(bj.dateStr);
+  const wId = `weekly:${prevMonday}`, mId = `monthly:${prevMonth}`, yId = `yearly:${prevYear}`;
   const sf = stateFetcher || fetcher;
   let tpState = store.state, prefs = store.prefs, prefsUpdatedAt = store.prefsUpdatedAt;
   try {
@@ -542,14 +613,14 @@ async function runAppTimepostCheck({ owner, nowMs, fetcher, stateFetcher, device
       }
     }
   } catch { return { checked: true, fetchedSummaries: false, dispatched: 0 }; }
-  if (!prefs.enabled || (periodHandled(tpState, wId) && periodHandled(tpState, mId))) {
+  if (!prefs.enabled || (periodHandled(tpState, wId) && periodHandled(tpState, mId) && periodHandled(tpState, yId))) {
     appCheckedKey = checkKey;
     return { checked: true, fetchedSummaries: false, dispatched: 0 };
   }
   const summaries = await fetchTimepostSummaries({ today: bj.dateStr, fetcher });
   const delivery = evaluateTimepostDelivery({
-    nowMs, weekly: summaries.weekly, monthly: summaries.monthly, yearly: null,
-    sundayDiaryReady: summaries.sundayDiaryReady, enableAnnual: false, state: tpState, prefs,
+    nowMs, weekly: summaries.weekly, monthly: summaries.monthly, yearly: summaries.yearly,
+    sundayDiaryReady: summaries.sundayDiaryReady, enableAnnual: true, state: tpState, prefs,
   });
   if (!delivery.pendingNotices.length) {
     appCheckedKey = checkKey;
@@ -585,8 +656,8 @@ export async function checkAppTimepostNotices({
   const store = initTimepostStore({ owner });
   if (!store.prefs.enabled) return { checked: false, fetchedSummaries: false, dispatched: 0 };
   const bj = beijingParts(nowMs);
-  const { prevMonday, prevMonth } = targetSummaryPeriods(bj.dateStr);
-  const wId = `weekly:${prevMonday}`, mId = `monthly:${prevMonth}`;
+  const { prevMonday, prevMonth, prevYear } = targetSummaryPeriods(bj.dateStr);
+  const wId = `weekly:${prevMonday}`, mId = `monthly:${prevMonth}`, yId = `yearly:${prevYear}`;
   if (periodHandled(store.state, wId) && periodHandled(store.state, mId)) {
     return { checked: false, fetchedSummaries: false, dispatched: 0 };
   }

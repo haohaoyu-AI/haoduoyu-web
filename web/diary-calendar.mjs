@@ -52,10 +52,15 @@ function monthTag(month, monthlies) {
   return `<button type="button" class="dj-month-tag" data-dj="monthly" data-month="${month}"
     aria-label="${label}" aria-haspopup="dialog" title="${e(row.preview || label)}">${diaryBookmark(true)}</button>`;
 }
+// 固定入口也能写第一份年稿。翻日历时不查年稿目录或正文。
+function yearTag(year) {
+  return `<button type="button" class="dj-year-tag" data-dj="yearly" data-year="${year}"
+    aria-label="${year}年 年度总结" aria-haspopup="dialog">${diaryBookmark(true)}年度总结</button>`;
+}
 
 // 一天多篇分别计篇数，均分只按打过分的日期算一次。所有统计和格子共用同一份读数。
 export function calendarGrid(rows, month, yearView, today, selected,
-  {summaries=[], monthlies, monthFailed=false, weekStatus='暂无', heartDates=[], canOpenEmpty=false, scoreFor=()=>undefined} = {}) {
+  {summaries=[], monthlies, monthFailed=false, weekStatus='暂无', heartDates=[], canOpenEmpty=false, canOpenYear=false, scoreFor=()=>undefined} = {}) {
   const year = Number(month.slice(0,4)), m = Number(month.slice(5));
   const totals = Array(12).fill(0), days = new Set(), rated = [];
   const scores = new Map();
@@ -107,13 +112,14 @@ export function calendarGrid(rows, month, yearView, today, selected,
     button(yearView ? 'decade' : 'months',title + '<small>' + count(yearView ? totals.reduce((a,b)=>a+b,0) : totals[m-1]) + '</small>',
       `class="dj-calendar-title" aria-label="${title}，选择${yearView ? '年份' : '月份'}"`);
   const summary = scoreSummary(rated,title);
+  const tag = !yearView ? monthTag(month,monthlies) : !decade && canOpenYear && year <= Number(today.slice(0,4)) ? yearTag(year) : '';
   const body = decade ? 'dj-months dj-decade' : yearView ? 'dj-months' : 'dj-days';
   const failed = [!yearView && weekStatus === '未读到' && '周小结',monthFailed && '月小结'].filter(Boolean);
   const warning = failed.length ? `<p class="dj-week-error" role="status">${failed.join('、')}暂未读到，请重新打开日历。</p>` : '';
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
     ${calendarHeader(today,yearView ? 'year' : 'month')}
     <header class="dj-period">${button('prev','‹','aria-label="上一页"')}
-      <strong aria-live="polite">${heading}${yearView ? '' : monthTag(month,monthlies)}</strong>
+      <strong aria-live="polite">${heading}${tag}</strong>
       ${button('next','›','aria-label="下一页"')}</header>
     <div class="dj-calendar-area"><div class="dj-calendar-body">
       ${summary}<div class="${body}">${cells}</div>${warning}</div></div></section>`;
