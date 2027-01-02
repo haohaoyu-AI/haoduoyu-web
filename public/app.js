@@ -20415,16 +20415,18 @@ function buildIndexParams(append, withFacets) {
   return params;
 }
 async function loadIndexPage(append = false, forceFacets = false) {
-  if (!state.me?.login || ui.deleted || ui.indexLoading) return false;
+  if (!state.me?.login || ui.deleted) return false;
+  if (append && ui.indexLoading) return false;
   const sig = indexQuerySignature();
-  if (!append && !forceFacets && ui.indexAvailable && ui.indexQueryKey === sig) return true;
+  if (!append && !forceFacets && ui.indexAvailable && ui.indexQueryKey === sig && !ui.indexLoading) return true;
   const owner3 = recordingOwner(), mode = ui.filter === "diary" ? "diary" : "long";
+  const seq2 = ++indexSeq;
   ui.indexLoading = true;
   try {
     const withFacets = !append && (forceFacets || !ui.indexFacets);
     const params = buildIndexParams(append, withFacets);
     const data2 = await api("/recordings/index?" + params, { headers: authHeaders(), cache: "no-store", silent: true });
-    if (owner3 !== recordingOwner()) return false;
+    if (seq2 !== indexSeq || owner3 !== recordingOwner()) return false;
     const incoming = (data2?.items || []).map((r) => normalizeIndexItem(r, mode)).filter(Boolean);
     if (append) {
       const seen = new Set(ui.indexItems.map((x) => x.id));
@@ -20441,10 +20443,10 @@ async function loadIndexPage(append = false, forceFacets = false) {
     paintList(false);
     return true;
   } catch {
-    if (!append) ui.indexAvailable = false;
+    if (seq2 === indexSeq && !append) ui.indexAvailable = false;
     return false;
   } finally {
-    ui.indexLoading = false;
+    if (seq2 === indexSeq) ui.indexLoading = false;
   }
 }
 function visibleItems() {
@@ -24652,11 +24654,10 @@ function catalogScope() {
   return recordingOwner() + ":" + Boolean(state.diaryPage);
 }
 async function desktopCatalog(scope3) {
-  const site = /* @__PURE__ */ new Map();
-  let partial = false, failed = false;
+  const site = /* @__PURE__ */ new Map(), seen = /* @__PURE__ */ new Set();
+  let partial = false, failed = false, nextBefore = "";
   async function readSite() {
     let before = "";
-    const seen = /* @__PURE__ */ new Set();
     do {
       if (scope3 !== catalogScope()) throw new Error("身份已变化");
       seen.add(before);
@@ -24667,9 +24668,13 @@ async function desktopCatalog(scope3) {
       for (const day11 of data2.days) for (const item of day11.items) {
         if (!item.deleted_at && !site.has(item.id)) site.set(item.id, item);
       }
-      if (!data2.more) return;
-      before = data2.before;
+      if (!data2.more) {
+        nextBefore = "";
+        return;
+      }
+      before = data2.before || "";
     } while (before && !seen.has(before) && seen.size < 2);
+    nextBefore = before && !seen.has(before) ? before : "";
     partial = true;
   }
   const budget2 = { remaining: 2 };
@@ -24685,10 +24690,88 @@ async function desktopCatalog(scope3) {
   ]);
   if (scope3 !== catalogScope()) throw new Error("身份已变化");
   for (const row of local) if (!site.has(row.id)) site.set(row.id, row);
-  return { rows: combineRecordings([...site.values()], archive), partial: partial || Boolean(budget2.partial), failed };
+  const archivePartial = Boolean(budget2.partial);
+  return {
+    rows: combineRecordings([...site.values()], archive),
+    site,
+    archive,
+    seen,
+    nextBefore,
+    archivePartial,
+    partial: partial || archivePartial,
+    failed
+  };
 }
-async function recordingIndex() {
+async function desktopCatalogMore(catalog, scope3, cursor) {
+  const before = typeof cursor === "string" && cursor ? cursor : catalog.nextBefore;
+  if (!before || catalog.seen?.has(before)) return catalog;
+  catalog.seen.add(before);
+  const data2 = await api("/recordings?before=" + encodeURIComponent(before), { headers: authHeaders(), cache: "no-store" });
+  if (scope3 !== catalogScope()) throw new Error("身份已变化");
+  for (const day11 of data2.days || []) for (const item of day11.items || []) {
+    if (!item.deleted_at && !catalog.site.has(item.id)) catalog.site.set(item.id, item);
+  }
+  catalog.nextBefore = data2.more && data2.before && !catalog.seen.has(data2.before) ? data2.before : "";
+  catalog.rows = combineRecordings([...catalog.site.values()], catalog.archive || []);
+  catalog.partial = Boolean(catalog.nextBefore) || Boolean(catalog.archivePartial);
+  return catalog;
+}
+function formatDesktopItem(row, labelled) {
+  return {
+    id: row.id,
+    source: row.source,
+    mode: row.pendingKind ? "pending" : row.mode,
+    title: itemTitle(row),
+    business_day: row.business_day,
+    created_at: row.created_at ?? row.started_at,
+    duration_ms: row.duration_ms,
+    status: row.status,
+    status_label: row.status_label || "",
+    preview: String(row.preview || "").slice(0, 180),
+    localOnly: Boolean(row.localOnly),
+    archive_id: row.archiveId || linkedFolder(row) || "",
+    origin: recordingOrigin(row),
+    labels: labelled && row.mode === "long" ? labelsOf2(row.id) : [],
+    can_label: labelled && canLabel(row)
+  };
+}
+async function recordingIndexPaged(scope3, { mode, earlier, offset }) {
+  const m = mode === "diary" ? "diary" : "long";
+  const off = Number.isInteger(offset) && offset >= 0 ? offset : 0;
+  const params = new URLSearchParams({ mode: m, limit: "25", offset: String(off) });
+  if (m === "diary" && earlier) params.set("earlier", "1");
+  const data2 = await api("/recordings/index?" + params, { headers: authHeaders(), cache: "no-store" });
+  if (scope3 !== catalogScope()) throw new Error("身份已变化");
+  const rows2 = (data2?.items || []).map((r) => normalizeIndexItem(r, m)).filter(Boolean);
+  const next = typeof data2?.next === "number" ? data2.next : null;
+  if (desktopCache?.scope === scope3) {
+    const cat = await desktopCache.job.catch(() => null);
+    if (cat?.site) {
+      for (const r of rows2) if (!cat.site.has(r.id)) cat.site.set(r.id, r);
+      cat.rows = combineRecordings([...cat.site.values()], cat.archive || []);
+    }
+  }
+  const owner3 = recordingOwner(), login = Boolean(state.me?.login);
+  if (login && (!labelsReady(owner3) || labelsFailed(owner3))) await loadLabels(owner3, authHeaders()).catch(() => {
+  });
+  if (scope3 !== catalogScope()) throw new Error("身份已变化");
+  const labelled = login && labelsReady(owner3) && !labelsFailed(owner3);
+  return {
+    partial: next != null,
+    next,
+    next_before: "",
+    labels: labelled ? "ready" : login ? "failed" : "none",
+    label_choices: labelled ? labelChoices().slice(0, 24) : [],
+    import: login,
+    transfers: login ? transferBrief() : null,
+    items: rows2.map((row) => formatDesktopItem(row, labelled))
+  };
+}
+async function recordingIndex({ more: more2 = false, before = "", mode = "", earlier = false, offset = null } = {}) {
   const scope3 = catalogScope();
+  if (mode === "long" || mode === "diary" || offset != null) {
+    return recordingIndexPaged(scope3, { mode: mode || "long", earlier: Boolean(earlier), offset: Number(offset) || 0 });
+  }
   if (desktopCache?.scope !== scope3 || desktopCache.until < Date.now()) {
     const entry = desktopCache = { scope: scope3, until: Infinity, job: desktopCatalog(scope3) };
     entry.job.then((data2) => {
@@ -24697,8 +24780,13 @@ async function recordingIndex() {
       entry.until = 0;
     });
   }
-  const { rows: rows2, partial } = await desktopCache.job;
+  let catalog = await desktopCache.job;
   if (scope3 !== catalogScope()) throw new Error("身份已变化");
+  if ((more2 || before) && catalog.site) {
+    catalog = await desktopCatalogMore(catalog, scope3, before);
+    if (desktopCache?.scope === scope3) desktopCache.until = Date.now() + 3e4;
+  }
+  const { rows: rows2, partial, nextBefore = "" } = catalog;
   const owner3 = recordingOwner(), login = Boolean(state.me?.login);
   if (login && (!labelsReady(owner3) || labelsFailed(owner3))) await loadLabels(owner3, authHeaders()).catch(() => {
   });
@@ -24706,27 +24794,13 @@ async function recordingIndex() {
   const labelled = login && labelsReady(owner3) && !labelsFailed(owner3);
   return {
     partial,
+    next: nextBefore ? rows2.length : null,
+    next_before: nextBefore,
     labels: labelled ? "ready" : login ? "failed" : "none",
     label_choices: labelled ? labelChoices().slice(0, 24) : [],
     import: login,
     transfers: login ? transferBrief() : null,
-    items: rows2.map((row) => ({
-      id: row.id,
-      source: row.source,
-      mode: row.pendingKind ? "pending" : row.mode,
-      title: itemTitle(row),
-      business_day: row.business_day,
-      created_at: row.created_at ?? row.started_at,
-      duration_ms: row.duration_ms,
-      status: row.status,
-      status_label: row.status_label || "",
-      preview: String(row.preview || "").slice(0, 180),
-      localOnly: Boolean(row.localOnly),
-      archive_id: row.archiveId || linkedFolder(row) || "",
-      origin: recordingOrigin(row),
-      labels: labelled && row.mode === "long" ? labelsOf2(row.id) : [],
-      can_label: labelled && canLabel(row)
-    }))
+    items: rows2.map((row) => formatDesktopItem(row, labelled))
   };
 }
 async function recordingLabels({ id: id2, add = "", remove = "" } = {}) {
@@ -24828,7 +24902,7 @@ async function openRecording({ id: id2, download = false } = {}) {
   }
   return { opened: opened2 };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, listPlayback, KIND_TABS, libraryTabs, kindFilters, importButton, localPlayer, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, FILTER_ACTIONS, downloading, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, listPlayback, KIND_TABS, libraryTabs, kindFilters, importButton, localPlayer, indexSeq, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, FILTER_ACTIONS, downloading, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_local_transcription_pref();
@@ -24961,6 +25035,7 @@ var init_recording_library = __esm({
     importButton = () => state.me?.login ? `<div class="rl-import-bar">${transferButtonHtml()}${localTranscriptionButton()}
   <button type="button" class="btn primary rl-new" data-rl-action="import">${icon2("plus", 16)}导入录音</button>
   <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : "";
+    indexSeq = 0;
     recordingOrigin = (item) => originOfItem(item, importedRecording);
     savedNoteCopy = (item) => item.mode === "note" && item.status === "done" && item.note_entry_id && item.has_recording_copy;
     recordingListHtml = "";

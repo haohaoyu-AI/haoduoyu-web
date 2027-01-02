@@ -743,17 +743,21 @@ function buildIndexParams(append, withFacets) {
   return params;
 }
 
+let indexSeq = 0;
+
 async function loadIndexPage(append = false, forceFacets = false) {
-  if (!state.me?.login || ui.deleted || ui.indexLoading) return false;
+  if (!state.me?.login || ui.deleted) return false;
+  if (append && ui.indexLoading) return false;
   const sig = indexQuerySignature();
-  if (!append && !forceFacets && ui.indexAvailable && ui.indexQueryKey === sig) return true;
+  if (!append && !forceFacets && ui.indexAvailable && ui.indexQueryKey === sig && !ui.indexLoading) return true;
   const owner = recordingOwner(), mode = ui.filter === 'diary' ? 'diary' : 'long';
+  const seq = ++indexSeq;
   ui.indexLoading = true;
   try {
     const withFacets = !append && (forceFacets || !ui.indexFacets);
     const params = buildIndexParams(append, withFacets);
     const data = await api('/recordings/index?' + params, { headers: authHeaders(), cache: 'no-store', silent: true });
-    if (owner !== recordingOwner()) return false;
+    if (seq !== indexSeq || owner !== recordingOwner()) return false;
     const incoming = (data?.items || []).map(r => normalizeIndexItem(r, mode)).filter(Boolean);
     if (append) {
       const seen = new Set(ui.indexItems.map(x => x.id));
@@ -770,10 +774,10 @@ async function loadIndexPage(append = false, forceFacets = false) {
     paintList(false);
     return true;
   } catch {
-    if (!append) ui.indexAvailable = false;
+    if (seq === indexSeq && !append) ui.indexAvailable = false;
     return false;
   } finally {
-    ui.indexLoading = false;
+    if (seq === indexSeq) ui.indexLoading = false;
   }
 }
 
@@ -4632,12 +4636,11 @@ function catalogScope() {
   return recordingOwner() + ':' + Boolean(state.diaryPage);
 }
 async function desktopCatalog(scope) {
-  const site = new Map();
-  let partial = false, failed = false;
+  const site = new Map(), seen = new Set();
+  let partial = false, failed = false, nextBefore = '';
   async function readSite() {
     let before = '';
-    // 宿主首次打开最多读两页；更早的记录可在完整录音库里查找和翻页。
-    const seen = new Set();
+    // 宿主首次打开最多读两页；更早的记录按需翻页加载，不做全量预取。
     do {
       if (scope !== catalogScope()) throw new Error('身份已变化');
       seen.add(before);
@@ -4646,9 +4649,10 @@ async function desktopCatalog(scope) {
       for (const day of data.days) for (const item of day.items) {
         if (!item.deleted_at && !site.has(item.id)) site.set(item.id,item);
       }
-      if (!data.more) return;
-      before = data.before;
+      if (!data.more) { nextBefore = ''; return; }
+      before = data.before || '';
     } while (before && !seen.has(before) && seen.size < 2);
+    nextBefore = before && !seen.has(before) ? before : '';
     partial = true;
   }
   const budget = {remaining:2};
@@ -4659,29 +4663,89 @@ async function desktopCatalog(scope) {
   ]);
   if (scope !== catalogScope()) throw new Error('身份已变化');
   for (const row of local) if (!site.has(row.id)) site.set(row.id,row);
-  return {rows:combineRecordings([...site.values()],archive), partial:partial || Boolean(budget.partial),failed};
+  const archivePartial = Boolean(budget.partial);
+  return {rows:combineRecordings([...site.values()],archive), site, archive, seen, nextBefore,
+    archivePartial, partial:partial || archivePartial, failed};
 }
-export async function recordingIndex() {
-  const scope = catalogScope();
-  if (desktopCache?.scope !== scope || desktopCache.until < Date.now()) {
-    const entry = desktopCache = {scope,until:Infinity,job:desktopCatalog(scope)};
-    entry.job.then(data => { entry.until = Date.now() + (data.failed ? 3000 : 30000); }, () => { entry.until = 0; });
-  }
-  const {rows,partial} = await desktopCache.job;
+async function desktopCatalogMore(catalog, scope, cursor) {
+  const before = typeof cursor === 'string' && cursor ? cursor : catalog.nextBefore;
+  if (!before || catalog.seen?.has(before)) return catalog;
+  catalog.seen.add(before);
+  const data = await api('/recordings?before=' + encodeURIComponent(before), {headers:authHeaders(), cache:'no-store'});
   if (scope !== catalogScope()) throw new Error('身份已变化');
-  // 标签和「导入」来源只有登录的主人读得到；没读出来就照实说，宿主那边不显示也不让改。
+  for (const day of data.days || []) for (const item of day.items || []) {
+    if (!item.deleted_at && !catalog.site.has(item.id)) catalog.site.set(item.id, item);
+  }
+  catalog.nextBefore = data.more && data.before && !catalog.seen.has(data.before) ? data.before : '';
+  catalog.rows = combineRecordings([...catalog.site.values()], catalog.archive || []);
+  catalog.partial = Boolean(catalog.nextBefore) || Boolean(catalog.archivePartial);
+  return catalog;
+}
+function formatDesktopItem(row, labelled) {
+  return {
+    id: row.id, source: row.source, mode: row.pendingKind ? 'pending' : row.mode, title: itemTitle(row),
+    business_day: row.business_day, created_at: row.created_at ?? row.started_at, duration_ms: row.duration_ms,
+    status: row.status, status_label: row.status_label || '', preview: String(row.preview || '').slice(0, 180),
+    localOnly: Boolean(row.localOnly), archive_id: row.archiveId || linkedFolder(row) || '',
+    origin: recordingOrigin(row), labels: labelled && row.mode === 'long' ? labelsOf(row.id) : [],
+    can_label: labelled && canLabel(row),
+  };
+}
+async function recordingIndexPaged(scope, {mode, earlier, offset}) {
+  const m = mode === 'diary' ? 'diary' : 'long';
+  const off = Number.isInteger(offset) && offset >= 0 ? offset : 0;
+  const params = new URLSearchParams({ mode: m, limit: '25', offset: String(off) });
+  if (m === 'diary' && earlier) params.set('earlier', '1');
+  const data = await api('/recordings/index?' + params, { headers: authHeaders(), cache: 'no-store' });
+  if (scope !== catalogScope()) throw new Error('身份已变化');
+  const rows = (data?.items || []).map(r => normalizeIndexItem(r, m)).filter(Boolean);
+  const next = typeof data?.next === 'number' ? data.next : null;
+  if (desktopCache?.scope === scope) {
+    const cat = await desktopCache.job.catch(() => null);
+    if (cat?.site) {
+      for (const r of rows) if (!cat.site.has(r.id)) cat.site.set(r.id, r);
+      cat.rows = combineRecordings([...cat.site.values()], cat.archive || []);
+    }
+  }
   const owner = recordingOwner(), login = Boolean(state.me?.login);
   if (login && (!labelsReady(owner) || labelsFailed(owner))) await loadLabels(owner, authHeaders()).catch(() => {});
   if (scope !== catalogScope()) throw new Error('身份已变化');
   const labelled = login && labelsReady(owner) && !labelsFailed(owner);
-  return {partial,labels:labelled ? 'ready' : login ? 'failed' : 'none',label_choices:labelled ? labelChoices().slice(0,24) : [],
-    import:login,transfers:login ? transferBrief() : null,items:rows.map(row => ({
-    id:row.id,source:row.source,mode:row.pendingKind ? 'pending' : row.mode,title:itemTitle(row),
-    business_day:row.business_day,created_at:row.created_at ?? row.started_at,duration_ms:row.duration_ms,
-    status:row.status,status_label:row.status_label || '',preview:String(row.preview || '').slice(0,180),
-    localOnly:Boolean(row.localOnly),archive_id:row.archiveId || linkedFolder(row) || '',
-    origin:recordingOrigin(row),labels:labelled && row.mode === 'long' ? labelsOf(row.id) : [],can_label:labelled && canLabel(row)
-  }))};
+  return {
+    partial: next != null, next, next_before: '',
+    labels: labelled ? 'ready' : login ? 'failed' : 'none',
+    label_choices: labelled ? labelChoices().slice(0, 24) : [],
+    import: login, transfers: login ? transferBrief() : null,
+    items: rows.map(row => formatDesktopItem(row, labelled)),
+  };
+}
+export async function recordingIndex({more = false, before = '', mode = '', earlier = false, offset = null} = {}) {
+  const scope = catalogScope();
+  if (mode === 'long' || mode === 'diary' || offset != null) {
+    return recordingIndexPaged(scope, { mode: mode || 'long', earlier: Boolean(earlier), offset: Number(offset) || 0 });
+  }
+  if (desktopCache?.scope !== scope || desktopCache.until < Date.now()) {
+    const entry = desktopCache = {scope,until:Infinity,job:desktopCatalog(scope)};
+    entry.job.then(data => { entry.until = Date.now() + (data.failed ? 3000 : 30000); }, () => { entry.until = 0; });
+  }
+  let catalog = await desktopCache.job;
+  if (scope !== catalogScope()) throw new Error('身份已变化');
+  if ((more || before) && catalog.site) {
+    catalog = await desktopCatalogMore(catalog, scope, before);
+    if (desktopCache?.scope === scope) desktopCache.until = Date.now() + 30000;
+  }
+  const {rows, partial, nextBefore = ''} = catalog;
+  const owner = recordingOwner(), login = Boolean(state.me?.login);
+  if (login && (!labelsReady(owner) || labelsFailed(owner))) await loadLabels(owner, authHeaders()).catch(() => {});
+  if (scope !== catalogScope()) throw new Error('身份已变化');
+  const labelled = login && labelsReady(owner) && !labelsFailed(owner);
+  return {
+    partial, next: nextBefore ? rows.length : null, next_before: nextBefore,
+    labels: labelled ? 'ready' : login ? 'failed' : 'none',
+    label_choices: labelled ? labelChoices().slice(0, 24) : [],
+    import: login, transfers: login ? transferBrief() : null,
+    items: rows.map(row => formatDesktopItem(row, labelled)),
+  };
 }
 /** Windows 原生录音库给一条长录音贴上（add）或撕掉（remove）一个标签。走的就是网页自己那条保存：先读最新的再改。 */
 export async function recordingLabels({id, add = '', remove = ''} = {}) {
