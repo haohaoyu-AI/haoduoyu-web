@@ -19803,7 +19803,7 @@ function clip(text, max) {
   return [...String(text || "").trim()].slice(0, max).join("");
 }
 function wide() {
-  return window.matchMedia("(min-width: 900px)").matches;
+  return Boolean(window.matchMedia?.("(min-width: 900px)")?.matches);
 }
 function sourceNow() {
   return typeof window.HaoduoyuApp?.version === "string" ? "app" : "web";
@@ -20948,7 +20948,7 @@ async function importFiles(files, { again = false } = {}) {
       }
       return id2;
     }, kept: () => {
-      if (ui.filter === "diary") ui.filter = "all";
+      if (ui.filter === "diary") ui.filter = "long";
       ui.label = "";
       void refresh(false);
       void flushOutbox().then(() => refresh(false));
@@ -21019,7 +21019,7 @@ function cardHtml(item, desktop) {
     <div class="rl-item-top">${modeChip(item.mode)}<span class="rl-meta">${esc(monthDay(item.business_day))} ${esc(clock2(item.started_at))}</span></div>
     <div class="rl-actions"><button class="btn" type="button" data-rl-action="restore" data-id="${esc(item.id)}">找回</button></div>
   </article>`;
-  const selected = desktop && item.id === ui.selected;
+  const selected = item.id === ui.selected;
   const failed = item.status === "failed";
   const progress = item.pendingKind ? null : item.uploadPct != null ? Math.min(96, Math.max(4, item.uploadPct)) : item.mode !== "long" && (item.status === "transcribing" || item.status === "recording") ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
   return `<article class="rl-item${failed ? " is-failed" : ""}${selected ? " is-selected" : ""}"
@@ -24143,8 +24143,11 @@ function returnToRecordingList() {
     applyDetailChrome();
     row.focus({ preventScroll: true });
   } else {
+    const keep = !wide() ? ui.selected : "";
     clearSelection();
+    if (keep) ui.selected = keep;
     paintList();
+    if (keep) libraryRoot()?.querySelector(".rl-item.is-selected")?.scrollIntoView?.({ block: "nearest" });
   }
 }
 function openListRow(action2, id2) {
@@ -24748,7 +24751,7 @@ function recordingTransfers() {
 async function openRecordingTools({ transfers = false, pick = false } = {}) {
   const scope3 = catalogScope();
   clearSelection();
-  Object.assign(ui, { filter: "all", source: "all", label: "", labelEdit: "", query: "", deleted: false });
+  Object.assign(ui, { filter: "long", browseBy: "date", selectedDate: "", selectedTags: [], diaryMonth: "", diaryEarlier: false, pop: "", source: "all", label: "", labelEdit: "", query: "", deleted: false });
   await openLibrary();
   if (scope3 !== catalogScope() || !libraryRoot() || libraryRoot().hidden) throw new Error("请重新打开录音库");
   let shown2 = false, picker = false;
@@ -24759,12 +24762,39 @@ async function openRecordingTools({ transfers = false, pick = false } = {}) {
   }
   return { opened: true, transfers: shown2, picker };
 }
+async function locateOpenedRecording(detail2, scope3) {
+  if (!detail2 || scope3 !== catalogScope()) return;
+  const mode = detail2.mode === "diary" ? "diary" : "long";
+  const day11 = isoDayOf(detail2);
+  ui.filter = mode;
+  ui.deleted = Boolean(detail2.deleted_at);
+  if (mode === "diary" && day11) {
+    ui.diaryMonth = day11.slice(0, 7);
+    const cutoff = shiftDaysIso(dailyNotesToday(), -29);
+    if (day11 < cutoff) {
+      ui.selectedDate = day11;
+      ui.diaryEarlier = true;
+    }
+  }
+  if (!ui.deleted && state.me?.login) {
+    await loadIndexPage(false);
+    if (scope3 !== catalogScope()) return;
+    if (day11 && !visibleItems().some((item) => item.id === detail2.id)) {
+      ui.selectedDate = day11;
+      if (mode === "diary") ui.diaryEarlier = true;
+      await loadIndexPage(false);
+      if (scope3 !== catalogScope()) return;
+    }
+  }
+  if (libraryRoot()?.classList) paintList(false);
+}
 async function openNoteRecording(id2) {
   if (!state.me?.login || !state.recordingLibrary || !/^[0-9a-f-]{36}$/.test(id2)) throw new Error("请重新进入录音库");
   const scope3 = catalogScope();
   await openRecordingTools();
   if (scope3 !== catalogScope()) throw new Error("身份已变化");
   await openItem(id2);
+  if (ui.detail?.id === id2 && scope3 === catalogScope()) await locateOpenedRecording(ui.detail, scope3);
   return { opened: ui.detail?.id === id2 && scope3 === catalogScope() };
 }
 async function openRecording({ id: id2, download = false } = {}) {
@@ -24776,6 +24806,7 @@ async function openRecording({ id: id2, download = false } = {}) {
   if (scope3 !== catalogScope()) throw new Error("身份已变化");
   await openItem(id2, row);
   const opened2 = ui.detail?.id === id2 && scope3 === catalogScope();
+  if (opened2) await locateOpenedRecording(ui.detail, scope3);
   if (opened2 && download === true) {
     const button3 = libraryRoot()?.querySelector('.rl-pane [data-rl-action="download"]:not([data-part])');
     if (button3) void downloadAudio(button3);
@@ -54552,39 +54583,54 @@ function dispatchSystemNotices(pending, claimedIds, demoMode) {
 function createNoticeFlusher(getCtx) {
   let notifying = false;
   return async () => {
-    const { pending, prefs, opts, markAll, push } = getCtx();
+    const { pending, prefs, opts, buildCandidate, markAll, push } = getCtx();
     if (notifying || !pending.length || !prefs.enabled || opts.demoMode) return;
     if (typeof window === "undefined" || window.Notification?.permission !== "granted") return;
     notifying = true;
     try {
-      markAll(pending);
-      const res = opts.remoteSync === false ? { newlyNotified: pending.map((n) => n.letterId) } : await push();
-      dispatchSystemNotices(pending, res?.newlyNotified || [], opts.demoMode);
+      if (opts.remoteSync === false) {
+        markAll(pending);
+        dispatchSystemNotices(pending, pending.map((n) => n.letterId), opts.demoMode);
+        return;
+      }
+      const res = await push(buildCandidate(pending));
+      if (res) dispatchSystemNotices(pending, res.newlyNotified || [], opts.demoMode);
     } finally {
       notifying = false;
     }
   };
 }
 function createRemoteSync(getOpts, getLocal, applyRemote) {
-  let syncing = false;
+  let inFlight = null;
   const fetcher = () => getOpts().stateFetcher || getOpts().fetcher || apiNetwork;
-  async function push() {
-    if (getOpts().remoteSync === false || syncing) return null;
-    syncing = true;
+  async function push(overrideState = null) {
+    if (getOpts().remoteSync === false) return null;
+    while (inFlight) {
+      try {
+        await inFlight;
+      } catch {
+      }
+    }
+    const task = (async () => {
+      try {
+        const { state: state2, prefs, prefsUpdatedAt } = getLocal();
+        const data2 = await fetcher()("/assistant/timepost-state", {
+          method: "POST",
+          silent: true,
+          headers: verifiedOwnerHeaders(),
+          body: { state: overrideState || state2, prefs, prefsUpdatedAt }
+        });
+        if (data2) applyRemote(data2, false);
+        return data2 || null;
+      } catch {
+        return null;
+      }
+    })();
+    inFlight = task;
     try {
-      const { state: state2, prefs, prefsUpdatedAt } = getLocal();
-      const data2 = await fetcher()("/assistant/timepost-state", {
-        method: "POST",
-        silent: true,
-        headers: verifiedOwnerHeaders(),
-        body: { state: state2, prefs, prefsUpdatedAt }
-      });
-      if (data2) applyRemote(data2, false);
-      return data2 || null;
-    } catch {
-      return null;
+      return await task;
     } finally {
-      syncing = false;
+      if (inFlight === task) inFlight = null;
     }
   }
   async function pull() {
@@ -54649,12 +54695,17 @@ function mountDiaryTimepost(container, initialOptions = {}) {
     if (draw2) render2();
     return ahead || prefsUpdatedAt > at2;
   });
-  const markNotified = (list2) => {
+  const buildCandidate = (list2) => {
     const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || "web" };
-    for (const n of list2) tpState = markLetterNotified(tpState, n.letterId, n.version, m);
+    let next = tpState;
+    for (const n of list2) next = markLetterNotified(next, n.letterId, n.version, m);
+    return next;
+  };
+  const markNotified = (list2) => {
+    tpState = buildCandidate(list2);
     writeStorageJson(keyOf("state"), tpState);
   };
-  const flush = createNoticeFlusher(() => ({ pending: lastDelivery?.pendingNotices || [], prefs, opts, push: remote.push, markAll: markNotified }));
+  const flush = createNoticeFlusher(() => ({ pending: lastDelivery?.pendingNotices || [], prefs, opts, push: remote.push, buildCandidate, markAll: markNotified }));
   function render2() {
     lastDelivery = evaluateTimepostDelivery({
       nowMs: opts.nowMs ?? Date.now(),
@@ -54706,6 +54757,12 @@ function mountDiaryTimepost(container, initialOptions = {}) {
       render2();
     },
     togglePref: async () => {
+      const needPerm = prefs.enabled && !opts.skipPermissionPrompt && typeof window !== "undefined" && typeof window.Notification?.requestPermission === "function" && window.Notification.permission === "default";
+      if (needPerm) {
+        await requestNotifyPermission(opts.skipPermissionPrompt);
+        render2();
+        return;
+      }
       prefs = { ...prefs, enabled: !prefs.enabled };
       savePrefs();
       if (!prefs.enabled) showNoticePanel = false;

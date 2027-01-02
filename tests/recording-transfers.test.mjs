@@ -170,7 +170,7 @@ test('来源「导入」只认网站记下的标记：没记的旧录音不猜�
   const puts=asked('PUT').length;app.shared.answer=gone();app.shared.t+=6000;
   await assert.rejects(change({add:'电话'}),/标签没读出来，先不改/);
   assert.equal(asked('PUT').length,puts);assert.equal(app.run(`labelsFailed(${JSON.stringify(owner)})`),true);
-  assert.match(app.run("labelEditor({id:'a',mode:'long',status:'done'},'list')"),/改标签/,'读成功过的那份还给看');
+  assert.match(app.run("labelEditor({id:'a',mode:'long',status:'done'},'list')"),/编辑标签/,'读成功过的那份还给看');
   // 满 6 个
   app.shared.answer={items:{a:['一','二','三','四','五','六']}};
   await assert.rejects(change({add:'七'}),/最多 6 个标签/);assert.equal(asked('PUT').length,puts);

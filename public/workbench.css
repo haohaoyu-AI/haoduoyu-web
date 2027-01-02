@@ -3460,7 +3460,7 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 .tp-pill[aria-pressed="false"]{opacity:.65}
 .tp-pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .tp-pair.tp-single{grid-template-columns:1fr}
-.tp-tile{position:relative;overflow:hidden;isolation:isolate;text-align:left;display:flex;flex-direction:column;border-radius:14px;padding:19px;height:225px;background:#e5ecde;color:#294b3c;box-shadow:inset 0 0 0 1px #4436210b,0 3px 9px #6556380a;min-width:0;transition:transform .2s;width:100%}.tp-tile:hover{transform:translateY(-2px)}
+.tp-book .tp-tile{position:relative;overflow:hidden;isolation:isolate;text-align:left;display:flex;flex-direction:column;border-radius:14px;padding:19px;height:225px;background:#e5ecde;color:#294b3c;box-shadow:inset 0 0 0 1px #4436210b,0 3px 9px #6556380a;min-width:0;transition:transform .2s;width:100%}.tp-book .tp-tile:hover{transform:translateY(-2px)}
 .tp-tile h2{font-size:clamp(20px,3.7cqw,26px);font-weight:600;letter-spacing:.03em;line-height:1.35;margin:13px 0 6px}
 .tp-stamp{font-size:12px;letter-spacing:.13em;display:flex;gap:8px;align-items:center}
 .tp-stamp:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
@@ -3494,6 +3494,6 @@ body:has(#buddy-chat) #toasts .has-action { pointer-events:auto; }
 .tp-pnav button:disabled{opacity:.35;cursor:default}
 .tp-pnav span{font:15px Georgia,serif;letter-spacing:.1em}
 @keyframes tp-turn{from{opacity:.15;transform:translateX(14px)}to{opacity:1;transform:none}}
-@container(max-width:620px){.tp-home{padding:16px}.tp-lead h1{font-size:20px}.tp-pair{grid-template-columns:1fr;gap:11px}.tp-tile{height:181px;padding:16px}.tp-tile h2{margin-top:9px}.tp-page p{font-size:15px}.tp-page{padding:22px 18px}.tp-smallline{font-size:11px}}
+@container(max-width:620px){.tp-home{padding:16px}.tp-lead h1{font-size:20px}.tp-pair{grid-template-columns:1fr;gap:11px}.tp-book .tp-tile{height:181px;padding:16px}.tp-tile h2{margin-top:9px}.tp-page p{font-size:15px}.tp-page{padding:22px 18px}.tp-smallline{font-size:11px}}
 @container(max-width:360px){.tp-tile h2{font-size:19px}.tp-stamp{letter-spacing:.04em}.tp-time{font-size:10px}.tp-lead .tp-muted{display:none}}
 @media(prefers-reduced-motion:reduce){.tp-book *{animation:none!important;transition:none!important}}

@@ -208,33 +208,43 @@ function dispatchSystemNotices(pending, claimedIds, demoMode) {
 function createNoticeFlusher(getCtx) {
   let notifying = false;
   return async () => {
-    const { pending, prefs, opts, markAll, push } = getCtx();
+    const { pending, prefs, opts, buildCandidate, markAll, push } = getCtx();
     if (notifying || !pending.length || !prefs.enabled || opts.demoMode) return;
     if (typeof window === 'undefined' || window.Notification?.permission !== 'granted') return;
     notifying = true;
     try {
-      markAll(pending);
-      const res = opts.remoteSync === false ? { newlyNotified: pending.map(n => n.letterId) } : await push();
-      dispatchSystemNotices(pending, res?.newlyNotified || [], opts.demoMode);
+      if (opts.remoteSync === false) {
+        markAll(pending);
+        dispatchSystemNotices(pending, pending.map(n => n.letterId), opts.demoMode);
+        return;
+      }
+      const res = await push(buildCandidate(pending));
+      if (res) dispatchSystemNotices(pending, res.newlyNotified || [], opts.demoMode);
     } finally { notifying = false; }
   };
 }
 
 function createRemoteSync(getOpts, getLocal, applyRemote) {
-  let syncing = false;
+  let inFlight = null;
   const fetcher = () => getOpts().stateFetcher || getOpts().fetcher || apiNetwork;
-  async function push() {
-    if (getOpts().remoteSync === false || syncing) return null;
-    syncing = true;
-    try {
-      const { state, prefs, prefsUpdatedAt } = getLocal();
-      const data = await fetcher()('/assistant/timepost-state', {
-        method: 'POST', silent: true, headers: verifiedOwnerHeaders(),
-        body: { state, prefs, prefsUpdatedAt },
-      });
-      if (data) applyRemote(data, false);
-      return data || null;
-    } catch { return null; } finally { syncing = false; }
+  async function push(overrideState = null) {
+    if (getOpts().remoteSync === false) return null;
+    while (inFlight) {
+      try { await inFlight; } catch { /* ignore */ }
+    }
+    const task = (async () => {
+      try {
+        const { state, prefs, prefsUpdatedAt } = getLocal();
+        const data = await fetcher()('/assistant/timepost-state', {
+          method: 'POST', silent: true, headers: verifiedOwnerHeaders(),
+          body: { state: overrideState || state, prefs, prefsUpdatedAt },
+        });
+        if (data) applyRemote(data, false);
+        return data || null;
+      } catch { return null; }
+    })();
+    inFlight = task;
+    try { return await task; } finally { if (inFlight === task) inFlight = null; }
   }
   async function pull() {
     if (getOpts().remoteSync === false) return;
@@ -299,12 +309,17 @@ export function mountDiaryTimepost(container, initialOptions = {}) {
     if (draw) render();
     return ahead || prefsUpdatedAt > at;
   });
-  const markNotified = list => {
+  const buildCandidate = list => {
     const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || 'web' };
-    for (const n of list) tpState = markLetterNotified(tpState, n.letterId, n.version, m);
+    let next = tpState;
+    for (const n of list) next = markLetterNotified(next, n.letterId, n.version, m);
+    return next;
+  };
+  const markNotified = list => {
+    tpState = buildCandidate(list);
     writeStorageJson(keyOf('state'), tpState);
   };
-  const flush = createNoticeFlusher(() => ({ pending: lastDelivery?.pendingNotices || [], prefs, opts, push: remote.push, markAll: markNotified }));
+  const flush = createNoticeFlusher(() => ({ pending: lastDelivery?.pendingNotices || [], prefs, opts, push: remote.push, buildCandidate, markAll: markNotified }));
   function render() {
     lastDelivery = evaluateTimepostDelivery({
       nowMs: opts.nowMs ?? Date.now(), weekly: opts.weekly || null, monthly: opts.monthly || null,
@@ -330,6 +345,13 @@ export function mountDiaryTimepost(container, initialOptions = {}) {
     turnPage: n => { if (activeView) { activeView = { ...activeView, pageIndex: n }; render(); } },
     toggleNotice: () => { showNoticePanel = !showNoticePanel; render(); },
     togglePref: async () => {
+      const needPerm = prefs.enabled && !opts.skipPermissionPrompt && typeof window !== 'undefined' &&
+        typeof window.Notification?.requestPermission === 'function' && window.Notification.permission === 'default';
+      if (needPerm) {
+        await requestNotifyPermission(opts.skipPermissionPrompt);
+        render();
+        return;
+      }
       prefs = { ...prefs, enabled: !prefs.enabled }; savePrefs();
       if (!prefs.enabled) showNoticePanel = false; else await requestNotifyPermission(opts.skipPermissionPrompt);
       render();

@@ -132,7 +132,7 @@ function clip(text, max) {
   return [...String(text || '').trim()].slice(0, max).join('');
 }
 function wide() {
-  return window.matchMedia('(min-width: 900px)').matches;
+  return Boolean(window.matchMedia?.('(min-width: 900px)')?.matches);
 }
 function sourceNow() {
   return typeof window.HaoduoyuApp?.version === 'string' ? 'app' : 'web';
@@ -1306,7 +1306,7 @@ async function importFiles(files, { again = false } = {}) {
     catch { throw new Error('这台设备空间不够，没有导入'); }
     return id;
   }, kept: () => {
-    if (ui.filter === 'diary') ui.filter = 'all';
+    if (ui.filter === 'diary') ui.filter = 'long';
     ui.label = '';
     void refresh(false);
     void flushOutbox().then(() => refresh(false));
@@ -1379,7 +1379,7 @@ function cardHtml(item, desktop) {
     <div class="rl-item-top">${modeChip(item.mode)}<span class="rl-meta">${esc(monthDay(item.business_day))} ${esc(clock(item.started_at))}</span></div>
     <div class="rl-actions"><button class="btn" type="button" data-rl-action="restore" data-id="${esc(item.id)}">找回</button></div>
   </article>`;
-  const selected = desktop && item.id === ui.selected;
+  const selected = item.id === ui.selected;
   const failed = item.status === 'failed';
   const progress = item.pendingKind ? null : item.uploadPct != null ? Math.min(96, Math.max(4, item.uploadPct))
     : item.mode !== 'long' && (item.status === 'transcribing' || item.status === 'recording')
@@ -4265,7 +4265,13 @@ function returnToRecordingList() {
     listPlayback = true;
     applyDetailChrome();
     row.focus({preventScroll:true});
-  } else { clearSelection(); paintList(); }
+  } else {
+    const keep = !wide() ? ui.selected : '';
+    clearSelection();
+    if (keep) ui.selected = keep;
+    paintList();
+    if (keep) libraryRoot()?.querySelector('.rl-item.is-selected')?.scrollIntoView?.({block:'nearest'});
+  }
 }
 function openListRow(action,id) {
   if (action === 'list-play') {
@@ -4704,7 +4710,7 @@ export function recordingTransfers() {
 export async function openRecordingTools({transfers = false, pick = false} = {}) {
   const scope = catalogScope();
   clearSelection();
-  Object.assign(ui,{filter:'all',source:'all',label:'',labelEdit:'',query:'',deleted:false});
+  Object.assign(ui,{filter:'long',browseBy:'date',selectedDate:'',selectedTags:[],diaryMonth:'',diaryEarlier:false,pop:'',source:'all',label:'',labelEdit:'',query:'',deleted:false});
   await openLibrary();
   if (scope !== catalogScope() || !libraryRoot() || libraryRoot().hidden) throw new Error('请重新打开录音库');
   let shown = false, picker = false;
@@ -4715,6 +4721,32 @@ export async function openRecordingTools({transfers = false, pick = false} = {})
   }
   return {opened:true,transfers:shown,picker};
 }
+async function locateOpenedRecording(detail, scope) {
+  if (!detail || scope !== catalogScope()) return;
+  const mode = detail.mode === 'diary' ? 'diary' : 'long';
+  const day = isoDayOf(detail);
+  ui.filter = mode;
+  ui.deleted = Boolean(detail.deleted_at);
+  if (mode === 'diary' && day) {
+    ui.diaryMonth = day.slice(0, 7);
+    const cutoff = shiftDaysIso(dailyNotesToday(), -29);
+    if (day < cutoff) {
+      ui.selectedDate = day;
+      ui.diaryEarlier = true;
+    }
+  }
+  if (!ui.deleted && state.me?.login) {
+    await loadIndexPage(false);
+    if (scope !== catalogScope()) return;
+    if (day && !visibleItems().some(item => item.id === detail.id)) {
+      ui.selectedDate = day;
+      if (mode === 'diary') ui.diaryEarlier = true;
+      await loadIndexPage(false);
+      if (scope !== catalogScope()) return;
+    }
+  }
+  if (libraryRoot()?.classList) paintList(false);
+}
 // 已由碎碎念的本人接口确认过来源，只向单条录音接口要详情。
 export async function openNoteRecording(id) {
   if (!state.me?.login || !state.recordingLibrary || !/^[0-9a-f-]{36}$/.test(id)) throw new Error('请重新进入录音库');
@@ -4722,6 +4754,7 @@ export async function openNoteRecording(id) {
   await openRecordingTools();
   if (scope !== catalogScope()) throw new Error('身份已变化');
   await openItem(id);
+  if (ui.detail?.id === id && scope === catalogScope()) await locateOpenedRecording(ui.detail, scope);
   return {opened:ui.detail?.id === id && scope === catalogScope()};
 }
 export async function openRecording({id, download = false} = {}) {
@@ -4733,6 +4766,7 @@ export async function openRecording({id, download = false} = {}) {
   if (scope !== catalogScope()) throw new Error('身份已变化');
   await openItem(id,row);
   const opened = ui.detail?.id === id && scope === catalogScope();
+  if (opened) await locateOpenedRecording(ui.detail, scope);
   if (opened && download === true) {
     const button = libraryRoot()?.querySelector('.rl-pane [data-rl-action="download"]:not([data-part])');
     if (button) void downloadAudio(button);

@@ -87,3 +87,113 @@ test('跨端真实后端持久化：账号隔离、两端同时打开合并、�
   assert.equal(r3.data.prefs.enabled, false, '旧时间戳不得覆盖较新的提醒关闭');
   assert.equal(r3.data.state.read['monthly:2026-12'].version, 1);
 });
+
+test('时间来信通知：断网重连不漏提醒、双端并发不重不漏、默认授权点一次即生效、周卡样式不被覆盖', async t => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../public/workbench.css', import.meta.url), 'utf8');
+  assert.match(css, /\.tp-book \.tp-tile\{[^}]*padding:19px[^}]*background:#e5ecde/, '周卡 .tp-book .tp-tile 优先级高于 .tp-book button');
+  assert.match(css, /@container\(max-width:620px\)\{[^\n]*\.tp-book \.tp-tile\{height:181px;padding:16px\}/, '窄屏周卡内边距不被覆盖');
+
+  const { mountDiaryTimepost } = await import('../web/diary-timepost.mjs');
+  const listeners = { doc: [], win: [] };
+  const storage = new Map();
+  const dispatched = [];
+  let permState = 'granted';
+  let permRequests = 0;
+
+  function FakeNotification(title, opts) {
+    dispatched.push({ title, body: opts?.body, tag: opts?.tag });
+  }
+  Object.defineProperty(FakeNotification, 'permission', { get: () => permState });
+  FakeNotification.requestPermission = async () => { permRequests++; permState = 'granted'; return 'granted'; };
+
+  function makeEl(tag = 'div') {
+    const el = {
+      tagName: tag.toUpperCase(), className: '', hidden: false, _html: '', children: [], attrs: {}, _listeners: {},
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k] ?? null; },
+      hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+      appendChild(c) { this.children.push(c); return c; },
+      remove() {},
+      contains(x) { return x === this || this.children.includes(x); },
+      addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); },
+      removeEventListener(type, fn) { this._listeners[type] = (this._listeners[type] || []).filter(f => f !== fn); },
+      async triggerClick(btn) { for (const fn of this._listeners.click || []) await fn({ target: btn }); },
+      get innerHTML() { return this._html; },
+      set innerHTML(v) { this._html = String(v); },
+    };
+    return el;
+  }
+
+  const origWindow = globalThis.window, origDoc = globalThis.document, origLS = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: k => storage.get(k) ?? null,
+    setItem: (k, v) => storage.set(k, String(v)),
+    removeItem: k => storage.delete(k),
+  };
+  globalThis.document = {
+    createElement: tag => makeEl(tag),
+    addEventListener: (type, fn) => listeners.doc.push({ type, fn }),
+    removeEventListener: (type, fn) => { listeners.doc = listeners.doc.filter(x => x.fn !== fn); },
+    head: makeEl('head'),
+    getElementById: () => null,
+  };
+  globalThis.window = {
+    Notification: FakeNotification,
+    addEventListener: (type, fn) => listeners.win.push({ type, fn }),
+    removeEventListener: (type, fn) => { listeners.win = listeners.win.filter(x => x.fn !== fn); },
+  };
+  t.after(() => {
+    globalThis.window = origWindow;
+    globalThis.document = origDoc;
+    globalThis.localStorage = origLS;
+  });
+
+  const db = makeFakeDb();
+  const grant = { userId: 303, session: 'sess-c' };
+  let offline = true;
+  const fetcher = async (path, opts = {}) => {
+    if (offline) throw new Error('offline');
+    const res = await timepostState(db, makeReq(opts.method || 'GET', opts.body || null), grant);
+    return (await res.json()).data;
+  };
+  const weekly = { week: '2026-12-28', version: 1, title: '年末这一周', markdown: '周小结正文' };
+  const nowMs = Date.parse('2027-01-04T09:00:00+08:00');
+
+  // 1. 断网挂载：不应提前 markNotified，也不应发系统通知
+  const c1 = makeEl('div');
+  const m1 = mountDiaryTimepost(c1, { owner: 'u303', deviceId: 'dev1', nowMs, weekly, sundayDiaryReady: true, stateFetcher: fetcher });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(dispatched.length, 0, '断网时不得发出系统通知');
+  assert.equal(m1.getState().state.notified['weekly:2026-12-28'], undefined, '断网推送失败前不得提前 markNotified');
+
+  // 2. 恢复联网：online 事件触发 pull -> render -> flush -> 成功推送并只发一次通知
+  offline = false;
+  for (const l of listeners.win) if (l.type === 'online') l.fn();
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(dispatched.length, 1, '恢复联网后应补发系统通知');
+  assert.equal(dispatched[0].tag, 'weekly:2026-12-28');
+
+  // 3. 第二台设备同时挂载（并发/后到）：后端已记录 notified，不应重复推送
+  const c2 = makeEl('div');
+  const m2 = mountDiaryTimepost(c2, { owner: 'u303-dev2', deviceId: 'dev2', nowMs, weekly, sundayDiaryReady: true, stateFetcher: fetcher });
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(dispatched.length, 1, '第二台设备不应重复弹出已推送的通知');
+
+  // 4. 默认授权（prefs.enabled=true 且 Notification.permission='default'）：点一次按钮即请求授权，不先关闭提醒
+  permState = 'default';
+  permRequests = 0;
+  const c3 = makeEl('div');
+  const m3 = mountDiaryTimepost(c3, { owner: 'u303-perm', deviceId: 'dev3', nowMs, weekly, sundayDiaryReady: true, remoteSync: false });
+  const root3 = c3.children[0];
+  const fakeBtn = {
+    closest: sel => (sel === 'button' ? fakeBtn : null),
+    hasAttribute: k => k === 'data-tp-toggle-pref',
+  };
+  root3.children.push(fakeBtn);
+  await root3.triggerClick(fakeBtn);
+  assert.equal(permRequests, 1, '默认授权态点一次即应触发 requestPermission');
+  assert.equal(m3.getState().prefs.enabled, true, '点一次授权不得把 enabled 翻成 false');
+
+  m1.destroy(); m2.destroy(); m3.destroy();
+});

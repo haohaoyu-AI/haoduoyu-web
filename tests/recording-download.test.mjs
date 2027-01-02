@@ -158,6 +158,80 @@ test('Windows 只有显式 download:true 且成功打开同一条录音才触发
   assert.match(shared.downloads[0],/:not\(\[data-part\]\)/);
 });
 
+test('openRecordingTools 废弃 all；openRecording/openNoteRecording 定位超30天日记录音、双端同日多条与手机返回列表可见选中原条',async()=>{
+  const {run,shared} = await page();
+  const idA = '11111111-1111-1111-1111-111111111111';
+  const idB = '22222222-2222-2222-2222-222222222222';
+  const oldDay = '2025-11-10';
+  run(`
+    shared.indexQueries = [];
+    shared.wideMode = true;
+    window.matchMedia = () => ({ matches: shared.wideMode });
+    state.page = 'notes';
+    state.me = { id: 'owner', login: true, csrfToken: 't' };
+    state.recordingLibrary = true;
+    openLibrary = async () => {};
+    const rootEl = { hidden: false, isConnected: true, dataset: { rlReady: '1' }, querySelector: () => null, classList: { toggle() {} } };
+    libraryRoot = () => rootEl;
+    api = async (path) => {
+      if (path.startsWith('/recordings/index?')) {
+        shared.indexQueries.push(path);
+        const u = new URL('https://local.test' + path);
+        const mode = u.searchParams.get('mode');
+        const date = u.searchParams.get('date');
+        if (mode === 'diary' && date === '${oldDay}') {
+          return {
+            items: [
+              { id: '${idA}', mode: 'diary', business_day: '${oldDay}', started_at: '${oldDay}T09:00:00Z', title: '早间日记', status: 'done' },
+              { id: '${idB}', mode: 'diary', business_day: '${oldDay}', started_at: '${oldDay}T21:00:00Z', title: '晚间日记', status: 'done' },
+            ],
+            next: null,
+          };
+        }
+        return { items: [], next: null };
+      }
+      if (path === '/recordings/${idB}') {
+        return { id: '${idB}', mode: 'diary', business_day: '${oldDay}', started_at: '${oldDay}T21:00:00Z', title: '晚间日记', status: 'done', segments: [] };
+      }
+      return { days: [], more: false };
+    };
+    apiNetwork = api;
+    recordingIndex = async () => {
+      desktopCache = { job: Promise.resolve({ rows: [
+        { id: '${idA}', mode: 'diary', business_day: '${oldDay}', title: '早间日记' },
+        { id: '${idB}', mode: 'diary', business_day: '${oldDay}', title: '晚间日记' },
+      ] }) };
+    };
+  `);
+  // 1. openRecordingTools 不再落到废弃的 filter='all'
+  await run('openRecordingTools()');
+  assert.equal(run('ui.filter'), 'long', 'openRecordingTools 应默认切到 long 而非废弃的 all');
+
+  // 2. 桌面端 openNoteRecording 打开超30天同日多条中的第二条
+  const rNote = await run(`openNoteRecording('${idB}')`);
+  assert.equal(rNote.opened, true);
+  assert.equal(run('ui.filter'), 'diary');
+  assert.equal(run('ui.selectedDate'), oldDay);
+  assert.equal(run('ui.diaryMonth'), '2025-11');
+  assert.equal(run('ui.diaryEarlier'), true);
+  assert.equal(run('ui.selected'), idB);
+  assert.equal(run('visibleItems().length'), 2, '同日两条日记录音均应出现在列表中');
+  assert.match(run(`cardHtml(visibleItems()[1], true)`), /is-selected/, '桌面端原条应处于选中态');
+  assert.doesNotMatch(run(`cardHtml(visibleItems()[0], true)`), /is-selected/, '同日另一条不应被误选中');
+
+  // 3. 手机端 openRecording 打开超30天同日多条中的第二条，返回列表后原条仍可见且保持选中态
+  run('shared.wideMode = false;');
+  const rRec = await run(`openRecording({ id: '${idB}' })`);
+  assert.equal(rRec.opened, true);
+  assert.equal(run('ui.selected'), idB);
+  run('returnToRecordingList()');
+  assert.equal(run('ui.detail'), null, '手机返回列表后应关闭详情');
+  assert.equal(run('ui.selected'), idB, '手机返回列表后应保留原条选中态');
+  assert.equal(run('visibleItems().length'), 2, '手机端返回列表仍可见同日两条');
+  assert.match(run(`cardHtml(visibleItems()[1], false)`), /is-selected/, '手机端原条卡片应带 is-selected');
+  assert.doesNotMatch(run(`cardHtml(visibleItems()[0], false)`), /is-selected/, '手机端同日另一条不应带 is-selected');
+});
+
 test('安卓保存成功、取消、失败都不会再次触发浏览器下载，旧版给出升级提示',async t=>{
   const blob = new Blob(['test']), filename = '测试.m4a';
   const app = {audioDownload:true,version:'test'};
