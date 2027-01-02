@@ -56,44 +56,66 @@ function orderedParts(detail, parts) {
 }
 
 // 手机、笔记本切换网络时，保留已校验的片段，等浏览器真正恢复联网后再试。
-async function waitForInternet(delay,progress) {
+async function waitForInternet(delay,progress,signal) {
+  signal?.throwIfAborted();
   if (globalThis.navigator?.onLine !== false || !globalThis.addEventListener)
-    return new Promise(resolve => setTimeout(resolve,delay));
+    return new Promise((resolve,reject) => {
+      const abort = () => { clearTimeout(timer); reject(signal.reason); };
+      const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); },delay);
+      signal?.addEventListener('abort',abort,{once:true});
+    });
   progress?.('网络中断，等联网后继续下载…');
   await new Promise((resolve,reject) => {
-    const online = () => { clearTimeout(timer); resolve(); };
+    const cleanup = () => { clearTimeout(timer); globalThis.removeEventListener('online',online); signal?.removeEventListener('abort',abort); };
+    const online = () => { cleanup(); resolve(); };
+    const abort = () => { cleanup(); reject(signal.reason); };
     const timer = setTimeout(() => {
-      globalThis.removeEventListener('online',online);
+      cleanup();
       reject(new Error('离线超过两分钟，请联网后重试'));
     },120000);
     globalThis.addEventListener('online',online,{once:true});
+    signal?.addEventListener('abort',abort,{once:true});
   });
   progress?.('网络已恢复，继续下载…');
 }
 
 // Drive 限制每次可读长度。断网只重试当前范围，前面核对过的片段留在本次下载中。
-async function fetchRange(url, start, progress) {
+async function fetchRange(url, start, progress, {signal,maxBytes} = {}) {
   for (let attempt=0; ; attempt++) {
+    signal?.throwIfAborted();
     try {
+      const timeout = globalThis.AbortSignal?.timeout?.(60000);
+      const requestSignal = signal && timeout ? globalThis.AbortSignal?.any?.([signal,timeout]) || signal : signal || timeout;
       const response = await fetch(url, {headers:{Range:'bytes='+start+'-'},cache:'no-store',redirect:'error',
-        signal:globalThis.AbortSignal?.timeout?.(60000)});
+        signal:requestSignal});
       if (response.status >= 500) throw new Error();
+      // 回听备用路径只允许有上限的内存 Blob；普通原件下载仍沿用原逻辑。
+      const total = /^bytes \d+-\d+\/(\d+)$/.exec(response.headers.get('Content-Range'))?.[1];
+      if (maxBytes != null && (Number(total) > maxBytes || start + Number(response.headers.get('Content-Length')) > maxBytes)) {
+        await response.body?.cancel();
+        throw Object.assign(new Error('录音过大，请使用下载原件回听'),{code:'AUDIO_TOO_LARGE'});
+      }
       return {response, data:await response.blob()};
-    } catch {
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error?.code === 'AUDIO_TOO_LARGE') throw error;
       if (attempt >= 2) failDownload('网络中断，请联网后重试');
-      await waitForInternet(1000 * (attempt+1),progress);
+      await waitForInternet(1000 * (attempt+1),progress,signal);
     }
   }
 }
-export async function wholeAudio(url, expected, progress) {
+export async function wholeAudio(url, expected, progress, options = {}) {
   if (!url) failDownload('找不到原声');
   const chunks = [];
   let size = 0, total = expected, type;
   do {
-    const {response,data} = await fetchRange(url,size,progress);
+    const {response,data} = await fetchRange(url,size,progress,options);
+    options.signal?.throwIfAborted();
     const mime = data.type.split(';')[0];
     const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('Content-Range'));
     if (response.status === 404) failDownload('找不到原声，请重新打开录音');
+    if (options.signal && [401,403].includes(response.status))
+      throw Object.assign(new Error('请重新登录或确认回听权限'),{status:response.status});
     if (!data.size || !mime.startsWith('audio/') && mime !== 'application/octet-stream' || type && mime !== type)
       failDownload('未取得有效音频');
     if (response.headers.has('Content-Length') && Number(response.headers.get('Content-Length')) !== data.size)
@@ -106,6 +128,7 @@ export async function wholeAudio(url, expected, progress) {
       total ??= data.size;
       if (total !== data.size) failDownload('原声没有下载完');
     } else failDownload('原声读取范围不完整');
+    if (options.maxBytes != null && total > options.maxBytes) failDownload('录音过大，请使用下载原件回听');
     chunks.push(data);
     size += data.size;
     if (!Number.isSafeInteger(total) || size > total) failDownload('原声大小不符');
