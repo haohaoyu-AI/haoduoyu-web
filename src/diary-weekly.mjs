@@ -16,13 +16,17 @@ const monthRange=(from,to)=>validMonth(from)&&validMonth(to)&&from<=to&&monthNum
 const weekRange=(from,to)=>validDate(from)&&validDate(to)&&from<=to&&shift(from,366)>=to;
 const thisMonth=value=>validMonth(value)&&value<=beijingDay(Date.now()).slice(0,7);
 const weekSpec={kind:'weekly',field:'week',label:'周总结',valid:monday,range:weekRange};
-const monthSpec={kind:'monthly',field:'month',label:'月小结',valid:thisMonth,range:monthRange};
+const monthSpec={kind:'monthly',field:'month',label:'月小结',valid:thisMonth,range:monthRange,history:true};
+// 兼容 #629 年度数据契约：单年按需读取，不提供跨年正文查询。
+const yearSpec={kind:'yearly',field:'year',label:'年度总结',history:true,
+  valid:value=>typeof value==='string'&&/^[1-9]\d{3}$/.test(value)&&value<=beijingDay(Date.now()).slice(0,4)};
 export const weekly=(db,request,grant)=>summary(db,request,grant,weekSpec);
 export const monthly=(db,request,grant)=>summary(db,request,grant,monthSpec);
+export const yearly=(db,request,grant)=>summary(db,request,grant,yearSpec);
 
 // Keep immutable revisions in the backed-up audit table. The period kind and owner
 // bound every read. A calendar range fetches just the newest revision per period.
-async function summary(db,request,grant,{kind,field,label,valid,range}) {
+async function summary(db,request,grant,{kind,field,label,valid,range,history}) {
   const prefix=kind+':'+grant.userId+':';
   const invalid=()=>fail(400,'INVALID_DIARY_CHANGE','请核对日期和内容，'+label+'最多 6000 字');
   const query=new URL(request.url).searchParams;
@@ -38,7 +42,7 @@ async function summary(db,request,grant,{kind,field,label,valid,range}) {
   }
   if(read&&(query.has('from')||query.has('to'))) {
     const from=query.get('from'),to=query.get('to');
-    if(query.size!==2||!range(from,to))throw invalid();
+    if(query.size!==2||!range?.(from,to))throw invalid();
     const rows=await storeFor(db).all(`SELECT detail_json FROM audit WHERE id IN
       (SELECT MAX(id) FROM audit WHERE id>=? AND id<? GROUP BY entity_id) ORDER BY id DESC`,prefix+from+':',prefix+to+':~');
     return reply({items:rows.map(unpack)});
@@ -48,10 +52,10 @@ async function summary(db,request,grant,{kind,field,label,valid,range}) {
   if(!valid(period))throw invalid();
   const key=prefix+period+':';
   const revision=id=>key+String(id).padStart(12,'0');
-  if(read&&kind==='monthly'&&version!==undefined) {
+  if(read&&history&&version!==undefined) {
     if(query.size!==2||!/^[1-9]\d{0,11}$/.test(version))throw invalid();
     const row=await storeFor(db).get('SELECT detail_json FROM audit WHERE id=?',revision(version));
-    if(!row)throw fail(404,'NOT_FOUND','找不到这版月小结');
+    if(!row)throw fail(404,'NOT_FOUND','找不到这版'+label);
     return reply(unpack(row));
   }
   if(read?query.size!==1:query.size||Object.keys(body).length!==3||

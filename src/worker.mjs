@@ -6,7 +6,7 @@ import {recordingCapabilities,recordingPath,recordingTools} from './mcp-recordin
 import {addBody,withdrawBody,bodyEnabled,bodyTool} from './diary-body.mjs';
 import {transfers,transferEnabled,transferFor} from './mcp-transfer-tools.mjs';
 import {diaryTransfer,downloadDiaryAudio} from './mcp-transfer.mjs';
-import {weekly,monthly,recordingDate,timepostState} from './diary-weekly.mjs';
+import {weekly,monthly,yearly,recordingDate,timepostState} from './diary-weekly.mjs';
 import {enqueueDiary,dispatchDiary} from './diary-delivery.mjs';
 import {driveBinding,museGrant} from './muse.mjs';
 import {museWeek} from './muse-week.mjs';
@@ -463,6 +463,7 @@ async function handle(request,env,trace) {
       return diaryTransfer(db,request,env,grant);
     }
     const monthlyRoute=route==='/assistant/monthly'&&['GET','POST'].includes(method);
+    const yearlyReadRoute=route==='/assistant/yearly'&&method==='GET';
     const weeklyRoute=route==='/assistant/weekly'&&['GET','POST'].includes(method);
     const timepostRoute=route==='/assistant/timepost-state'&&['GET','POST'].includes(method);
     const moveRoute=route==='/assistant/recording-date'&&method==='POST';
@@ -471,7 +472,7 @@ async function handle(request,env,trace) {
     const lineRoute=route==='/assistant/day-line'&&['GET','POST','PUT'].includes(method);
     const bodyRoute=method==='POST'&&['/assistant/diary-body','/assistant/withdraw-body'].includes(route);
     const replaceRoute=route==='/assistant/text-replace'&&['GET','POST'].includes(method);
-    if(replaceRoute||bodyRoute||heartRoute||lineRoute||weeklyRoute||monthlyRoute||timepostRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
+    if(replaceRoute||bodyRoute||heartRoute||lineRoute||weeklyRoute||monthlyRoute||yearlyReadRoute||timepostRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
       route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
       let grant=museGrant(request);
       if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
@@ -516,13 +517,13 @@ async function handle(request,env,trace) {
         if(!grant.mcp)throw fail(404,'NOT_FOUND','接口不存在');
         return diaryDays(db,request,env,grant);
       }
-      if(weeklyRoute||monthlyRoute||moveRoute) {
+      if(weeklyRoute||monthlyRoute||yearlyReadRoute||moveRoute) {
         // 主人登录或经核实的 MCP 连接。独立服务钥匙仍不可用。
         if(!grant.session&&!grant.mcp||moveRoute&&env.RECORDING_LIBRARY!=='1')throw fail(403,'FORBIDDEN','请由主人登录');
-        if(monthlyRoute) {
+        if(monthlyRoute||yearlyReadRoute) {
           if(request.headers.has('X-Diary-Owner')&&request.headers.get('X-Diary-Owner')!==recordingScope(grant.userId))
             throw fail(403,'FORBIDDEN','日记归属未确认');
-          return monthly(db,request,grant);
+          return yearlyReadRoute?yearly(db,request,grant):monthly(db,request,grant);
         }
         return weeklyRoute?weekly(db,request,grant):recordingDate(db,request,grant);
       }

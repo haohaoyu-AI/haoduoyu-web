@@ -499,30 +499,31 @@ export function targetSummaryPeriods(todayStr) {
   const prevSunday = shiftDateStr(prevMonday, 6);
   const py = m === 1 ? y - 1 : y;
   const pm = m === 1 ? 12 : m - 1;
-  return { prevMonday, prevSunday, prevMonth: `${py}-${String(pm).padStart(2, '0')}` };
+  return { prevMonday, prevSunday, prevMonth: `${py}-${String(pm).padStart(2, '0')}`, prevYear: String(y - 1) };
 }
 
 /**
- * 接通普通网页会话合法接口（/assistant/weekly、/assistant/monthly、/assistant/day-line）
- * 并优先复用日记页已有本地日期数据（rowsOfDay/hasVoiceDay）判定周日落盘，绝不调用仅限 MCP 的 /assistant/days。
+ * 接通普通网页会话合法接口（/assistant/weekly、/assistant/monthly、/assistant/yearly、/assistant/day-line）
+ * 并优先复用日记页已有本地日期数据（rowsOfDay/hasVoiceDay）判定周日落盘，绝不加载全年日记。
  */
-export async function fetchTimepostSummaries({ today, fetcher = apiNetwork, signal } = {}) {
-  const { prevMonday, prevSunday, prevMonth } = targetSummaryPeriods(today);
+export async function fetchTimepostSummaries({ today, fetcher = apiNetwork, signal, enableAnnual = true } = {}) {
+  const { prevMonday, prevSunday, prevMonth, prevYear } = targetSummaryPeriods(today);
   const reqOpts = { silent: true, signal, headers: verifiedOwnerHeaders() };
   const safeGet = async path => {
     try { return await fetcher(path, reqOpts); } catch { return null; }
   };
   let localSunday = false;
   try { localSunday = rowsOfDay(prevSunday).length > 0 || hasVoiceDay(prevSunday); } catch { /* 未载入日记本 */ }
-  const [wRaw, mRaw, lRaw] = await Promise.all([
+  const [wRaw, mRaw, lRaw, yRaw] = await Promise.all([
     safeGet(`/assistant/weekly?week=${prevMonday}`),
     safeGet(`/assistant/monthly?month=${prevMonth}`),
     localSunday ? Promise.resolve(null) : safeGet(`/assistant/day-line?date=${prevSunday}`),
+    enableAnnual ? safeGet(`/assistant/yearly?year=${prevYear}`) : Promise.resolve(null),
   ]);
   const valid = r => r && Number(r.version) > 0 && typeof r.markdown === 'string' && r.markdown.trim() ? r : null;
   const lineReady = Boolean(lRaw && (Number(lRaw.version) > 0 || (typeof lRaw.text === 'string' && lRaw.text.trim())));
   const sundayDiaryReady = localSunday || lineReady;
-  return { weekly: valid(wRaw), monthly: valid(mRaw), sundayDiaryReady, prevMonday, prevSunday, prevMonth };
+  return { weekly: valid(wRaw), monthly: valid(mRaw), yearly: valid(yRaw), sundayDiaryReady, prevMonday, prevSunday, prevMonth, prevYear };
 }
 
 export function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
@@ -530,23 +531,24 @@ export function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
   let controller = null;
   let mountedSlot = null;
   let fetchedKey = '';
-  let fetchedData = { weekly: null, monthly: null, sundayDiaryReady: false };
+  let fetchedData = { weekly: null, monthly: null, yearly: null, sundayDiaryReady: false };
   let inflight = null;
 
   async function ensureFetched(detail, baseOpts) {
-    if (baseOpts.autoFetch === false || baseOpts.weekly !== undefined || baseOpts.monthly !== undefined) return;
+    if (baseOpts.autoFetch === false || (baseOpts.weekly !== undefined && baseOpts.monthly !== undefined && baseOpts.yearly !== undefined)) return;
     const key = `${detail.owner || ''}|${detail.today || ''}`;
     if (fetchedKey === key || inflight) return;
     fetchedKey = key;
     const job = inflight = fetchTimepostSummaries({
       today: detail.today,
       fetcher: baseOpts.fetcher || apiNetwork,
+      enableAnnual: baseOpts.enableAnnual !== false,
     }).then(res => {
       if (fetchedKey !== key) return;
       fetchedData = res;
       if (controller) {
         const ready = baseOpts.sundayDiaryReady !== undefined ? baseOpts.sundayDiaryReady : res.sundayDiaryReady;
-        controller.update({ weekly: res.weekly, monthly: res.monthly, sundayDiaryReady: ready });
+        controller.update({ weekly: res.weekly, monthly: res.monthly, yearly: res.yearly, sundayDiaryReady: ready });
       }
     }).finally(() => { if (inflight === job) inflight = null; });
     await job;
@@ -563,8 +565,10 @@ export function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
     const merged = {
       owner: detail.owner,
       today: detail.today,
+      enableAnnual: baseOpts.enableAnnual !== false,
       weekly: baseOpts.weekly !== undefined ? baseOpts.weekly : fetchedData.weekly,
       monthly: baseOpts.monthly !== undefined ? baseOpts.monthly : fetchedData.monthly,
+      yearly: baseOpts.yearly !== undefined ? baseOpts.yearly : fetchedData.yearly,
       sundayDiaryReady: baseOpts.sundayDiaryReady !== undefined ? baseOpts.sundayDiaryReady : fetchedData.sundayDiaryReady,
       ...baseOpts,
     };
