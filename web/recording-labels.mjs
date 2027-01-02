@@ -7,37 +7,52 @@ const TAG_PALETTE = ['#637e68', '#5f80a1', '#bb774c', '#c6a040', '#977491', '#76
 export const LABEL_MAX = 12, LABELS_PER_RECORDING = 6;
 // 改标签前，手上这份要是 5 秒内读的才直接用（连着贴几个不用回回重读）；再旧就先读一遍，免得盖掉别的设备刚贴的。
 const LABEL_FRESH_MS = 5000;
-let labels = new Map(), labelOrigins = new Map(), labelSuggestions = new Map(), dismissedSuggestions = new Set();
+let labels = new Map(), labelOrigins = new Map(), labelSuggestions = new Map(), dismissedSuggestions = new Map();
 let loadedFor = '', saves = 0, labelsReadAt = 0, labelsFailedFor = '';
 // 这一页自己登记成导入的：网站那份回执还没带上之前先认着，换人就清。
 let labelOriginsNoted = new Set();
+const dismissKey = (owner, id) => `${owner || loadedFor || ''}\0${id || ''}`;
+const isDismissed = (owner, id, name) => Boolean(dismissedSuggestions.get(dismissKey(owner, id))?.has(name));
+const markDismissed = (owner, id, name) => {
+  if (!id || !name) return;
+  const key = dismissKey(owner, id);
+  let set = dismissedSuggestions.get(key);
+  if (!set) { set = new Set(); dismissedSuggestions.set(key, set); }
+  set.add(name);
+};
+const unmarkDismissed = (owner, id, name) => {
+  dismissedSuggestions.get(dismissKey(owner, id))?.delete(name);
+};
 export const labelsOf = id => labels.get(id) || [];
 const suggestionName = entry => typeof entry === 'string'
   ? entry.trim()
   : (entry && typeof entry.label === 'string' ? entry.label.trim() : '');
-export function suggestionOf(id) {
-  if (!id || dismissedSuggestions.has(id)) return '';
+export function suggestionOf(id, owner = loadedFor) {
+  if (!id) return '';
   const raw = labelSuggestions.get(id);
   const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
   const own = labelsOf(id);
   for (const entry of list) {
     const name = suggestionName(entry);
-    if (name && !own.includes(name)) return name;
+    if (name && !own.includes(name) && !isDismissed(owner, id, name)) return name;
   }
   return '';
 }
-export async function loadSuggestionFor(id, headers) {
-  if (!id || dismissedSuggestions.has(id)) return '';
+export async function loadSuggestionFor(id, headers, owner = loadedFor) {
+  if (!id) return '';
   try {
     const data = await api('/recordings/label-suggestions?id=' + encodeURIComponent(id), {
       headers, cache: 'no-store', silent: true,
     });
+    if (Array.isArray(data?.dismissed)) {
+      for (const name of data.dismissed) if (typeof name === 'string' && name.trim()) markDismissed(owner, id, name.trim());
+    }
     const list = Array.isArray(data?.suggestions) ? data.suggestions : [];
     if (list.length) labelSuggestions.set(id, list);
     else labelSuggestions.delete(id);
-    return suggestionOf(id);
+    return suggestionOf(id, owner);
   } catch {
-    return suggestionOf(id);
+    return suggestionOf(id, owner);
   }
 }
 export function tagColorOf(name) {
@@ -58,7 +73,7 @@ export function labelChoices() {
   return [...new Set([...[...used].sort((a, b) => b[1] - a[1]).map(([name]) => name), ...COMMON])];
 }
 export function forgetLabels() {
-  labels = new Map(); labelOrigins = new Map(); labelSuggestions = new Map(); dismissedSuggestions = new Set();
+  labels = new Map(); labelOrigins = new Map(); labelSuggestions = new Map(); dismissedSuggestions = new Map();
   labelOriginsNoted = new Set(); loadedFor = ''; labelsReadAt = 0; labelsFailedFor = '';
 }
 export async function loadLabels(owner, headers) {
@@ -72,9 +87,6 @@ export async function loadLabels(owner, headers) {
   labels = new Map(fresh);
   labelOrigins = new Map(Object.entries(data?.origins || {}));
   labelSuggestions = new Map(Object.entries(data?.suggestions || {}).filter(([, value]) => Boolean(value)));
-  if (Array.isArray(data?.dismissed)) {
-    for (const id of data.dismissed) if (typeof id === 'string') dismissedSuggestions.add(id);
-  }
   loadedFor = owner; labelsReadAt = Date.now();
 }
 export const labelsReady = owner => loadedFor === owner;
@@ -85,22 +97,27 @@ export async function saveLabels(id, names, headers) {
   if (saved?.id !== id || !Array.isArray(saved.labels)) throw new Error('标签没存上，请再试一次');
   saves++;
   if (saved.labels.length) labels.set(id, saved.labels); else labels.delete(id);
-  const sug = suggestionOf(id);
-  if (sug && saved.labels.includes(sug)) labelSuggestions.delete(id);
+  for (const name of saved.labels) unmarkDismissed(loadedFor, id, name);
   return saved.labels;
 }
 export async function acceptSuggestion(id, label, owner, headers) {
-  const name = String(label || suggestionOf(id) || '').trim();
+  const name = String(label || suggestionOf(id, owner) || '').trim();
   if (!id || !name) return labelsOf(id);
   const saved = await changeLabels(id, { add: name }, owner, headers);
-  labelSuggestions.delete(id);
+  unmarkDismissed(owner, id, name);
   return saved;
 }
-export async function dismissSuggestion(id, label, headers) {
+export async function dismissSuggestion(id, label, headers, owner = loadedFor) {
   if (!id) return;
-  const name = String(label || suggestionOf(id) || '').trim();
-  dismissedSuggestions.add(id);
-  labelSuggestions.delete(id);
+  const name = String(label || suggestionOf(id, owner) || '').trim();
+  if (!name) return;
+  markDismissed(owner, id, name);
+  const current = labelSuggestions.get(id);
+  if (Array.isArray(current)) {
+    const rest = current.filter(entry => suggestionName(entry) !== name);
+    if (rest.length) labelSuggestions.set(id, rest);
+    else labelSuggestions.delete(id);
+  }
   try {
     await apiNetwork('/recordings/label-suggestions/dismiss', { method: 'POST', headers, body: { id, label: name }, silent: true });
   } catch {

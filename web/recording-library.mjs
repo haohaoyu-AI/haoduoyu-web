@@ -84,6 +84,7 @@ const ui = {
   archive: [], archiveError: false, readError: false, source:'all',
   expanded: new Set(), filter: 'long', browseBy: 'date', selectedDate: '', selectedTags: [],
   diaryMonth: '', diaryEarlier: false, pop: '',
+  indexItems: [], indexNext: null, indexFacets: null, indexAvailable: false, indexLoading: false, indexQueryKey: '',
   historyItems: [], historyNext: null, historyLoaded: false, historyLoading: false, historyQueryKey: '',
   query: '', deleted: false, days: [], failed: 0, more: false, before: '',
   loaded: false, selected: '', detail: null, tab: 'ai', speed: 1, playing: false,
@@ -108,6 +109,7 @@ function checkLibraryOwner() {
     forgetLabels();
     transferClose();
     Object.assign(ui,{days:[], archive:[], historyItems:[], historyNext:null, historyLoaded:false, historyLoading:false, historyQueryKey:'',
+      indexItems:[], indexNext:null, indexFacets:null, indexAvailable:false, indexLoading:false, indexQueryKey:'',
       filter:'long', browseBy:'date', selectedDate:'', selectedTags:[], diaryMonth:'', diaryEarlier:false, pop:'',
       label:'', labelEdit:'', labelAt:'', source:'all', archiveError:false, query:'', deleted:false, loaded:false,
       more:false, before:'', failed:0});
@@ -315,6 +317,7 @@ function allItems() {
 }
 function findItem(id) {
   return visibleGroups().flatMap(day => day.items).find(item => item.id === id)
+    || ui.indexItems.find(item => item.id === id)
     || ui.historyItems.find(item => item.id === id)
     || allItems().find(item => item.id === id) || null;
 }
@@ -698,7 +701,83 @@ function allModeItems(mode = ui.filter) {
   return base;
 }
 
+function normalizeIndexItem(row, mode) {
+  if (!row) return null;
+  if (row.kind === 'history') return normalizeHistoryItem(row);
+  const day = row.date || row.business_day || '';
+  return {
+    ...row,
+    mode: row.mode || mode,
+    date: day,
+    business_day: day,
+    readOnly: row.kind === 'archive' ? true : Boolean(row.readOnly),
+    archiveId: row.archive_id || row.archiveId || '',
+    imported: row.origin === 'import' || row.source === 'import' || Boolean(row.imported),
+  };
+}
+
+function indexQuerySignature() {
+  return JSON.stringify([
+    ui.filter, ui.query.trim(), ui.source, ui.selectedDate,
+    ui.selectedTags, ui.filter === 'diary' && !ui.diaryEarlier && !ui.selectedDate,
+  ]);
+}
+
+function buildIndexParams(append, withFacets) {
+  const mode = ui.filter === 'diary' ? 'diary' : 'long';
+  const params = new URLSearchParams({ mode, limit: '25' });
+  if (withFacets) params.set('facets', '1');
+  const q = ui.query.trim();
+  if (q) params.set('q', q);
+  if (ui.source && ui.source !== 'all') params.set('source', ui.source);
+  if (ui.selectedDate === UNDATED_KEY) params.set('undated', '1');
+  else if (/^\d{4}$/.test(ui.selectedDate)) params.set('year', ui.selectedDate);
+  else if (/^\d{4}-\d{2}$/.test(ui.selectedDate)) params.set('month', ui.selectedDate);
+  else if (/^\d{4}-\d{2}-\d{2}$/.test(ui.selectedDate)) params.set('date', ui.selectedDate);
+  if (mode === 'long') {
+    if (ui.selectedTags.includes(UNTAGGED_KEY)) params.set('untagged', '1');
+    else if (ui.selectedTags.length) params.set('tags', ui.selectedTags.join(','));
+  }
+  if (append && ui.indexNext != null) params.set('offset', String(ui.indexNext));
+  return params;
+}
+
+async function loadIndexPage(append = false, forceFacets = false) {
+  if (!state.me?.login || ui.deleted || ui.indexLoading) return false;
+  const sig = indexQuerySignature();
+  if (!append && !forceFacets && ui.indexAvailable && ui.indexQueryKey === sig) return true;
+  const owner = recordingOwner(), mode = ui.filter === 'diary' ? 'diary' : 'long';
+  ui.indexLoading = true;
+  try {
+    const withFacets = !append && (forceFacets || !ui.indexFacets);
+    const params = buildIndexParams(append, withFacets);
+    const data = await api('/recordings/index?' + params, { headers: authHeaders(), cache: 'no-store', silent: true });
+    if (owner !== recordingOwner()) return false;
+    const incoming = (data?.items || []).map(r => normalizeIndexItem(r, mode)).filter(Boolean);
+    if (append) {
+      const seen = new Set(ui.indexItems.map(x => x.id));
+      ui.indexItems = [...ui.indexItems, ...incoming.filter(x => !seen.has(x.id))];
+    } else {
+      ui.indexItems = incoming;
+    }
+    const nextOff = data?.next ?? (data?.has_more ? ui.indexItems.length : null);
+    ui.indexNext = typeof nextOff === 'number' ? nextOff : null;
+    if (data?.facets) ui.indexFacets = data.facets;
+    ui.indexAvailable = true;
+    ui.indexQueryKey = sig;
+    ui.loaded = true;
+    paintList(false);
+    return true;
+  } catch {
+    if (!append) ui.indexAvailable = false;
+    return false;
+  } finally {
+    ui.indexLoading = false;
+  }
+}
+
 function visibleItems() {
+  if (ui.indexAvailable && !ui.deleted) return ui.indexItems;
   const mode = ui.filter === 'diary' ? 'diary' : 'long';
   const rows = allModeItems(mode);
   if (ui.deleted) return rows;
@@ -774,8 +853,33 @@ async function loadHistoryPage(append = false) {
   }
 }
 
+function normalizeDateFacets(rows) {
+  const f = ui.indexAvailable && ui.indexFacets;
+  if (!f) return computeDateFacets(rows);
+  const years = Array.isArray(f.years)
+    ? f.years.map(y => (typeof y === 'string' ? { year: y, count: 0 } : { year: String(y.year), count: Number(y.count || 0) }))
+    : Object.entries(f.years || {}).map(([year, count]) => ({ year, count: Number(count || 0) })).sort((a, b) => b.year.localeCompare(a.year));
+  const rawMonths = Array.isArray(f.months)
+    ? f.months.map(m => ({ month: String(m.month), count: Number(m.count || 0) }))
+    : Object.entries(f.months || {}).map(([month, count]) => ({ month, count: Number(count || 0) }));
+  const monthsByYear = year => rawMonths
+    .filter(m => m.month.startsWith(year + '-'))
+    .sort((a, b) => b.month.localeCompare(a.month))
+    .map(m => ({ month: m.month, label: `${Number(m.month.slice(5, 7))}月`, count: m.count }));
+  return { total: Number(f.total ?? rows.length), years, monthsByYear, undated: Number(f.undated || 0) };
+}
+
+function normalizeTagFacets(rows) {
+  const f = ui.indexAvailable && ui.indexFacets;
+  if (!f) return computeTagFacets(rows, labelChoices(), labelsOf);
+  const tags = Array.isArray(f.tags)
+    ? f.tags.map(t => ({ name: String(t.label ?? t.name ?? ''), count: Number(t.count || 0) })).filter(t => t.name)
+    : Object.entries(f.tags || {}).map(([name, count]) => ({ name, count: Number(count || 0) }));
+  return { total: Number(f.total ?? rows.length), tags, untagged: Number(f.untagged || 0) };
+}
+
 function renderDateRail(rows) {
-  const facets = computeDateFacets(rows);
+  const facets = normalizeDateFacets(rows);
   const year = /^\d{4}/.test(ui.selectedDate) ? ui.selectedDate.slice(0, 4) : '';
   const months = year ? facets.monthsByYear(year) : [];
   const btn = (value, label, count, on) =>
@@ -796,7 +900,7 @@ function renderDateRail(rows) {
 }
 
 function renderTagNav(rows) {
-  const facets = computeTagFacets(rows, labelChoices(), labelsOf);
+  const facets = normalizeTagFacets(rows);
   const allOn = !ui.selectedTags.length;
   const untaggedOn = ui.selectedTags.includes(UNTAGGED_KEY);
   const dot = color => `<i class="rl-dot" style="--c:${esc(color)}"></i>`;
@@ -1011,7 +1115,11 @@ function paintList(withDetail = true) {
     if (mode === 'diary' && !ui.selectedDate && !ui.diaryEarlier && !ui.deleted) {
       buttons.push('<button type="button" class="rl-link-btn" data-rl-action="diary-earlier">查看更早的录音 ↓</button>');
     }
-    if (mode === 'long' && ui.historyNext != null && !ui.deleted) {
+    if (ui.indexAvailable && ui.indexNext != null && !ui.deleted) {
+      const dis = ui.indexLoading ? ' disabled' : '';
+      const label = ui.indexLoading ? '正在加载更多录音…' : '加载更多录音 ↓';
+      buttons.push(`<button type="button" class="rl-link-btn" data-rl-action="index-more"${dis}>${label}</button>`);
+    } else if (mode === 'long' && ui.historyNext != null && !ui.deleted) {
       const dis = ui.historyLoading ? ' disabled' : '';
       const label = ui.historyLoading ? '正在加载更多历史录音…' : '加载更多历史录音 ↓';
       buttons.push(`<button type="button" class="rl-link-btn" data-rl-action="history-more"${dis}>${label}</button>`);
@@ -1061,7 +1169,7 @@ function labelEditor(detail, at = 'detail') {
       aria-pressed="${own.includes(name)}"${off}>${own.includes(name) ? icon('check', 13, 3) : ''}${esc(name)}</button>`
     : `<button type="button" class="rl-label-chip rl-label-jump" data-rl-action="jump-tag" data-tag="${esc(name)}">`
       + `<i class="rl-dot" style="--c:${esc(tagColorOf(name))}"></i>${esc(name)}</button>`).join('');
-  const sug = at === 'detail' && !open ? suggestionOf(detail.id) : '';
+  const sug = at === 'detail' && !open ? suggestionOf(detail.id, owner) : '';
   const sugHtml = sug ? `<div class="rl-suggestion"><span>小鱼建议</span>
     <button type="button" class="rl-sug-accept" data-rl-action="suggestion-accept" data-id="${id}" data-label="${esc(sug)}"${off}>＋ ${esc(sug)}</button>
     <button type="button" class="rl-sug-skip" data-rl-action="suggestion-dismiss" data-id="${id}" data-label="${esc(sug)}"${off}>忽略</button></div>` : '';
@@ -1141,9 +1249,10 @@ function labelAction(action, target, id) {
     }
   }
   else if (action === 'suggestion-dismiss') {
-    const label = target.dataset.label || suggestionOf(id);
+    const owner = recordingOwner();
+    const label = target.dataset.label || suggestionOf(id, owner);
     if (id) {
-      void dismissSuggestion(id, label, authHeaders());
+      void dismissSuggestion(id, label, authHeaders(), owner);
       paintLabels();
     }
   }
@@ -1151,6 +1260,7 @@ function labelAction(action, target, id) {
     const name = target.dataset.tag || '';
     ui.filter = 'long'; ui.browseBy = 'tag'; ui.selectedTags = name ? [name] : []; ui.selectedDate = ''; ui.pop = '';
     clearSelection(); paintList();
+    if (ui.indexAvailable) void loadIndexPage(false);
   }
   else if (action === 'labels-reload') void readLabels(recordingOwner(), true);
   else if (action !== 'label-box') return false; // label-box：卡片上那一行里的空白处，点了不算打开这条录音
@@ -1701,7 +1811,11 @@ async function refresh(append, active) {
     paintConfirmHint();
     if (ui.detail?.sending && ui.selected === ui.detail.id) sentNow(ui.detail, findItem(ui.detail.id));
     if (state.me?.login) void readLabels(owner);
-    if (state.historyRecordings && state.me?.login && !ui.deleted && ui.filter === 'long') void loadHistoryPage(false);
+    if (state.me?.login && !ui.deleted) {
+      void loadIndexPage(false, !ui.indexFacets).then(ok => {
+        if (!ok && state.historyRecordings && ui.filter === 'long') void loadHistoryPage(false);
+      });
+    }
     if (state.me?.login) void organizeImported(voiceOwner(), allItems(), { organize: organizeRecording,
       read: id => apiNetwork('/recordings/' + encodeURIComponent(id), { headers: authHeaders(), silent: true }) });
     if (data.auto_organize) void autoOrganize();
@@ -1777,6 +1891,31 @@ function displayDetail(detail) {
   }
   paintPane();
 }
+async function openHistoryDetail(local, id, current, options, listen) {
+  try {
+    const playId = local.play || (id.startsWith('history:') ? id.slice('history:'.length) : id);
+    const data = playId ? await api('/history-recordings/details/' + encodeURIComponent(playId), options).catch(() => ({})) : {};
+    if (!current()) return;
+    const audioUrl = playId ? '/api/v1/history-recordings/audio/' + encodeURIComponent(playId) : '';
+    const segments = Array.isArray(data?.segments) && data.segments.length
+      ? data.segments
+      : (audioUrl ? [{ seq: 0, url: audioUrl, duration_ms: local.duration_ms || 0, extension: local.extension || '' }] : []);
+    const detail = {
+      ...local, ...(data || {}), id: local.id, mode: 'long', isHistory: true, readOnly: true,
+      title: data?.title || local.title, original_title: data?.original_title || local.original_title || '',
+      markdown: data?.summary || data?.markdown || '', transcript: data?.transcript || data?.text || '', segments,
+    };
+    if (!detail.markdown) ui.tab = 'text';
+    displayDetail(detail);
+    if (state.me?.login) {
+      const curOwner = recordingOwner();
+      void loadSuggestionFor(detail.id, authHeaders(), curOwner).then(() => { if (ui.detail?.id === detail.id) paintLabels(); });
+    }
+    if (listen) playFromList();
+  } catch (error) {
+    if (current() && !isRequestAbort(error)) toast(error?.message || '没有打开这条录音', true);
+  }
+}
 async function openItem(id, indexed, listen = false) {
   closeLocalTranscription();
   listPlayback = listen;
@@ -1803,37 +1942,7 @@ async function openItem(id, indexed, listen = false) {
     if (listen) playFromList();
     return;
   }
-  if (local?.isHistory) {
-    try {
-      const playId = local.play || (id.startsWith('history:') ? id.slice('history:'.length) : id);
-      const data = playId ? await api('/history-recordings/details/' + encodeURIComponent(playId), options).catch(() => ({})) : {};
-      if (!current()) return;
-      const audioUrl = playId ? '/api/v1/history-recordings/audio/' + encodeURIComponent(playId) : '';
-      const segments = Array.isArray(data?.segments) && data.segments.length
-        ? data.segments
-        : (audioUrl ? [{ seq: 0, url: audioUrl, duration_ms: local.duration_ms || 0, extension: local.extension || '' }] : []);
-      const detail = {
-        ...local,
-        ...(data || {}),
-        id: local.id,
-        mode: 'long',
-        isHistory: true,
-        readOnly: true,
-        title: data?.title || local.title,
-        original_title: data?.original_title || local.original_title || '',
-        markdown: data?.summary || data?.markdown || '',
-        transcript: data?.transcript || data?.text || '',
-        segments,
-      };
-      if (!detail.markdown) ui.tab = 'text';
-      displayDetail(detail);
-      if (state.me?.login) void loadSuggestionFor(detail.id, authHeaders()).then(() => { if (ui.detail?.id === detail.id) paintLabels(); });
-      if (listen) playFromList();
-    } catch (error) {
-      if (current() && !isRequestAbort(error)) toast(error?.message || '没有打开这条录音', true);
-    }
-    return;
-  }
+  if (local?.isHistory) { await openHistoryDetail(local, id, current, options, listen); return; }
   try {
     // 录音库列表可能早已打开，进入详情时重新取可播范围。
     const saved = state.diaryPage && local && !local.deleted_at ? await resolveRecording(local,options)
@@ -1846,7 +1955,8 @@ async function openItem(id, indexed, listen = false) {
     forgetOrganizing(id);
     displayDetail(detail);
     if (state.me?.login && detail.mode === 'long' && !detail.deleted_at) {
-      void loadSuggestionFor(detail.id, authHeaders()).then(() => { if (ui.detail?.id === detail.id) paintLabels(); });
+      const curOwner = recordingOwner();
+      void loadSuggestionFor(detail.id, authHeaders(), curOwner).then(() => { if (ui.detail?.id === detail.id) paintLabels(); });
     }
     if (listen) playFromList();
     if (detail.sending) sentNow(detail, findItem(id)); // 请求还在路上时刚好传完的
@@ -4173,7 +4283,7 @@ function openListRow(action,id) {
 }
 const FILTER_ACTIONS = new Set([
   'filters', 'filter', 'browse-by', 'toggle-pop', 'pick-date', 'pick-source',
-  'pick-tag', 'diary-earlier', 'diary-month-pick', 'history-more', 'clear-filters',
+  'pick-tag', 'diary-earlier', 'diary-month-pick', 'history-more', 'index-more', 'clear-filters',
 ]);
 function toggleFilterTag(tag) {
   if (!tag) ui.selectedTags = [];
@@ -4185,9 +4295,13 @@ function toggleFilterTag(tag) {
   ui.pop = '';
   clearSelection();
   paintList();
+  if (ui.indexAvailable) void loadIndexPage(false);
 }
 function resetLibraryFilters() {
-  Object.assign(ui, { query: '', source: 'all', selectedDate: '', selectedTags: [], pop: '', diaryEarlier: false, historyQueryKey: '' });
+  Object.assign(ui, {
+    query: '', source: 'all', selectedDate: '', selectedTags: [], pop: '', diaryEarlier: false,
+    historyQueryKey: '', indexQueryKey: '',
+  });
   const input = libraryRoot()?.querySelector('.rl-search');
   if (input) input.value = '';
   clearSelection();
@@ -4199,13 +4313,18 @@ function filterList(action, target) {
   } else if (action === 'filter') {
     const mode = target.dataset.mode === 'diary' ? 'diary' : 'long';
     clearSelection();
-    Object.assign(ui, { filter: mode, selectedDate: '', selectedTags: [], pop: '', diaryEarlier: false });
+    Object.assign(ui, { filter: mode, selectedDate: '', selectedTags: [], pop: '', diaryEarlier: false, indexFacets: null, indexQueryKey: '' });
     paintList();
-    if (mode === 'long' && state.historyRecordings && state.me?.login && !ui.deleted) void loadHistoryPage(false);
+    if (state.me?.login && !ui.deleted) {
+      void loadIndexPage(false, true).then(ok => {
+        if (!ok && mode === 'long' && state.historyRecordings) void loadHistoryPage(false);
+      });
+    }
   } else if (action === 'browse-by') {
     Object.assign(ui, { browseBy: target.dataset.by === 'tag' ? 'tag' : 'date', selectedDate: '', selectedTags: [], pop: '' });
     clearSelection();
     paintList();
+    if (ui.indexAvailable) void loadIndexPage(false);
   } else if (action === 'toggle-pop') {
     const which = target.dataset.pop || '';
     ui.pop = ui.pop === which ? '' : which;
@@ -4216,7 +4335,8 @@ function filterList(action, target) {
     ui.selectedDate = val;
     clearSelection();
     paintList();
-    if (ui.filter === 'long' && state.historyRecordings && state.me?.login && !ui.deleted) {
+    if (ui.indexAvailable) void loadIndexPage(false);
+    else if (ui.filter === 'long' && state.historyRecordings && state.me?.login && !ui.deleted) {
       ui.historyQueryKey = '';
       void loadHistoryPage(false);
     }
@@ -4226,16 +4346,21 @@ function filterList(action, target) {
     transferPaintButton();
     clearSelection();
     paintList();
+    if (ui.indexAvailable) void loadIndexPage(false);
   } else if (action === 'pick-tag') {
     toggleFilterTag(target.dataset.tag || '');
   } else if (action === 'diary-earlier') {
     ui.diaryEarlier = true;
     paintList(false);
+    if (ui.indexAvailable) void loadIndexPage(false);
   } else if (action === 'diary-month-pick') {
     ui.selectedDate = target.dataset.month || ui.diaryMonth || '';
     ui.pop = '';
     clearSelection();
     paintList();
+    if (ui.indexAvailable) void loadIndexPage(false);
+  } else if (action === 'index-more') {
+    void loadIndexPage(true);
   } else if (action === 'history-more') {
     void loadHistoryPage(true);
   } else if (action === 'clear-filters') {
@@ -4562,9 +4687,9 @@ export async function recordingLabels({id, add = '', remove = ''} = {}) {
 }
 /** Windows 原生录音库忽略一条长录音的小鱼标签建议。 */
 export async function dismissRecordingLabelSuggestion({id, label = ''} = {}) {
-  const scope = catalogScope();
+  const scope = catalogScope(), owner = recordingOwner();
   if (!state.me?.login || typeof id !== 'string' || !id) throw new Error('请先登录');
-  await dismissSuggestion(id, String(label || '').trim(), authHeaders());
+  await dismissSuggestion(id, String(label || '').trim(), authHeaders(), owner);
   if (scope !== catalogScope()) throw new Error('身份已变化');
   if (libraryRoot() && !libraryRoot().hidden) paintLabels();
   return {id, label: String(label || '').trim()};
