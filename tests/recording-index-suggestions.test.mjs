@@ -1,0 +1,173 @@
+// 跨来源录音索引、权限隔离与小鱼标签建议后端测试（全合成数据）。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import worker from '../dist/server/index.js';
+import {fixture} from './harness.mjs';
+import {digest} from '../src/security.mjs';
+import {HISTORY_CATEGORY} from '../shared/history-recordings.mjs';
+
+async function setup(t) {
+  const app=await fixture(t);
+  const ownerSession=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session:ownerSession})).data.id;
+  const syncToken=randomBytes(32).toString('hex');
+  const env={
+    DB:app.db,SITE_ORIGIN:app.origin,LOGIN_REQUIRED:'1',PUBLIC_BUSINESS_MODE:'1',
+    PUBLIC_BUSINESS_USER_ID:owner,PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',
+    DAILY_NOTES_OWNER_ID:owner,MEMOS_OWNER_ID:owner,
+    RECORDING_LIBRARY:'1',DIARY_PAGE:'1',
+    DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:syncToken,
+    HISTORY_RECORDINGS:'1',
+  };
+  const auth={Cookie:ownerSession.cookie,'X-CSRF-Token':ownerSession.csrfToken,Origin:app.origin};
+  const call=async(path,method='GET',body,headers=auth)=>{
+    const res=await worker.fetch(new Request(app.origin+'/api/v1'+path,{
+      method,
+      headers:{...headers,...(body?{'Content-Type':'application/json'}:{})},
+      ...(body?{body:JSON.stringify(body)}:{})
+    }),env,{waitUntil(){}});
+    return {status:res.status,...await res.json()};
+  };
+  await call('/recordings'); // ensure schema
+
+  const addSite=async(mode,more={})=>{
+    const id=more.id||randomUUID();
+    const at=more.at||Date.now();
+    const day=more.day||'2026-12-20';
+    await app.db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,title,started_at,duration_ms,business_day,day_basis,status,transcript,organized,audio_store,drive_state,
+      version,created_at,updated_at,deleted_at) VALUES(?,?,?,'app',?,?,60000,?,'recording','done',?,?,'none','none',1,?,?,NULL)`)
+      .bind(id,owner,mode,more.title||'合成长录音',at,day,more.transcript||'合成正文内容',more.organized||null,at,at).run();
+    return id;
+  };
+  const addArchive=async(folder,more={})=>{
+    const source=more.source||'dedao';
+    const category=more.category||'02-长录音';
+    const day=more.date===undefined?'2025-11-10':more.date;
+    await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,category,duration_ms,transcript,organized,drive_path,audio_json,visibility,fingerprint)
+      VALUES(?,'recording',?,?,?,?,120000,?,?,?,'[]','public',?)`)
+      .bind(folder,source,day,more.title||'归档合成录音',category,more.transcript||'归档转写正文',more.organized||null,'归档/'+folder,'b'.repeat(64)).run();
+    return folder;
+  };
+  const addHistory=async(playId,more={})=>{
+    const id='history:'+playId;
+    const ownerHash=more.ownerHash||digest(owner);
+    const meta={key:'k:'+playId,owner:ownerHash,status:'ready',review:null,raw_date_hint:more.hint||null,note:more.note||''};
+    const files=[{id:'df-'+playId,name:'rec.mp3',folders:['03-历史录音'],approvedSha256:'c'.repeat(64),playId}];
+    await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,category,title,date,duration_ms,drive_path,body,audio_json,visibility,fingerprint)
+      VALUES(?,'recording','haoduoyu',?,?,?,?,?,?,?,'hidden',?)`)
+      .bind(id,HISTORY_CATEGORY,more.title||'历史合成录音',more.date===undefined?'2024-06-15':more.date,90000,'03-历史录音/'+playId,JSON.stringify(meta),JSON.stringify(files),'d'.repeat(64)).run();
+    return id;
+  };
+
+  return {app,env,owner,auth,call,addSite,addArchive,addHistory};
+}
+
+test('跨来源统一索引：合并站内/归档/历史录音，无历史筛选项，支持年月/无日期/多标签/未标注/检索/分页，不返回全文',async t=>{
+  const {call,addSite,addArchive,addHistory}=await setup(t);
+  const siteId=await addSite('long',{title:'产品复盘会议',day:'2026-12-20',transcript:'今天讨论了产品复盘与下季度架构规划，非常详细。'.repeat(20)});
+  const diaryId=await addSite('diary',{title:'今日日记',day:'2026-12-21',transcript:'日记录音正文'});
+  const archFolder=await addArchive('arch-2025-1',{source:'dedao',title:'得到的架构课',date:'2025-11-10',transcript:'系统架构设计原则'});
+  const histPlay=randomUUID();
+  const histId=await addHistory(histPlay,{title:'老项目复盘',date:'2024-06-15'});
+  const undatedPlay=randomUUID();
+  const undatedHistId=await addHistory(undatedPlay,{title:'无日期老录音',date:null,hint:'某年夏天'});
+
+  // 给历史录音贴标签并重读验证持久化
+  assert.equal((await call('/recordings/labels','PUT',{id:histId,labels:['复盘','架构']})).status,200);
+  assert.equal((await call('/recordings/labels','PUT',{id:siteId,labels:['复盘']})).status,200);
+  const allLbl=(await call('/recordings/labels')).data.items;
+  assert.deepEqual(allLbl[histId],['复盘','架构']);
+
+  // 统一索引 + facets
+  const idx=await call('/recordings/index?mode=long&facets=1');
+  assert.equal(idx.status,200);
+  assert.equal(idx.data.total,4,'站内1 + 归档1 + 历史2，不含日记录音');
+  assert.ok(!idx.data.items.some(i=>i.id===diaryId));
+  // 历史录音融入原录制日期排序，无日期兜底排最后
+  assert.deepEqual(idx.data.items.map(i=>i.id),[siteId,'archive:'+archFolder,histId,undatedHistId]);
+  // 历史仅作内部 kind='history'，用户可见 source 为 haoduoyu，facets.sources 不含 history
+  const histItem=idx.data.items.find(i=>i.id===histId);
+  assert.equal(histItem.kind,'history');
+  assert.equal(histItem.source,'haoduoyu');
+  assert.equal(histItem.id,'history:'+histPlay);
+  assert.ok(!idx.data.facets.sources.some(s=>s.source==='history'),'不增加名为历史的用户筛选项');
+  assert.equal(idx.data.facets.undated,1);
+  assert.equal(idx.data.facets.untagged,2);
+  // 列表绝不返回全文 transcript / organized
+  for(const item of idx.data.items) {
+    assert.equal(item.transcript,undefined);
+    assert.equal(item.organized,undefined);
+  }
+
+  // 按年份、月份、无日期、多标签、未标注、检索、分页筛选
+  assert.deepEqual((await call('/recordings/index?mode=long&year=2024')).data.items.map(i=>i.id),[histId]);
+  assert.deepEqual((await call('/recordings/index?mode=long&month=2025-11')).data.items.map(i=>i.id),['archive:'+archFolder]);
+  assert.deepEqual((await call('/recordings/index?mode=long&undated=1')).data.items.map(i=>i.id),[undatedHistId]);
+  assert.deepEqual((await call('/recordings/index?mode=long&tags=复盘,架构')).data.items.map(i=>i.id),[histId]);
+  assert.equal((await call('/recordings/index?mode=long&untagged=1')).data.total,2);
+  const qRes=await call('/recordings/index?mode=long&q=架构规划');
+  assert.deepEqual(qRes.data.items.map(i=>i.id),[siteId]);
+  assert.ok(qRes.data.items[0].snippet.includes('架构规划'));
+
+  // 分页
+  const p1=await call('/recordings/index?mode=long&limit=2&offset=0');
+  assert.equal(p1.data.items.length,2);
+  assert.equal(p1.data.next,2);
+  const p2=await call('/recordings/index?mode=long&limit=2&offset=2');
+  assert.equal(p2.data.items.length,2);
+  assert.equal(p2.data.next,null);
+});
+
+test('小鱼标签建议：优先已有标签、利用已有总结/文字、确认生效、忽略持久化、支持新旧录音且不动源行',async t=>{
+  const {app,call,addSite,addHistory}=await setup(t);
+  const seedId=await addSite('long',{title:'产品复盘',day:'2026-12-10'});
+  assert.equal((await call('/recordings/labels','PUT',{id:seedId,labels:['产品复盘','读书笔记']})).status,200);
+
+  const targetId=await addSite('long',{
+    title:'本周产品复盘会',
+    day:'2026-12-20',
+    organized:JSON.stringify({title:'本周产品复盘会',one_line:'围绕产品复盘与增长指标展开',points:['增长指标优化']}),
+    transcript:'我们今天做一次产品复盘。',
+  });
+  const histPlay=randomUUID();
+  const histId=await addHistory(histPlay,{title:'读书笔记分享',date:'2024-05-01',note:'整理读书笔记要点'});
+
+  // 新录音建议：优先命中已有标签「产品复盘」
+  const s1=await call('/recordings/label-suggestions?id='+targetId);
+  assert.equal(s1.status,200);
+  assert.equal(s1.data.basis,'organized');
+  assert.equal(s1.data.suggestions[0].label,'产品复盘');
+  assert.equal(s1.data.suggestions[0].existing,true);
+
+  // 忽略后记住，不再推荐
+  const dis=await call('/recordings/label-suggestions/dismiss','POST',{id:targetId,label:'产品复盘'});
+  assert.equal(dis.status,200);
+  assert.deepEqual(dis.data.dismissed,['产品复盘']);
+  const s2=await call('/recordings/label-suggestions?id='+targetId);
+  assert.ok(!s2.data.suggestions.some(s=>s.label==='产品复盘'),'忽略后不再推荐');
+
+  // 确认建议：写入标签且不改录音 version
+  const conf=await call('/recordings/label-suggestions/confirm','POST',{id:histId,label:'读书笔记'});
+  assert.equal(conf.status,200);
+  assert.deepEqual(conf.data.labels,['读书笔记']);
+  const histAfter=await call('/recordings/label-suggestions?id='+histId);
+  assert.ok(!histAfter.data.suggestions.some(s=>s.label==='读书笔记'),'已贴标签不再重复推荐');
+  assert.equal((await app.db.prepare('SELECT version FROM matrix_recordings WHERE id=?').bind(targetId).first()).version,1);
+});
+
+test('权限隔离：未登录与非主人均不可读写索引、标签或小鱼建议',async t=>{
+  const {app,call,addSite,addHistory}=await setup(t);
+  const siteId=await addSite('long',{title:'私密长录音'});
+  const histId=await addHistory(randomUUID(),{title:'私密历史录音'});
+
+  // 未登录
+  assert.equal((await call('/recordings/index','GET',undefined,{})).status,401);
+  assert.equal((await call('/recordings/label-suggestions?id='+siteId,'GET',undefined,{})).status,401);
+  assert.equal((await call('/recordings/label-suggestions/dismiss','POST',{id:histId,label:'测试'},{Origin:app.origin})).status,401);
+
+  // 他人历史录音（owner 不匹配）对当前主人也返回 404
+  const foreignHist=await addHistory(randomUUID(),{title:'他人历史',ownerHash:digest('other-user-id')});
+  assert.equal((await call('/recordings/labels','PUT',{id:foreignHist,labels:['越权']})).status,404);
+  assert.equal((await call('/recordings/label-suggestions?id='+foreignHist)).status,404);
+});

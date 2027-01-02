@@ -29,6 +29,8 @@ import {autoOrganizeOn,handleOrganize,organizeJobId,organizeView,serverOrganizeQ
 import {recordingVoiceSummary} from './diary-voice.mjs';
 import {originalTextHash} from './text-replace.mjs';
 import {handleRecordingLabels,markImportedRecording,recordingLabelsId} from './recording-labels.mjs';
+import {handleLabelSuggestions} from './recording-tag-suggestions.mjs';
+import {handleRecordingIndex} from './recording-index.mjs';
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const DAY_MS=86_400_000,KEEP_MS=30*DAY_MS,NOTE_AUDIO_MS=7*DAY_MS,RETRY_GAP_MS=10*60*1000,SEGMENT_MS=5*60*1000,MAX_SEGMENT=12*1024*1024;
@@ -1294,6 +1296,9 @@ export async function handleRecordings(db,request,route,env,origin,revision) {
     return handleOrganize(db,request,route,env,owner,apply=>saveOrganized(db,request,env,origin,owner,apply));
   }
   if(route==='/recordings/labels')return handleRecordingLabels(db,request,env,owner,apply=>writeRow(db,request,env,origin,apply));
+  if(route==='/recordings/label-suggestions'||route.startsWith('/recordings/label-suggestions/'))
+    return handleLabelSuggestions(db,request,route,env,owner,apply=>writeRow(db,request,env,origin,apply));
+  if(route==='/recordings/index')return handleRecordingIndex(db,request,env,owner,recordingStatusLabel);
   if(route==='/recordings'&&request.method==='GET')return listRecordings(db,request,env,origin,owner);
   if(route==='/recordings'&&request.method==='POST')return createRecording(db,request,env,origin,owner);
   const part=/^\/recordings\/([0-9a-f-]{36})\/segments\/(\d+)\/parts\/(\d+)$/i.exec(route);
