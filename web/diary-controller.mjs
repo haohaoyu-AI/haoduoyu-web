@@ -22,6 +22,7 @@ import {diaryHeading,readingBody} from './diary-text.mjs';
 import {diaryExcerpt} from './diary-preview.mjs';
 import {revisitDates,revisitStrip,revisitKey,revisitFocus,restoreRevisit} from './diary-revisit.mjs';
 import {monthlyBook,calendarMonths,listMonths,openMonthly} from './diary-monthly.mjs';
+import {openYearly} from './diary-yearly.mjs';
 import {diaryPreview} from './diary-segments.mjs';
 import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
   waiting, watchShown} from './diary-meta.mjs';
@@ -1233,7 +1234,7 @@ function renderCalendar(view, transition) {
   const modal = $('.dj-summary-reader'), previous = modal ? runtime.lastFocus : document.activeElement;
   const old = sheet.contains(previous) && previous.dataset;
   sheet.innerHTML = calendarGrid(c.book?.rows,month,c.year,view.today,view.jump,
-    {summaries,monthlies:view.monthly.rows,monthFailed:c.monthRead?.failed,weekStatus,
+    {summaries,monthlies:view.monthly.rows,monthFailed:c.monthRead?.failed,weekStatus,canOpenYear:canReadHeart(view),
       heartDates:heartDates(view),canOpenEmpty:canReadHeart(view),scoreFor:knownScore,titleFor:knownTitle});
   clearTimeout(c.timer);
   if (!c.year && (c.scored !== month || askWeeks)) c.timer = setTimeout(() => {
@@ -1261,7 +1262,7 @@ function renderCalendar(view, transition) {
   document.body.classList.add('dj-picking');
   const buttons = [...sheet.querySelectorAll('button')];
   $('.dj-calendar',sheet).scrollTop = top;
-  const marked = !transition && old && buttons.find(b => (old.week && b.dataset.week === old.week) || (old.month && b.dataset.month === old.month));
+  const marked = !transition && old && buttons.find(b => ['week','month','year'].some(key => old[key] && b.dataset[key] === old[key]));
   const focus = marked || c.focus && (buttons.find(b => b.dataset.value === c.focus && b.closest('.dj-days')) ||
     buttons.find(b => b.dataset.value === c.focus)) || buttons[0];
   if (modal) {
@@ -1466,7 +1467,7 @@ async function editVoice(view, voice) {
 // 说日记是新录一条，不改旧的，马上开录。
 // 要动手改的，先等这次读到网站最新的再打开，免得在旧版本上改。没连上就用手机里存的，保存时网站会按版本核对。
 const readOnlyActions = ['revisit','recall','today','calendar','scores','day','back','play','more','retry','order','pick','unpick',
-  'pickok','allmonths','find','cancel','seg','daymenu','weekly','monthly'];
+  'pickok','allmonths','find','cancel','seg','daymenu','weekly','monthly','yearly'];
 async function latestDay(view) {
   const {date} = view;
   const hint = setTimeout(() => toast(runtime.booting ? '正在连接网站，连上就打开' : '正在读最新的内容，马上打开'),400);
@@ -1484,6 +1485,21 @@ function moreListAction(view) {
   drawView(view);
   if (view.mode === 'list') return paint(view,{quiet:true,append:true});
 }
+function openPeriodSummary(view, {dj,year,month,week}) {
+  if (dj === 'yearly') {
+    const calendar = view.calendar;
+    if (canReadHeart(view) && calendar?.year === true && calendar.month.slice(0,4) === year && year <= view.today.slice(0,4)) {
+      return openYearly(year,view.signal);
+    }
+    return;
+  }
+  if (dj === 'monthly') {
+    const known = canReadHeart(view) && view.monthly.rows.get(month);
+    return known ? openMonthly(known) : undefined;
+  }
+  const known = weeklyBetween(week,week)[0];
+  return known ? openWeekly(known.week,known) : undefined;
+}
 async function diaryAction(view,target,event) {
   const {dj, date, id, value} = target.dataset;
   if (runtime.booting && !readOnlyActions.includes(dj)) await runtime.booting;
@@ -1494,15 +1510,7 @@ async function diaryAction(view,target,event) {
   if (dj === 'back') return diaryBack();
   if (dj === 'play') return playDiary(view,target,event);
   if (dj === 'confirm' || dj === 'transcribe') return reviewVoice(view,target,dj === 'confirm');
-  // 列表、日历都打开刚才读到的那一版。周稿保留编辑，月稿只读。
-  if (dj === 'monthly') {
-    const known = canReadHeart(view) && view.monthly.rows.get(target.dataset.month);
-    return known ? openMonthly(known) : undefined;
-  }
-  if (dj === 'weekly') {
-    const known = weeklyBetween(target.dataset.week,target.dataset.week)[0];
-    return known ? openWeekly(known.week,known) : undefined;
-  }
+  if (dj === 'weekly' || dj === 'monthly' || dj === 'yearly') return openPeriodSummary(view,target.dataset);
   if (dj === 'today') return showList(view,'recent');
   if (dj === 'calendar') return calendarAction(view,value);
   if (dj === 'scores') return scoresAction(view,value);

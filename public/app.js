@@ -42282,7 +42282,11 @@ function monthTag(month, monthlies) {
   return `<button type="button" class="dj-month-tag" data-dj="monthly" data-month="${month}"
     aria-label="${label}" aria-haspopup="dialog" title="${e(row.preview || label)}">${diaryBookmark(true)}</button>`;
 }
-function calendarGrid(rows2, month, yearView, today2, selected, { summaries: summaries2 = [], monthlies, monthFailed = false, weekStatus = "暂无", heartDates: heartDates2 = [], canOpenEmpty = false, scoreFor = () => void 0 } = {}) {
+function yearTag(year) {
+  return `<button type="button" class="dj-year-tag" data-dj="yearly" data-year="${year}"
+    aria-label="${year}年 年度总结" aria-haspopup="dialog">${diaryBookmark(true)}年度总结</button>`;
+}
+function calendarGrid(rows2, month, yearView, today2, selected, { summaries: summaries2 = [], monthlies, monthFailed = false, weekStatus = "暂无", heartDates: heartDates2 = [], canOpenEmpty = false, canOpenYear = false, scoreFor = () => void 0 } = {}) {
   const year = Number(month.slice(0, 4)), m = Number(month.slice(5));
   const totals = Array(12).fill(0), days2 = /* @__PURE__ */ new Set(), rated = [];
   const scores = /* @__PURE__ */ new Map();
@@ -42302,8 +42306,8 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries: sum
   } else if (yearView) {
     cells = totals.map((n, i) => {
       const tile = button2(i + 1, `${i + 1} 月<small>${count3(n)}</small>`, chosen(m === i + 1));
-      const tag3 = monthTag(year + "-" + String(i + 1).padStart(2, "0"), monthlies);
-      return tag3 ? `<div class="dj-month-cell">${tile}${tag3}</div>` : tile;
+      const tag4 = monthTag(year + "-" + String(i + 1).padStart(2, "0"), monthlies);
+      return tag4 ? `<div class="dj-month-cell">${tile}${tag4}</div>` : tile;
     }).join("");
   } else {
     cells = [..."一二三四五六日"].map((s) => "<span>周" + s + "</span>").join("");
@@ -42335,13 +42339,14 @@ function calendarGrid(rows2, month, yearView, today2, selected, { summaries: sum
     `class="dj-calendar-title" aria-label="${title}，选择${yearView ? "年份" : "月份"}"`
   );
   const summary3 = scoreSummary(rated, title);
+  const tag3 = !yearView ? monthTag(month, monthlies) : !decade && canOpenYear && year <= Number(today2.slice(0, 4)) ? yearTag(year) : "";
   const body4 = decade ? "dj-months dj-decade" : yearView ? "dj-months" : "dj-days";
   const failed = [!yearView && weekStatus === "未读到" && "周小结", monthFailed && "月小结"].filter(Boolean);
   const warning = failed.length ? `<p class="dj-week-error" role="status">${failed.join("、")}暂未读到，请重新打开日历。</p>` : "";
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
     ${calendarHeader(today2, yearView ? "year" : "month")}
     <header class="dj-period">${button2("prev", "‹", 'aria-label="上一页"')}
-      <strong aria-live="polite">${heading3}${yearView ? "" : monthTag(month, monthlies)}</strong>
+      <strong aria-live="polite">${heading3}${tag3}</strong>
       ${button2("next", "›", 'aria-label="下一页"')}</header>
     <div class="dj-calendar-area"><div class="dj-calendar-body">
       ${summary3}<div class="${body4}">${cells}</div>${warning}</div></div></section>`;
@@ -44999,6 +45004,125 @@ var init_diary_monthly = __esm({
   }
 });
 
+// web/diary-yearly.mjs
+function openYearly(year, signal2) {
+  const owner3 = state.me?.recordingScope, epoch2 = runtime.sessionEpoch;
+  if (!owner3 || !/^[1-9]\d{3}$/.test(year) || signal2.aborted || document.querySelector("#yearly")) return;
+  openModal(year + " 年度总结", '<div id="yearly" class="dj-summary-reader"></div>');
+  const box = document.querySelector("#yearly"), context = beginModalRequests();
+  const header = box.closest(".modal").querySelector(".modal-head");
+  const active6 = () => box.isConnected && !context.controller.signal.aborted && !signal2.aborted && epoch2 === runtime.sessionEpoch && state.me?.login && !state.me.offlineIdentity && owner3 === state.me.recordingScope && state.diaryPage;
+  async function request2(body4) {
+    if (!active6()) return;
+    const options3 = { headers: { "X-Diary-Owner": owner3 }, silent: true, signal: signal2 };
+    const row = body4 ? await apiNetwork(yearlyPath, { ...options3, method: "POST", body: body4 }) : await apiNetwork(yearlyPath + "?year=" + year, { ...options3, context });
+    if (!active6()) return;
+    if (row?.year !== year || !Number.isSafeInteger(row.version) || row.version < 0 || (row.version ? !markdownSections(row.markdown) : row.markdown !== "" || body4) || body4 && row.markdown !== body4.markdown) throw new Error("未能核实年度总结，请重试。");
+    return row;
+  }
+  function show(row) {
+    if (!active6() || !row) return;
+    box.parentElement.scrollTop = 0;
+    box.innerHTML = row.version ? yearlyText(row) : '<div class="dj-year-empty"><p>这一年还没有年度总结</p><button class="btn primary" type="button">写年度总结</button></div>';
+    if (row.version) header.lastElementChild.insertAdjacentHTML("beforebegin", '<button type="button" class="btn small dj-year-edit">编辑</button>');
+    const edit = box.querySelector("button") || header.querySelector(".dj-year-edit");
+    edit.onclick = () => {
+      if (!active6()) return;
+      edit.remove();
+      editYearly(box, row, { active: active6, request: request2, show });
+    };
+  }
+  async function load2() {
+    box.innerHTML = '<p role="status">正在读取年度总结…</p>';
+    try {
+      show(await request2());
+    } catch {
+      if (!active6()) return;
+      box.innerHTML = '<p role="alert">暂时没读到年度总结，请检查网络后重试。</p><button class="btn" type="button">重试</button>';
+      box.querySelector("button").onclick = load2;
+    }
+  }
+  return load2();
+}
+function editYearly(box, row, { active: active6, request: request2, show }) {
+  box.innerHTML = `<form>
+    <div class="dj-year-compare"></div>
+    <label>年度总结正文<textarea class="input" rows="14" aria-describedby="yearly-limit" required></textarea></label>
+    <p class="hint" id="yearly-limit">支持 Markdown，最多 6000 字</p>
+    <p role="alert"></p>
+    <div class="form-actions"><button type="button" class="btn">取消</button><button class="btn primary">保存</button></div>
+  </form>`;
+  const form = box.querySelector("form"), field2 = form.querySelector("textarea"), alert = form.querySelector("[role=alert]");
+  const save = form.querySelector(".primary"), cancel = form.querySelector("[type=button]"), compare4 = form.querySelector(".dj-year-compare");
+  field2.defaultValue = row.markdown;
+  const original = field2.value;
+  box.parentElement.scrollTop = 0;
+  field2.focus();
+  let current4 = row;
+  cancel.onclick = () => field2.value === original ? show(current4) : requestCloseModal();
+  function conflict() {
+    save.disabled = true;
+    compare4.innerHTML = `<p role="alert">这一年已有新版本。你的修改还在下方，核对后再保存。</p>
+      <button type="button" class="btn">查看新版</button>`;
+    const reload = compare4.querySelector("button");
+    box.parentElement.scrollTop = 0;
+    reload.onclick = async () => {
+      reload.disabled = true;
+      try {
+        const latest2 = await request2();
+        if (!latest2 || !form.isConnected) return;
+        if (latest2.version <= current4.version) throw new Error();
+        current4 = latest2;
+        compare4.innerHTML = `<details open><summary>网站上的新版</summary>${yearlyText(latest2)}</details>
+          <label><input type="checkbox" required> 已核对新版，以下方正文为准</label>`;
+        save.textContent = "保存核对稿";
+        compare4.querySelector("input").onchange = (event) => {
+          save.disabled = !event.target.checked;
+        };
+      } catch {
+        reload.disabled = false;
+        reload.textContent = "未读到新版，重试";
+      }
+    };
+  }
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (save.disabled || !active6()) return;
+    const markdown = field2.value;
+    if (!markdownSections(markdown)) {
+      alert.textContent = "请填写 1 至 6000 字的正文，去掉不可见控制字符。";
+      return;
+    }
+    if (current4 === row && markdown === original) return show(row);
+    alert.textContent = "";
+    save.disabled = field2.disabled = cancel.disabled = true;
+    const check3 = compare4.querySelector("input");
+    if (check3) check3.disabled = true;
+    try {
+      show(await request2({ year: row.year, version: current4.version, markdown }));
+    } catch (error2) {
+      if (!active6()) return;
+      save.disabled = field2.disabled = cancel.disabled = false;
+      if (check3) check3.disabled = false;
+      if (error2.status === 409) conflict();
+      else alert.textContent = "未能确认保存。内容还在，请稍后重试。";
+    }
+  };
+}
+var yearlyPath, yearlyText;
+var init_diary_yearly = __esm({
+  "web/diary-yearly.mjs"() {
+    init_api();
+    init_requests();
+    init_state();
+    init_modal();
+    init_summary_markdown();
+    init_diary_voice();
+    yearlyPath = "/assistant/yearly";
+    yearlyText = (row) => renderVoiceSummary(markdownSections(row.markdown));
+  }
+});
+
 // web/diary-segments.mjs
 var init_diary_segments2 = __esm({
   "web/diary-segments.mjs"() {
@@ -47018,6 +47142,7 @@ function renderCalendar(view5, transition) {
       monthlies: view5.monthly.rows,
       monthFailed: c.monthRead?.failed,
       weekStatus,
+      canOpenYear: canReadHeart(view5),
       heartDates: heartDates(view5),
       canOpenEmpty: canReadHeart(view5),
       scoreFor: knownScore,
@@ -47051,7 +47176,7 @@ function renderCalendar(view5, transition) {
   document.body.classList.add("dj-picking");
   const buttons = [...sheet.querySelectorAll("button")];
   $(".dj-calendar", sheet).scrollTop = top;
-  const marked = !transition && old && buttons.find((b) => old.week && b.dataset.week === old.week || old.month && b.dataset.month === old.month);
+  const marked = !transition && old && buttons.find((b) => ["week", "month", "year"].some((key) => old[key] && b.dataset[key] === old[key]));
   const focus2 = marked || c.focus && (buttons.find((b) => b.dataset.value === c.focus && b.closest(".dj-days")) || buttons.find((b) => b.dataset.value === c.focus)) || buttons[0];
   if (modal) {
     if (old) runtime.lastFocus = focus2;
@@ -47282,6 +47407,21 @@ function moreListAction(view5) {
   drawView(view5);
   if (view5.mode === "list") return paint4(view5, { quiet: true, append: true });
 }
+function openPeriodSummary(view5, { dj, year, month, week: week2 }) {
+  if (dj === "yearly") {
+    const calendar = view5.calendar;
+    if (canReadHeart(view5) && calendar?.year === true && calendar.month.slice(0, 4) === year && year <= view5.today.slice(0, 4)) {
+      return openYearly(year, view5.signal);
+    }
+    return;
+  }
+  if (dj === "monthly") {
+    const known4 = canReadHeart(view5) && view5.monthly.rows.get(month);
+    return known4 ? openMonthly(known4) : void 0;
+  }
+  const known3 = weeklyBetween(week2, week2)[0];
+  return known3 ? openWeekly(known3.week, known3) : void 0;
+}
 async function diaryAction(view5, target, event) {
   const { dj, date: date2, id: id2, value } = target.dataset;
   if (runtime.booting && !readOnlyActions.includes(dj)) await runtime.booting;
@@ -47291,14 +47431,7 @@ async function diaryAction(view5, target, event) {
   if (dj === "back") return diaryBack();
   if (dj === "play") return playDiary(view5, target, event);
   if (dj === "confirm" || dj === "transcribe") return reviewVoice(view5, target, dj === "confirm");
-  if (dj === "monthly") {
-    const known3 = canReadHeart(view5) && view5.monthly.rows.get(target.dataset.month);
-    return known3 ? openMonthly(known3) : void 0;
-  }
-  if (dj === "weekly") {
-    const known3 = weeklyBetween(target.dataset.week, target.dataset.week)[0];
-    return known3 ? openWeekly(known3.week, known3) : void 0;
-  }
+  if (dj === "weekly" || dj === "monthly" || dj === "yearly") return openPeriodSummary(view5, target.dataset);
   if (dj === "today") return showList(view5, "recent");
   if (dj === "calendar") return calendarAction(view5, value);
   if (dj === "scores") return scoresAction(view5, value);
@@ -47574,6 +47707,7 @@ var init_diary_controller = __esm({
     init_diary_preview();
     init_diary_revisit();
     init_diary_monthly();
+    init_diary_yearly();
     init_diary_segments2();
     init_diary_meta();
     init_diary();
@@ -47623,7 +47757,8 @@ var init_diary_controller = __esm({
       "seg",
       "daymenu",
       "weekly",
-      "monthly"
+      "monthly",
+      "yearly"
     ];
   }
 });
@@ -54593,6 +54728,26 @@ function nightArt() {
     "xMaxYMid slice"
   );
 }
+function redArt() {
+  const waves = seq(
+    16,
+    (i) => `<path d="M-20 ${175 + i * 6} C130 ${132 + i * 8} 208 ${260 + i * 3} 405 ${158 + i * 7} S600 ${135 + i * 10} 735 ${96 + i * 6}" fill="none" stroke="#d39a63" opacity=".3" stroke-width=".8"/>`
+  );
+  const sparks = seq(
+    40,
+    (i) => `<circle cx="${i * 111 % 690}" cy="${i * i * 17 % 245}" r="${i % 3 * 0.52 + 0.4}" fill="#ffdc9d" opacity=".5"/>`
+  );
+  return svg(
+    690,
+    250,
+    '<rect width="690" height="250" fill="#742e26"/><circle cx="522" cy="85" r="191" fill="#943e2d"/>' + waves + sparks
+  );
+}
+function envelopeArt(year = "2026") {
+  const body4 = `<rect x="5" y="6" width="310" height="198" rx="6" fill="#e9cf9e"/><path d="M5 6L160 119L315 6" fill="#b28b5e"/><path d="M5 204L143 84Q160 69 177 84L315 204" fill="#f4dfb6" stroke="#c9a574"/><path d="M5 6L150 127Q160 136 170 127L315 6" fill="#c29e6a" opacity=".5"/><path d="M5 6L148 117Q160 129 172 117L315 6" fill="#fdf0d3" stroke="#c5a574"/><path d="M17 12L149 111Q160 119 171 111L303 12" stroke="#c39d5a" fill="none"/><rect x="14" y="15" width="292" height="180" rx="2" fill="none" stroke="#bb985c" opacity=".62"/><text x="160" y="49" font-family="Georgia,serif" font-size="25" text-anchor="middle" letter-spacing="5" fill="#946a36">${esc2(year)}</text>`;
+  const wax = '<g class="tp-wax"><circle cx="160" cy="109" r="31" fill="#5f231a" opacity=".3"/><path d="M158 76Q171 75 179 83T191 103T185 126T162 138T139 130T129 108T138 86T158 76" fill="#a83524" stroke="#7e2819" stroke-width="2"/><circle cx="160" cy="107" r="24" fill="#8d281b" stroke="#d57450" stroke-width="1.4"/><path d="M142 107Q158 89 174 108Q157 125 142 107L139 98L139 116Z" fill="none" stroke="#e9ac73" stroke-width="2"/><circle cx="167" cy="105" r="1.8" fill="#e9ac73"/></g>';
+  return svg(320, 210, body4 + wax, "xMidYMid meet", "tp-envelope");
+}
 function ensureStyles() {
 }
 function readStorageJson(key, fallback) {
@@ -54614,12 +54769,15 @@ function verifiedOwnerHeaders() {
   return scope3 ? { "X-Diary-Owner": scope3 } : void 0;
 }
 function renderTile(item) {
-  const isMonth = item.kind === "monthly";
-  const art = isMonth ? nightArt() : greenArt();
-  const stampLabel = isMonth ? "月小结" : "周小结";
-  const cls = isMonth ? "tp-month" : "tp-week";
+  const isMonth = item.kind === "monthly", isYear = item.kind === "yearly";
+  const art = isYear ? redArt() : isMonth ? nightArt() : greenArt();
+  const stampLabel = isYear ? "年小结" : isMonth ? "月小结" : "周小结";
+  const cls = isYear ? "tp-year" : isMonth ? "tp-month" : "tp-week";
   const actionText = item.read ? "再次阅读" : item.actionLabel;
-  return `<button type="button" class="tp-grain tp-tile ${cls} ${item.read ? "tp-read" : ""}" data-tp-open="${esc2(item.letterId)}">${art}<span class="tp-cardtop"><span class="tp-stamp">${stampLabel}</span><span class="tp-time">${esc2(item.deliveryLabel)}</span></span><h2>${esc2(item.title)}</h2><span class="tp-date">${esc2(item.dateLabel)}</span><span class="tp-action">${esc2(actionText)}　→</span></button>`;
+  return `<button type="button" class="tp-grain tp-tile ${cls} ${item.read ? "tp-read" : ""}" data-tp-open="${esc2(item.letterId)}">${art}<span class="tp-cardtop"><span class="tp-stamp">${stampLabel}</span><span class="tp-time">${esc2(item.deliveryLabel)}</span></span><h2>${esc2(item.title)}</h2><span class="${isYear ? "tp-fine" : "tp-date"}">${esc2(item.dateLabel)}</span>${isYear ? envelopeArt(item.period) : ""}<span class="tp-action">${esc2(actionText)}　→</span></button>`;
+}
+function renderGreet(item) {
+  return `<div class="tp-stage tp-greet tp-grain" data-tp-stage>${redArt()}<div class="tp-flex"><span class="tp-fine">元旦　·　年度惊喜</span><button type="button" class="tp-close tp-push" data-tp-close>稍后再看　×</button></div><div class="tp-scene"><div class="tp-yearnum">—　${esc2(item.period)}　—</div><h2>这是你的这一年</h2><p>有些画面，你也许已经忘了。<br>翻开这一封信，再去看看吧。</p><button type="button" class="tp-letter" aria-label="拆开信封" data-tp-unseal>${envelopeArt(item.period)}</button><button type="button" class="tp-goldbtn" data-tp-unseal>拆开这封信</button></div></div>`;
 }
 function renderNoticeBox(delivery, prefs, showNoticePanel) {
   if (!prefs.enabled || !showNoticePanel) return "";
@@ -54641,10 +54799,14 @@ function renderReader(item, pageIndex) {
 function renderHome(delivery, prefs, showNoticePanel) {
   const caps = detectNotificationCapabilities(typeof window !== "undefined" ? window : null);
   const noticeHtml = renderNoticeBox(delivery, prefs, showNoticePanel);
-  const singleCls = delivery.visibleItems.length === 1 ? " tp-single" : "";
+  const pairItems = delivery.visibleItems.filter((it2) => it2.kind !== "yearly");
+  const yearItem = delivery.visibleItems.find((it2) => it2.kind === "yearly");
+  const singleCls = pairItems.length === 1 ? " tp-single" : "";
   const permText = !prefs.enabled ? "提醒已关" : caps.canUseSystemNotification ? "提醒已开" : "安静提醒";
   const toggleBtn = prefs.enabled && delivery.visibleItems.length > 0 ? `<button type="button" class="tp-pill" data-tp-toggle-notice>${showNoticePanel ? "隐藏通知" : "看通知"}</button>` : "";
-  return `<div class="tp-home"><div class="tp-flex tp-lead"><div><h1>时间来信</h1><span class="tp-muted">日记里的周、月小结</span></div><div class="tp-controls">${toggleBtn}<button type="button" class="tp-pill" data-tp-toggle-pref aria-pressed="${prefs.enabled ? "true" : "false"}">${permText}</button></div></div><div class="tp-notice-box" ${noticeHtml ? "" : "hidden"}>${noticeHtml}</div><div class="tp-pair${singleCls}">${delivery.visibleItems.map(renderTile).join("")}</div><div class="tp-smallline">拆过的信随时可重读</div></div>`;
+  const subtitle = yearItem ? "日记里的周、月、年小结" : "日记里的周、月小结";
+  const greetBtn = yearItem ? '　·　<button type="button" data-tp-greet>模拟元旦首次打开</button>' : "";
+  return `<div class="tp-home"><div class="tp-flex tp-lead"><div><h1>时间来信</h1><span class="tp-muted">${subtitle}</span></div><div class="tp-controls">${toggleBtn}<button type="button" class="tp-pill" data-tp-toggle-pref aria-pressed="${prefs.enabled ? "true" : "false"}">${permText}</button></div></div><div class="tp-notice-box" ${noticeHtml ? "" : "hidden"}>${noticeHtml}</div>` + (pairItems.length ? `<div class="tp-pair${singleCls}">${pairItems.map(renderTile).join("")}</div>` : "") + (yearItem ? `<div class="tp-annual">${renderTile(yearItem)}</div>` : "") + `<div class="tp-smallline">拆过的信随时可重读${greetBtn}</div></div>`;
 }
 async function requestNotifyPermission(skip) {
   if (skip || typeof window === "undefined") return;
@@ -54748,7 +54910,26 @@ function makeClickHandler(root2, ctx) {
     else if (btn2.hasAttribute("data-tp-page")) ctx.turnPage(Number(btn2.getAttribute("data-tp-page")));
     else if (btn2.hasAttribute("data-tp-toggle-notice")) ctx.toggleNotice();
     else if (btn2.hasAttribute("data-tp-toggle-pref")) await ctx.togglePref();
+    else if (btn2.hasAttribute("data-tp-greet")) ctx.greet();
+    else if (btn2.hasAttribute("data-tp-unseal")) ctx.unseal();
   };
+}
+async function toggleNotifyPref(prefs, opts, savePrefs, clearNotice) {
+  const needPerm = prefs.enabled && !opts.skipPermissionPrompt && typeof window !== "undefined" && typeof window.Notification?.requestPermission === "function" && window.Notification.permission === "default";
+  if (needPerm) {
+    await requestNotifyPermission(opts.skipPermissionPrompt);
+    return prefs;
+  }
+  const next = { ...prefs, enabled: !prefs.enabled };
+  savePrefs(next);
+  if (!next.enabled) clearNotice();
+  else await requestNotifyPermission(opts.skipPermissionPrompt);
+  return next;
+}
+function scheduleUnseal(root2, onDone) {
+  root2.querySelector("[data-tp-stage]")?.classList.add("tp-opening");
+  const reduced2 = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  setTimeout(onDone, reduced2 ? 0 : 660);
 }
 function initTimepostStore(opts) {
   const keyOf = (t) => `${STORAGE_PREFIX}${t}:${String(opts.owner || "default")}`;
@@ -54808,14 +54989,18 @@ function mountDiaryTimepost(container, initialOptions = {}) {
       nowMs: opts.nowMs ?? Date.now(),
       weekly: opts.weekly || null,
       monthly: opts.monthly || null,
-      yearly: null,
+      yearly: opts.enableAnnual ? opts.yearly || null : null,
       sundayDiaryReady: Boolean(opts.sundayDiaryReady),
-      enableAnnual: false,
+      enableAnnual: Boolean(opts.enableAnnual),
       state: tpState,
       prefs
     });
     root2.hidden = !lastDelivery.visibleItems.length;
-    root2.innerHTML = root2.hidden ? "" : activeView ? renderReader(activeView.item, activeView.pageIndex) : renderHome(lastDelivery, prefs, showNoticePanel);
+    if (root2.hidden) {
+      root2.innerHTML = "";
+      return;
+    }
+    root2.innerHTML = activeView ? activeView.mode === "greet" ? renderGreet(activeView.item) : renderReader(activeView.item, activeView.pageIndex) : renderHome(lastDelivery, prefs, showNoticePanel);
     void flush();
   }
   const saveState = () => {
@@ -54829,16 +55014,22 @@ function mountDiaryTimepost(container, initialOptions = {}) {
     opts.onPrefsChange?.(prefs);
     void remote.push();
   };
+  const openGreet = (item) => {
+    activeView = { mode: "greet", item, pageIndex: 0 };
+    render2();
+  };
+  const openItem2 = (item, skip = false) => {
+    if (item.kind === "yearly" && !item.read && !skip) return openGreet(item);
+    const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || "web" };
+    tpState = markLetterNotified(markLetterRead(tpState, item.letterId, item.version, m), item.letterId, item.version, m);
+    saveState();
+    showNoticePanel = false;
+    activeView = { mode: "reader", item, pageIndex: 0 };
+    render2();
+  };
   const onClick3 = makeClickHandler(root2, {
     delivery: () => lastDelivery,
-    openItem(item) {
-      const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || "web" };
-      tpState = markLetterNotified(markLetterRead(tpState, item.letterId, item.version, m), item.letterId, item.version, m);
-      saveState();
-      showNoticePanel = false;
-      activeView = { item, pageIndex: 0 };
-      render2();
-    },
+    openItem: openItem2,
     close: () => {
       activeView = null;
       render2();
@@ -54854,17 +55045,21 @@ function mountDiaryTimepost(container, initialOptions = {}) {
       render2();
     },
     togglePref: async () => {
-      const needPerm = prefs.enabled && !opts.skipPermissionPrompt && typeof window !== "undefined" && typeof window.Notification?.requestPermission === "function" && window.Notification.permission === "default";
-      if (needPerm) {
-        await requestNotifyPermission(opts.skipPermissionPrompt);
-        render2();
-        return;
-      }
-      prefs = { ...prefs, enabled: !prefs.enabled };
-      savePrefs();
-      if (!prefs.enabled) showNoticePanel = false;
-      else await requestNotifyPermission(opts.skipPermissionPrompt);
+      prefs = await toggleNotifyPref(prefs, opts, (p) => {
+        prefs = p;
+        savePrefs();
+      }, () => {
+        showNoticePanel = false;
+      });
       render2();
+    },
+    greet: () => {
+      const y = lastDelivery?.visibleItems.find((i) => i.kind === "yearly");
+      if (y) openGreet(y);
+    },
+    unseal: () => {
+      const t = activeView?.mode === "greet" && activeView.item;
+      if (t) scheduleUnseal(root2, () => activeView?.item === t && openItem2(t, 1));
     }
   });
   const onKeydown = (ev) => {
@@ -54908,10 +55103,10 @@ function targetSummaryPeriods(todayStr) {
   const prevSunday = shiftDateStr(prevMonday, 6);
   const py = m === 1 ? y - 1 : y;
   const pm = m === 1 ? 12 : m - 1;
-  return { prevMonday, prevSunday, prevMonth: `${py}-${String(pm).padStart(2, "0")}` };
+  return { prevMonday, prevSunday, prevMonth: `${py}-${String(pm).padStart(2, "0")}`, prevYear: String(y - 1) };
 }
-async function fetchTimepostSummaries({ today: today2, fetcher = apiNetwork, signal: signal2 } = {}) {
-  const { prevMonday, prevSunday, prevMonth } = targetSummaryPeriods(today2);
+async function fetchTimepostSummaries({ today: today2, fetcher = apiNetwork, signal: signal2, enableAnnual = true } = {}) {
+  const { prevMonday, prevSunday, prevMonth, prevYear } = targetSummaryPeriods(today2);
   const reqOpts = { silent: true, signal: signal2, headers: verifiedOwnerHeaders() };
   const safeGet = async (path3) => {
     try {
@@ -54925,37 +55120,39 @@ async function fetchTimepostSummaries({ today: today2, fetcher = apiNetwork, sig
     localSunday = rowsOfDay(prevSunday).length > 0 || hasVoiceDay(prevSunday);
   } catch {
   }
-  const [wRaw, mRaw, lRaw] = await Promise.all([
+  const [wRaw, mRaw, lRaw, yRaw] = await Promise.all([
     safeGet(`/assistant/weekly?week=${prevMonday}`),
     safeGet(`/assistant/monthly?month=${prevMonth}`),
-    localSunday ? Promise.resolve(null) : safeGet(`/assistant/day-line?date=${prevSunday}`)
+    localSunday ? Promise.resolve(null) : safeGet(`/assistant/day-line?date=${prevSunday}`),
+    enableAnnual ? safeGet(`/assistant/yearly?year=${prevYear}`) : Promise.resolve(null)
   ]);
   const valid3 = (r) => r && Number(r.version) > 0 && typeof r.markdown === "string" && r.markdown.trim() ? r : null;
   const lineReady = Boolean(lRaw && (Number(lRaw.version) > 0 || typeof lRaw.text === "string" && lRaw.text.trim()));
   const sundayDiaryReady = localSunday || lineReady;
-  return { weekly: valid3(wRaw), monthly: valid3(mRaw), sundayDiaryReady, prevMonday, prevSunday, prevMonth };
+  return { weekly: valid3(wRaw), monthly: valid3(mRaw), yearly: valid3(yRaw), sundayDiaryReady, prevMonday, prevSunday, prevMonth, prevYear };
 }
 function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
   if (!diaryRoot || typeof diaryRoot.addEventListener !== "function") return null;
   let controller = null;
   let mountedSlot = null;
   let fetchedKey = "";
-  let fetchedData = { weekly: null, monthly: null, sundayDiaryReady: false };
+  let fetchedData = { weekly: null, monthly: null, yearly: null, sundayDiaryReady: false };
   let inflight = null;
   async function ensureFetched(detail2, baseOpts) {
-    if (baseOpts.autoFetch === false || baseOpts.weekly !== void 0 || baseOpts.monthly !== void 0) return;
+    if (baseOpts.autoFetch === false || baseOpts.weekly !== void 0 && baseOpts.monthly !== void 0 && baseOpts.yearly !== void 0) return;
     const key = `${detail2.owner || ""}|${detail2.today || ""}`;
     if (fetchedKey === key || inflight) return;
     fetchedKey = key;
     const job = inflight = fetchTimepostSummaries({
       today: detail2.today,
-      fetcher: baseOpts.fetcher || apiNetwork
+      fetcher: baseOpts.fetcher || apiNetwork,
+      enableAnnual: baseOpts.enableAnnual !== false
     }).then((res) => {
       if (fetchedKey !== key) return;
       fetchedData = res;
       if (controller) {
         const ready = baseOpts.sundayDiaryReady !== void 0 ? baseOpts.sundayDiaryReady : res.sundayDiaryReady;
-        controller.update({ weekly: res.weekly, monthly: res.monthly, sundayDiaryReady: ready });
+        controller.update({ weekly: res.weekly, monthly: res.monthly, yearly: res.yearly, sundayDiaryReady: ready });
       }
     }).finally(() => {
       if (inflight === job) inflight = null;
@@ -54976,8 +55173,10 @@ function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
     const merged = {
       owner: detail2.owner,
       today: detail2.today,
+      enableAnnual: baseOpts.enableAnnual !== false,
       weekly: baseOpts.weekly !== void 0 ? baseOpts.weekly : fetchedData.weekly,
       monthly: baseOpts.monthly !== void 0 ? baseOpts.monthly : fetchedData.monthly,
+      yearly: baseOpts.yearly !== void 0 ? baseOpts.yearly : fetchedData.yearly,
       sundayDiaryReady: baseOpts.sundayDiaryReady !== void 0 ? baseOpts.sundayDiaryReady : fetchedData.sundayDiaryReady,
       ...baseOpts
     };
@@ -55053,8 +55252,8 @@ function periodHandled(st2, id2) {
 async function runAppTimepostCheck({ owner: owner3, nowMs, fetcher, stateFetcher, deviceId, checkKey }) {
   const store = initTimepostStore({ owner: owner3 });
   const bj = beijingParts(nowMs);
-  const { prevMonday, prevMonth } = targetSummaryPeriods(bj.dateStr);
-  const wId = `weekly:${prevMonday}`, mId = `monthly:${prevMonth}`;
+  const { prevMonday, prevMonth, prevYear } = targetSummaryPeriods(bj.dateStr);
+  const wId = `weekly:${prevMonday}`, mId = `monthly:${prevMonth}`, yId = `yearly:${prevYear}`;
   const sf = stateFetcher || fetcher;
   let tpState = store.state, prefs = store.prefs, prefsUpdatedAt = store.prefsUpdatedAt;
   try {
@@ -55072,7 +55271,7 @@ async function runAppTimepostCheck({ owner: owner3, nowMs, fetcher, stateFetcher
   } catch {
     return { checked: true, fetchedSummaries: false, dispatched: 0 };
   }
-  if (!prefs.enabled || periodHandled(tpState, wId) && periodHandled(tpState, mId)) {
+  if (!prefs.enabled || periodHandled(tpState, wId) && periodHandled(tpState, mId) && periodHandled(tpState, yId)) {
     appCheckedKey = checkKey;
     return { checked: true, fetchedSummaries: false, dispatched: 0 };
   }
@@ -55081,9 +55280,9 @@ async function runAppTimepostCheck({ owner: owner3, nowMs, fetcher, stateFetcher
     nowMs,
     weekly: summaries2.weekly,
     monthly: summaries2.monthly,
-    yearly: null,
+    yearly: summaries2.yearly,
     sundayDiaryReady: summaries2.sundayDiaryReady,
-    enableAnnual: false,
+    enableAnnual: true,
     state: tpState,
     prefs
   });
@@ -55124,8 +55323,8 @@ async function checkAppTimepostNotices({
   const store = initTimepostStore({ owner: owner3 });
   if (!store.prefs.enabled) return { checked: false, fetchedSummaries: false, dispatched: 0 };
   const bj = beijingParts(nowMs);
-  const { prevMonday, prevMonth } = targetSummaryPeriods(bj.dateStr);
-  const wId = `weekly:${prevMonday}`, mId = `monthly:${prevMonth}`;
+  const { prevMonday, prevMonth, prevYear } = targetSummaryPeriods(bj.dateStr);
+  const wId = `weekly:${prevMonday}`, mId = `monthly:${prevMonth}`, yId = `yearly:${prevYear}`;
   if (periodHandled(store.state, wId) && periodHandled(store.state, mId)) {
     return { checked: false, fetchedSummaries: false, dispatched: 0 };
   }
