@@ -17,6 +17,7 @@ import {
 } from '../shared/diary-timepost.mjs';
 import { apiNetwork } from './core/api.mjs';
 import { state as appState } from './core/state.mjs';
+import { hasVoiceDay, rowsOfDay } from './diary-book.mjs';
 
 const STYLE_ID = 'dj-timepost-style';
 const STORAGE_PREFIX = 'haoduoyu:timepost:';
@@ -422,8 +423,8 @@ export function targetSummaryPeriods(todayStr) {
 }
 
 /**
- * 接通实际周/月小结与周日日记落盘查询（/assistant/weekly、/assistant/monthly、/assistant/days）。
- * 仅在存在真实已核实 recordingScope 时附带 X-Diary-Owner，避免误传导致 403。
+ * 接通普通网页会话合法接口（/assistant/weekly、/assistant/monthly、/assistant/day-line）
+ * 并优先复用日记页已有本地日期数据（rowsOfDay/hasVoiceDay）判定周日落盘，绝不调用仅限 MCP 的 /assistant/days。
  */
 export async function fetchTimepostSummaries({ today, fetcher = apiNetwork, signal } = {}) {
   const { prevMonday, prevSunday, prevMonth } = targetSummaryPeriods(today);
@@ -431,14 +432,16 @@ export async function fetchTimepostSummaries({ today, fetcher = apiNetwork, sign
   const safeGet = async path => {
     try { return await fetcher(path, reqOpts); } catch { return null; }
   };
-  const [wRaw, mRaw, dRaw] = await Promise.all([
+  let localSunday = false;
+  try { localSunday = rowsOfDay(prevSunday).length > 0 || hasVoiceDay(prevSunday); } catch { /* 未载入日记本 */ }
+  const [wRaw, mRaw, lRaw] = await Promise.all([
     safeGet(`/assistant/weekly?week=${prevMonday}`),
     safeGet(`/assistant/monthly?month=${prevMonth}`),
-    safeGet(`/assistant/days?from=${prevSunday}&to=${prevSunday}`),
+    localSunday ? Promise.resolve(null) : safeGet(`/assistant/day-line?date=${prevSunday}`),
   ]);
   const valid = r => r && Number(r.version) > 0 && typeof r.markdown === 'string' && r.markdown.trim() ? r : null;
-  const dayRow = Array.isArray(dRaw?.days) ? dRaw.days.find(d => d.date === prevSunday) : null;
-  const sundayDiaryReady = Boolean(dayRow && (dayRow.pieces?.length > 0 || dayRow.day_title));
+  const lineReady = Boolean(lRaw && (Number(lRaw.version) > 0 || (typeof lRaw.text === 'string' && lRaw.text.trim())));
+  const sundayDiaryReady = localSunday || lineReady;
   return { weekly: valid(wRaw), monthly: valid(mRaw), sundayDiaryReady, prevMonday, prevSunday, prevMonth };
 }
 
