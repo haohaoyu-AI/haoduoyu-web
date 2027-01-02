@@ -235,6 +235,7 @@ export async function handleRecordingIndex(db,request,env,owner,statusLabelFn) {
   const month=params.get('month');
   const date=params.get('date');
   const undated=params.get('undated')==='1';
+  const earlier=params.get('earlier')==='1';
   const untagged=params.get('untagged')==='1';
   const wantFacets=params.get('facets')==='1';
   const tags=parseTags(params);
@@ -251,7 +252,7 @@ export async function handleRecordingIndex(db,request,env,owner,statusLabelFn) {
   if(date) {rangeStart=date;rangeEnd=date;}
   else if(month) {rangeStart=month+'-01';rangeEnd=month+'-31';}
   else if(year) {rangeStart=year+'-01-01';rangeEnd=year+'-12-31';}
-  else if(mode==='diary'&&!undated&&!q) {rangeStart=shiftDay(today,-29);rangeEnd=today;}
+  else if(mode==='diary'&&!undated&&!q&&!earlier) {rangeStart=shiftDay(today,-29);rangeEnd=today;}
 
   const store=storeFor(db);
   const {items:labelMap,origins}=mode==='long'?await allLabels(store,owner,env):{items:{},origins:{}};

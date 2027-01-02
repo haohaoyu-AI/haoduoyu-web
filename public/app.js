@@ -20406,6 +20406,7 @@ function buildIndexParams(append, withFacets) {
   else if (/^\d{4}$/.test(ui.selectedDate)) params.set("year", ui.selectedDate);
   else if (/^\d{4}-\d{2}$/.test(ui.selectedDate)) params.set("month", ui.selectedDate);
   else if (/^\d{4}-\d{2}-\d{2}$/.test(ui.selectedDate)) params.set("date", ui.selectedDate);
+  else if (mode === "diary" && ui.diaryEarlier) params.set("earlier", "1");
   if (mode === "long") {
     if (ui.selectedTags.includes(UNTAGGED_KEY)) params.set("untagged", "1");
     else if (ui.selectedTags.length) params.set("tags", ui.selectedTags.join(","));
