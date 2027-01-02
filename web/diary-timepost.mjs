@@ -230,11 +230,7 @@ const TIMEPOST_CSS = [
 ].join('');
 
 function ensureStyles() {
-  if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = TIMEPOST_CSS;
-  document.head.appendChild(style);
+  // 样式已静态打包至 public/mobile.css，遵守严格 CSP，不再运行时注入内联 <style>。
 }
 
 function readStorageJson(key, fallback) {

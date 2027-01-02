@@ -7912,10 +7912,10 @@ async function planRequest(path3 = "", body4, model = planView()) {
 async function readPlan(month = "") {
   const model = planView();
   if (!currentPlan(model)) return false;
-  const key = month ? "calendarSeq" : "seq", seq = ++model[key];
+  const key = month ? "calendarSeq" : "seq", seq2 = ++model[key];
   try {
     const data2 = await planRequest(month ? "?month=" + month : "", void 0, model);
-    if (seq !== model[key]) return false;
+    if (seq2 !== model[key]) return false;
     if (data2.today !== model.today) throw new Error("请核对设备日期。");
     if (month) {
       if (data2.month !== month) return false;
@@ -7927,7 +7927,7 @@ async function readPlan(month = "") {
     return true;
   } catch (error2) {
     if (error2.status === 429 && month) throw error2;
-    if (seq === model[key] && currentPlan(model) && error2.name !== "AbortError" && !month)
+    if (seq2 === model[key] && currentPlan(model) && error2.name !== "AbortError" && !month)
       model.error = "暂时没能核对安排和习惯。原记录已保留，请联网后重试。";
     return false;
   }
@@ -8295,16 +8295,16 @@ async function refreshFocus(force = false) {
   const owner3 = checkFocusOwner();
   if (!state.me || globalThis.navigator?.onLine === false || focus.session?.local) return;
   if (!force && readingFocus) return readingFocus;
-  const seq = ++refreshSeq;
+  const seq2 = ++refreshSeq;
   lastFocusRead = Date.now();
   const job = readFocusCurrent(force).then((current4) => {
-    if (owner3 !== focusOwner() || seq !== refreshSeq || focus.session?.local) return;
+    if (owner3 !== focusOwner() || seq2 !== refreshSeq || focus.session?.local) return;
     const next = current4?.session, prev = focus.session;
     if (prev && next?.id === prev.id && next.version < prev.version) return;
     if (accept(current4)) changed2();
   }).catch(() => {
   }).finally(() => {
-    if (seq === refreshSeq) readingFocus = null;
+    if (seq2 === refreshSeq) readingFocus = null;
   });
   readingFocus = job;
   return job;
@@ -8523,14 +8523,14 @@ function applyBarHeights(root2) {
 }
 async function loadFocusStats() {
   if (!state.me || !$("#focus-panel")) return;
-  const owner3 = focusOwner(), stats2 = focus.stats, seq = ++stats2.seq, period2 = stats2.period;
+  const owner3 = focusOwner(), stats2 = focus.stats, seq2 = ++stats2.seq, period2 = stats2.period;
   try {
     const data2 = await api("/focus/summary?" + new URLSearchParams({ period: period2, date: bjtDate() }));
-    if (owner3 !== focusOwner() || stats2 !== focus.stats || seq !== stats2.seq) return;
+    if (owner3 !== focusOwner() || stats2 !== focus.stats || seq2 !== stats2.seq) return;
     stats2.data = { ...data2, period: period2 };
     stats2.error = false;
   } catch {
-    if (owner3 !== focusOwner() || stats2 !== focus.stats || seq !== stats2.seq) return;
+    if (owner3 !== focusOwner() || stats2 !== focus.stats || seq2 !== stats2.seq) return;
     stats2.error = true;
   }
   paintFocusStats();
@@ -17418,7 +17418,7 @@ function historyPlayer(card4, row, list2, active6, options3) {
   card4.append(audio, issue);
 }
 function historyCard(row, options3, list2, active6, read3) {
-  const { esc: esc2, recClock: recClock2 } = options3;
+  const { esc: esc3, recClock: recClock2 } = options3;
   const card4 = document.createElement("article");
   card4.className = "rl-item";
   const { title, date: date2, source } = historyHeading(row);
@@ -17433,10 +17433,10 @@ function historyCard(row, options3, list2, active6, read3) {
   const ready = row.result_status === "ready" && typeof row.detail_id === "string" && row.detail_id;
   const readId = ready || row.copy_id;
   card4.innerHTML = `<div class="rl-history-main">
-      <div class="rl-title">${esc2(title)}</div>
-      <div class="rl-history-meta"><span class="${row.date ? "" : "rl-pending-date"}">${esc2(date2)}</span>
-        <span>${esc2(length)}</span>${labels5.filter(Boolean).map((label) => "<span>" + esc2(label) + "</span>").join("")}</div>
-      ${source.length ? "<details><summary>" + (source[0].startsWith("原题") ? source.length > 1 ? "原题与日期线索" : "原题" : "日期线索") + "</summary>" + source.map((text) => "<div>" + esc2(text) + "</div>").join("") + "</details>" : ""}
+      <div class="rl-title">${esc3(title)}</div>
+      <div class="rl-history-meta"><span class="${row.date ? "" : "rl-pending-date"}">${esc3(date2)}</span>
+        <span>${esc3(length)}</span>${labels5.filter(Boolean).map((label) => "<span>" + esc3(label) + "</span>").join("")}</div>
+      ${source.length ? "<details><summary>" + (source[0].startsWith("原题") ? source.length > 1 ? "原题与日期线索" : "原题" : "日期线索") + "</summary>" + source.map((text) => "<div>" + esc3(text) + "</div>").join("") + "</details>" : ""}
     </div>
     <section class="rl-history-actions">${readId ? `<button type="button" class="rl-read-toggle" aria-expanded="false">
       <span>${ready ? "AI 总结与全文" : "查看助理稿"}</span></button>` : ""}</section>`;
@@ -17448,7 +17448,7 @@ function historyCard(row, options3, list2, active6, read3) {
   list2.append(card4);
 }
 function showHistory(root2, options3) {
-  const { api: api2, esc: esc2, allowed: allowed2 = () => true } = options3;
+  const { api: api2, esc: esc3, allowed: allowed2 = () => true } = options3;
   closeHistory(root2, true);
   paintHistoryForm(root2);
   const form = root2.querySelector("form"), list2 = root2.querySelector(".rl-history-list");
@@ -17486,7 +17486,7 @@ function showHistory(root2, options3) {
     const period2 = historyPeriod(row);
     if (period2 !== month) {
       month = period2;
-      list2.insertAdjacentHTML("beforeend", '<div class="rl-month">' + esc2(month) + "</div>");
+      list2.insertAdjacentHTML("beforeend", '<div class="rl-month">' + esc3(month) + "</div>");
     }
     historyCard(row, local, list2, active6, reader2.read);
   }
@@ -18021,14 +18021,14 @@ function withAudio(detail2, row) {
   const numbers2 = files.map((file) => Number(/^音频-(\d+)\./.exec(file.name)?.[1]));
   const segments = files.map((file, i) => {
     const name = String(file.name || "");
-    const seq = numbers2[i];
-    const part = files.length === 1 && original.length === 1 && /^音频\./.test(name) ? original[0] : seq > 0 && numbers2.indexOf(seq) === numbers2.lastIndexOf(seq) ? original.find((seg) => seg.seq === seq) : null;
+    const seq2 = numbers2[i];
+    const part = files.length === 1 && original.length === 1 && /^音频\./.test(name) ? original[0] : seq2 > 0 && numbers2.indexOf(seq2) === numbers2.lastIndexOf(seq2) ? original.find((seg) => seg.seq === seq2) : null;
     const timed = Number.isSafeInteger(part?.duration_ms) && part.duration_ms > 0;
     const whole = pure ? wholeDuration(row, files) : null;
     return {
       seq: i + 1,
       original: part,
-      fileSeq: seq || null,
+      fileSeq: seq2 || null,
       url: file.url,
       sourceStart: timed ? part.start_ms : whole && 0,
       duration_ms: timed ? part.duration_ms : whole,
@@ -20509,8 +20509,8 @@ function timeLink(detail2, at2) {
   return ms == null ? `<span class="rl-time">${esc(at2)}</span>` : `<button type="button" class="rl-time" data-rl-action="outline" data-offset="${ms}">${esc(at2)}</button>`;
 }
 function placedMs(audio, detail2) {
-  const seq = Number(audio?.dataset?.seq || 0);
-  const seg = (detail2?.segments || []).find((item) => item.seq === seq);
+  const seq2 = Number(audio?.dataset?.seq || 0);
+  const seg = (detail2?.segments || []).find((item) => item.seq === seq2);
   const at2 = audio && Number.isFinite(audio.currentTime) ? audio.currentTime * 1e3 : 0;
   return (seg?.start_ms || 0) + at2;
 }
@@ -20519,17 +20519,17 @@ function armPlayback(audio, detail2, ms, nextIndex) {
   const { index, offset } = nextIndex == null ? audioPosition(detail2, ms) : { index: nextIndex, offset: 0 };
   const seg = detail2.segments[index];
   if (!seg) return;
-  const seq = String(seg.seq);
-  const switching = audio.dataset.seq !== seq;
+  const seq2 = String(seg.seq);
+  const switching = audio.dataset.seq !== seq2;
   if (switching) {
-    audio.dataset.seq = seq;
+    audio.dataset.seq = seq2;
     if (audio.paused) audio.preload = "metadata";
     audio.defaultPlaybackRate = ui.speed;
     audio.playbackRate = ui.speed;
     audio.src = audioSource(detail2, seg);
   }
   const place2 = () => {
-    if (audio.dataset.seq !== seq || playbackWait.get(audio) !== place2 || audio.isConnected === false) return;
+    if (audio.dataset.seq !== seq2 || playbackWait.get(audio) !== place2 || audio.isConnected === false) return;
     playbackWait.delete(audio);
     audio.defaultPlaybackRate = ui.speed;
     audio.playbackRate = ui.speed;
@@ -20836,8 +20836,8 @@ async function retryItem(id2) {
     const detail2 = await api("/recordings/" + id2, { headers: authHeaders() });
     const failed = detail2.segments.filter((seg) => seg.status === "failed");
     let saved;
-    for (const seq of failed.length ? failed.map((seg) => "/" + seg.seq) : [""]) {
-      saved = await recordingPost(owner3, "/recordings/" + id2 + "/retry" + seq);
+    for (const seq2 of failed.length ? failed.map((seg) => "/" + seg.seq) : [""]) {
+      saved = await recordingPost(owner3, "/recordings/" + id2 + "/retry" + seq2);
     }
     if (ui.detail?.id === id2) {
       ui.detail = saved;
@@ -21611,12 +21611,12 @@ async function rotateSlice(session) {
 async function cutSlice(session, between) {
   const blob = await stopRecorder(session);
   const timing = sliceSpan(session);
-  const seq = blob.size ? ++session.seq : 0;
+  const seq2 = blob.size ? ++session.seq : 0;
   session.savedMs += timing.duration;
   const level = session.stopMeter();
   session.stopMeter = null;
   if (blob.size) {
-    const job = uploadOrKeep(session, seq, blob, timing.start, timing.duration, level).catch((error2) => {
+    const job = uploadOrKeep(session, seq2, blob, timing.start, timing.duration, level).catch((error2) => {
       toast2(error2?.message || "原声先留在设备里", true);
     });
     trackUpload(session, job);
@@ -21642,21 +21642,21 @@ function keepSlice(session) {
   });
 }
 async function keepUnsaved(session) {
-  for (const [seq, row] of session.unsaved) {
+  for (const [seq2, row] of session.unsaved) {
     try {
       await outboxPut(row);
-      session.unsaved.delete(seq);
+      session.unsaved.delete(seq2);
     } catch {
       break;
     }
   }
   session.storeFull = session.unsaved.size > 0;
 }
-function sliceRow(session, seq, blob, startMs2, durationMs, level, noSpeech) {
+function sliceRow(session, seq2, blob, startMs2, durationMs, level, noSpeech) {
   return {
-    id: session.id + ":" + seq,
+    id: session.id + ":" + seq2,
     recordingId: session.id,
-    seq,
+    seq: seq2,
     blob,
     startMs: startMs2,
     durationMs,
@@ -21844,8 +21844,8 @@ async function renameParts(session) {
   try {
     await new Promise((resolve, reject) => {
       const tx = db.transaction("pending", "readwrite"), store = tx.objectStore("pending");
-      for (let seq = 1; seq <= session.seq + 1; seq++) {
-        const request2 = store.get(session.id + ":" + seq);
+      for (let seq2 = 1; seq2 <= session.seq + 1; seq2++) {
+        const request2 = store.get(session.id + ":" + seq2);
         request2.onsuccess = () => {
           const row = request2.result;
           if (row?.owner === session.owner && row?.recordingId === session.id && row.pick === "rec")
@@ -22131,8 +22131,8 @@ async function completeRecording(session, failed) {
   void refresh(false);
 }
 async function finishPick(session, blob, timing, level) {
-  const seq = blob.size ? ++session.seq : 0;
-  await keepTail(session, seq, blob, timing, level);
+  const seq2 = blob.size ? ++session.seq : 0;
+  await keepTail(session, seq2, blob, timing, level);
   if (session.leaving) {
     letTakeGo(session);
     return;
@@ -22142,7 +22142,7 @@ async function finishPick(session, blob, timing, level) {
   });
   await setStage(session.id, "ask").catch(() => {
   });
-  const durationMs = session.savedMs + (seq ? timing.duration : 0);
+  const durationMs = session.savedMs + (seq2 ? timing.duration : 0);
   if (!askKind({ id: session.id, owner: session.owner, session, durationMs, segments: session.seq, unsaved: session.unsaved })) {
     for (const row of session.unsaved.values()) await putOrHold({ ...row, pick: "hold" });
     await setStage(session.id, "hold").catch(() => {
@@ -22216,17 +22216,17 @@ function savedNotice(session) {
     toast2("录音已存在这台设备上，正在上传。");
   }
 }
-async function keepTail(session, seq, blob, timing, level) {
+async function keepTail(session, seq2, blob, timing, level) {
   await session.keeping;
   await Promise.allSettled(session.stores || []);
-  const tail = seq ? sliceRow(session, seq, blob, timing.start, timing.duration, level) : null;
+  const tail = seq2 ? sliceRow(session, seq2, blob, timing.start, timing.duration, level) : null;
   let tailKept = !tail;
   if (tail) {
     try {
       await outboxPut(tail);
       tailKept = true;
     } catch {
-      if (session.mode === "pick") session.unsaved.set(seq, tail);
+      if (session.mode === "pick") session.unsaved.set(seq2, tail);
     }
   }
   if (tailKept) {
@@ -22241,11 +22241,11 @@ async function keepTail(session, seq, blob, timing, level) {
   savedNotice(session);
 }
 async function finishUploaded(session, blob, timing, level) {
-  const seq = blob.size ? ++session.seq : 0;
-  await keepTail(session, seq, blob, timing, level);
+  const seq2 = blob.size ? ++session.seq : 0;
+  await keepTail(session, seq2, blob, timing, level);
   if (session.leaving) return false;
   await Promise.allSettled(session.uploads || []);
-  if (seq) await uploadOrKeep(session, seq, blob, timing.start, timing.duration, level);
+  if (seq2) await uploadOrKeep(session, seq2, blob, timing.start, timing.duration, level);
   if (!session.id) return false;
   await rememberFinish(session.id, session.owner);
   if (await hasPendingSegment(session.id)) return false;
@@ -22399,7 +22399,7 @@ async function transcribeBlob(blob, durationMs, owner3) {
   if (typeof text !== "string") throw new Error("语音识别结果无法读取");
   return text.trim();
 }
-async function uploadSegment(id2, seq, blob, startMs2, durationMs, level, noSpeech, mode, owner3, direct = false) {
+async function uploadSegment(id2, seq2, blob, startMs2, durationMs, level, noSpeech, mode, owner3, direct = false) {
   const checkSend = () => {
     if (!voiceCanSend(owner3)) throw Object.assign(new Error("账号已切换"), { name: "AbortError" });
     if (droppedVoices.has(id2)) throw new DOMException("录音已删掉", "AbortError");
@@ -22409,7 +22409,7 @@ async function uploadSegment(id2, seq, blob, startMs2, durationMs, level, noSpee
     level = Math.max(level || 0, activity.peak);
     durationMs = Math.max(durationMs, activity.endMs);
   } else if (level === null) level = await recordingLevel(blob).catch(() => void 0);
-  const url = "/api/v1/recordings/" + id2 + "/segments/" + seq;
+  const url = "/api/v1/recordings/" + id2 + "/segments/" + seq2;
   const staged = blob.size > RECORDING_PART_BYTES;
   if (staged) {
     const digest3 = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
@@ -22456,9 +22456,9 @@ async function uploadSegment(id2, seq, blob, startMs2, durationMs, level, noSpee
   if (!payload?.data?.status) throw new Error("服务器未确认收到音频，已保留原声");
   return payload.data;
 }
-async function uploadOrKeep(session, seq, blob, startMs2, durationMs, level, noSpeech) {
+async function uploadOrKeep(session, seq2, blob, startMs2, durationMs, level, noSpeech) {
   if (!session.id) throw new Error("录音还没建档");
-  const row = () => sliceRow(session, seq, blob, startMs2, durationMs, level, noSpeech);
+  const row = () => sliceRow(session, seq2, blob, startMs2, durationMs, level, noSpeech);
   await session.keeping;
   let stored = null;
   const storing = outboxPut(row()).then(() => {
@@ -22470,7 +22470,7 @@ async function uploadOrKeep(session, seq, blob, startMs2, durationMs, level, noS
   if (!stored) session.missingPart = true;
   if (session.mode === "pick") {
     if (!stored) {
-      session.unsaved.set(seq, row());
+      session.unsaved.set(seq2, row());
       session.storeFull = true;
     }
     return null;
@@ -22478,12 +22478,12 @@ async function uploadOrKeep(session, seq, blob, startMs2, durationMs, level, noS
   try {
     if (limitLeft()) throw Object.assign(new Error("网站让等一会儿再传"), { status: 429, retryAfterMs: limitLeft() });
     if (!await registerTake(session)) throw session.refused || Object.assign(new Error("暂时无法连接网站"), { code: "NETWORK_UNAVAILABLE" });
-    const saved = await uploadSegment(session.id, seq, blob, startMs2, durationMs, level, noSpeech, session.mode, session.owner);
-    await outboxDelete(session.id + ":" + seq);
+    const saved = await uploadSegment(session.id, seq2, blob, startMs2, durationMs, level, noSpeech, session.mode, session.owner);
+    await outboxDelete(session.id + ":" + seq2);
     return saved;
   } catch (error2) {
     if (!droppedVoices.has(session.id) && stored?.localOnly !== Boolean(session.unregistered)) await outboxPut(row());
-    if (error2?.code === "SEGMENT_BUSY") busySince.set(session.id + ":" + seq, Date.now());
+    if (error2?.code === "SEGMENT_BUSY") busySince.set(session.id + ":" + seq2, Date.now());
     if (error2?.code !== "AUDIO_CACHE_FULL") throw savedOffline(error2);
     toast2(error2.message, true);
   }
@@ -33643,10 +33643,10 @@ function buddyKeepReceipts(previous, messages) {
   if (!keep.size) return messages;
   return buddyChatMerge(messages.filter((row) => !keep.has(row.id)), previous.filter((row) => keep.has(row.id)));
 }
-function buddyChatApply(view5, data2, seq) {
-  if (!(seq > view5.applied) || !data2?.chats) return false;
+function buddyChatApply(view5, data2, seq2) {
+  if (!(seq2 > view5.applied) || !data2?.chats) return false;
   const now = Date.parse(data2.now);
-  view5.applied = seq;
+  view5.applied = seq2;
   view5.offset = Number.isFinite(now) ? now - Date.now() : view5.offset;
   view5.desk = data2.desk || null;
   view5.paused = data2.paused === true;
@@ -33674,10 +33674,10 @@ function buddyChatApply(view5, data2, seq) {
   }
   return true;
 }
-function buddyChatSame(view5, data2, seq) {
-  if (!(seq > view5.applied) || !view5.tag || data2?.tag !== view5.tag || data2.grant !== view5.grant) return false;
+function buddyChatSame(view5, data2, seq2) {
+  if (!(seq2 > view5.applied) || !view5.tag || data2?.tag !== view5.tag || data2.grant !== view5.grant) return false;
   const now = Date.parse(data2.now);
-  view5.applied = seq;
+  view5.applied = seq2;
   view5.offset = Number.isFinite(now) ? now - Date.now() : view5.offset;
   return true;
 }
@@ -34729,13 +34729,13 @@ function buddyChatReadHeaders(view5, target, seen) {
   };
 }
 async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(buddyChatView.who) && !(buddyAgent(buddyChatView.who) && buddyChatView.front), chooseDefault = true) {
-  const view5 = buddyChatView, seq = ++view5.seq, current4 = buddyChatBound();
+  const view5 = buddyChatView, seq2 = ++view5.seq, current4 = buddyChatBound();
   view5.again = false;
   try {
     const seen = buddyChatReady() ? view5.tag : "";
     const target = !discover && buddyDirect(view5.who) ? "/" + view5.who : "";
     const data2 = await buddyChatRequest("/buddy/chat" + target, { headers: buddyChatReadHeaders(view5, target, seen) });
-    if (!current4() || seq !== view5.seq) return;
+    if (!current4() || seq2 !== view5.seq) return;
     if (target && data2?.model !== view5.who) throw new Error("没有收到所选模型的对话");
     if (!target && data2?.model) throw new Error("没有收到本人对话");
     view5.quietReads = data2?.same === true ? (view5.quietReads || 0) + 1 : 0;
@@ -34745,7 +34745,7 @@ async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(bud
         buddyChatClose();
         return;
       }
-      if (!buddyChatSame(view5, data2, seq)) {
+      if (!buddyChatSame(view5, data2, seq2)) {
         view5.tag = "";
         return await buddyChatRead();
       }
@@ -34758,7 +34758,7 @@ async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(bud
       buddyChatClose("unknown");
       return;
     }
-    if (seq !== view5.seq) return;
+    if (seq2 !== view5.seq) return;
     if (!view5.grant && view5.checkingGrant && view5.checkingGrant !== data2.grant) {
       buddyChatClose();
       return;
@@ -34766,7 +34766,7 @@ async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(bud
     if (view5.grant && data2.grant !== view5.grant) buddyChatForget();
     if (view5.transientGrant && data2.grant !== view5.transientGrant) buddyChatClearTransient();
     view5.transientGrant = data2.grant;
-    if (!buddyChatApply(view5, data2, seq)) return;
+    if (!buddyChatApply(view5, data2, seq2)) return;
     buddySyncChoices(view5);
     if (buddyFront(view5.agents)) view5.front = true;
     const prefer = chooseDefault && !discover && !view5.loaded ? buddyChatDefault(view5) : view5.who;
@@ -34792,10 +34792,10 @@ async function buddyChatRead(discover = !buddyChatView.loaded && buddyDirect(bud
       if (view5.device === "checking") view5.device = "unknown";
       const check3 = buddyChatBound();
       const device = error2.status === 403 ? await buddyChatDevice() : "";
-      if (!check3() || seq !== view5.seq) return;
+      if (!check3() || seq2 !== view5.seq) return;
       if (device === "waiting" || device === "none") Object.assign(view5, { device, error: "", unreachable: false });
       else if (device && !["waiting", "none"].includes(view5.device)) Object.assign(view5, { device: "unknown", error: BUDDY_CHAT_UNVERIFIED, again: true });
-    } else if (seq !== view5.seq) {
+    } else if (seq2 !== view5.seq) {
       return;
     } else if (error2.status === 404) {
       buddyChatForget();
@@ -35396,9 +35396,9 @@ function buddyChatRetry(id2) {
   if (view5.outbox[who2].includes(row)) {
     if (row.state !== "unsent") return;
     return buddyChatActing(id2, async () => {
-      const current4 = buddyChatBound(who2), seq = view5.seq + 1;
+      const current4 = buddyChatBound(who2), seq2 = view5.seq + 1;
       await loadBuddyChat();
-      if (!current4() || view5.applied !== seq || view5.seq !== seq || !buddyChatReady() || view5.error) return;
+      if (!current4() || view5.applied !== seq2 || view5.seq !== seq2 || !buddyChatReady() || view5.error) return;
       if (view5.who !== who2 || !view5.outbox[who2].includes(row)) return;
       if (!row.grant || row.grant !== view5.grant) {
         toast("授权已经变化，无法确认原话是否送达，请先核对，不会重投。", true);
@@ -44002,6 +44002,7 @@ function diaryShell() {
     <div class="dj-tools" hidden><label class="dj-search">${icon("search", 18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
       <button class="dj-btn plain dj-icon" data-dj="cancel" ${tipAttrs("退出搜索")}>${icon("close", 20)}</button></div>
+    <div class="dj-timepost-slot" data-dj-slot="timepost" data-dj-timepost></div>
     <div class="dj-results" aria-live="polite"></div><div class="dj-sheet" hidden></div></section>`;
 }
 function titleSlot(date2, meta, editing) {
@@ -45174,6 +45175,7 @@ function drawView(view5) {
     view5.id = "";
   }
   restoreListPosition(view5, data2);
+  emitDiary(view5, "diary:rendered");
   return true;
 }
 function foldBlocks(view5) {
@@ -45772,6 +45774,7 @@ function mountDiary(signal2) {
     view5.request?.abort();
   }, { once: true });
   watchMidnight(view5);
+  emitDiary(view5, "diary:mounted");
   watchShown(() => current3 && active5(current3) && current3.mode !== "search" ? [current3.mode === "day" ? current3.date : current3.today] : []);
   view5.field.addEventListener("input", (event) => {
     if (!event.isComposing) searchDiary(view5);
@@ -46440,7 +46443,7 @@ function playDiary(view5, button3, event) {
   const start = audioPosition(item, from);
   play(start.index, start.offset);
 }
-var current3, pendingDay, pendingSearch, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, canReadHeart, canReadDayHeart, heartDates, allDated, previews3, byDate, djWeekEnd, onlyParts, diaryStep, placeScope, forgetDiaryPlace, driveHref, readOnlyActions;
+var current3, pendingDay, pendingSearch, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, canReadHeart, canReadDayHeart, heartDates, allDated, previews3, byDate, djWeekEnd, emitDiary, onlyParts, diaryStep, placeScope, forgetDiaryPlace, driveHref, readOnlyActions;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
     init_diary_calendar();
@@ -46488,6 +46491,10 @@ var init_diary_controller = __esm({
       const end = shiftDate(week2, 6);
       return end > today2 ? today2 : end;
     };
+    emitDiary = (view5, name) => view5.root.dispatchEvent(new CustomEvent(name, {
+      bubbles: true,
+      detail: { root: view5.root, today: view5.today, month: view5.month, mode: view5.mode, owner: view5.owner }
+    }));
     onlyParts = (view5, data2) => view5.mode === "day" && Boolean(view5.data?.parts) && dayRest(view5, data2).join("\n") === dayRest(view5, view5.data).join("\n");
     diaryStep = Date.now();
     placeScope = () => state.me?.recordingScope || "";
@@ -48677,8 +48684,8 @@ function nativePcmStream(onStateChange) {
       ready = true;
       flush();
     },
-    push({ seq, sampleRate, pcm16 }) {
-      if (closed || seq !== nextSeq || sampleRate !== RATE || typeof pcm16 !== "string" || pcm16.length > 2 * RATE)
+    push({ seq: seq2, sampleRate, pcm16 }) {
+      if (closed || seq2 !== nextSeq || sampleRate !== RATE || typeof pcm16 !== "string" || pcm16.length > 2 * RATE)
         throw new Error("Invalid PCM chunk");
       const block2 = decodePcm16(pcm16);
       if (samples - rendered + block2.length > RATE * 10) throw new Error("PCM stream interrupted");
@@ -53121,6 +53128,891 @@ function installIconTips(doc = globalThis.document) {
   };
 }
 
+// shared/diary-timepost.mjs
+var BJ_OFFSET_MS = 8 * 3600 * 1e3;
+var DAY_MS2 = 24 * 3600 * 1e3;
+var GENERIC_NOTICE_COPY = Object.freeze({
+  weekly: Object.freeze({
+    title: "好多鱼",
+    body: "上周的日记小结已经备好，点开看看。",
+    timeLabel: "周一 · 上午"
+  }),
+  monthly: Object.freeze({
+    title: "好多鱼",
+    body: "上个月的日记小结已经备好，点开看看。",
+    timeLabel: "月初 · 1 日"
+  }),
+  yearly: Object.freeze({
+    title: "好多鱼",
+    body: "你的年度来信已经备好，点开看看。",
+    timeLabel: "元旦 · 惊喜"
+  })
+});
+function beijingParts(nowMs = Date.now()) {
+  const d = new Date(nowMs + BJ_OFFSET_MS);
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth() + 1;
+  const day11 = d.getUTCDate();
+  const weekday4 = d.getUTCDay();
+  const hour = d.getUTCHours();
+  const minute = d.getUTCMinutes();
+  const pad = (n) => String(n).padStart(2, "0");
+  const dateStr = `${year}-${pad(month)}-${pad(day11)}`;
+  const monthStr = `${year}-${pad(month)}`;
+  return { year, month, day: day11, weekday: weekday4, hour, minute, dateStr, monthStr };
+}
+function shiftDateStr(dateStr, days2) {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt2 = new Date(Date.UTC(y, m - 1, d) + days2 * DAY_MS2);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${dt2.getUTCFullYear()}-${pad(dt2.getUTCMonth() + 1)}-${pad(dt2.getUTCDate())}`;
+}
+function nextMonthFirstDay(monthKey2) {
+  const [y, m] = monthKey2.split("-").map(Number);
+  const ny = m === 12 ? y + 1 : y;
+  const nm = m === 12 ? 1 : m + 1;
+  return `${ny}-${String(nm).padStart(2, "0")}-01`;
+}
+function formatWeekRange(mondayStr) {
+  if (!mondayStr || !/^\d{4}-\d{2}-\d{2}$/.test(mondayStr)) return "";
+  const sundayStr = shiftDateStr(mondayStr, 6);
+  const [, m1, d1] = mondayStr.split("-").map(Number);
+  const [, m2, d2] = sundayStr.split("-").map(Number);
+  return `${m1} 月 ${d1} 日 — ${m2} 月 ${d2} 日`;
+}
+function formatDeliveryStamp(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return "";
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const zhDay = "日一二三四五六"[wd];
+  return `${m} 月 ${d} 日 · 周${zhDay}`;
+}
+function letterIdOf(kind, period2) {
+  return `${kind}:${period2}`;
+}
+function createTimepostState(initial = null) {
+  const base = initial && typeof initial === "object" ? initial : {};
+  return {
+    read: { ...base.read || {} },
+    notified: { ...base.notified || {} },
+    updatedAt: Number(base.updatedAt) || 0
+  };
+}
+function isLetterRead(state2, letterId, version2 = 1) {
+  const rec2 = state2?.read?.[letterId];
+  return Boolean(rec2 && Number(rec2.version) >= Number(version2));
+}
+function isLetterNotified(state2, letterId, version2 = 1) {
+  const rec2 = state2?.notified?.[letterId];
+  return Boolean(rec2 && Number(rec2.version) >= Number(version2));
+}
+function markLetterRead(state2, letterId, version2 = 1, { at: at2 = Date.now(), deviceId = "local" } = {}) {
+  const next = createTimepostState(state2);
+  const prev = next.read[letterId];
+  if (!prev || version2 > prev.version || version2 === prev.version && at2 < prev.at) {
+    next.read[letterId] = { version: version2, at: at2, deviceId };
+    next.updatedAt = Math.max(next.updatedAt, at2);
+  }
+  return next;
+}
+function markLetterNotified(state2, letterId, version2 = 1, { at: at2 = Date.now(), deviceId = "local" } = {}) {
+  const next = createTimepostState(state2);
+  const prev = next.notified[letterId];
+  if (!prev || version2 > prev.version || version2 === prev.version && at2 < prev.at) {
+    next.notified[letterId] = { version: version2, at: at2, deviceId };
+    next.updatedAt = Math.max(next.updatedAt, at2);
+  }
+  return next;
+}
+function mergeTimepostStates(localState, remoteState) {
+  const a3 = createTimepostState(localState);
+  const b = createTimepostState(remoteState);
+  const mergeMap = (m1, m2) => {
+    const out = { ...m1 };
+    for (const [k, rec2] of Object.entries(m2)) {
+      if (!rec2 || typeof rec2 !== "object") continue;
+      const cur = out[k];
+      if (!cur || Number(rec2.version) > Number(cur.version) || Number(rec2.version) === Number(cur.version) && Number(rec2.at) < Number(cur.at)) {
+        out[k] = { version: Number(rec2.version) || 1, at: Number(rec2.at) || 0, deviceId: String(rec2.deviceId || "remote") };
+      }
+    }
+    return out;
+  };
+  return {
+    read: mergeMap(a3.read, b.read),
+    notified: mergeMap(a3.notified, b.notified),
+    updatedAt: Math.max(a3.updatedAt, b.updatedAt)
+  };
+}
+function defaultNotificationPrefs() {
+  return { enabled: true, weekly: true, monthly: true, yearly: true };
+}
+function normalizeNotificationPrefs(raw) {
+  const d = defaultNotificationPrefs();
+  if (!raw || typeof raw !== "object") return d;
+  return {
+    enabled: raw.enabled !== false,
+    weekly: raw.weekly !== false,
+    monthly: raw.monthly !== false,
+    yearly: raw.yearly !== false
+  };
+}
+function buildPrivacyNotice(kind) {
+  const tpl = GENERIC_NOTICE_COPY[kind];
+  if (!tpl) return null;
+  return { kind, title: tpl.title, body: tpl.body, timeLabel: tpl.timeLabel };
+}
+function isPrivacySafeNotice(notice2) {
+  if (!notice2 || typeof notice2 !== "object") return false;
+  const tpl = GENERIC_NOTICE_COPY[notice2.kind];
+  return Boolean(tpl && notice2.title === tpl.title && notice2.body === tpl.body);
+}
+function detectNotificationCapabilities(env = typeof window !== "undefined" ? window : null) {
+  const hasAndroidBridge = Boolean(env && (env.HaoduoyuApp || env.HaoduoyuNative || env.Android));
+  const androidNativeNotify = Boolean(
+    hasAndroidBridge && (typeof env.HaoduoyuApp?.notifyTimepost === "function" || typeof env.HaoduoyuNative?.notifyTimepost === "function" || typeof env.Android?.notifyTimepost === "function")
+  );
+  const isDesktop = Boolean(
+    env && !hasAndroidBridge && typeof env.matchMedia === "function" && env.matchMedia("(hover:hover) and (pointer:fine)").matches
+  );
+  const hasWebNotification = Boolean(env && typeof env.Notification !== "undefined");
+  const permission = hasWebNotification ? String(env.Notification.permission || "default") : "unsupported";
+  const hasServiceWorker = Boolean(env && env.navigator && "serviceWorker" in env.navigator);
+  const platform = hasAndroidBridge ? "android" : isDesktop ? "desktop" : "web";
+  return {
+    platform,
+    web: { supported: hasWebNotification, permission, serviceWorker: hasServiceWorker },
+    android: { detected: hasAndroidBridge, nativeNotifyBridge: androidNativeNotify },
+    desktop: { detected: isDesktop, usesWebNotification: isDesktop && hasWebNotification },
+    canUseSystemNotification: androidNativeNotify || hasWebNotification && permission === "granted"
+  };
+}
+function hasGeneratedContent(row) {
+  return Boolean(row && Number(row.version) > 0 && typeof row.markdown === "string" && row.markdown.trim().length > 0);
+}
+function evaluateTimepostDelivery({
+  nowMs = Date.now(),
+  weekly = null,
+  monthly = null,
+  yearly = null,
+  sundayDiaryReady = false,
+  mondayHour = 8,
+  enableAnnual = false,
+  state: state2 = null,
+  prefs = null
+} = {}) {
+  const bj = beijingParts(nowMs);
+  const st2 = createTimepostState(state2);
+  const pf = normalizeNotificationPrefs(prefs);
+  const items = [];
+  const pendingNotices = [];
+  if (hasGeneratedContent(weekly) && typeof weekly.week === "string" && /^\d{4}-\d{2}-\d{2}$/.test(weekly.week)) {
+    const nextMonday = shiftDateStr(weekly.week, 7);
+    const afterMondayMorning = bj.dateStr > nextMonday || bj.dateStr === nextMonday && bj.hour >= mondayHour;
+    const deliverable = Boolean(sundayDiaryReady && afterMondayMorning);
+    const reason = !sundayDiaryReady ? "waiting_sunday_diary" : !afterMondayMorning ? "before_monday_morning" : "ready";
+    const id2 = letterIdOf("weekly", weekly.week);
+    const read3 = isLetterRead(st2, id2, weekly.version);
+    const notified = isLetterNotified(st2, id2, weekly.version);
+    const item = {
+      kind: "weekly",
+      letterId: id2,
+      period: weekly.week,
+      version: weekly.version,
+      title: weekly.title || extractFirstHeading(weekly.markdown) || "上周小结",
+      dateLabel: weekly.dateRange || formatWeekRange(weekly.week),
+      deliveryLabel: formatDeliveryStamp(nextMonday),
+      actionLabel: "翻开这一周",
+      markdown: weekly.markdown,
+      deliverable,
+      reason,
+      read: read3,
+      notified
+    };
+    items.push(item);
+    const check3 = shouldDispatchNotice(item, st2, pf);
+    if (check3.allow) pendingNotices.push({ letterId: id2, version: weekly.version, ...buildPrivacyNotice("weekly") });
+  }
+  if (hasGeneratedContent(monthly) && typeof monthly.month === "string" && /^\d{4}-\d{2}$/.test(monthly.month)) {
+    const firstDay = nextMonthFirstDay(monthly.month);
+    const deliverable = bj.dateStr >= firstDay;
+    const reason = deliverable ? "ready" : "before_month_first";
+    const id2 = letterIdOf("monthly", monthly.month);
+    const read3 = isLetterRead(st2, id2, monthly.version);
+    const notified = isLetterNotified(st2, id2, monthly.version);
+    const item = {
+      kind: "monthly",
+      letterId: id2,
+      period: monthly.month,
+      version: monthly.version,
+      title: monthly.title || extractFirstHeading(monthly.markdown) || `${Number(monthly.month.slice(5))}月小结`,
+      dateLabel: monthly.month.replace("-", "."),
+      deliveryLabel: formatDeliveryStamp(firstDay),
+      actionLabel: `回看${Number(monthly.month.slice(5))}月`,
+      markdown: monthly.markdown,
+      deliverable,
+      reason,
+      read: read3,
+      notified
+    };
+    items.push(item);
+    const check3 = shouldDispatchNotice(item, st2, pf);
+    if (check3.allow) pendingNotices.push({ letterId: id2, version: monthly.version, ...buildPrivacyNotice("monthly") });
+  }
+  if (enableAnnual && hasGeneratedContent(yearly) && typeof yearly.year === "string" && /^\d{4}$/.test(yearly.year)) {
+    const newYearDay = `${Number(yearly.year) + 1}-01-01`;
+    const deliverable = bj.dateStr >= newYearDay;
+    const reason = deliverable ? "ready" : "before_new_year";
+    const id2 = letterIdOf("yearly", yearly.year);
+    const read3 = isLetterRead(st2, id2, yearly.version);
+    const notified = isLetterNotified(st2, id2, yearly.version);
+    const item = {
+      kind: "yearly",
+      letterId: id2,
+      period: yearly.year,
+      version: yearly.version,
+      title: yearly.title || extractFirstHeading(yearly.markdown) || "致走过这一年的你",
+      dateLabel: `${yearly.year} · 年度来信`,
+      deliveryLabel: "元旦 · 首次打开",
+      actionLabel: "拆开这封信",
+      markdown: yearly.markdown,
+      deliverable,
+      reason,
+      read: read3,
+      notified,
+      shouldAutoGreet: deliverable && !read3
+    };
+    items.push(item);
+    const check3 = shouldDispatchNotice(item, st2, pf);
+    if (check3.allow) pendingNotices.push({ letterId: id2, version: yearly.version, ...buildPrivacyNotice("yearly") });
+  }
+  return {
+    beijing: bj,
+    items,
+    visibleItems: items.filter((it2) => it2.deliverable),
+    pendingNotices
+  };
+}
+function shouldDispatchNotice(item, state2, prefs) {
+  if (!item || !item.deliverable) return { allow: false, reason: "not_ready_no_empty_push" };
+  const pf = normalizeNotificationPrefs(prefs);
+  if (!pf.enabled || !pf[item.kind]) return { allow: false, reason: "disabled_by_user" };
+  if (isLetterRead(state2, item.letterId, item.version)) return { allow: false, reason: "already_read" };
+  if (isLetterNotified(state2, item.letterId, item.version)) return { allow: false, reason: "deduped_cross_device" };
+  return { allow: true, reason: "ok" };
+}
+function extractFirstHeading(markdown) {
+  if (typeof markdown !== "string") return "";
+  const match = markdown.match(/^#{1,3}\s+(.+)$/m);
+  return match ? match[1].trim() : "";
+}
+function parseTimepostPages(markdown, fallbackHeading = "", fallbackKicker = "") {
+  if (typeof markdown !== "string" || !markdown.trim()) return [];
+  const rawSections = markdown.trim().split(/\n---\n|\n(?=#{2}\s+)/).map((s) => s.trim()).filter(Boolean);
+  return rawSections.map((sec, idx) => {
+    const lines = sec.split("\n").map((l) => l.trim()).filter(Boolean);
+    let heading3 = "";
+    let kicker = fallbackKicker;
+    const paragraphs = [];
+    let quote = "";
+    let sign = "";
+    for (const line of lines) {
+      if (!heading3 && /^#{1,3}\s+/.test(line)) {
+        heading3 = line.replace(/^#{1,3}\s+/, "").trim();
+      } else if (/^>\s*/.test(line)) {
+        const q = line.replace(/^>\s*/, "").trim();
+        quote = quote ? `${quote} ${q}` : q;
+      } else if (/^——\s*/.test(line)) {
+        sign = line.replace(/^——\s*/, "").trim();
+      } else {
+        paragraphs.push(line);
+      }
+    }
+    return {
+      index: idx,
+      heading: heading3 || fallbackHeading || `第 ${idx + 1} 页`,
+      kicker: kicker || `第 ${idx + 1} 页`,
+      paragraphs,
+      quote,
+      sign
+    };
+  });
+}
+
+// web/diary-timepost.mjs
+init_api();
+init_state();
+init_diary_book();
+var STYLE_ID = "dj-timepost-style";
+var STORAGE_PREFIX = "haoduoyu:timepost:";
+var esc2 = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+var svg = (w, h, content3, aspect = "xMidYMid slice", cls = "tp-art") => `<svg aria-hidden="true" class="${cls}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="${aspect}" xmlns="http://www.w3.org/2000/svg">${content3}</svg>`;
+var seq = (n, f) => Array.from({ length: n }, (_2, i) => f(i)).join("");
+var hill = (y, a3, c, phase) => `<path fill="${c}" d="M-10 260 ` + seq(44, (i) => {
+  const px = i * 10 - 10;
+  const py = y + a3 * Math.sin(i / 7 + phase) + a3 * 0.36 * Math.cos(i / 2.3 + phase) + Math.sin(i * 4) * 2;
+  return `L${px} ${py}`;
+}) + ' V260Z"/>';
+var leafPalette = ["#3a654f", "#76926f", "#53785a", "#a2ac76"];
+var leafAt = (i) => {
+  const tx = i * i * 0.13 - i * 0.7;
+  const ty = -14 - i * 11;
+  const rot = i % 2 ? -54 : 47;
+  const sc = 1.1 - i * 0.045;
+  return `<g transform="translate(${tx} ${ty}) rotate(${rot}) scale(${sc})"><path d="M0 0 Q-12 -23 0 -44 Q17 -26 0 0" fill="${leafPalette[i % 4]}"/><path d="M0 0L0 -35" stroke="#eaf0c0" opacity=".55" stroke-width=".8"/></g>`;
+};
+var branch = (x, y, angle, k) => `<g transform="translate(${x} ${y}) rotate(${angle}) scale(${k})"><path d="M0 0 Q-8 -60 10 -149" fill="none" stroke="#345c48" stroke-width="1.3"/>` + seq(11, leafAt) + `<path d="M10 -144q-7 -22 8 -37q9 20 -8 37" fill="#4a715e"/></g>`;
+function greenArt() {
+  const berries = '<g stroke="#8b6749" fill="#c5673c"><path d="M252 230q14-37 42-61m-25 26l-10-28m10 27l33-5" fill="none"/><circle cx="294" cy="168" r="4"/><circle cx="258" cy="166" r="5"/><circle cx="301" cy="189" r="4"/></g>';
+  return svg(
+    400,
+    240,
+    '<rect width="400" height="240" fill="#e5ebde"/><circle cx="321" cy="100" r="62" fill="#f6efd7"/>' + hill(185, 16, "#c7d7c5", 0.6) + hill(203, 18, "#99b29b", 1.3) + hill(224, 19, "#75917d", 4.1) + branch(356, 270, -38, 1.23) + branch(308, 270, 13, 1.12) + branch(370, 252, 32, 0.8) + berries,
+    "xMaxYMid slice"
+  );
+}
+function nightArt() {
+  const stars = seq(
+    48,
+    (i) => `<circle cx="${i * 67 % 398}" cy="${(i * i * 19 + 6) % 146}" r="${i % 4 * 0.24 + 0.28}" fill="#ffe4ac" opacity=".65"/>`
+  );
+  const ripples = seq(
+    20,
+    (i) => `<path stroke="#efcc8c" opacity=".6" stroke-width="1.45" d="M${286 + Math.sin(i * 9) * 13 + i % 6 * 6} ${193 + i * 2.4}h${10 + i * 13 % 31}"/>`
+  );
+  const houses = seq(
+    7,
+    (i) => `<g transform="translate(${145 + i * 21} ${191 - i % 2 * 6})"><rect width="21" height="${16 + i % 2 * 6}" y="-16" fill="#142b39"/><path d="M-4 -15l14 -10 15 10z" fill="#101f2b"/><rect x="4" y="-11" width="5" height="7" fill="#ebc485"/></g>`
+  );
+  return svg(
+    400,
+    240,
+    '<rect width="400" height="240" fill="#1c3548"/>' + stars + '<circle cx="314" cy="94" r="44" fill="#ecce8f" opacity=".08"/><circle cx="314" cy="94" r="29" fill="#f7dfaa"/>' + hill(163, 19, "#39546a", 0.7) + hill(179, 15, "#2b4559", 2.7) + '<path d="M0 191H400V240H0Z" fill="#3f6070"/>' + ripples + houses + '<path d="M0 179Q123 144 217 204L0 240M400 148L351 204L400 220Z" fill="#122a38"/>',
+    "xMaxYMid slice"
+  );
+}
+function redArt() {
+  const waves = seq(
+    16,
+    (i) => `<path d="M-20 ${175 + i * 6} C130 ${132 + i * 8} 208 ${260 + i * 3} 405 ${158 + i * 7} S600 ${135 + i * 10} 735 ${96 + i * 6}" fill="none" stroke="#d39a63" opacity=".3" stroke-width=".8"/>`
+  );
+  const sparks = seq(
+    40,
+    (i) => `<circle cx="${i * 111 % 690}" cy="${i * i * 17 % 245}" r="${i % 3 * 0.52 + 0.4}" fill="#ffdc9d" opacity=".5"/>`
+  );
+  return svg(
+    690,
+    250,
+    '<rect width="690" height="250" fill="#742e26"/><circle cx="522" cy="85" r="191" fill="#943e2d"/>' + waves + sparks
+  );
+}
+function envelopeArt(year = "2026") {
+  const body4 = `<rect x="5" y="6" width="310" height="198" rx="6" fill="#e9cf9e"/><path d="M5 6L160 119L315 6" fill="#b28b5e"/><path d="M5 204L143 84Q160 69 177 84L315 204" fill="#f4dfb6" stroke="#c9a574"/><path d="M5 6L150 127Q160 136 170 127L315 6" fill="#c29e6a" opacity=".5"/><path d="M5 6L148 117Q160 129 172 117L315 6" fill="#fdf0d3" stroke="#c5a574"/><path d="M17 12L149 111Q160 119 171 111L303 12" stroke="#c39d5a" fill="none"/><rect x="14" y="15" width="292" height="180" rx="2" fill="none" stroke="#bb985c" opacity=".62"/><text x="160" y="49" font-family="Georgia,serif" font-size="25" text-anchor="middle" letter-spacing="5" fill="#946a36">${esc2(year)}</text>`;
+  const wax = '<g class="tp-wax"><circle cx="160" cy="109" r="31" fill="#5f231a" opacity=".3"/><path d="M158 76Q171 75 179 83T191 103T185 126T162 138T139 130T129 108T138 86T158 76" fill="#a83524" stroke="#7e2819" stroke-width="2"/><circle cx="160" cy="107" r="24" fill="#8d281b" stroke="#d57450" stroke-width="1.4"/><path d="M142 107Q158 89 174 108Q157 125 142 107L139 98L139 116Z" fill="none" stroke="#e9ac73" stroke-width="2"/><circle cx="167" cy="105" r="1.8" fill="#e9ac73"/></g>';
+  return svg(320, 210, body4 + wax, "xMidYMid meet", "tp-envelope");
+}
+var TIMEPOST_CSS = [
+  ".tp-book{--tp-paper:#faf8ef;--tp-ink:#342c24;--tp-red:#8c3927;--tp-gold:#c49c63;",
+  '--tp-serif:Georgia,"Songti SC","Noto Serif CJK SC","SimSun",serif;border-radius:16px;',
+  "overflow:hidden;container-type:inline-size;color-scheme:light;color:var(--tp-ink);",
+  "background:#f5f1e8;margin:0 0 14px}",
+  ".tp-book *{box-sizing:border-box}",
+  ".tp-book button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}",
+  ".tp-book button:focus-visible{outline:3px solid #c17c3d;outline-offset:2px}",
+  ".tp-flex{display:flex;align-items:center;gap:10px}.tp-push{margin-left:auto}.tp-home{padding:20px}",
+  ".tp-book h1,.tp-book h2,.tp-book h3,.tp-book p{margin:0}",
+  ".tp-book h1,.tp-book h2,.tp-book h3{font-family:var(--tp-serif)}",
+  ".tp-lead{margin-bottom:14px;justify-content:space-between;flex-wrap:wrap}",
+  ".tp-lead h1{font-size:22px;letter-spacing:.06em}.tp-muted{color:#7d7467;font-size:12px}",
+  ".tp-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
+  ".tp-pill{border:1px solid #d2c8b8!important;border-radius:20px;padding:4px 11px!important;",
+  "font-size:12px;color:#5a5143;background:#fbf8f1}.tp-pill:hover{background:#efe8da}",
+  '.tp-pill[aria-pressed="false"]{opacity:.65}',
+  ".tp-pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}",
+  ".tp-pair.tp-single{grid-template-columns:1fr}",
+  ".tp-tile{position:relative;overflow:hidden;isolation:isolate;text-align:left;display:flex;",
+  "flex-direction:column;border-radius:14px;padding:19px;height:225px;background:#e5ecde;",
+  "color:#294b3c;box-shadow:inset 0 0 0 1px #4436210b,0 3px 9px #6556380a;min-width:0;",
+  "transition:transform .2s;width:100%}.tp-tile:hover{transform:translateY(-2px)}",
+  ".tp-tile h2{font-size:clamp(20px,3.7cqw,26px);font-weight:600;letter-spacing:.03em;",
+  "line-height:1.35;margin:13px 0 6px}",
+  ".tp-stamp{font-size:12px;letter-spacing:.13em;display:flex;gap:8px;align-items:center}",
+  '.tp-stamp:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}',
+  ".tp-read .tp-stamp:before{background:transparent;box-shadow:0 0 0 1px currentColor}",
+  ".tp-date{font:13px Georgia,serif;letter-spacing:.04em}",
+  ".tp-tile .tp-action{align-self:flex-start;margin-top:auto;background:#ffffffe8;",
+  "padding:6px 14px;border-radius:30px;font-size:13px;color:#344a39;",
+  "box-shadow:0 1px 4px #42391412;z-index:2}",
+  ".tp-art{position:absolute;z-index:-2;bottom:0;right:0;width:100%;height:100%;pointer-events:none}",
+  ".tp-tile.tp-month{background:#172f43;color:#ffefd4}",
+  ".tp-tile.tp-month .tp-action{background:#132636d9;color:#fff4db;border:1px solid #fff3d557}",
+  ".tp-tile.tp-year{margin-top:14px;width:100%;background:#632821;color:#ffe6b4;min-height:225px;",
+  "height:auto;padding:25px;justify-content:center}",
+  ".tp-tile.tp-year h2{font-size:clamp(23px,4cqw,30px);margin:11px 0}",
+  ".tp-tile.tp-year .tp-action{color:#743022;background:#f5dfb2;margin-top:23px}",
+  ".tp-tile.tp-year .tp-envelope{position:absolute;right:6%;width:36%;transform:rotate(-7deg);",
+  "top:50%;translate:0 -50%;max-width:285px}.tp-tile.tp-year .tp-time{margin-left:10px}",
+  ".tp-fine{font-size:12px;letter-spacing:.04em;opacity:.88}",
+  ".tp-stage.tp-greet{background:#302c2a;color:#f6e7cf;min-height:490px}",
+  ".tp-scene{max-width:620px;margin:0 auto;text-align:center;position:relative;padding:34px 0 20px}",
+  ".tp-scene h2{font-size:clamp(23px,5.1cqw,33px);font-weight:500;letter-spacing:.09em;margin:8px 0}",
+  ".tp-scene .tp-yearnum{font:italic 19px Georgia,serif;letter-spacing:.21em;color:#e6bd7c}",
+  ".tp-scene p{font-family:var(--tp-serif);line-height:2;font-size:15px}",
+  ".tp-letter{display:block;position:relative;isolation:isolate;width:76%;max-width:350px;",
+  "margin:20px auto 19px;transition:transform .35s}.tp-letter:hover{transform:translateY(-5px)}",
+  ".tp-envelope{width:100%;display:block;filter:drop-shadow(0 10px 10px #180b083b)}",
+  ".tp-goldbtn{background:linear-gradient(115deg,#f4dfb9,#e6bf83)!important;border-radius:30px;",
+  "padding:10px 28px!important;color:#5d2b1c!important;letter-spacing:.12em;font-weight:600}",
+  ".tp-opening .tp-letter{animation:tp-unseal .66s ease-in forwards}",
+  ".tp-opening .tp-wax{transform-origin:160px 105px;animation:tp-wax .48s forwards}",
+  "@keyframes tp-wax{to{transform:translateY(-38px) rotate(-18deg);opacity:0}}",
+  "@keyframes tp-unseal{50%{transform:scale(1.04)}100%{transform:translateY(74px);opacity:0}}",
+  ".tp-time{font-size:11px;opacity:.84;margin-left:auto;letter-spacing:0}",
+  ".tp-cardtop{display:flex;align-items:center;width:100%}",
+  '.tp-grain:after{content:"";position:absolute;inset:0;',
+  "background-image:repeating-linear-gradient(115deg,#73472129 0 1px,transparent 1px 4px);",
+  "opacity:.11;pointer-events:none;mix-blend-mode:multiply;z-index:1}",
+  ".tp-smallline{margin-top:14px;text-align:center;font-size:12px;color:#796d5d}",
+  ".tp-smallline button{color:#94452d;border-bottom:1px solid #b69077}",
+  ".tp-notice{border:1px solid #d9d2c5;border-radius:15px;padding:14px 16px;margin:0 0 14px;",
+  "background:#fffdf7;font-size:13px;width:100%;text-align:left;display:block}",
+  ".tp-notice p{margin-top:6px;color:#3e3930}.tp-notice b{color:#763c2d}",
+  ".tp-stage{position:relative;isolation:isolate;min-height:440px;padding:18px;",
+  "background:#e8e1d4;color:#5a5143;overflow:hidden}",
+  ".tp-stage[hidden],.tp-home[hidden],.tp-notice-box[hidden]{display:none}",
+  ".tp-close{font-size:13px;padding:6px 10px!important;border:1px solid #bfa57868!important;",
+  "border-radius:18px}",
+  ".tp-page{position:relative;isolation:isolate;overflow:hidden;background:#fffaf0;max-width:560px;",
+  "padding:clamp(20px,5cqw,42px);margin:16px auto;border-radius:5px 14px 14px 5px;",
+  "box-shadow:0 3px 0 -1px #f3ecdc,0 6px 0 -2px #c9bdab,0 8px 19px #4b381415;",
+  "min-height:340px;animation:tp-turn .35s ease-out}",
+  '.tp-page:before{content:"";position:absolute;left:6px;top:0;bottom:0;width:1px;background:#b3a27d44}',
+  ".tp-page .tp-kicker{font-size:12px;letter-spacing:.14em;color:#8b6540}",
+  ".tp-page h2{color:#382f22;font-size:clamp(22px,4.8cqw,29px);line-height:1.5;margin:12px 0 10px}",
+  ".tp-page p{font:16px/2 var(--tp-serif);color:#3e3930;margin:12px 0;position:relative}",
+  ".tp-page .tp-sign{text-align:right;color:#955437}",
+  ".tp-page .tp-strip{position:relative;isolation:isolate;height:114px;margin:18px 0 0;",
+  "border-radius:6px;overflow:hidden}",
+  ".tp-page .tp-quote{padding:12px 16px;border-left:2px solid #b5864f;background:#eee1cc64;line-height:1.9}",
+  ".tp-pnav{max-width:560px;margin:auto;justify-content:space-between}",
+  ".tp-pnav button{padding:8px 12px!important;border-radius:20px}",
+  ".tp-pnav button:last-child{background:#74422f;color:#fff8eb}",
+  ".tp-pnav button:disabled{opacity:.35;cursor:default}",
+  ".tp-pnav span{font:15px Georgia,serif;letter-spacing:.1em}",
+  "@keyframes tp-turn{from{opacity:.15;transform:translateX(14px)}to{opacity:1;transform:none}}",
+  "@container(max-width:620px){.tp-home{padding:16px}.tp-lead h1{font-size:20px}",
+  ".tp-pair{grid-template-columns:1fr;gap:11px}.tp-tile{height:181px;padding:16px}",
+  ".tp-tile h2{margin-top:9px}.tp-page p{font-size:15px}.tp-page{padding:22px 18px}",
+  ".tp-smallline{font-size:11px}}",
+  "@container(max-width:360px){.tp-tile h2{font-size:19px}.tp-stamp{letter-spacing:.04em}",
+  ".tp-time{font-size:10px}.tp-lead .tp-muted{display:none}}",
+  "@media(prefers-reduced-motion:reduce){.tp-book *{animation:none!important;transition:none!important}}"
+].join("");
+function ensureStyles() {
+}
+function readStorageJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeStorageJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+  }
+}
+function verifiedOwnerHeaders() {
+  const scope3 = state?.me?.recordingScope;
+  return scope3 ? { "X-Diary-Owner": scope3 } : void 0;
+}
+function renderTile(item) {
+  const isMonth = item.kind === "monthly", isYear = item.kind === "yearly";
+  const art = isYear ? redArt() : isMonth ? nightArt() : greenArt();
+  const stampLabel = isYear ? "年小结" : isMonth ? "月小结" : "周小结";
+  const cls = isYear ? "tp-year" : isMonth ? "tp-month" : "tp-week";
+  const actionText = item.read ? "再次阅读" : item.actionLabel;
+  return `<button type="button" class="tp-grain tp-tile ${cls} ${item.read ? "tp-read" : ""}" data-tp-open="${esc2(item.letterId)}">${art}<span class="tp-cardtop"><span class="tp-stamp">${stampLabel}</span><span class="tp-time">${esc2(item.deliveryLabel)}</span></span><h2>${esc2(item.title)}</h2><span class="${isYear ? "tp-fine" : "tp-date"}">${esc2(item.dateLabel)}</span>${isYear ? envelopeArt(item.period) : ""}<span class="tp-action">${esc2(actionText)}　→</span></button>`;
+}
+function renderGreet(item) {
+  return `<div class="tp-stage tp-greet tp-grain" data-tp-stage>${redArt()}<div class="tp-flex"><span class="tp-fine">元旦　·　年度惊喜</span><button type="button" class="tp-close tp-push" data-tp-close>稍后再看　×</button></div><div class="tp-scene"><div class="tp-yearnum">—　${esc2(item.period)}　—</div><h2>这是你的这一年</h2><p>有些画面，你也许已经忘了。<br>翻开这一封信，再去看看吧。</p><button type="button" class="tp-letter" aria-label="拆开信封" data-tp-unseal>${envelopeArt(item.period)}</button><button type="button" class="tp-goldbtn" data-tp-unseal>拆开这封信</button></div></div>`;
+}
+function renderNoticeBox(delivery, prefs, showNoticePanel) {
+  if (!prefs.enabled || !showNoticePanel) return "";
+  const fallback = delivery.visibleItems[0] ? { letterId: delivery.visibleItems[0].letterId, ...buildPrivacyNotice(delivery.visibleItems[0].kind) } : null;
+  const notice2 = delivery.pendingNotices[0] || fallback;
+  if (!notice2) return "";
+  return `<button type="button" class="tp-notice" data-tp-open="${esc2(notice2.letterId)}"><div class="tp-flex"><b>${esc2(notice2.title)}</b><span class="tp-muted tp-push">${esc2(notice2.timeLabel)}</span></div><p>${esc2(notice2.body)}</p></button>`;
+}
+function renderReader(item, pageIndex) {
+  const pages = parseTimepostPages(item.markdown, item.title, item.dateLabel);
+  const total = Math.max(1, pages.length);
+  const idx = Math.max(0, Math.min(pageIndex, total - 1));
+  const page = pages[idx] || { heading: item.title, kicker: item.dateLabel, paragraphs: [], quote: "", sign: "" };
+  const stripArt = (item.kind === "monthly" ? idx % 2 === 0 : idx % 2 === 1) ? nightArt() : greenArt();
+  const kindLabel = item.kind === "monthly" ? "月小结" : "周小结";
+  const nextBtn = idx + 1 < total ? `<button type="button" data-tp-page="${idx + 1}">下一页 →</button>` : '<button type="button" data-tp-close>读完收起</button>';
+  return `<div class="tp-stage" data-tp-stage><div class="tp-flex"><span class="tp-muted">${kindLabel}　·　${esc2(item.dateLabel)}</span><button type="button" class="tp-close tp-push" data-tp-close>收起 ×</button></div><article class="tp-page tp-grain"><div class="tp-kicker">${esc2(page.kicker)}</div><h2>${esc2(page.heading)}</h2><div class="tp-strip">${stripArt}</div>` + page.paragraphs.map((p) => `<p>${esc2(p)}</p>`).join("") + (page.quote ? `<p class="tp-quote">${esc2(page.quote)}</p>` : "") + (page.sign ? `<p class="tp-sign">${esc2(page.sign)}</p>` : "") + `</article><div class="tp-flex tp-pnav"><button type="button" data-tp-page="${idx - 1}" ${idx === 0 ? "disabled" : ""}>← 上一页</button><span>${idx + 1} / ${total}</span>${nextBtn}</div></div>`;
+}
+function renderHome(delivery, prefs, showNoticePanel) {
+  const caps = detectNotificationCapabilities(typeof window !== "undefined" ? window : null);
+  const noticeHtml = renderNoticeBox(delivery, prefs, showNoticePanel);
+  const pairItems = delivery.visibleItems.filter((it2) => it2.kind !== "yearly");
+  const yearItem = delivery.visibleItems.find((it2) => it2.kind === "yearly");
+  const singleCls = pairItems.length === 1 ? " tp-single" : "";
+  const permText = !prefs.enabled ? "提醒已关" : caps.canUseSystemNotification ? "提醒已开" : "安静提醒";
+  const toggleBtn = prefs.enabled && delivery.visibleItems.length > 0 ? `<button type="button" class="tp-pill" data-tp-toggle-notice>${showNoticePanel ? "隐藏通知" : "看通知"}</button>` : "";
+  const subtitle = yearItem ? "日记里的周、月、年小结" : "日记里的周、月小结";
+  const greetBtn = yearItem ? '　·　<button type="button" data-tp-greet>模拟元旦首次打开</button>' : "";
+  return `<div class="tp-home"><div class="tp-flex tp-lead"><div><h1>时间来信</h1><span class="tp-muted">${subtitle}</span></div><div class="tp-controls">${toggleBtn}<button type="button" class="tp-pill" data-tp-toggle-pref aria-pressed="${prefs.enabled ? "true" : "false"}">${permText}</button></div></div><div class="tp-notice-box" ${noticeHtml ? "" : "hidden"}>${noticeHtml}</div>` + (pairItems.length ? `<div class="tp-pair${singleCls}">${pairItems.map(renderTile).join("")}</div>` : "") + (yearItem ? `<div class="tp-annual">${renderTile(yearItem)}</div>` : "") + `<div class="tp-smallline">拆过的信随时可重读${greetBtn}</div></div>`;
+}
+async function requestNotifyPermission(skip) {
+  if (skip || typeof window === "undefined") return;
+  const N = window.Notification;
+  if (typeof N?.requestPermission === "function" && N.permission === "default") {
+    try {
+      await N.requestPermission();
+    } catch {
+    }
+  }
+}
+function createRemoteSync(getOpts, getLocal, applyRemote) {
+  let syncing = false;
+  const fetcher = () => getOpts().stateFetcher || getOpts().fetcher || apiNetwork;
+  async function push() {
+    if (getOpts().remoteSync === false || syncing) return;
+    syncing = true;
+    try {
+      const { state: state2, prefs, prefsUpdatedAt } = getLocal();
+      const data2 = await fetcher()("/assistant/timepost-state", {
+        method: "POST",
+        silent: true,
+        headers: verifiedOwnerHeaders(),
+        body: { state: state2, prefs, prefsUpdatedAt }
+      });
+      if (data2) applyRemote(data2, false);
+    } catch {
+    } finally {
+      syncing = false;
+    }
+  }
+  async function pull() {
+    if (getOpts().remoteSync === false) return;
+    try {
+      const data2 = await fetcher()("/assistant/timepost-state", {
+        silent: true,
+        headers: verifiedOwnerHeaders()
+      });
+      if (!data2) return;
+      if (applyRemote(data2, true)) void push();
+    } catch {
+    }
+  }
+  return { push, pull };
+}
+function makeClickHandler(root2, ctx) {
+  return async (ev) => {
+    const btn2 = ev.target.closest("button");
+    if (!btn2 || !root2.contains(btn2)) return;
+    if (btn2.hasAttribute("data-tp-open")) {
+      const item = ctx.delivery()?.visibleItems.find((it2) => it2.letterId === btn2.getAttribute("data-tp-open"));
+      if (!item) return;
+      ctx.openItem(item);
+    } else if (btn2.hasAttribute("data-tp-close")) ctx.close();
+    else if (btn2.hasAttribute("data-tp-page")) ctx.turnPage(Number(btn2.getAttribute("data-tp-page")));
+    else if (btn2.hasAttribute("data-tp-toggle-notice")) ctx.toggleNotice();
+    else if (btn2.hasAttribute("data-tp-toggle-pref")) await ctx.togglePref();
+    else if (btn2.hasAttribute("data-tp-greet")) ctx.greet();
+    else if (btn2.hasAttribute("data-tp-unseal")) ctx.unseal();
+  };
+}
+function scheduleUnseal(root2, onDone) {
+  root2.querySelector("[data-tp-stage]")?.classList.add("tp-opening");
+  const reduced2 = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  setTimeout(onDone, reduced2 ? 0 : 660);
+}
+function initTimepostStore(opts) {
+  const keyOf = (t) => `${STORAGE_PREFIX}${t}:${String(opts.owner || "default")}`;
+  const state2 = mergeTimepostStates(createTimepostState(readStorageJson(keyOf("state"), null)), createTimepostState(opts.remoteState || null));
+  const saved = readStorageJson(keyOf("prefs"), null);
+  const prefs = normalizeNotificationPrefs(saved?.prefs || saved || opts.prefs || defaultNotificationPrefs());
+  return { keyOf, state: state2, prefs, prefsUpdatedAt: Number(saved?.updatedAt) || 0 };
+}
+function mountDiaryTimepost(container, initialOptions = {}) {
+  if (!container) return null;
+  ensureStyles();
+  let opts = { ...initialOptions };
+  const store = initTimepostStore(opts);
+  let tpState = store.state, prefs = store.prefs, prefsUpdatedAt = store.prefsUpdatedAt;
+  let activeView = null, showNoticePanel = false, lastDelivery = null;
+  const keyOf = (t) => `${STORAGE_PREFIX}${t}:${String(opts.owner || "default")}`;
+  const root2 = document.createElement("section");
+  root2.className = "tp-book";
+  root2.setAttribute("aria-label", "时间来信");
+  container.innerHTML = "";
+  container.appendChild(root2);
+  const remote = createRemoteSync(() => opts, () => ({ state: tpState, prefs, prefsUpdatedAt }), (data2, draw2) => {
+    const merged = mergeTimepostStates(tpState, data2.state);
+    const ahead = JSON.stringify(merged) !== JSON.stringify(createTimepostState(data2.state));
+    tpState = merged;
+    writeStorageJson(keyOf("state"), tpState);
+    const at2 = Number(data2.prefsUpdatedAt) || 0;
+    if (data2.prefs && at2 > prefsUpdatedAt) {
+      prefs = normalizeNotificationPrefs(data2.prefs);
+      prefsUpdatedAt = at2;
+      writeStorageJson(keyOf("prefs"), { prefs, updatedAt: at2 });
+    }
+    if (draw2) render2();
+    return ahead || prefsUpdatedAt > at2;
+  });
+  function render2() {
+    lastDelivery = evaluateTimepostDelivery({
+      nowMs: opts.nowMs ?? Date.now(),
+      weekly: opts.weekly || null,
+      monthly: opts.monthly || null,
+      yearly: opts.enableAnnual ? opts.yearly || null : null,
+      sundayDiaryReady: Boolean(opts.sundayDiaryReady),
+      enableAnnual: Boolean(opts.enableAnnual),
+      state: tpState,
+      prefs
+    });
+    root2.hidden = !lastDelivery.visibleItems.length;
+    if (root2.hidden) {
+      root2.innerHTML = "";
+      return;
+    }
+    root2.innerHTML = activeView ? activeView.mode === "greet" ? renderGreet(activeView.item) : renderReader(activeView.item, activeView.pageIndex) : renderHome(lastDelivery, prefs, showNoticePanel);
+  }
+  const saveState = () => {
+    writeStorageJson(keyOf("state"), tpState);
+    opts.onStateChange?.(tpState);
+    void remote.push();
+  };
+  const savePrefs = () => {
+    prefsUpdatedAt = opts.nowMs ?? Date.now();
+    writeStorageJson(keyOf("prefs"), { prefs, updatedAt: prefsUpdatedAt });
+    opts.onPrefsChange?.(prefs);
+    void remote.push();
+  };
+  const openGreet = (item) => {
+    activeView = { mode: "greet", item, pageIndex: 0 };
+    render2();
+  };
+  const openItem2 = (item, skip = false) => {
+    if (item.kind === "yearly" && !item.read && !skip) return openGreet(item);
+    const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || "web" };
+    tpState = markLetterNotified(markLetterRead(tpState, item.letterId, item.version, m), item.letterId, item.version, m);
+    saveState();
+    showNoticePanel = false;
+    activeView = { mode: "reader", item, pageIndex: 0 };
+    render2();
+  };
+  const onClick3 = makeClickHandler(root2, {
+    delivery: () => lastDelivery,
+    openItem: openItem2,
+    close: () => {
+      activeView = null;
+      render2();
+    },
+    turnPage: (n) => {
+      if (activeView) {
+        activeView = { ...activeView, pageIndex: n };
+        render2();
+      }
+    },
+    toggleNotice: () => {
+      showNoticePanel = !showNoticePanel;
+      render2();
+    },
+    togglePref: async () => {
+      prefs = { ...prefs, enabled: !prefs.enabled };
+      savePrefs();
+      if (!prefs.enabled) showNoticePanel = false;
+      else await requestNotifyPermission(opts.skipPermissionPrompt);
+      render2();
+    },
+    greet: () => {
+      const y = lastDelivery?.visibleItems.find((i) => i.kind === "yearly");
+      if (y) openGreet(y);
+    },
+    unseal: () => {
+      const t = activeView?.mode === "greet" && activeView.item;
+      if (t) scheduleUnseal(root2, () => activeView?.item === t && openItem2(t, 1));
+    }
+  });
+  const onKeydown = (ev) => {
+    if (ev.key === "Escape" && activeView) {
+      activeView = null;
+      render2();
+    }
+  };
+  const onOnline = () => {
+    void remote.pull();
+  };
+  root2.addEventListener("click", onClick3);
+  document.addEventListener("keydown", onKeydown);
+  if (typeof window !== "undefined") window.addEventListener("online", onOnline);
+  render2();
+  void remote.pull();
+  return {
+    syncRemote: remote.pull,
+    update(next = {}) {
+      opts = { ...opts, ...next };
+      if (next.remoteState) {
+        tpState = mergeTimepostStates(tpState, next.remoteState);
+        writeStorageJson(keyOf("state"), tpState);
+      }
+      render2();
+    },
+    destroy() {
+      root2.removeEventListener("click", onClick3);
+      document.removeEventListener("keydown", onKeydown);
+      if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
+      root2.remove();
+    },
+    getState: () => ({ state: tpState, prefs, prefsUpdatedAt, delivery: lastDelivery })
+  };
+}
+function targetSummaryPeriods(todayStr) {
+  const today2 = /^\d{4}-\d{2}-\d{2}$/.test(String(todayStr || "")) ? todayStr : beijingParts().dateStr;
+  const [y, m, d] = today2.split("-").map(Number);
+  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const prevMonday = shiftDateStr(shiftDateStr(today2, -((wd + 6) % 7)), -7);
+  const prevSunday = shiftDateStr(prevMonday, 6);
+  const py = m === 1 ? y - 1 : y;
+  const pm = m === 1 ? 12 : m - 1;
+  return { prevMonday, prevSunday, prevMonth: `${py}-${String(pm).padStart(2, "0")}`, prevYear: String(y - 1) };
+}
+async function fetchTimepostSummaries({ today: today2, fetcher = apiNetwork, signal: signal2, enableAnnual = true } = {}) {
+  const { prevMonday, prevSunday, prevMonth, prevYear } = targetSummaryPeriods(today2);
+  const reqOpts = { silent: true, signal: signal2, headers: verifiedOwnerHeaders() };
+  const safeGet = async (path3) => {
+    try {
+      return await fetcher(path3, reqOpts);
+    } catch {
+      return null;
+    }
+  };
+  let localSunday = false;
+  try {
+    localSunday = rowsOfDay(prevSunday).length > 0 || hasVoiceDay(prevSunday);
+  } catch {
+  }
+  const [wRaw, mRaw, lRaw, yRaw] = await Promise.all([
+    safeGet(`/assistant/weekly?week=${prevMonday}`),
+    safeGet(`/assistant/monthly?month=${prevMonth}`),
+    localSunday ? Promise.resolve(null) : safeGet(`/assistant/day-line?date=${prevSunday}`),
+    enableAnnual ? safeGet(`/assistant/yearly?year=${prevYear}`) : Promise.resolve(null)
+  ]);
+  const valid3 = (r) => r && Number(r.version) > 0 && typeof r.markdown === "string" && r.markdown.trim() ? r : null;
+  const lineReady = Boolean(lRaw && (Number(lRaw.version) > 0 || typeof lRaw.text === "string" && lRaw.text.trim()));
+  const sundayDiaryReady = localSunday || lineReady;
+  return { weekly: valid3(wRaw), monthly: valid3(mRaw), yearly: valid3(yRaw), sundayDiaryReady, prevMonday, prevSunday, prevMonth, prevYear };
+}
+function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
+  if (!diaryRoot) return null;
+  let controller = null;
+  let mountedSlot = null;
+  let fetchedKey = "";
+  let fetchedData = { weekly: null, monthly: null, yearly: null, sundayDiaryReady: false };
+  let inflight = null;
+  async function ensureFetched(detail2, baseOpts) {
+    if (baseOpts.autoFetch === false || baseOpts.weekly !== void 0 && baseOpts.monthly !== void 0 && baseOpts.yearly !== void 0) return;
+    const key = `${detail2.owner || ""}|${detail2.today || ""}`;
+    if (fetchedKey === key || inflight) return;
+    fetchedKey = key;
+    const job = inflight = fetchTimepostSummaries({
+      today: detail2.today,
+      fetcher: baseOpts.fetcher || apiNetwork,
+      enableAnnual: baseOpts.enableAnnual !== false
+    }).then((res) => {
+      if (fetchedKey !== key) return;
+      fetchedData = res;
+      if (controller) {
+        const ready = baseOpts.sundayDiaryReady !== void 0 ? baseOpts.sundayDiaryReady : res.sundayDiaryReady;
+        controller.update({ weekly: res.weekly, monthly: res.monthly, yearly: res.yearly, sundayDiaryReady: ready });
+      }
+    }).finally(() => {
+      if (inflight === job) inflight = null;
+    });
+    await job;
+  }
+  function sync(ev) {
+    const detail2 = ev?.detail || {};
+    const root2 = detail2.root || diaryRoot;
+    const slot = root2.querySelector('[data-dj-slot="timepost"], [data-dj-timepost]');
+    if (!slot) return;
+    if (detail2.mode && detail2.mode !== "list") {
+      slot.hidden = true;
+      return;
+    }
+    slot.hidden = false;
+    const baseOpts = typeof resolveOptions === "function" ? resolveOptions(detail2) || {} : resolveOptions || {};
+    const merged = {
+      owner: detail2.owner,
+      today: detail2.today,
+      enableAnnual: baseOpts.enableAnnual !== false,
+      weekly: baseOpts.weekly !== void 0 ? baseOpts.weekly : fetchedData.weekly,
+      monthly: baseOpts.monthly !== void 0 ? baseOpts.monthly : fetchedData.monthly,
+      yearly: baseOpts.yearly !== void 0 ? baseOpts.yearly : fetchedData.yearly,
+      sundayDiaryReady: baseOpts.sundayDiaryReady !== void 0 ? baseOpts.sundayDiaryReady : fetchedData.sundayDiaryReady,
+      ...baseOpts
+    };
+    if (controller && mountedSlot === slot) controller.update(merged);
+    else {
+      if (controller) controller.destroy();
+      mountedSlot = slot;
+      controller = mountDiaryTimepost(slot, merged);
+    }
+    void ensureFetched(detail2, baseOpts);
+  }
+  diaryRoot.addEventListener("diary:mounted", sync);
+  diaryRoot.addEventListener("diary:rendered", sync);
+  return {
+    sync,
+    getController: () => controller,
+    destroy() {
+      diaryRoot.removeEventListener("diary:mounted", sync);
+      diaryRoot.removeEventListener("diary:rendered", sync);
+      if (controller) controller.destroy();
+      controller = null;
+      mountedSlot = null;
+    }
+  };
+}
+function wireDiaryTimepost(doc = typeof document !== "undefined" ? document : null, resolveOptions = null) {
+  if (!doc) return null;
+  let boundRoot = null;
+  let bridge2 = null;
+  const ensureBound = (root2) => {
+    if (!root2 || root2 === boundRoot) return bridge2;
+    if (bridge2) bridge2.destroy();
+    boundRoot = root2;
+    bridge2 = attachDiaryTimepost(root2, resolveOptions);
+    return bridge2;
+  };
+  const existing = doc.querySelector("#diary");
+  if (existing) ensureBound(existing);
+  const onEvent = (ev) => {
+    const root2 = ev?.detail?.root || doc.querySelector("#diary");
+    if (root2) ensureBound(root2)?.sync(ev);
+  };
+  doc.addEventListener("diary:mounted", onEvent, true);
+  doc.addEventListener("diary:rendered", onEvent, true);
+  return {
+    getBridge: () => bridge2,
+    destroy() {
+      doc.removeEventListener("diary:mounted", onEvent, true);
+      doc.removeEventListener("diary:rendered", onEvent, true);
+      if (bridge2) bridge2.destroy();
+      bridge2 = null;
+      boundRoot = null;
+    }
+  };
+}
+
 // web/main.mjs
 init_skin();
 init_controller();
@@ -53129,5 +54021,6 @@ startSkin();
 startOfflineUI();
 installIconTips();
 registerEvents2();
+wireDiaryTimepost(document);
 startServiceWorker();
 init();

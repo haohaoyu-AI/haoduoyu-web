@@ -547,8 +547,12 @@ function drawView(view) {
     view.id = '';
   }
   restoreListPosition(view,data);
+  emitDiary(view, 'diary:rendered');
   return true;
 }
+const emitDiary = (view, name) => view.root.dispatchEvent(new CustomEvent(name, {
+  bubbles: true, detail: { root: view.root, today: view.today, month: view.month, mode: view.mode, owner: view.owner },
+}));
 // 收起过的那几块，画完再收。
 function foldBlocks(view) {
   for (const node of view.results.querySelectorAll('details[data-block]')) if (view.folded.has(node.dataset.block)) node.open = false;
@@ -1082,7 +1086,7 @@ export function mountDiary(signal) {
     view.warm = null;
     view.request?.abort(); // 整年预取这些读取一起停掉；保存不走这个信号，照样存完
   }, {once:true});
-  watchMidnight(view);
+  watchMidnight(view); emitDiary(view, 'diary:mounted');
   watchShown(() => current && active(current) && current.mode !== 'search' ? [current.mode === 'day' ? current.date : current.today] : []);
   view.field.addEventListener('input',event => { if (!event.isComposing) searchDiary(view); });
   view.field.addEventListener('compositionend',() => searchDiary(view));
