@@ -4,6 +4,7 @@ import {diaryActor} from './muse.mjs';
 import {beijingDay,shift} from './lib/time.mjs';
 import {validDate} from '../shared/drive-archive.mjs';
 import {markdownSections} from '../shared/diary-voice.mjs';
+import {createTimepostState,mergeTimepostStates,normalizeNotificationPrefs} from '../shared/diary-timepost.mjs';
 
 const reply=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
 const stale=()=>fail(409,'VERSION_CONFLICT','内容已更新，请刷新后再改');
@@ -94,6 +95,44 @@ export async function recordingDate(db,request,grant) {
     store.expectChange();
     store.audit('user:'+grant.userId,'diary.recording-date',id,{from:row.business_day,date,recorded});
     return {actor:diaryActor(grant),data:{id,date,recorded,version:version+1}};
+  });
+  return reply(result.data);
+}
+
+// 时间来信跨端状态同步（已读/已提醒去重与提醒开关）：复用已有 audit 表，零迁移、按账号隔离、幂等合并防旧状态覆盖。
+export async function timepostState(db,request,grant) {
+  const prefix='timepost:'+grant.userId+':';
+  const load=async store=>{
+    const row=await store.get('SELECT detail_json FROM audit WHERE id>=? AND id<? ORDER BY id DESC LIMIT 1',prefix,prefix+'~');
+    if(!row)return {state:createTimepostState(),prefs:normalizeNotificationPrefs(),prefsUpdatedAt:0,version:0};
+    const parsed=JSON.parse(row.detail_json);
+    return {
+      state:createTimepostState(parsed.state),
+      prefs:normalizeNotificationPrefs(parsed.prefs),
+      prefsUpdatedAt:Number(parsed.prefsUpdatedAt)||0,
+      version:Number(parsed.version)||0,
+    };
+  };
+  if(request.method==='GET')return reply(await load(storeFor(db)));
+  const body=await bodyFor(request);
+  if(!body||typeof body!=='object')throw fail(400,'INVALID_TIMEPOST_STATE','请核对时间来信同步数据');
+  const incomingState=createTimepostState(body.state);
+  const incomingPrefs=body.prefs?normalizeNotificationPrefs(body.prefs):null;
+  const incomingPrefsAt=Number(body.prefsUpdatedAt)||0;
+  const result=await mutate(db,async store=>{
+    const current=await load(store);
+    const mergedState=mergeTimepostStates(current.state,incomingState);
+    const useIncomingPrefs=Boolean(incomingPrefs&&(incomingPrefsAt>=current.prefsUpdatedAt||current.version===0));
+    const mergedPrefs=useIncomingPrefs?incomingPrefs:current.prefs;
+    const mergedPrefsAt=useIncomingPrefs?Math.max(incomingPrefsAt,current.prefsUpdatedAt):current.prefsUpdatedAt;
+    const unchanged=JSON.stringify(mergedState)===JSON.stringify(current.state)&&
+      JSON.stringify(mergedPrefs)===JSON.stringify(current.prefs)&&mergedPrefsAt===current.prefsUpdatedAt;
+    if(unchanged)return {replayed:true,data:current};
+    const next={state:mergedState,prefs:mergedPrefs,prefsUpdatedAt:mergedPrefsAt,version:current.version+1};
+    const id=prefix+String(next.version).padStart(12,'0');
+    store.queue('INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)',
+      id,'user:'+grant.userId,'diary.timepost-state',String(grant.userId),JSON.stringify(next),now());
+    return {actor:diaryActor(grant),data:next};
   });
   return reply(result.data);
 }
