@@ -11,6 +11,8 @@ import worker from '../dist/server/index.js';
 import { fixture } from './harness.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright');
+const hardTimeout = setTimeout(() => { console.error('real-worker-annual-e2e: TIMEOUT'); process.exit(1); }, 120000);
+hardTimeout.unref();
 const root = resolve(new URL('../', import.meta.url).pathname);
 const shotsDir = process.env.SHOTS || '';
 const mime = {
@@ -153,7 +155,9 @@ try {
 
   console.log('real-worker-annual-e2e: ALL PASSED', { yearlyCalls: requestLog.filter(r => r.includes('yearly')), stateCalls: requestLog.filter(r => r.includes('timepost-state')) });
 } finally {
-  if (browser) await browser.close();
-  server.close();
-  await app.close?.();
+  if (browser) await browser.close().catch(() => {});
+  server.closeAllConnections?.();
+  await new Promise(r => server.close(r));
+  await app.mf?.dispose?.().catch(() => {});
+  clearTimeout(hardTimeout);
 }
