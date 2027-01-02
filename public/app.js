@@ -18435,6 +18435,41 @@ var init_recording_import = __esm({
 });
 
 // web/recording-labels.mjs
+function suggestionOf(id2) {
+  if (!id2 || dismissedSuggestions.has(id2)) return "";
+  const raw = labelSuggestions.get(id2);
+  const list2 = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const own3 = labelsOf2(id2);
+  for (const entry of list2) {
+    const name = suggestionName(entry);
+    if (name && !own3.includes(name)) return name;
+  }
+  return "";
+}
+async function loadSuggestionFor(id2, headers3) {
+  if (!id2 || dismissedSuggestions.has(id2)) return "";
+  try {
+    const data2 = await api("/recordings/label-suggestions?id=" + encodeURIComponent(id2), {
+      headers: headers3,
+      cache: "no-store",
+      silent: true
+    });
+    const list2 = Array.isArray(data2?.suggestions) ? data2.suggestions : [];
+    if (list2.length) labelSuggestions.set(id2, list2);
+    else labelSuggestions.delete(id2);
+    return suggestionOf(id2);
+  } catch {
+    return suggestionOf(id2);
+  }
+}
+function tagColorOf(name) {
+  if (!name) return "#7b7468";
+  const preset = COMMON.indexOf(name);
+  if (preset >= 0) return TAG_PALETTE[preset % TAG_PALETTE.length];
+  let hash2 = 0;
+  for (const ch of String(name)) hash2 = hash2 * 31 + ch.codePointAt(0) >>> 0;
+  return TAG_PALETTE[hash2 % TAG_PALETTE.length];
+}
 function noteImportedRecording(id2) {
   if (id2) labelOriginsNoted.add(id2);
 }
@@ -18446,6 +18481,8 @@ function labelChoices() {
 function forgetLabels() {
   labels2 = /* @__PURE__ */ new Map();
   labelOrigins = /* @__PURE__ */ new Map();
+  labelSuggestions = /* @__PURE__ */ new Map();
+  dismissedSuggestions = /* @__PURE__ */ new Set();
   labelOriginsNoted = /* @__PURE__ */ new Set();
   loadedFor = "";
   labelsReadAt = 0;
@@ -18465,6 +18502,10 @@ async function loadLabels(owner3, headers3) {
   const fresh = Object.entries(data2?.items || {}).filter(([, names2]) => Array.isArray(names2) && names2.length);
   labels2 = new Map(fresh);
   labelOrigins = new Map(Object.entries(data2?.origins || {}));
+  labelSuggestions = new Map(Object.entries(data2?.suggestions || {}).filter(([, value]) => Boolean(value)));
+  if (Array.isArray(data2?.dismissed)) {
+    for (const id2 of data2.dismissed) if (typeof id2 === "string") dismissedSuggestions.add(id2);
+  }
   loadedFor = owner3;
   labelsReadAt = Date.now();
 }
@@ -18474,7 +18515,26 @@ async function saveLabels(id2, names2, headers3) {
   saves++;
   if (saved.labels.length) labels2.set(id2, saved.labels);
   else labels2.delete(id2);
+  const sug = suggestionOf(id2);
+  if (sug && saved.labels.includes(sug)) labelSuggestions.delete(id2);
   return saved.labels;
+}
+async function acceptSuggestion(id2, label, owner3, headers3) {
+  const name = String(label || suggestionOf(id2) || "").trim();
+  if (!id2 || !name) return labelsOf2(id2);
+  const saved = await changeLabels(id2, { add: name }, owner3, headers3);
+  labelSuggestions.delete(id2);
+  return saved;
+}
+async function dismissSuggestion(id2, label, headers3) {
+  if (!id2) return;
+  const name = String(label || suggestionOf(id2) || "").trim();
+  dismissedSuggestions.add(id2);
+  labelSuggestions.delete(id2);
+  try {
+    await apiNetwork("/recordings/label-suggestions/dismiss", { method: "POST", headers: headers3, body: { id: id2, label: name }, silent: true });
+  } catch {
+  }
 }
 async function changeLabels(id2, { add = "", remove = "" }, owner3, headers3) {
   if (loadedFor !== owner3 || labelsFailedFor === owner3 || Date.now() - labelsReadAt > LABEL_FRESH_MS) {
@@ -18490,19 +18550,281 @@ async function changeLabels(id2, { add = "", remove = "" }, owner3, headers3) {
   if (next.length === own3.length && next.every((item, at2) => item === own3[at2])) return own3;
   return saveLabels(id2, next, headers3);
 }
-var COMMON, LABEL_MAX, LABELS_PER_RECORDING, LABEL_FRESH_MS, labels2, labelOrigins, loadedFor, saves, labelsReadAt, labelsFailedFor, labelOriginsNoted, labelsOf2, importedRecording, labelsReady, labelsFailed;
+var COMMON, TAG_PALETTE, LABEL_MAX, LABELS_PER_RECORDING, LABEL_FRESH_MS, labels2, labelOrigins, labelSuggestions, dismissedSuggestions, loadedFor, saves, labelsReadAt, labelsFailedFor, labelOriginsNoted, labelsOf2, suggestionName, importedRecording, labelsReady, labelsFailed;
 var init_recording_labels = __esm({
   "web/recording-labels.mjs"() {
     init_api();
-    COMMON = ["会议", "上课", "采访", "电话", "灵感"];
+    COMMON = ["读书", "课程", "写作", "灵感", "复盘", "生活", "会议", "上课", "采访", "电话"];
+    TAG_PALETTE = ["#637e68", "#5f80a1", "#bb774c", "#c6a040", "#977491", "#76a8a2", "#8c6d53", "#6b7aa1", "#a06b7b", "#5d8a7a"];
     LABEL_MAX = 12, LABELS_PER_RECORDING = 6;
     LABEL_FRESH_MS = 5e3;
-    labels2 = /* @__PURE__ */ new Map(), labelOrigins = /* @__PURE__ */ new Map(), loadedFor = "", saves = 0, labelsReadAt = 0, labelsFailedFor = "";
+    labels2 = /* @__PURE__ */ new Map(), labelOrigins = /* @__PURE__ */ new Map(), labelSuggestions = /* @__PURE__ */ new Map(), dismissedSuggestions = /* @__PURE__ */ new Set();
+    loadedFor = "", saves = 0, labelsReadAt = 0, labelsFailedFor = "";
     labelOriginsNoted = /* @__PURE__ */ new Set();
     labelsOf2 = (id2) => labels2.get(id2) || [];
+    suggestionName = (entry) => typeof entry === "string" ? entry.trim() : entry && typeof entry.label === "string" ? entry.label.trim() : "";
     importedRecording = (id2) => labelOrigins.get(id2) === "import" || labelOriginsNoted.has(id2);
     labelsReady = (owner3) => loadedFor === owner3;
     labelsFailed = (owner3) => labelsFailedFor === owner3;
+  }
+});
+
+// web/recording-library-model.mjs
+function validDay2(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+function isoDayOf(item) {
+  if (validDay2(item?.date)) return item.date;
+  if (validDay2(item?.business_day)) return item.business_day;
+  if (typeof item?.started_at === "number" && Number.isFinite(item.started_at)) {
+    const d = new Date(item.started_at);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+  if (typeof item?.started_at === "string" && /^\d{4}-\d{2}-\d{2}/.test(item.started_at)) {
+    return item.started_at.slice(0, 10);
+  }
+  return "";
+}
+function clockOf(item) {
+  if (typeof item?.time === "string" && /^\d{2}:\d{2}/.test(item.time)) return item.time.slice(0, 5);
+  if (typeof item?.started_at === "number" && Number.isFinite(item.started_at)) {
+    const d = new Date(item.started_at);
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+  if (typeof item?.started_at === "string" && item.started_at.length >= 16) {
+    return item.started_at.slice(11, 16);
+  }
+  return "";
+}
+function formatDuration2(ms) {
+  const sec = Math.max(0, Math.round(Number(ms || 0) / 1e3));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor(sec % 3600 / 60);
+  const s = sec % 60;
+  return (h > 0 ? `${h}:` : "") + `${pad2(m)}:${pad2(s)}`;
+}
+function periodLabel(value) {
+  if (!value) return "全部年月";
+  if (value === UNDATED_KEY) return "日期未定";
+  if (/^\d{4}$/.test(value)) return `${value}年`;
+  if (/^\d{4}-\d{2}$/.test(value)) return `${value.slice(0, 4)}年${Number(value.slice(5, 7))}月`;
+  if (validDay2(value)) return `${value.slice(0, 4)}年${Number(value.slice(5, 7))}月${Number(value.slice(8, 10))}日`;
+  return value;
+}
+function dayHeading(day11, todayIso) {
+  if (!day11) return "日期未定";
+  if (todayIso && validDay2(todayIso)) {
+    if (day11 === todayIso) {
+      return `今天 · ${Number(day11.slice(5, 7))}月${Number(day11.slice(8, 10))}日`;
+    }
+    const t = /* @__PURE__ */ new Date(`${todayIso}T00:00:00Z`);
+    t.setUTCDate(t.getUTCDate() - 1);
+    const yesterday = t.toISOString().slice(0, 10);
+    if (day11 === yesterday) {
+      return `昨天 · ${Number(day11.slice(5, 7))}月${Number(day11.slice(8, 10))}日`;
+    }
+  }
+  return `${day11.slice(0, 4)}年${Number(day11.slice(5, 7))}月${Number(day11.slice(8, 10))}日`;
+}
+function shiftDaysIso(todayIso, deltaDays) {
+  const base = validDay2(todayIso) ? /* @__PURE__ */ new Date(`${todayIso}T00:00:00Z`) : /* @__PURE__ */ new Date();
+  base.setUTCDate(base.getUTCDate() + deltaDays);
+  return base.toISOString().slice(0, 10);
+}
+function normalizeHistoryItem(row) {
+  const playId2 = row?.play || row?.playId || "";
+  const id2 = row?.id || (playId2 ? `history:${playId2}` : "");
+  const day11 = validDay2(row?.date) ? row.date : "";
+  const title = row?.title || row?.original_title || row?.raw_title || "历史录音";
+  const originalTitle = row?.original_title || row?.raw_title || "";
+  const rawSource = row?.origin_source || row?.source || "";
+  const mappedSource = rawSource === "dedao" ? "dedao" : rawSource === "import" ? "import" : "haoduoyu";
+  return {
+    ...row,
+    id: id2,
+    mode: "long",
+    kind: "history",
+    isHistory: true,
+    date: day11,
+    business_day: day11,
+    title,
+    original_title: originalTitle && originalTitle !== title ? originalTitle : "",
+    duration_ms: Number(row?.duration_ms || 0),
+    source: mappedSource,
+    play: playId2,
+    extension: row?.extension || "",
+    status: row?.status || "done",
+    raw_date_hint: row?.raw_date_hint || "",
+    snippet: row?.snippet || row?.summary_preview || ""
+  };
+}
+function mergeLongRecordings(baseItems = [], historyItems = []) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of baseItems) {
+    if (!item || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    if (item.play) seen.add(`history:${item.play}`);
+    out.push(item);
+  }
+  for (const raw of historyItems) {
+    const item = raw?.isHistory ? raw : normalizeHistoryItem(raw);
+    if (!item.id || seen.has(item.id)) continue;
+    if (item.play && seen.has(item.play)) continue;
+    seen.add(item.id);
+    if (item.play) seen.add(item.play);
+    out.push(item);
+  }
+  return out.sort(compareRecordingDesc);
+}
+function compareRecordingDesc(a3, b) {
+  const da = isoDayOf(a3);
+  const db = isoDayOf(b);
+  if (da && !db) return -1;
+  if (!da && db) return 1;
+  if (da !== db) return db.localeCompare(da);
+  const ca = clockOf(a3);
+  const cb = clockOf(b);
+  if (ca !== cb) return cb.localeCompare(ca);
+  return String(b?.id || "").localeCompare(String(a3?.id || ""));
+}
+function originOfItem(item, importedFn = () => false) {
+  if (item?.source === "dedao") return "dedao";
+  if (item?.source === "import" || item?.imported || importedFn(item?.id)) return "import";
+  return "haoduoyu";
+}
+function originLabelOf(code) {
+  switch (code) {
+    case "dedao":
+      return "得到大脑";
+    case "import":
+      return "导入";
+    case "haoduoyu":
+      return "好多鱼";
+    default:
+      return code || "好多鱼";
+  }
+}
+function itemMatchesQuery(item, q, labels5 = []) {
+  if (!q) return true;
+  const needle = q.toLowerCase();
+  const fields4 = [
+    item?.title,
+    item?.original_title,
+    item?.raw_date_hint,
+    item?.snippet,
+    item?.summary,
+    item?.transcript,
+    item?.preview,
+    ...labels5
+  ];
+  return fields4.some((v) => typeof v === "string" && v.toLowerCase().includes(needle));
+}
+function findQuerySnippet(item, q) {
+  if (!q) return "";
+  const needle = q.toLowerCase();
+  for (const field2 of [item?.snippet, item?.summary, item?.transcript, item?.preview, item?.original_title]) {
+    if (typeof field2 !== "string" || !field2) continue;
+    const idx = field2.toLowerCase().indexOf(needle);
+    if (idx >= 0) {
+      const start = Math.max(0, idx - 14);
+      const end = Math.min(field2.length, idx + q.length + 28);
+      return (start > 0 ? "…" : "") + field2.slice(start, end) + (end < field2.length ? "…" : "");
+    }
+  }
+  return "";
+}
+function itemMatchesTags(item, selectedTags = [], labelsFn = () => []) {
+  if (!selectedTags || !selectedTags.length) return true;
+  const own3 = labelsFn(item.id) || [];
+  if (selectedTags.includes(UNTAGGED_KEY)) return own3.length === 0;
+  return selectedTags.every((tag3) => own3.includes(tag3));
+}
+function filterLibraryItems(items, options3 = {}) {
+  const {
+    mode = "long",
+    query = "",
+    source = "all",
+    date: date2 = "",
+    selectedTags = [],
+    recent30 = false,
+    todayIso = "",
+    labelsFn = () => [],
+    importedFn = () => false
+  } = options3;
+  const q = String(query || "").trim();
+  const cutoff = mode === "diary" && recent30 && !date2 && todayIso ? shiftDaysIso(todayIso, -29) : "";
+  return items.filter((item) => {
+    if (!item) return false;
+    if (mode === "long" && item.mode !== "long") return false;
+    if (mode === "diary" && item.mode !== "diary") return false;
+    if (source && source !== "all" && originOfItem(item, importedFn) !== source) return false;
+    const day11 = isoDayOf(item);
+    if (date2 === UNDATED_KEY) {
+      if (day11) return false;
+    } else if (date2) {
+      if (!day11 || !day11.startsWith(date2)) return false;
+    } else if (cutoff && day11 && day11 < cutoff) {
+      return false;
+    }
+    if (mode === "long" && !itemMatchesTags(item, selectedTags, labelsFn)) return false;
+    if (q && !itemMatchesQuery(item, q, labelsFn(item.id))) return false;
+    return true;
+  });
+}
+function computeDateFacets(items) {
+  const yearCounts = /* @__PURE__ */ new Map();
+  const monthCounts2 = /* @__PURE__ */ new Map();
+  let undated = 0;
+  for (const item of items) {
+    const day11 = isoDayOf(item);
+    if (!day11) {
+      undated++;
+      continue;
+    }
+    const y = day11.slice(0, 4);
+    const ym = day11.slice(0, 7);
+    yearCounts.set(y, (yearCounts.get(y) || 0) + 1);
+    monthCounts2.set(ym, (monthCounts2.get(ym) || 0) + 1);
+  }
+  const years = [...yearCounts.entries()].sort((a3, b) => b[0].localeCompare(a3[0])).map(([year, count3]) => ({ year, count: count3 }));
+  const monthsByYear = (year) => [...monthCounts2.entries()].filter(([ym]) => ym.startsWith(year + "-")).sort((a3, b) => b[0].localeCompare(a3[0])).map(([month, count3]) => ({ month, label: `${Number(month.slice(5, 7))}月`, count: count3 }));
+  return { total: items.length, years, monthsByYear, undated };
+}
+function computeTagFacets(items, knownTags = [], labelsFn = () => []) {
+  const counts = /* @__PURE__ */ new Map();
+  let untagged = 0;
+  for (const item of items) {
+    const own3 = labelsFn(item.id) || [];
+    if (!own3.length) {
+      untagged++;
+    } else {
+      for (const t of own3) counts.set(t, (counts.get(t) || 0) + 1);
+    }
+  }
+  const ordered3 = [.../* @__PURE__ */ new Set([...knownTags, ...counts.keys()])].filter((name) => (counts.get(name) || 0) > 0 || knownTags.includes(name)).map((name) => ({ name, count: counts.get(name) || 0 }));
+  return { total: items.length, tags: ordered3, untagged };
+}
+function computeDiaryMonths(items) {
+  const set = /* @__PURE__ */ new Set();
+  for (const item of items) {
+    const day11 = isoDayOf(item);
+    if (day11) set.add(day11.slice(0, 7));
+  }
+  return [...set].sort((a3, b) => b.localeCompare(a3));
+}
+function computeSourceFacets(items, importedFn = () => false) {
+  const set = /* @__PURE__ */ new Set();
+  for (const item of items) set.add(originOfItem(item, importedFn));
+  const order = ["haoduoyu", "dedao", "import"];
+  return order.filter((code) => set.has(code)).map((code) => ({ code, label: originLabelOf(code) }));
+}
+var UNTAGGED_KEY, UNDATED_KEY, pad2;
+var init_recording_library_model = __esm({
+  "web/recording-library-model.mjs"() {
+    UNTAGGED_KEY = "__untagged__";
+    UNDATED_KEY = "__undated__";
+    pad2 = (n) => String(n).padStart(2, "0");
   }
 });
 
@@ -19390,6 +19712,7 @@ var init_workbench = __esm({
 // web/recording-library.mjs
 var recording_library_exports = {};
 __export(recording_library_exports, {
+  dismissRecordingLabelSuggestion: () => dismissRecordingLabelSuggestion,
   install: () => install,
   openNoteRecording: () => openNoteRecording,
   openRecording: () => openRecording,
@@ -19410,6 +19733,18 @@ function checkLibraryOwner() {
     Object.assign(ui, {
       days: [],
       archive: [],
+      historyItems: [],
+      historyNext: null,
+      historyLoaded: false,
+      historyLoading: false,
+      historyQueryKey: "",
+      filter: "long",
+      browseBy: "date",
+      selectedDate: "",
+      selectedTags: [],
+      diaryMonth: "",
+      diaryEarlier: false,
+      pop: "",
       label: "",
       labelEdit: "",
       labelAt: "",
@@ -19482,7 +19817,7 @@ function playerClock(ms) {
   if (h) return h + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
   return m + ":" + String(s).padStart(2, "0");
 }
-function formatDuration2(ms) {
+function formatDuration3(ms) {
   const seconds = Math.max(0, Math.round((Number(ms) || 0) / 1e3));
   const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60, s = seconds % 60;
   if (h) return h + "小时" + (m ? m + "分" : "");
@@ -19491,7 +19826,7 @@ function formatDuration2(ms) {
   return s + "秒";
 }
 function durationSuffix(ms, separator) {
-  return Number.isFinite(ms) && ms > 0 ? separator + esc(formatDuration2(ms)) : "";
+  return Number.isFinite(ms) && ms > 0 ? separator + esc(formatDuration3(ms)) : "";
 }
 function stampToSeconds(at2) {
   const parts2 = String(at2 || "").split(":").map(Number);
@@ -19622,7 +19957,7 @@ function allItems() {
   return libraryDays().flatMap((day11) => day11.items || []);
 }
 function findItem(id2) {
-  return visibleGroups().flatMap((day11) => day11.items).find((item) => item.id === id2) || allItems().find((item) => item.id === id2) || null;
+  return visibleGroups().flatMap((day11) => day11.items).find((item) => item.id === id2) || ui.historyItems.find((item) => item.id === id2) || allItems().find((item) => item.id === id2) || null;
 }
 function itemTitle(item) {
   if (item.title) return item.title;
@@ -19814,30 +20149,31 @@ function paintShell(section) {
   closeHistory(section.querySelector?.(".rl-history"), true);
   section.classList.toggle("is-wide", wide());
   section.innerHTML = `<div class="rl-lib${state.diaryPage ? " rl-archive" : ""}">
-    ${state.diaryPage ? archiveTools() : `
-    <div class="rl-toolbar">
-      ${kindFilters()}${importButton()}
-      <input class="input rl-search" placeholder="搜标题和原文" aria-label="搜标题和原文" value="${esc(ui.query)}">
-      ${state.me?.login ? `<select class="input rl-source" aria-label="录音来源">${sourceOptions()}</select>` : ""}
-    </div>`}
-    ${state.historyRecordings ? '<section class="rl-history" aria-label="历史录音" hidden></section>' : ""}
-    <div class="rl-label-filter" role="group" aria-label="按标签筛选" hidden></div>
+    <div class="rl-top-bar">
+      <div class="rl-top-head"><strong class="rl-brand">录音库</strong>${importButton()}</div>
+      ${kindFilters()}
+    </div>
     <div class="rl-label-problem" role="status" hidden></div>
     <div class="rl-lecture-slot"></div>
-    <div class="rl-body"><div class="rl-list"></div><div class="rl-pane"></div></div>
-    <p class="rl-foot"></p>
-    <p class="rl-quiet"></p>
+    <div class="rl-body">
+      <aside class="rl-rail" aria-label="录音库筛选栏" hidden></aside>
+      <div class="rl-main">
+        <label class="rl-search-box">${icon2("search", 16)}
+          <input type="search" class="rl-search" maxlength="60" placeholder="搜标题、标签或说过的话" aria-label="搜标题、标签或说过的话" value="${esc(ui.query)}">
+        </label>
+        <div class="rl-compact-tags" role="group" aria-label="按标签筛选" hidden></div>
+        <div class="rl-tools-row"></div>
+        <div class="rl-pop-panel" hidden></div>
+        <div class="rl-period-info" hidden></div>
+        <div class="rl-list"></div>
+        <div class="rl-list-more"></div>
+        <p class="rl-foot"></p>
+        <p class="rl-quiet"></p>
+      </div>
+      <div class="rl-pane"></div>
+    </div>
   </div>`;
   transferWatch();
-  section.querySelector("select")?.addEventListener("change", (event) => {
-    ui.source = event.target.value;
-    transferPaintButton();
-    event.target.classList.toggle("is-on", ui.source !== "all");
-    ui.label = "";
-    ui.labelEdit = "";
-    clearSelection();
-    paintList();
-  });
   section.querySelector(".rl-import-file")?.addEventListener("change", (event) => {
     const files = [...event.target.files];
     event.target.value = "";
@@ -19846,19 +20182,42 @@ function paintShell(section) {
   section.querySelector(".rl-search").addEventListener("input", (event) => {
     ++ticket;
     ui.query = event.target.value;
+    ui.pop = "";
     if (state.diaryPage) clearSelection();
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       ui.before = "";
+      ui.historyQueryKey = "";
       void refresh(false);
     }, 300);
+  });
+  section.querySelector(".rl-pop-panel")?.addEventListener("change", (event) => {
+    const sel = event.target.closest(".rl-diary-month-select");
+    if (sel) {
+      ui.diaryMonth = sel.value;
+      paintList(false);
+    }
   });
 }
 function searchLibrary(query) {
   ++ticket;
   clearTimeout(searchTimer);
   clearSelection();
-  Object.assign(ui, { filter: "all", source: "all", label: "", query: String(query).slice(0, 40), deleted: false, before: "", days: [], loaded: false });
+  Object.assign(ui, {
+    filter: "long",
+    browseBy: "date",
+    selectedDate: "",
+    selectedTags: [],
+    pop: "",
+    source: "all",
+    label: "",
+    query: String(query).slice(0, 60),
+    deleted: false,
+    before: "",
+    days: [],
+    historyQueryKey: "",
+    loaded: false
+  });
   badgeStarted = false;
   delete libraryRoot()?.dataset.rlReady;
 }
@@ -19974,13 +20333,176 @@ function clearSelection() {
   ui.detail = null;
   paneKey = "";
 }
-function visibleGroups(label = ui.label) {
+function allModeItems(mode = ui.filter) {
   const days2 = libraryDays();
-  if (ui.deleted) return days2;
-  const groups = state.diaryPage ? recordingGroups(days2, ui.archive, ui.source === "import" ? "haoduoyu" : ui.source, ui.filter) : days2;
-  return groups.map((group) => ({ ...group, items: group.items.filter(
-    (item) => !item.pendingKind && (["diary", "long"].includes(item.mode) || savedNoteCopy(item)) && (ui.filter === "all" || item.mode === ui.filter) && (ui.source === "all" || recordingOrigin(item) === ui.source) && (!label || labelsOf2(item.id).includes(label))
-  ) })).filter((group) => group.items.length);
+  if (ui.deleted) return days2.flatMap((g2) => g2.items || []);
+  const groups = state.diaryPage ? recordingGroups(days2, ui.archive, "all", mode) : days2;
+  const base = groups.flatMap((g2) => g2.items || []).filter(
+    (item) => !item.pendingKind && (item.mode === mode || mode === "long" && savedNoteCopy(item))
+  );
+  if (mode === "long" && ui.historyItems.length) {
+    return mergeLongRecordings(base, ui.historyItems);
+  }
+  return base;
+}
+function visibleItems() {
+  const mode = ui.filter === "diary" ? "diary" : "long";
+  const rows2 = allModeItems(mode);
+  if (ui.deleted) return rows2;
+  return filterLibraryItems(rows2, {
+    mode,
+    query: ui.query,
+    source: ui.source,
+    date: ui.selectedDate,
+    selectedTags: ui.selectedTags,
+    recent30: mode === "diary" && !ui.diaryEarlier && !ui.selectedDate,
+    todayIso: dailyNotesToday(),
+    labelsFn: labelsOf2,
+    importedFn: importedRecording
+  });
+}
+function visibleGroups() {
+  const hits = visibleItems();
+  const byDay = /* @__PURE__ */ new Map();
+  for (const item of hits) {
+    const day11 = isoDayOf(item);
+    if (!byDay.has(day11)) byDay.set(day11, []);
+    byDay.get(day11).push(item);
+  }
+  return [...byDay.entries()].map(([day11, items]) => ({ day: day11, items }));
+}
+function historyQuerySignature() {
+  return JSON.stringify([ui.query.trim(), ui.selectedDate === UNDATED_KEY ? "pending" : ui.selectedDate]);
+}
+async function loadHistoryPage(append = false) {
+  if (!state.historyRecordings || !state.me?.login || ui.deleted || ui.historyLoading) return;
+  const sig = historyQuerySignature();
+  if (!append && ui.historyLoaded && ui.historyQueryKey === sig) return;
+  const owner3 = recordingOwner();
+  ui.historyLoading = true;
+  try {
+    const params = new URLSearchParams();
+    const q = ui.query.trim();
+    if (q) params.set("q", q);
+    if (ui.selectedDate === UNDATED_KEY) {
+      params.set("pending", "1");
+    } else if (/^\d{4}$/.test(ui.selectedDate)) {
+      params.set("from", `${ui.selectedDate}-01-01`);
+      params.set("to", `${ui.selectedDate}-12-31`);
+    } else if (/^\d{4}-\d{2}$/.test(ui.selectedDate)) {
+      const y = Number(ui.selectedDate.slice(0, 4)), m = Number(ui.selectedDate.slice(5, 7));
+      const last2 = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+      params.set("from", `${ui.selectedDate}-01`);
+      params.set("to", last2);
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(ui.selectedDate)) {
+      params.set("from", ui.selectedDate);
+      params.set("to", ui.selectedDate);
+    }
+    if (append && ui.historyNext != null) params.set("offset", String(ui.historyNext));
+    const data2 = await api("/history-recordings" + (params.toString() ? "?" + params : ""), {
+      headers: authHeaders(),
+      cache: "no-store",
+      silent: true
+    });
+    if (owner3 !== recordingOwner()) return;
+    const incoming = (data2?.items || []).map(normalizeHistoryItem);
+    ui.historyItems = append ? mergeLongRecordings(ui.historyItems, incoming) : incoming;
+    ui.historyNext = data2?.next ?? null;
+    ui.historyLoaded = true;
+    ui.historyQueryKey = sig;
+    paintList(false);
+  } catch {
+  } finally {
+    ui.historyLoading = false;
+  }
+}
+function renderDateRail(rows2) {
+  const facets = computeDateFacets(rows2);
+  const year = /^\d{4}/.test(ui.selectedDate) ? ui.selectedDate.slice(0, 4) : "";
+  const months = year ? facets.monthsByYear(year) : [];
+  const btn2 = (value, label, count3, on2) => `<button type="button" class="rl-facet-btn${on2 ? " is-on" : ""}" data-rl-action="pick-date" data-date="${esc(value)}" aria-pressed="${on2}">
+      <span>${esc(label)}</span><small>${count3}条</small></button>`;
+  return `<div class="rl-archive-nav">
+    <div class="rl-archive-head"><b>按年月找</b>
+      <button type="button" class="rl-link-btn" data-rl-action="pick-date" data-date="">全部 ${facets.total} 条</button>
+    </div>
+    <div class="rl-years">${facets.years.map((y) => btn2(y.year, `${y.year}年`, y.count, y.year === year)).join("")}
+      ${facets.undated ? btn2(UNDATED_KEY, "日期未定", facets.undated, ui.selectedDate === UNDATED_KEY) : ""}
+    </div>
+    ${year ? `<div class="rl-rail-muted">${esc(year)} 年 · 有录音的月份</div>
+      <div class="rl-months">${btn2(year, "全年", facets.years.find((y) => y.year === year)?.count || 0, ui.selectedDate === year)}
+        ${months.map((m) => btn2(m.month, m.label, m.count, ui.selectedDate === m.month)).join("")}
+      </div>` : ""}
+  </div>`;
+}
+function renderTagNav(rows2) {
+  const facets = computeTagFacets(rows2, labelChoices(), labelsOf2);
+  const allOn = !ui.selectedTags.length;
+  const untaggedOn = ui.selectedTags.includes(UNTAGGED_KEY);
+  const dot = (color) => `<i class="rl-dot" style="--c:${esc(color)}"></i>`;
+  return `<div class="rl-tags-nav">
+    <button type="button" class="rl-tag-pill${allOn ? " is-on" : ""}" data-rl-action="pick-tag" data-tag="" aria-pressed="${allOn}">
+      ${dot("#7b7468")}<span>全部</span><small>${facets.total}</small>
+    </button>
+    ${facets.tags.filter((t) => t.count > 0 || ui.selectedTags.includes(t.name)).map((t) => {
+    const on2 = ui.selectedTags.includes(t.name);
+    return `<button type="button" class="rl-tag-pill${on2 ? " is-on" : ""}" data-rl-action="pick-tag" data-tag="${esc(t.name)}" aria-pressed="${on2}">
+        ${dot(tagColorOf(t.name))}<span>${esc(t.name)}</span><small>${t.count}</small>
+      </button>`;
+  }).join("")}
+    <button type="button" class="rl-tag-pill rl-tag-untagged${untaggedOn ? " is-on" : ""}"
+      data-rl-action="pick-tag" data-tag="${UNTAGGED_KEY}" aria-pressed="${untaggedOn}">
+      ${dot("#c5bfb1")}<span>未标注</span><small>${facets.untagged}</small>
+    </button>
+  </div>`;
+}
+function renderDiaryCalendar(rows2) {
+  const months = computeDiaryMonths(rows2);
+  const fallbackMonth = (dailyNotesToday() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)).slice(0, 7);
+  const activeMonth = ui.diaryMonth && months.includes(ui.diaryMonth) ? ui.diaryMonth : months[0] || fallbackMonth;
+  ui.diaryMonth = activeMonth;
+  const [y, m] = activeMonth.split("-").map(Number);
+  const activeDays = new Set(rows2.map(isoDayOf).filter((d) => d.startsWith(activeMonth)));
+  const firstDow = (new Date(y, m - 1, 1).getDay() + 6) % 7;
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const options3 = [.../* @__PURE__ */ new Set([activeMonth, ...months])].map((ym) => `<option value="${esc(ym)}"${ym === activeMonth ? " selected" : ""}>${esc(ym)}</option>`).join("");
+  let cells = ["一", "二", "三", "四", "五", "六", "日"].map((d) => `<span class="rl-cal-head">${d}</span>`).join("");
+  cells += "<span></span>".repeat(firstDow);
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso4 = `${activeMonth}-${String(d).padStart(2, "0")}`;
+    if (activeDays.has(iso4)) {
+      const on2 = ui.selectedDate === iso4 ? " is-on" : "";
+      cells += `<button type="button" class="rl-cal-day${on2}" data-rl-action="pick-date" data-date="${iso4}">${d}</button>`;
+    } else {
+      cells += `<span>${d}</span>`;
+    }
+  }
+  return `<div class="rl-pop">
+    <div class="rl-pop-row">
+      <select class="rl-diary-month-select" aria-label="选择年月">${options3}</select>
+      <button type="button" class="rl-link-btn" data-rl-action="pick-date" data-date="">最近30天</button>
+      <button type="button" class="rl-link-btn" data-rl-action="diary-month-pick" data-month="${esc(activeMonth)}">整月</button>
+    </div>
+    <div class="rl-cal-grid">${cells}</div>
+    <small class="rl-cal-hint">着色日期有录音，点年月可跳到往年</small>
+  </div>`;
+}
+function renderPopPanel(rows2, mode, desktop) {
+  if (!ui.pop) return "";
+  if (ui.pop === "filter") {
+    const sources = computeSourceFacets(rows2, importedRecording);
+    const chip = (code, label) => {
+      const on2 = ui.source === code;
+      return `<button type="button" class="rl-chip${on2 ? " is-on" : ""}" data-rl-action="pick-source" data-source="${esc(code)}" aria-pressed="${on2}">${esc(label)}</button>`;
+    };
+    return `<div class="rl-pop"><div class="rl-pop-title">录音来源</div>
+      <div class="rl-pop-row">${chip("all", "全部")}${sources.map((s) => chip(s.code, s.label)).join("")}</div></div>`;
+  }
+  if (ui.pop === "date") {
+    if (mode === "diary") return renderDiaryCalendar(rows2);
+    if (!desktop) return `<div class="rl-pop">${renderDateRail(rows2)}</div>`;
+  }
+  return "";
 }
 function recoveryCards(items, desktop, open) {
   if (ui.deleted || ui.query || !["all", "haoduoyu"].includes(ui.source)) return "";
@@ -19989,58 +20511,115 @@ function recoveryCards(items, desktop, open) {
   return `<details class="rl-recovery" ${open ? "open" : ""}><summary>需要处理的录音 · ${pending.length}</summary>
     ${pending.map((item) => cardHtml(item, desktop)).join("")}</details>`;
 }
-function groupHtml(groups, desktop) {
-  let lastMonth = "";
-  return groups.map(({ day: day11, items, label }) => {
-    const month = day11 ? day11.slice(0, 4) + "年" + Number(day11.slice(5, 7)) + "月" : "没日期";
-    const newMonth = !label && lastMonth !== month;
-    lastMonth = label ? "" : month;
-    const heading3 = (newMonth ? `<div class="rl-month">${esc(month)}</div>` : "") + (day11 ? `<div class="rl-day">${esc(label || monthDay(day11) + " " + weekday(day11))}</div>` : "");
-    return heading3 + items.map((item) => cardHtml(item, desktop)).join("");
+function groupHtml(hits, mode, desktop) {
+  const today2 = dailyNotesToday();
+  const groupByTag = mode === "long" && ui.browseBy === "tag";
+  let prev = "";
+  return hits.map((item) => {
+    const day11 = isoDayOf(item);
+    let heading3 = "";
+    if (!groupByTag) {
+      if (mode === "long") {
+        const key = day11 ? day11.slice(0, 7) : UNDATED_KEY;
+        if (key !== prev) {
+          const count3 = hits.filter((v) => (isoDayOf(v) ? isoDayOf(v).slice(0, 7) : UNDATED_KEY) === key).length;
+          heading3 = `<h3 class="rl-day">${esc(periodLabel(key))} · ${count3} 条</h3>`;
+          prev = key;
+        }
+      } else {
+        if (day11 !== prev) {
+          heading3 = `<h3 class="rl-day">${esc(dayHeading(day11, today2))}</h3>`;
+          prev = day11;
+        }
+      }
+    }
+    return heading3 + cardHtml(item, desktop);
   }).join("");
+}
+function paintLibraryControls(root2, mode, modeRows, hits, showRail) {
+  root2.querySelectorAll(".rl-kind-tabs [data-mode]").forEach((button3) => {
+    button3.setAttribute("aria-pressed", String(button3.dataset.mode === mode));
+  });
+  const browseSwitch = root2.querySelector(".rl-browse-switch");
+  if (browseSwitch) {
+    browseSwitch.hidden = mode === "diary" || ui.deleted;
+    browseSwitch.querySelectorAll("[data-by]").forEach((btn2) => {
+      btn2.setAttribute("aria-pressed", String(btn2.dataset.by === ui.browseBy));
+    });
+  }
+  const rail = root2.querySelector(".rl-rail");
+  if (rail) {
+    rail.hidden = !showRail;
+    rail.innerHTML = showRail ? ui.browseBy === "tag" ? renderTagNav(modeRows) : renderDateRail(modeRows) : "";
+  }
+  const compact2 = root2.querySelector(".rl-compact-tags");
+  if (compact2) {
+    const showCompact = !showRail && mode === "long" && ui.browseBy === "tag" && !ui.deleted;
+    compact2.hidden = !showCompact;
+    compact2.innerHTML = showCompact ? renderTagNav(modeRows) : "";
+  }
+  const tools2 = root2.querySelector(".rl-tools-row");
+  if (tools2) {
+    const sourceText = ui.source === "all" ? "筛选" : originLabelOf(ui.source);
+    let leftHtml = "";
+    if (mode === "long" && ui.browseBy === "tag") {
+      const labelTitle = !ui.selectedTags.length ? "全部" : ui.selectedTags.includes(UNTAGGED_KEY) ? "未标注" : ui.selectedTags.join(" + ");
+      leftHtml = `<strong>${esc(labelTitle)} <small>· ${hits.length} 条</small></strong>`;
+    } else if (showRail) {
+      leftHtml = `<span class="rl-tools-muted">${esc(periodLabel(ui.selectedDate))} · ${hits.length} 条</span>`;
+    } else {
+      const dateText = mode === "diary" ? ui.selectedDate ? periodLabel(ui.selectedDate) : ui.diaryEarlier ? "全部日期" : "最近30天" : periodLabel(ui.selectedDate);
+      leftHtml = `<button type="button" class="rl-tool-btn" data-rl-action="toggle-pop" data-pop="date">▦ ${esc(dateText)} ﹀</button>`;
+    }
+    const activeCls = ui.source !== "all" ? " is-active" : "";
+    tools2.innerHTML = `${leftHtml}<button type="button" class="rl-tool-btn${activeCls}" data-rl-action="toggle-pop" data-pop="filter">${esc(sourceText)} ≡</button>`;
+  }
+  const popPanel = root2.querySelector(".rl-pop-panel");
+  if (popPanel) {
+    if (showRail && ui.pop === "date") ui.pop = "";
+    const popHtml = renderPopPanel(modeRows, mode, showRail);
+    popPanel.hidden = !popHtml;
+    popPanel.innerHTML = popHtml;
+  }
+  const periodInfo = root2.querySelector(".rl-period-info");
+  if (periodInfo) {
+    const showPeriod = mode === "diary" && !ui.selectedDate && !ui.deleted;
+    periodInfo.hidden = !showPeriod;
+    if (showPeriod) {
+      const today2 = dailyNotesToday() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      const start = shiftDaysIso(today2, -29);
+      periodInfo.textContent = ui.diaryEarlier ? `包含更早的日记录音 · 共 ${hits.length} 条` : `${periodLabel(start)} — ${periodLabel(today2)}`;
+    }
+  }
 }
 function paintList(withDetail = true) {
   const root2 = libraryRoot();
   const list2 = root2?.querySelector(".rl-list");
   if (!list2) return;
-  root2.classList.toggle("is-wide", wide());
-  const items = allItems();
-  const recovery = recoveryCards(items, wide(), list2.querySelector?.(".rl-recovery")?.open);
-  const history2 = root2.querySelector(".rl-history");
-  if (ui.filter === "history" && !history2) ui.filter = "all";
-  if (history2 && history2.hidden === (ui.filter === "history")) {
-    history2.hidden = ui.filter !== "history";
-    history2.parentElement.classList.toggle("show-history", !history2.hidden);
-    if (history2.hidden) closeHistory(history2, true);
-    else {
-      const owner3 = voiceOwner(), epoch2 = runtime.sessionEpoch;
-      showHistory(history2, { api, esc, recClock, wholeAudio, saveAudio, toast: toast2, allowed: () => state.historyRecordings && state.diaryPage && owner3 && owner3 === voiceOwner() && epoch2 === runtime.sessionEpoch });
-    }
-  }
-  root2.querySelectorAll(".rl-kind-tabs [data-mode]").forEach((button3) => {
-    button3.setAttribute("aria-pressed", String(button3.dataset.mode === ui.filter));
-  });
-  const toggle2 = root2.querySelector(".rl-filter-toggle");
-  if (toggle2) toggle2.textContent = ui.source === "all" && ui.filter === "all" ? "筛选" : "已筛选";
   const desktop = wide();
-  paintLabelFilter(root2);
-  const groups = visibleGroups();
+  const mode = ui.filter === "diary" ? "diary" : "long";
+  const showRail = desktop && mode === "long" && !ui.deleted;
+  root2.classList.toggle("is-wide", desktop);
+  root2.querySelector(".rl-body")?.classList.toggle("has-rail", showRail);
+  const items = allItems();
+  const recovery = recoveryCards(items, desktop, list2.querySelector?.(".rl-recovery")?.open);
+  const modeRows = allModeItems(mode);
+  const hits = visibleItems();
+  paintLibraryControls(root2, mode, modeRows, hits, showRail);
+  paintLabelProblem(root2);
   let html;
   if (!ui.loaded && !phoneRows.length) {
     html = '<p class="rl-note hdy-wait" role="status">正在读取录音库…</p>';
   } else if (ui.deleted && ui.readError) {
     html = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
-  } else if (state.diaryPage && !ui.deleted) {
-    html = groupHtml(groups, desktop) + recovery || '<p class="rl-note">没有找到这样的录音。</p>';
-    if (ui.archiveError) html += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
-  } else if (!groups.length && !recovery) {
-    html = `<p class="rl-note">${ui.deleted ? "最近删除里是空的。" : ui.query ? "没有找到这样的录音。" : "还没有录音。"}</p>`;
+  } else if (!hits.length && !recovery) {
+    const hasFilter = !ui.deleted && (ui.query || ui.selectedDate || ui.selectedTags.length || ui.source !== "all");
+    html = `<div class="rl-empty"><p class="rl-note">${ui.deleted ? "最近删除里是空的。" : "没有匹配的录音"}</p>` + (hasFilter ? '<button type="button" class="rl-link-btn" data-rl-action="clear-filters">清空条件</button>' : "") + "</div>";
   } else {
-    html = groups.map((day11) => {
-      const visible3 = day11.items || [];
-      if (!visible3.length) return "";
-      return `<div class="rl-day">${esc(day11.label || day11.day)}</div>` + visible3.map((item) => cardHtml(item, desktop)).join("");
-    }).join("") + recovery;
+    html = groupHtml(hits, mode, desktop) + recovery;
+    if (ui.archiveError && state.diaryPage && !ui.deleted) {
+      html += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
+    }
   }
   if (!list2.querySelector?.(".rl-label-new") || recordingListHtml !== html) {
     keepLabelTyping(list2, () => {
@@ -20050,10 +20629,22 @@ function paintList(withDetail = true) {
   }
   recordingListHtml = html;
   syncListPlayback();
+  const listMore = root2.querySelector(".rl-list-more");
+  if (listMore) {
+    const buttons = [];
+    if (mode === "diary" && !ui.selectedDate && !ui.diaryEarlier && !ui.deleted) {
+      buttons.push('<button type="button" class="rl-link-btn" data-rl-action="diary-earlier">查看更早的录音 ↓</button>');
+    }
+    if (mode === "long" && ui.historyNext != null && !ui.deleted) {
+      const dis = ui.historyLoading ? " disabled" : "";
+      const label = ui.historyLoading ? "正在加载更多历史录音…" : "加载更多历史录音 ↓";
+      buttons.push(`<button type="button" class="rl-link-btn" data-rl-action="history-more"${dis}>${label}</button>`);
+    }
+    listMore.innerHTML = buttons.join(" ");
+  }
   const foot = root2.querySelector(".rl-foot");
   if (foot) {
-    if (state.diaryPage) foot.innerHTML = ui.more && ui.source !== "dedao" && !ui.deleted ? '<button type="button" class="btn text" data-rl-action="more">更早的网站录音</button>' : "";
-    else foot.innerHTML = ui.deleted ? "" : `只显示最近 30 天${ui.more ? ' · <button type="button" class="btn text" data-rl-action="more">更早的往下翻</button>' : " · 更早的往下翻"}`;
+    foot.innerHTML = ui.more && !ui.deleted ? '<button type="button" class="btn text" data-rl-action="more">加载更多网站录音</button>' : "";
   }
   const quiet = root2.querySelector(".rl-quiet");
   if (quiet) {
@@ -20063,20 +20654,13 @@ function paintList(withDetail = true) {
   if (withDetail) paintPane();
 }
 function listMeta(item) {
-  return [
-    item.started_at ? clock2(item.started_at) : "",
-    recordingOrigin(item) === "import" ? "导入" : item.category ? sourceOf(item) : sourceLabel(item.source)
-  ].filter(Boolean).join(" · ");
+  const day11 = isoDayOf(item);
+  const when = ui.filter === "long" && ui.browseBy === "tag" && day11 ? day11.replaceAll("-", ".") : [ui.filter === "long" && day11 ? `${Number(day11.slice(-2))}日` : "", clockOf(item)].filter(Boolean).join(" ");
+  const src = originLabelOf(recordingOrigin(item));
+  const tags = ui.filter === "long" ? labelsOf2(item.id).filter((t) => !ui.selectedTags.includes(t)) : [];
+  return [when, src, tags.length ? tags.join(" / ") : ""].filter(Boolean).join(" · ");
 }
-function paintLabelFilter(root2) {
-  const row = root2.querySelector(".rl-label-filter");
-  if (!row) return;
-  if (ui.deleted || ui.filter === "diary" || !labelChoices().includes(ui.label)) ui.label = "";
-  const here = new Set(ui.deleted || ui.filter === "diary" ? [] : visibleGroups("").flatMap((day11) => day11.items).flatMap((item) => labelsOf2(item.id)));
-  const names2 = labelChoices().filter((name) => here.has(name) || name === ui.label);
-  row.hidden = !names2.length;
-  row.innerHTML = names2.length ? [["", "全部标签"], ...names2.map((name) => [name, name])].map(([name, text]) => `<button type="button" class="rl-chip" data-rl-action="filter-label" data-label="${esc(name)}"
-    aria-pressed="${name === ui.label}">${esc(text)}</button>`).join("") : "";
+function paintLabelProblem(root2) {
   const problem2 = root2.querySelector(".rl-label-problem"), failed = Boolean(state.me?.login) && !ui.deleted && labelsFailed(recordingOwner());
   if (!problem2 || problem2.hidden === !failed && (!failed || problem2.innerHTML)) return;
   problem2.hidden = !failed;
@@ -20089,11 +20673,15 @@ function labelEditor(detail2, at2 = "detail") {
   if (!labelsReady(owner3)) return at2 === "detail" && labelsFailed(owner3) ? '<button type="button" class="btn text" data-rl-action="labels-reload">标签没读出来，点这里重试</button>' : "";
   const own3 = labelsOf2(detail2.id), open = ui.labelEdit === detail2.id && ui.labelAt === at2, off = ui.labelBusy ? " disabled" : "";
   const chips2 = (open ? [.../* @__PURE__ */ new Set([...own3, ...labelChoices()])] : own3).map((name) => open ? `<button type="button" class="rl-chip" data-rl-action="label-toggle" data-id="${id2}" data-label="${esc(name)}"
-      aria-pressed="${own3.includes(name)}"${off}>${own3.includes(name) ? icon2("check", 13, 3) : ""}${esc(name)}</button>` : `<span class="rl-label-chip">${esc(name)}</span>`).join("");
-  return `${chips2}<button type="button" class="btn text rl-label-edit" data-rl-action="label-edit" data-id="${id2}" data-at="${at2}"
-    aria-expanded="${open}">${open ? "完成" : icon2("tag", 14) + (own3.length ? "改标签" : "添加标签")}</button>
+      aria-pressed="${own3.includes(name)}"${off}>${own3.includes(name) ? icon2("check", 13, 3) : ""}${esc(name)}</button>` : `<button type="button" class="rl-label-chip rl-label-jump" data-rl-action="jump-tag" data-tag="${esc(name)}"><i class="rl-dot" style="--c:${esc(tagColorOf(name))}"></i>${esc(name)}</button>`).join("");
+  const sug = at2 === "detail" && !open ? suggestionOf(detail2.id) : "";
+  const sugHtml = sug ? `<div class="rl-suggestion"><span>小鱼建议</span>
+    <button type="button" class="rl-sug-accept" data-rl-action="suggestion-accept" data-id="${id2}" data-label="${esc(sug)}"${off}>＋ ${esc(sug)}</button>
+    <button type="button" class="rl-sug-skip" data-rl-action="suggestion-dismiss" data-id="${id2}" data-label="${esc(sug)}"${off}>忽略</button></div>` : "";
+  return `<div class="rl-assigned">${chips2}<button type="button" class="btn text rl-label-edit" data-rl-action="label-edit" data-id="${id2}" data-at="${at2}"
+    aria-expanded="${open}">${open ? "完成" : own3.length ? "编辑标签" : "＋ 添加标签"}</button></div>
     ${open ? `<form class="rl-label-new" data-id="${id2}"><input class="input" maxlength="${LABEL_MAX}" placeholder="输入新标签"
-      aria-label="新标签"${off}><button class="btn" type="submit" data-rl-action="label-add" data-id="${id2}"${off}>加上</button></form>` : ""}`;
+      aria-label="新标签"${off}><button type="submit" class="btn" data-rl-action="label-add" data-id="${id2}"${off}>加上</button></form>` : ""}${sugHtml}`;
 }
 function recordingCardLabels(item) {
   if (item.mode !== "long") return "";
@@ -20158,6 +20746,36 @@ function labelAction(action2, target, id2) {
       input.value = "";
       void changeLabel(id2, { add: name });
     }
+  } else if (action2 === "suggestion-accept") {
+    const label = target.dataset.label || suggestionOf(id2);
+    if (!ui.labelBusy && id2 && label) {
+      const owner3 = recordingOwner();
+      ui.labelBusy = true;
+      paintLabels();
+      void acceptSuggestion(id2, label, owner3, authHeaders()).then(() => {
+        if (owner3 === recordingOwner()) toast2(`已采纳「${label}」`);
+      }).catch((error2) => {
+        if (owner3 === recordingOwner()) toast2(error2?.message || "标签没存上，请再试一次", true);
+      }).finally(() => {
+        ui.labelBusy = false;
+        if (owner3 === recordingOwner()) paintLabels();
+      });
+    }
+  } else if (action2 === "suggestion-dismiss") {
+    const label = target.dataset.label || suggestionOf(id2);
+    if (id2) {
+      void dismissSuggestion(id2, label, authHeaders());
+      paintLabels();
+    }
+  } else if (action2 === "jump-tag") {
+    const name = target.dataset.tag || "";
+    ui.filter = "long";
+    ui.browseBy = "tag";
+    ui.selectedTags = name ? [name] : [];
+    ui.selectedDate = "";
+    ui.pop = "";
+    clearSelection();
+    paintList();
   } else if (action2 === "labels-reload") void readLabels(recordingOwner(), true);
   else if (action2 !== "label-box") return false;
   return true;
@@ -20320,7 +20938,8 @@ function paintPane() {
   paneKey = key;
   if (ui.tab === "ai") ui.organizeFresh = "";
   releaseLocalPlayer();
-  const when = detail2.category ? recordingMeta(detail2) : `${monthDay(detail2.business_day)} ${weekday(detail2.business_day)} ${clock2(detail2.started_at)}`;
+  const dayIso = isoDayOf(detail2);
+  const when = detail2.category ? recordingMeta(detail2) : [dayIso ? `${monthDay(dayIso)} ${weekday(dayIso)}` : "日期未定", clockOf(detail2)].filter(Boolean).join(" ");
   const audio = canPlay(detail2);
   const failed = detail2.status === "failed";
   const draft3 = detail2.mode === "long" && !detail2.transcript && detail2.caption_draft;
@@ -20329,6 +20948,7 @@ function paintPane() {
     ${wide() ? "" : `<button type="button" class="rl-back" data-rl-action="back">${icon2("back", 18)}录音</button>`}
     <div class="rl-item-top">${modeChip(detail2.pendingKind ? "pending" : detail2.mode)}</div>
     <h2>${esc(itemTitle(detail2))}</h2>
+    ${detail2.original_title && detail2.original_title !== itemTitle(detail2) ? `<div class="rl-original-title">原标题：${esc(detail2.original_title)}</div>` : ""}
     <div class="rl-detail-meta">${esc(when)}
       ${durationSuffix(detail2.duration_ms, " · ")}
       ${detail2.category ? "" : " · " + esc(recordingOrigin(detail2) === "import" ? "从" + sourceLabel(detail2.source) + "导入的" : sourceLabel(detail2.source, true))}</div>
@@ -20688,6 +21308,7 @@ async function refresh(append, active6) {
     paintConfirmHint();
     if (ui.detail?.sending && ui.selected === ui.detail.id) sentNow(ui.detail, findItem(ui.detail.id));
     if (state.me?.login) void readLabels(owner3);
+    if (state.historyRecordings && state.me?.login && !ui.deleted && ui.filter === "long") void loadHistoryPage(false);
     if (state.me?.login) void organizeImported(voiceOwner(), allItems(), {
       organize: organizeRecording,
       read: (id2) => apiNetwork("/recordings/" + encodeURIComponent(id2), { headers: authHeaders(), silent: true })
@@ -20800,6 +21421,37 @@ async function openItem(id2, indexed, listen = false) {
     if (listen) playFromList();
     return;
   }
+  if (local?.isHistory) {
+    try {
+      const playId2 = local.play || (id2.startsWith("history:") ? id2.slice("history:".length) : id2);
+      const data2 = playId2 ? await api("/history-recordings/details/" + encodeURIComponent(playId2), options3).catch(() => ({})) : {};
+      if (!current4()) return;
+      const audioUrl = playId2 ? "/api/v1/history-recordings/audio/" + encodeURIComponent(playId2) : "";
+      const segments = Array.isArray(data2?.segments) && data2.segments.length ? data2.segments : audioUrl ? [{ seq: 0, url: audioUrl, duration_ms: local.duration_ms || 0, extension: local.extension || "" }] : [];
+      const detail2 = {
+        ...local,
+        ...data2 || {},
+        id: local.id,
+        mode: "long",
+        isHistory: true,
+        readOnly: true,
+        title: data2?.title || local.title,
+        original_title: data2?.original_title || local.original_title || "",
+        markdown: data2?.summary || data2?.markdown || "",
+        transcript: data2?.transcript || data2?.text || "",
+        segments
+      };
+      if (!detail2.markdown) ui.tab = "text";
+      displayDetail(detail2);
+      if (state.me?.login) void loadSuggestionFor(detail2.id, authHeaders()).then(() => {
+        if (ui.detail?.id === detail2.id) paintLabels();
+      });
+      if (listen) playFromList();
+    } catch (error2) {
+      if (current4() && !isRequestAbort(error2)) toast2(error2?.message || "没有打开这条录音", true);
+    }
+    return;
+  }
   try {
     const saved = state.diaryPage && local && !local.deleted_at ? await resolveRecording(local, options3) : await api("/recordings/" + id2, options3);
     const detail2 = local?.localPending && ["recording", "transcribing"].includes(saved.status) ? { ...saved, sending: true, status_label: uploadProgress.has(id2) ? "正在上传" : local.status_label } : saved;
@@ -20807,6 +21459,11 @@ async function openItem(id2, indexed, listen = false) {
     if (detail2.readOnly && !detail2.markdown) ui.tab = "text";
     forgetOrganizing(id2);
     displayDetail(detail2);
+    if (state.me?.login && detail2.mode === "long" && !detail2.deleted_at) {
+      void loadSuggestionFor(detail2.id, authHeaders()).then(() => {
+        if (ui.detail?.id === detail2.id) paintLabels();
+      });
+    }
     if (listen) playFromList();
     if (detail2.sending) sentNow(detail2, findItem(id2));
   } catch (error2) {
@@ -21048,7 +21705,7 @@ function choiceHtml(c) {
   return `<div class="rl-backdrop" data-rl-action="kind-later"></div>
     <div class="rl-sheet rl-entry rl-after${c.dropping ? " is-asking" : ""}" role="dialog" aria-modal="true" aria-label="录好了，选日记还是长录音">
     <div class="rl-grab"></div>
-    <div class="rl-sheet-head"><h2>${head}${esc(formatDuration2(c.durationMs))}</h2>
+    <div class="rl-sheet-head"><h2>${head}${esc(formatDuration3(c.durationMs))}</h2>
       <button type="button" class="rl-x" data-rl-action="kind-later" aria-label="稍后再选">${icon2("x", 18)}</button></div>
     ${c.unsaved?.size ? '<p class="rl-after-note is-warn">手机空间不够，有一段还没存进手机，先别关这个页面。选好种类会直接传上去；腾出手机空间也会再存。</p>' : '<p class="rl-after-note">原声已经存在这台设备上，选哪种都留着原声。稍后可在录音库的「需要处理的录音」里再选。</p>'}
     <div class="rl-kinds rl-kinds-two" role="group" aria-label="录音种类">${KIND_CHOICES.map((mode) => kindTile(mode, c)).join("")}</div>
@@ -21445,7 +22102,7 @@ function aliveTake(session) {
 }
 function missedTake(session, ms) {
   session.missedMs += ms;
-  toast2(`刚才约 ${formatDuration2(ms)}没录上，现在接着录了。`, true);
+  toast2(`刚才约 ${formatDuration3(ms)}没录上，现在接着录了。`, true);
 }
 function quietTake(session) {
   session.lost = "silent";
@@ -21969,10 +22626,10 @@ function paintClock() {
   const cap = LIMITS[session.mode];
   const left = Math.max(0, cap - ms);
   const capLabel = session.mode === "note" ? "最长 10 分钟" : "最长 3 小时";
-  if (small) small.textContent = capLabel + " · 还能录 " + formatDuration2(left);
+  if (small) small.textContent = capLabel + " · 还能录 " + formatDuration3(left);
   for (const button3 of layer.querySelectorAll('[data-rl-action="pause"],[data-rl-action="stop"],[data-rl-action="discard"]'))
     button3.disabled = !session.recorder || session.opening && button3.dataset.rlAction === "pause";
-  const status = takeStatus(session, session.missedMs ? formatDuration2(session.missedMs) : "");
+  const status = takeStatus(session, session.missedMs ? formatDuration3(session.missedMs) : "");
   ["b", "small"].forEach((tag3, i) => {
     const node3 = layer.querySelector(".rl-saved " + tag3);
     if (node3 && node3.textContent !== status[i]) node3.textContent = status[i];
@@ -23371,22 +24028,71 @@ function openListRow(action2, id2) {
     return;
   }
 }
+function toggleFilterTag(tag3) {
+  if (!tag3) ui.selectedTags = [];
+  else if (tag3 === UNTAGGED_KEY) ui.selectedTags = ui.selectedTags.includes(UNTAGGED_KEY) ? [] : [UNTAGGED_KEY];
+  else {
+    const next = ui.selectedTags.filter((t) => t !== UNTAGGED_KEY);
+    ui.selectedTags = next.includes(tag3) ? next.filter((t) => t !== tag3) : [...next, tag3];
+  }
+  ui.pop = "";
+  clearSelection();
+  paintList();
+}
+function resetLibraryFilters() {
+  Object.assign(ui, { query: "", source: "all", selectedDate: "", selectedTags: [], pop: "", diaryEarlier: false, historyQueryKey: "" });
+  const input = libraryRoot()?.querySelector(".rl-search");
+  if (input) input.value = "";
+  clearSelection();
+  void refresh(false);
+}
 function filterList(action2, target) {
   if (action2 === "filters") {
     target.setAttribute("aria-expanded", String(target.getAttribute("aria-expanded") !== "true"));
-    return;
-  }
-  if (action2 === "filter") {
-    const root2 = libraryRoot(), history2 = root2?.querySelector(".rl-history");
-    const mode = target.dataset.mode, back = mode === "previous";
-    if (mode === "history" && history2) history2.dataset.previous = ui.filter;
+  } else if (action2 === "filter") {
+    const mode = target.dataset.mode === "diary" ? "diary" : "long";
     clearSelection();
-    ui.filter = back ? history2?.dataset.previous || "all" : mode;
-    if (back && !state.historyRecordings) return render(root2?.parentElement);
+    Object.assign(ui, { filter: mode, selectedDate: "", selectedTags: [], pop: "", diaryEarlier: false });
     paintList();
-    if (mode === "history") history2?.querySelector(".rl-history-back")?.focus({ preventScroll: true });
-    if (back) root2?.querySelector(".rl-history-open")?.focus({ preventScroll: true });
-    return;
+    if (mode === "long" && state.historyRecordings && state.me?.login && !ui.deleted) void loadHistoryPage(false);
+  } else if (action2 === "browse-by") {
+    Object.assign(ui, { browseBy: target.dataset.by === "tag" ? "tag" : "date", selectedDate: "", selectedTags: [], pop: "" });
+    clearSelection();
+    paintList();
+  } else if (action2 === "toggle-pop") {
+    const which = target.dataset.pop || "";
+    ui.pop = ui.pop === which ? "" : which;
+    paintList(false);
+  } else if (action2 === "pick-date") {
+    const val = target.dataset.date || "";
+    ui.pop = ui.filter === "long" && val.length === 4 && ui.selectedDate !== val ? "date" : "";
+    ui.selectedDate = val;
+    clearSelection();
+    paintList();
+    if (ui.filter === "long" && state.historyRecordings && state.me?.login && !ui.deleted) {
+      ui.historyQueryKey = "";
+      void loadHistoryPage(false);
+    }
+  } else if (action2 === "pick-source") {
+    ui.source = target.dataset.source || "all";
+    ui.pop = "";
+    transferPaintButton();
+    clearSelection();
+    paintList();
+  } else if (action2 === "pick-tag") {
+    toggleFilterTag(target.dataset.tag || "");
+  } else if (action2 === "diary-earlier") {
+    ui.diaryEarlier = true;
+    paintList(false);
+  } else if (action2 === "diary-month-pick") {
+    ui.selectedDate = target.dataset.month || ui.diaryMonth || "";
+    ui.pop = "";
+    clearSelection();
+    paintList();
+  } else if (action2 === "history-more") {
+    void loadHistoryPage(true);
+  } else if (action2 === "clear-filters") {
+    resetLibraryFilters();
   }
 }
 function onClick(event) {
@@ -23408,7 +24114,7 @@ function onClick(event) {
     void refresh(false);
     return;
   }
-  if (action2 === "filters" || action2 === "filter") return filterList(action2, target);
+  if (FILTER_ACTIONS.has(action2)) return filterList(action2, target);
   if (action2 === "import") {
     pickImportFiles();
     return;
@@ -23873,6 +24579,14 @@ async function recordingLabels({ id: id2, add = "", remove = "" } = {}) {
   if (libraryRoot() && !libraryRoot().hidden) paintLabels();
   return { id: id2, labels: labels5, choices: labelChoices().slice(0, 24) };
 }
+async function dismissRecordingLabelSuggestion({ id: id2, label = "" } = {}) {
+  const scope3 = catalogScope();
+  if (!state.me?.login || typeof id2 !== "string" || !id2) throw new Error("请先登录");
+  await dismissSuggestion(id2, String(label || "").trim(), authHeaders());
+  if (scope3 !== catalogScope()) throw new Error("身份已变化");
+  if (libraryRoot() && !libraryRoot().hidden) paintLabels();
+  return { id: id2, label: String(label || "").trim() };
+}
 function recordingTransfers() {
   catalogScope();
   return state.me?.login ? transferBrief(true) : null;
@@ -23915,7 +24629,7 @@ async function openRecording({ id: id2, download = false } = {}) {
   }
   return { opened: opened2 };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, listPlayback, KIND_TABS, libraryTabs, historyEntry, kindFilters, importButton, localPlayer, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, downloading, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, organizes, endLabel, fishSince, listPlayback, KIND_TABS, libraryTabs, kindFilters, importButton, localPlayer, recordingOrigin, savedNoteCopy, recordingListHtml, labelChips, canLabel, paneKeyOf, findable, todoKey, selection, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling2, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, waitingFinish, FILTER_ACTIONS, downloading, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_local_transcription_pref();
@@ -23941,6 +24655,7 @@ var init_recording_library = __esm({
     init_recording_organizer();
     init_recording_import();
     init_recording_labels();
+    init_recording_library_model();
     init_recording_transfers();
     init_workbench();
     init_note_suggest();
@@ -23987,7 +24702,18 @@ var init_recording_library = __esm({
       readError: false,
       source: "all",
       expanded: /* @__PURE__ */ new Set(),
-      filter: "all",
+      filter: "long",
+      browseBy: "date",
+      selectedDate: "",
+      selectedTags: [],
+      diaryMonth: "",
+      diaryEarlier: false,
+      pop: "",
+      historyItems: [],
+      historyNext: null,
+      historyLoaded: false,
+      historyLoading: false,
+      historyQueryKey: "",
       query: "",
       deleted: false,
       days: [],
@@ -24020,14 +24746,17 @@ var init_recording_library = __esm({
     endLabel = () => organizes() ? "结束并整理" : "结束";
     fishSince = /* @__PURE__ */ new Map();
     listPlayback = false;
-    KIND_TABS = [["all", "全部"], ["long", "长录音"], ["diary", "日记"]];
-    libraryTabs = () => state.historyRecordings && !state.diaryPage ? [...KIND_TABS, ["history", "历史录音"]] : KIND_TABS;
-    historyEntry = () => state.historyRecordings && state.diaryPage ? '<button type="button" class="btn rl-history-open" data-rl-action="filter" data-mode="history">历史录音</button>' : "";
-    kindFilters = () => `<div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${libraryTabs().map(([mode, label]) => `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join("")}</div>`;
-    importButton = () => state.me?.login ? `<div class="rl-import-bar">${historyEntry()}${transferButtonHtml()}${localTranscriptionButton()}
+    KIND_TABS = [["long", "长录音"], ["diary", "日记录音"]];
+    libraryTabs = () => KIND_TABS;
+    kindFilters = () => `<div class="rl-nav-row"><div class="segmented rl-kind-tabs" role="group" aria-label="按种类筛选">${libraryTabs().map(([mode, label]) => `<button type="button" data-rl-action="filter" data-mode="${mode}" aria-pressed="${ui.filter === mode}">${label}</button>`).join("")}</div>
+  <div class="rl-browse-switch" role="group" aria-label="长录音浏览方式"${ui.filter === "diary" ? " hidden" : ""}>
+    <button type="button" data-rl-action="browse-by" data-by="date" aria-pressed="${ui.browseBy !== "tag"}">按年月</button>
+    <button type="button" data-rl-action="browse-by" data-by="tag" aria-pressed="${ui.browseBy === "tag"}">按标签</button>
+  </div></div>`;
+    importButton = () => state.me?.login ? `<div class="rl-import-bar">${transferButtonHtml()}${localTranscriptionButton()}
   <button type="button" class="btn primary rl-new" data-rl-action="import">${icon2("plus", 16)}导入录音</button>
   <input type="file" class="rl-import-file" accept="audio/*,.mp3,.m4a,.mp4,.wav,.webm,.ogg,.opus,.aac,.flac" multiple hidden></div>` : "";
-    recordingOrigin = (item) => item.source === "dedao" ? "dedao" : item.imported || importedRecording(item.id) ? "import" : "haoduoyu";
+    recordingOrigin = (item) => originOfItem(item, importedRecording);
     savedNoteCopy = (item) => item.mode === "note" && item.status === "done" && item.note_entry_id && item.has_recording_copy;
     recordingListHtml = "";
     labelChips = (item) => item.mode === "long" ? labelsOf2(item.id).map((name) => `<span class="rl-label-chip">${esc(name)}</span>`).join("") : "";
@@ -24093,6 +24822,19 @@ var init_recording_library = __esm({
     BUSY_STALE_MS = 10.5 * 60 * 1e3;
     busySince = /* @__PURE__ */ new Map();
     waitingFinish = /* @__PURE__ */ new Set();
+    FILTER_ACTIONS = /* @__PURE__ */ new Set([
+      "filters",
+      "filter",
+      "browse-by",
+      "toggle-pop",
+      "pick-date",
+      "pick-source",
+      "pick-tag",
+      "diary-earlier",
+      "diary-month-pick",
+      "history-more",
+      "clear-filters"
+    ]);
     downloading = false;
   }
 });
@@ -43643,14 +44385,14 @@ function diaryPreview(body4, title = "", length = 90) {
   for (const segment of diarySegments(body4, title)) for (const block2 of segment.blocks) if (block2.text) parts2.push(block2.text.replace(/\s+/g, " "));
   return parts2.join(" ").slice(0, length);
 }
-function clockOf(ms) {
+function clockOf2(ms) {
   return Number.isFinite(ms) ? new Date(ms + 8 * 36e5).toISOString().slice(11, 16) : "";
 }
 function voiceTime(item) {
   const start = typeof item.started_at === "number" ? item.started_at : Date.parse(item.started_at || "");
   if (!Number.isFinite(start)) return "";
   const length = Number(item.duration_ms) || 0;
-  return clockOf(start) + (length >= 3e5 ? "–" + clockOf(start + length) : "");
+  return clockOf2(start) + (length >= 3e5 ? "–" + clockOf2(start + length) : "");
 }
 var clock4, headLine, imageLine, tidy, SYSTEM_HEADING;
 var init_diary_segments = __esm({
@@ -53094,6 +53836,7 @@ function installDesktopBridge(page) {
     openRecording,
     openRecordingTools,
     recordingLabels,
+    dismissRecordingLabelSuggestion,
     recordingTransfers,
     async flushDrafts() {
       const resume = await beforeRefresh(page);
