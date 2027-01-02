@@ -97,6 +97,40 @@ export function nightArt() {
   );
 }
 
+export function redArt() {
+  const waves = seq(16, i =>
+    `<path d="M-20 ${175 + i * 6} C130 ${132 + i * 8} 208 ${260 + i * 3} 405 ${158 + i * 7} ` +
+    `S600 ${135 + i * 10} 735 ${96 + i * 6}" fill="none" stroke="#d39a63" opacity=".3" stroke-width=".8"/>`
+  );
+  const sparks = seq(40, i =>
+    `<circle cx="${(i * 111) % 690}" cy="${(i * i * 17) % 245}" ` +
+    `r="${(i % 3) * 0.52 + 0.4}" fill="#ffdc9d" opacity=".5"/>`
+  );
+  return svg(690, 250,
+    '<rect width="690" height="250" fill="#742e26"/>' +
+    '<circle cx="522" cy="85" r="191" fill="#943e2d"/>' + waves + sparks
+  );
+}
+
+export function envelopeArt(year = '2026') {
+  const body = '<rect x="5" y="6" width="310" height="198" rx="6" fill="#e9cf9e"/>' +
+    '<path d="M5 6L160 119L315 6" fill="#b28b5e"/>' +
+    '<path d="M5 204L143 84Q160 69 177 84L315 204" fill="#f4dfb6" stroke="#c9a574"/>' +
+    '<path d="M5 6L150 127Q160 136 170 127L315 6" fill="#c29e6a" opacity=".5"/>' +
+    '<path d="M5 6L148 117Q160 129 172 117L315 6" fill="#fdf0d3" stroke="#c5a574"/>' +
+    '<path d="M17 12L149 111Q160 119 171 111L303 12" stroke="#c39d5a" fill="none"/>' +
+    '<rect x="14" y="15" width="292" height="180" rx="2" fill="none" stroke="#bb985c" opacity=".62"/>' +
+    `<text x="160" y="49" font-family="Georgia,serif" font-size="25" text-anchor="middle" ` +
+    `letter-spacing="5" fill="#946a36">${esc(year)}</text>`;
+  const wax = '<g class="tp-wax"><circle cx="160" cy="109" r="31" fill="#5f231a" opacity=".3"/>' +
+    '<path d="M158 76Q171 75 179 83T191 103T185 126T162 138T139 130T129 108T138 86T158 76" ' +
+    'fill="#a83524" stroke="#7e2819" stroke-width="2"/>' +
+    '<circle cx="160" cy="107" r="24" fill="#8d281b" stroke="#d57450" stroke-width="1.4"/>' +
+    '<path d="M142 107Q158 89 174 108Q157 125 142 107L139 98L139 116Z" fill="none" ' +
+    'stroke="#e9ac73" stroke-width="2"/><circle cx="167" cy="105" r="1.8" fill="#e9ac73"/></g>';
+  return svg(320, 210, body + wax, 'xMidYMid meet', 'tp-envelope');
+}
+
 const TIMEPOST_CSS = [
   '.tp-book{--tp-paper:#faf8ef;--tp-ink:#342c24;--tp-red:#8c3927;--tp-gold:#c49c63;',
   '--tp-serif:Georgia,"Songti SC","Noto Serif CJK SC","SimSun",serif;border-radius:16px;',
@@ -132,6 +166,27 @@ const TIMEPOST_CSS = [
   '.tp-art{position:absolute;z-index:-2;bottom:0;right:0;width:100%;height:100%;pointer-events:none}',
   '.tp-tile.tp-month{background:#172f43;color:#ffefd4}',
   '.tp-tile.tp-month .tp-action{background:#132636d9;color:#fff4db;border:1px solid #fff3d557}',
+  '.tp-tile.tp-year{margin-top:14px;width:100%;background:#632821;color:#ffe6b4;min-height:225px;',
+  'height:auto;padding:25px;justify-content:center}',
+  '.tp-tile.tp-year h2{font-size:clamp(23px,4cqw,30px);margin:11px 0}',
+  '.tp-tile.tp-year .tp-action{color:#743022;background:#f5dfb2;margin-top:23px}',
+  '.tp-tile.tp-year .tp-envelope{position:absolute;right:6%;width:36%;transform:rotate(-7deg);',
+  'top:50%;translate:0 -50%;max-width:285px}.tp-tile.tp-year .tp-time{margin-left:10px}',
+  '.tp-fine{font-size:12px;letter-spacing:.04em;opacity:.88}',
+  '.tp-stage.tp-greet{background:#302c2a;color:#f6e7cf;min-height:490px}',
+  '.tp-scene{max-width:620px;margin:0 auto;text-align:center;position:relative;padding:34px 0 20px}',
+  '.tp-scene h2{font-size:clamp(23px,5.1cqw,33px);font-weight:500;letter-spacing:.09em;margin:8px 0}',
+  '.tp-scene .tp-yearnum{font:italic 19px Georgia,serif;letter-spacing:.21em;color:#e6bd7c}',
+  '.tp-scene p{font-family:var(--tp-serif);line-height:2;font-size:15px}',
+  '.tp-letter{display:block;position:relative;isolation:isolate;width:76%;max-width:350px;',
+  'margin:20px auto 19px;transition:transform .35s}.tp-letter:hover{transform:translateY(-5px)}',
+  '.tp-envelope{width:100%;display:block;filter:drop-shadow(0 10px 10px #180b083b)}',
+  '.tp-goldbtn{background:linear-gradient(115deg,#f4dfb9,#e6bf83)!important;border-radius:30px;',
+  'padding:10px 28px!important;color:#5d2b1c!important;letter-spacing:.12em;font-weight:600}',
+  '.tp-opening .tp-letter{animation:tp-unseal .66s ease-in forwards}',
+  '.tp-opening .tp-wax{transform-origin:160px 105px;animation:tp-wax .48s forwards}',
+  '@keyframes tp-wax{to{transform:translateY(-38px) rotate(-18deg);opacity:0}}',
+  '@keyframes tp-unseal{50%{transform:scale(1.04)}100%{transform:translateY(74px);opacity:0}}',
   '.tp-time{font-size:11px;opacity:.84;margin-left:auto;letter-spacing:0}',
   '.tp-cardtop{display:flex;align-items:center;width:100%}',
   '.tp-grain:after{content:"";position:absolute;inset:0;',
@@ -203,17 +258,28 @@ function verifiedOwnerHeaders() {
 }
 
 function renderTile(item) {
-  const isMonth = item.kind === 'monthly';
-  const art = isMonth ? nightArt() : greenArt();
-  const stampLabel = isMonth ? '月小结' : '周小结';
-  const cls = isMonth ? 'tp-month' : 'tp-week';
+  const isMonth = item.kind === 'monthly', isYear = item.kind === 'yearly';
+  const art = isYear ? redArt() : (isMonth ? nightArt() : greenArt());
+  const stampLabel = isYear ? '年小结' : (isMonth ? '月小结' : '周小结');
+  const cls = isYear ? 'tp-year' : (isMonth ? 'tp-month' : 'tp-week');
   const actionText = item.read ? '再次阅读' : item.actionLabel;
   return `<button type="button" class="tp-grain tp-tile ${cls} ${item.read ? 'tp-read' : ''}" ` +
     `data-tp-open="${esc(item.letterId)}">${art}` +
     `<span class="tp-cardtop"><span class="tp-stamp">${stampLabel}</span>` +
     `<span class="tp-time">${esc(item.deliveryLabel)}</span></span>` +
-    `<h2>${esc(item.title)}</h2><span class="tp-date">${esc(item.dateLabel)}</span>` +
+    `<h2>${esc(item.title)}</h2><span class="${isYear ? 'tp-fine' : 'tp-date'}">${esc(item.dateLabel)}</span>` +
+    `${isYear ? envelopeArt(item.period) : ''}` +
     `<span class="tp-action">${esc(actionText)}　→</span></button>`;
+}
+
+function renderGreet(item) {
+  return `<div class="tp-stage tp-greet tp-grain" data-tp-stage>${redArt()}` +
+    '<div class="tp-flex"><span class="tp-fine">元旦　·　年度惊喜</span>' +
+    '<button type="button" class="tp-close tp-push" data-tp-close>稍后再看　×</button></div>' +
+    `<div class="tp-scene"><div class="tp-yearnum">—　${esc(item.period)}　—</div>` +
+    '<h2>这是你的这一年</h2><p>有些画面，你也许已经忘了。<br>翻开这一封信，再去看看吧。</p>' +
+    `<button type="button" class="tp-letter" aria-label="拆开信封" data-tp-unseal>${envelopeArt(item.period)}</button>` +
+    '<button type="button" class="tp-goldbtn" data-tp-unseal>拆开这封信</button></div></div>';
 }
 
 function renderNoticeBox(delivery, prefs, showNoticePanel) {
@@ -255,19 +321,24 @@ function renderReader(item, pageIndex) {
 function renderHome(delivery, prefs, showNoticePanel) {
   const caps = detectNotificationCapabilities(typeof window !== 'undefined' ? window : null);
   const noticeHtml = renderNoticeBox(delivery, prefs, showNoticePanel);
-  const singleCls = delivery.visibleItems.length === 1 ? ' tp-single' : '';
+  const pairItems = delivery.visibleItems.filter(it => it.kind !== 'yearly');
+  const yearItem = delivery.visibleItems.find(it => it.kind === 'yearly');
+  const singleCls = pairItems.length === 1 ? ' tp-single' : '';
   const permText = !prefs.enabled ? '提醒已关' : (caps.canUseSystemNotification ? '提醒已开' : '安静提醒');
   const toggleBtn = prefs.enabled && delivery.visibleItems.length > 0
     ? `<button type="button" class="tp-pill" data-tp-toggle-notice>${showNoticePanel ? '隐藏通知' : '看通知'}</button>`
     : '';
+  const subtitle = yearItem ? '日记里的周、月、年小结' : '日记里的周、月小结';
+  const greetBtn = yearItem ? '　·　<button type="button" data-tp-greet>模拟元旦首次打开</button>' : '';
   return `<div class="tp-home"><div class="tp-flex tp-lead">` +
-    '<div><h1>时间来信</h1><span class="tp-muted">日记里的周、月小结</span></div>' +
+    `<div><h1>时间来信</h1><span class="tp-muted">${subtitle}</span></div>` +
     `<div class="tp-controls">${toggleBtn}` +
     `<button type="button" class="tp-pill" data-tp-toggle-pref ` +
     `aria-pressed="${prefs.enabled ? 'true' : 'false'}">${permText}</button></div></div>` +
     `<div class="tp-notice-box" ${noticeHtml ? '' : 'hidden'}>${noticeHtml}</div>` +
-    `<div class="tp-pair${singleCls}">${delivery.visibleItems.map(renderTile).join('')}</div>` +
-    '<div class="tp-smallline">拆过的信随时可重读</div></div>';
+    (pairItems.length ? `<div class="tp-pair${singleCls}">${pairItems.map(renderTile).join('')}</div>` : '') +
+    (yearItem ? `<div class="tp-annual">${renderTile(yearItem)}</div>` : '') +
+    `<div class="tp-smallline">拆过的信随时可重读${greetBtn}</div></div>`;
 }
 
 async function requestNotifyPermission(skip) {
@@ -318,7 +389,15 @@ function makeClickHandler(root, ctx) {
     else if (btn.hasAttribute('data-tp-page')) ctx.turnPage(Number(btn.getAttribute('data-tp-page')));
     else if (btn.hasAttribute('data-tp-toggle-notice')) ctx.toggleNotice();
     else if (btn.hasAttribute('data-tp-toggle-pref')) await ctx.togglePref();
+    else if (btn.hasAttribute('data-tp-greet')) ctx.greet();
+    else if (btn.hasAttribute('data-tp-unseal')) ctx.unseal();
   };
+}
+
+function scheduleUnseal(root, onDone) {
+  root.querySelector('[data-tp-stage]')?.classList.add('tp-opening');
+  const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  setTimeout(onDone, reduced ? 0 : 660);
 }
 
 function initTimepostStore(opts) {
@@ -343,11 +422,8 @@ export function mountDiaryTimepost(container, initialOptions = {}) {
   const keyOf = t => `${STORAGE_PREFIX}${t}:${String(opts.owner || 'default')}`;
 
   const root = document.createElement('section');
-  root.className = 'tp-book';
-  root.setAttribute('aria-label', '时间来信');
-  container.innerHTML = '';
-  container.appendChild(root);
-
+  root.className = 'tp-book'; root.setAttribute('aria-label', '时间来信');
+  container.innerHTML = ''; container.appendChild(root);
   const remote = createRemoteSync(() => opts, () => ({ state: tpState, prefs, prefsUpdatedAt }), (data, draw) => {
     const merged = mergeTimepostStates(tpState, data.state);
     const ahead = JSON.stringify(merged) !== JSON.stringify(createTimepostState(data.state));
@@ -357,38 +433,42 @@ export function mountDiaryTimepost(container, initialOptions = {}) {
       prefs = normalizeNotificationPrefs(data.prefs); prefsUpdatedAt = at;
       writeStorageJson(keyOf('prefs'), { prefs, updatedAt: at });
     }
-    if (draw) render();
-    return ahead || prefsUpdatedAt > at;
+    if (draw) render(); return ahead || prefsUpdatedAt > at;
   });
   function render() {
     lastDelivery = evaluateTimepostDelivery({
       nowMs: opts.nowMs ?? Date.now(), weekly: opts.weekly || null, monthly: opts.monthly || null,
-      yearly: null, sundayDiaryReady: Boolean(opts.sundayDiaryReady), enableAnnual: false, state: tpState, prefs,
+      yearly: opts.enableAnnual ? (opts.yearly || null) : null,
+      sundayDiaryReady: Boolean(opts.sundayDiaryReady), enableAnnual: Boolean(opts.enableAnnual), state: tpState, prefs,
     });
     root.hidden = !lastDelivery.visibleItems.length;
-    root.innerHTML = root.hidden ? '' : (activeView ? renderReader(activeView.item, activeView.pageIndex) : renderHome(lastDelivery, prefs, showNoticePanel));
+    if (root.hidden) { root.innerHTML = ''; return; }
+    root.innerHTML = activeView
+      ? (activeView.mode === 'greet' ? renderGreet(activeView.item) : renderReader(activeView.item, activeView.pageIndex))
+      : renderHome(lastDelivery, prefs, showNoticePanel);
   }
   const saveState = () => { writeStorageJson(keyOf('state'), tpState); opts.onStateChange?.(tpState); void remote.push(); };
   const savePrefs = () => {
     prefsUpdatedAt = opts.nowMs ?? Date.now();
-    writeStorageJson(keyOf('prefs'), { prefs, updatedAt: prefsUpdatedAt });
-    opts.onPrefsChange?.(prefs); void remote.push();
+    writeStorageJson(keyOf('prefs'), { prefs, updatedAt: prefsUpdatedAt }); opts.onPrefsChange?.(prefs); void remote.push();
+  };
+  const openGreet = item => { activeView = { mode: 'greet', item, pageIndex: 0 }; render(); };
+  const openItem = (item, skip = false) => {
+    if (item.kind === 'yearly' && !item.read && !skip) return openGreet(item);
+    const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || 'web' };
+    tpState = markLetterNotified(markLetterRead(tpState, item.letterId, item.version, m), item.letterId, item.version, m);
+    saveState(); showNoticePanel = false; activeView = { mode: 'reader', item, pageIndex: 0 }; render();
   };
   const onClick = makeClickHandler(root, {
-    delivery: () => lastDelivery,
-    openItem(item) {
-      const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || 'web' };
-      tpState = markLetterNotified(markLetterRead(tpState, item.letterId, item.version, m), item.letterId, item.version, m);
-      saveState(); showNoticePanel = false; activeView = { item, pageIndex: 0 }; render();
-    },
-    close: () => { activeView = null; render(); },
+    delivery: () => lastDelivery, openItem, close: () => { activeView = null; render(); },
     turnPage: n => { if (activeView) { activeView = { ...activeView, pageIndex: n }; render(); } },
     toggleNotice: () => { showNoticePanel = !showNoticePanel; render(); },
     togglePref: async () => {
       prefs = { ...prefs, enabled: !prefs.enabled }; savePrefs();
-      if (!prefs.enabled) showNoticePanel = false; else await requestNotifyPermission(opts.skipPermissionPrompt);
-      render();
+      if (!prefs.enabled) showNoticePanel = false; else await requestNotifyPermission(opts.skipPermissionPrompt); render();
     },
+    greet: () => { const y = lastDelivery?.visibleItems.find(i => i.kind === 'yearly'); if (y) openGreet(y); },
+    unseal: () => { const t = activeView?.mode === 'greet' && activeView.item; if (t) scheduleUnseal(root, () => activeView?.item === t && openItem(t, 1)); },
   });
 
   const onKeydown = ev => { if (ev.key === 'Escape' && activeView) { activeView = null; render(); } };
