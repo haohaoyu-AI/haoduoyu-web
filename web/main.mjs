@@ -10,7 +10,7 @@ installDesktopBridge(window);
 startSkin();
 startOfflineUI();
 installIconTips();
-registerEvents();
 wireDiaryTimepost(document);
+registerEvents();
 startServiceWorker();
 init();

@@ -121,18 +121,20 @@ export async function timepostState(db,request,grant) {
   const incomingPrefsAt=Number(body.prefsUpdatedAt)||0;
   const result=await mutate(db,async store=>{
     const current=await load(store);
+    const newlyNotified=Object.entries(incomingState.notified)
+      .filter(([k,v])=>!(current.state.notified[k]?.version>=v.version)).map(([k])=>k);
     const mergedState=mergeTimepostStates(current.state,incomingState);
     const useIncomingPrefs=Boolean(incomingPrefs&&(incomingPrefsAt>=current.prefsUpdatedAt||current.version===0));
     const mergedPrefs=useIncomingPrefs?incomingPrefs:current.prefs;
     const mergedPrefsAt=useIncomingPrefs?Math.max(incomingPrefsAt,current.prefsUpdatedAt):current.prefsUpdatedAt;
     const unchanged=JSON.stringify(mergedState)===JSON.stringify(current.state)&&
       JSON.stringify(mergedPrefs)===JSON.stringify(current.prefs)&&mergedPrefsAt===current.prefsUpdatedAt;
-    if(unchanged)return {replayed:true,data:current};
+    if(unchanged)return {replayed:true,data:{...current,newlyNotified:[]}};
     const next={state:mergedState,prefs:mergedPrefs,prefsUpdatedAt:mergedPrefsAt,version:current.version+1};
     const id=prefix+String(next.version).padStart(12,'0');
     store.queue('INSERT INTO audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)',
       id,'user:'+grant.userId,'diary.timepost-state',String(grant.userId),JSON.stringify(next),now());
-    return {actor:diaryActor(grant),data:next};
+    return {actor:diaryActor(grant),data:{...next,newlyNotified}};
   });
   return reply(result.data);
 }

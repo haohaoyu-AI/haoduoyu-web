@@ -54426,7 +54426,6 @@ function parseTimepostPages(markdown, fallbackHeading = "", fallbackKicker = "")
 init_api();
 init_state();
 init_diary_book();
-var STYLE_ID = "dj-timepost-style";
 var STORAGE_PREFIX = "haoduoyu:timepost:";
 var esc2 = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 var svg = (w, h, content3, aspect = "xMidYMid slice", cls = "tp-art") => `<svg aria-hidden="true" class="${cls}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="${aspect}" xmlns="http://www.w3.org/2000/svg">${content3}</svg>`;
@@ -54474,88 +54473,7 @@ function nightArt() {
     "xMaxYMid slice"
   );
 }
-var TIMEPOST_CSS = [
-  ".tp-book{--tp-paper:#faf8ef;--tp-ink:#342c24;--tp-red:#8c3927;--tp-gold:#c49c63;",
-  '--tp-serif:Georgia,"Songti SC","Noto Serif CJK SC","SimSun",serif;border-radius:16px;',
-  "overflow:hidden;container-type:inline-size;color-scheme:light;color:var(--tp-ink);",
-  "background:#f5f1e8;margin:0 0 14px}",
-  ".tp-book *{box-sizing:border-box}",
-  ".tp-book button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}",
-  ".tp-book button:focus-visible{outline:3px solid #c17c3d;outline-offset:2px}",
-  ".tp-flex{display:flex;align-items:center;gap:10px}.tp-push{margin-left:auto}.tp-home{padding:20px}",
-  ".tp-book h1,.tp-book h2,.tp-book h3,.tp-book p{margin:0}",
-  ".tp-book h1,.tp-book h2,.tp-book h3{font-family:var(--tp-serif)}",
-  ".tp-lead{margin-bottom:14px;justify-content:space-between;flex-wrap:wrap}",
-  ".tp-lead h1{font-size:22px;letter-spacing:.06em}.tp-muted{color:#7d7467;font-size:12px}",
-  ".tp-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
-  ".tp-pill{border:1px solid #d2c8b8!important;border-radius:20px;padding:4px 11px!important;",
-  "font-size:12px;color:#5a5143;background:#fbf8f1}.tp-pill:hover{background:#efe8da}",
-  '.tp-pill[aria-pressed="false"]{opacity:.65}',
-  ".tp-pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}",
-  ".tp-pair.tp-single{grid-template-columns:1fr}",
-  ".tp-tile{position:relative;overflow:hidden;isolation:isolate;text-align:left;display:flex;",
-  "flex-direction:column;border-radius:14px;padding:19px;height:225px;background:#e5ecde;",
-  "color:#294b3c;box-shadow:inset 0 0 0 1px #4436210b,0 3px 9px #6556380a;min-width:0;",
-  "transition:transform .2s;width:100%}.tp-tile:hover{transform:translateY(-2px)}",
-  ".tp-tile h2{font-size:clamp(20px,3.7cqw,26px);font-weight:600;letter-spacing:.03em;",
-  "line-height:1.35;margin:13px 0 6px}",
-  ".tp-stamp{font-size:12px;letter-spacing:.13em;display:flex;gap:8px;align-items:center}",
-  '.tp-stamp:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}',
-  ".tp-read .tp-stamp:before{background:transparent;box-shadow:0 0 0 1px currentColor}",
-  ".tp-date{font:13px Georgia,serif;letter-spacing:.04em}",
-  ".tp-tile .tp-action{align-self:flex-start;margin-top:auto;background:#ffffffe8;",
-  "padding:6px 14px;border-radius:30px;font-size:13px;color:#344a39;",
-  "box-shadow:0 1px 4px #42391412;z-index:2}",
-  ".tp-art{position:absolute;z-index:-2;bottom:0;right:0;width:100%;height:100%;pointer-events:none}",
-  ".tp-tile.tp-month{background:#172f43;color:#ffefd4}",
-  ".tp-tile.tp-month .tp-action{background:#132636d9;color:#fff4db;border:1px solid #fff3d557}",
-  ".tp-time{font-size:11px;opacity:.84;margin-left:auto;letter-spacing:0}",
-  ".tp-cardtop{display:flex;align-items:center;width:100%}",
-  '.tp-grain:after{content:"";position:absolute;inset:0;',
-  "background-image:repeating-linear-gradient(115deg,#73472129 0 1px,transparent 1px 4px);",
-  "opacity:.11;pointer-events:none;mix-blend-mode:multiply;z-index:1}",
-  ".tp-smallline{margin-top:14px;text-align:center;font-size:12px;color:#796d5d}",
-  ".tp-smallline button{color:#94452d;border-bottom:1px solid #b69077}",
-  ".tp-notice{border:1px solid #d9d2c5;border-radius:15px;padding:14px 16px;margin:0 0 14px;",
-  "background:#fffdf7;font-size:13px;width:100%;text-align:left;display:block}",
-  ".tp-notice p{margin-top:6px;color:#3e3930}.tp-notice b{color:#763c2d}",
-  ".tp-stage{position:relative;isolation:isolate;min-height:440px;padding:18px;",
-  "background:#e8e1d4;color:#5a5143;overflow:hidden}",
-  ".tp-stage[hidden],.tp-home[hidden],.tp-notice-box[hidden]{display:none}",
-  ".tp-close{font-size:13px;padding:6px 10px!important;border:1px solid #bfa57868!important;",
-  "border-radius:18px}",
-  ".tp-page{position:relative;isolation:isolate;overflow:hidden;background:#fffaf0;max-width:560px;",
-  "padding:clamp(20px,5cqw,42px);margin:16px auto;border-radius:5px 14px 14px 5px;",
-  "box-shadow:0 3px 0 -1px #f3ecdc,0 6px 0 -2px #c9bdab,0 8px 19px #4b381415;",
-  "min-height:340px;animation:tp-turn .35s ease-out}",
-  '.tp-page:before{content:"";position:absolute;left:6px;top:0;bottom:0;width:1px;background:#b3a27d44}',
-  ".tp-page .tp-kicker{font-size:12px;letter-spacing:.14em;color:#8b6540}",
-  ".tp-page h2{color:#382f22;font-size:clamp(22px,4.8cqw,29px);line-height:1.5;margin:12px 0 10px}",
-  ".tp-page p{font:16px/2 var(--tp-serif);color:#3e3930;margin:12px 0;position:relative}",
-  ".tp-page .tp-sign{text-align:right;color:#955437}",
-  ".tp-page .tp-strip{position:relative;isolation:isolate;height:114px;margin:18px 0 0;",
-  "border-radius:6px;overflow:hidden}",
-  ".tp-page .tp-quote{padding:12px 16px;border-left:2px solid #b5864f;background:#eee1cc64;line-height:1.9}",
-  ".tp-pnav{max-width:560px;margin:auto;justify-content:space-between}",
-  ".tp-pnav button{padding:8px 12px!important;border-radius:20px}",
-  ".tp-pnav button:last-child{background:#74422f;color:#fff8eb}",
-  ".tp-pnav button:disabled{opacity:.35;cursor:default}",
-  ".tp-pnav span{font:15px Georgia,serif;letter-spacing:.1em}",
-  "@keyframes tp-turn{from{opacity:.15;transform:translateX(14px)}to{opacity:1;transform:none}}",
-  "@container(max-width:620px){.tp-home{padding:16px}.tp-lead h1{font-size:20px}",
-  ".tp-pair{grid-template-columns:1fr;gap:11px}.tp-tile{height:181px;padding:16px}",
-  ".tp-tile h2{margin-top:9px}.tp-page p{font-size:15px}.tp-page{padding:22px 18px}",
-  ".tp-smallline{font-size:11px}}",
-  "@container(max-width:360px){.tp-tile h2{font-size:19px}.tp-stamp{letter-spacing:.04em}",
-  ".tp-time{font-size:10px}.tp-lead .tp-muted{display:none}}",
-  "@media(prefers-reduced-motion:reduce){.tp-book *{animation:none!important;transition:none!important}}"
-].join("");
 function ensureStyles() {
-  if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
-  const style = document.createElement("style");
-  style.id = STYLE_ID;
-  style.textContent = TIMEPOST_CSS;
-  document.head.appendChild(style);
 }
 function readStorageJson(key, fallback) {
   try {
@@ -54618,11 +54536,40 @@ async function requestNotifyPermission(skip) {
     }
   }
 }
+function dispatchSystemNotices(pending, claimedIds, demoMode) {
+  if (demoMode || typeof window === "undefined" || !claimedIds?.length) return;
+  const N = window.Notification;
+  if (typeof N !== "function" || N.permission !== "granted") return;
+  const allowed2 = new Set(claimedIds);
+  for (const notice2 of pending) {
+    if (!allowed2.has(notice2.letterId)) continue;
+    try {
+      new N(notice2.title, { body: notice2.body, tag: notice2.letterId });
+    } catch {
+    }
+  }
+}
+function createNoticeFlusher(getCtx) {
+  let notifying = false;
+  return async () => {
+    const { pending, prefs, opts, markAll, push } = getCtx();
+    if (notifying || !pending.length || !prefs.enabled || opts.demoMode) return;
+    if (typeof window === "undefined" || window.Notification?.permission !== "granted") return;
+    notifying = true;
+    try {
+      markAll(pending);
+      const res = opts.remoteSync === false ? { newlyNotified: pending.map((n) => n.letterId) } : await push();
+      dispatchSystemNotices(pending, res?.newlyNotified || [], opts.demoMode);
+    } finally {
+      notifying = false;
+    }
+  };
+}
 function createRemoteSync(getOpts, getLocal, applyRemote) {
   let syncing = false;
   const fetcher = () => getOpts().stateFetcher || getOpts().fetcher || apiNetwork;
   async function push() {
-    if (getOpts().remoteSync === false || syncing) return;
+    if (getOpts().remoteSync === false || syncing) return null;
     syncing = true;
     try {
       const { state: state2, prefs, prefsUpdatedAt } = getLocal();
@@ -54633,7 +54580,9 @@ function createRemoteSync(getOpts, getLocal, applyRemote) {
         body: { state: state2, prefs, prefsUpdatedAt }
       });
       if (data2) applyRemote(data2, false);
+      return data2 || null;
     } catch {
+      return null;
     } finally {
       syncing = false;
     }
@@ -54700,6 +54649,12 @@ function mountDiaryTimepost(container, initialOptions = {}) {
     if (draw2) render2();
     return ahead || prefsUpdatedAt > at2;
   });
+  const markNotified = (list2) => {
+    const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || "web" };
+    for (const n of list2) tpState = markLetterNotified(tpState, n.letterId, n.version, m);
+    writeStorageJson(keyOf("state"), tpState);
+  };
+  const flush = createNoticeFlusher(() => ({ pending: lastDelivery?.pendingNotices || [], prefs, opts, push: remote.push, markAll: markNotified }));
   function render2() {
     lastDelivery = evaluateTimepostDelivery({
       nowMs: opts.nowMs ?? Date.now(),
@@ -54713,6 +54668,7 @@ function mountDiaryTimepost(container, initialOptions = {}) {
     });
     root2.hidden = !lastDelivery.visibleItems.length;
     root2.innerHTML = root2.hidden ? "" : activeView ? renderReader(activeView.item, activeView.pageIndex) : renderHome(lastDelivery, prefs, showNoticePanel);
+    void flush();
   }
   const saveState = () => {
     writeStorageJson(keyOf("state"), tpState);
@@ -54826,7 +54782,7 @@ async function fetchTimepostSummaries({ today: today2, fetcher = apiNetwork, sig
   return { weekly: valid3(wRaw), monthly: valid3(mRaw), sundayDiaryReady, prevMonday, prevSunday, prevMonth };
 }
 function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
-  if (!diaryRoot) return null;
+  if (!diaryRoot || typeof diaryRoot.addEventListener !== "function") return null;
   let controller = null;
   let mountedSlot = null;
   let fetchedKey = "";
@@ -54894,7 +54850,7 @@ function attachDiaryTimepost(diaryRoot, resolveOptions = null) {
   };
 }
 function wireDiaryTimepost(doc = typeof document !== "undefined" ? document : null, resolveOptions = null) {
-  if (!doc) return null;
+  if (!doc || typeof doc.addEventListener !== "function") return null;
   let boundRoot = null;
   let bridge2 = null;
   const ensureBound = (root2) => {
@@ -54904,10 +54860,10 @@ function wireDiaryTimepost(doc = typeof document !== "undefined" ? document : nu
     bridge2 = attachDiaryTimepost(root2, resolveOptions);
     return bridge2;
   };
-  const existing = doc.querySelector("#diary");
+  const existing = typeof doc.querySelector === "function" ? doc.querySelector("#diary") : null;
   if (existing) ensureBound(existing);
   const onEvent = (ev) => {
-    const root2 = ev?.detail?.root || doc.querySelector("#diary");
+    const root2 = ev?.detail?.root || (typeof doc.querySelector === "function" ? doc.querySelector("#diary") : null);
     if (root2) ensureBound(root2)?.sync(ev);
   };
   doc.addEventListener("diary:mounted", onEvent, true);
@@ -54931,7 +54887,7 @@ installDesktopBridge(window);
 startSkin();
 startOfflineUI();
 installIconTips();
-registerEvents2();
 wireDiaryTimepost(document);
+registerEvents2();
 startServiceWorker();
 init();
