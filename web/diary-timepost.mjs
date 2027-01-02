@@ -282,6 +282,13 @@ function initTimepostStore(opts) {
   return { keyOf, state, prefs, prefsUpdatedAt: Number(saved?.updatedAt) || 0 };
 }
 
+function buildNotifiedCandidate(tpState, list, opts) {
+  const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || 'web' };
+  let next = tpState;
+  for (const n of list) next = markLetterNotified(next, n.letterId, n.version, m);
+  return next;
+}
+
 /**
  * 独立挂载「时间来信」卡片与翻页阅读器，支持跨端状态同步（/assistant/timepost-state）。
  */
@@ -296,30 +303,22 @@ export function mountDiaryTimepost(container, initialOptions = {}) {
   const root = document.createElement('section');
   root.className = 'tp-book'; root.setAttribute('aria-label', '时间来信');
   container.innerHTML = ''; container.appendChild(root);
-
   const remote = createRemoteSync(() => opts, () => ({ state: tpState, prefs, prefsUpdatedAt }), (data, draw) => {
     const merged = mergeTimepostStates(tpState, data.state);
     const ahead = JSON.stringify(merged) !== JSON.stringify(createTimepostState(data.state));
     tpState = merged; writeStorageJson(keyOf('state'), tpState);
     const at = Number(data.prefsUpdatedAt) || 0;
     if (data.prefs && at > prefsUpdatedAt) {
-      prefs = normalizeNotificationPrefs(data.prefs); prefsUpdatedAt = at;
-      writeStorageJson(keyOf('prefs'), { prefs, updatedAt: at });
+      prefs = normalizeNotificationPrefs(data.prefs); prefsUpdatedAt = at; writeStorageJson(keyOf('prefs'), { prefs, updatedAt: at });
     }
     if (draw) render();
     return ahead || prefsUpdatedAt > at;
   });
-  const buildCandidate = list => {
-    const m = { at: opts.nowMs ?? Date.now(), deviceId: opts.deviceId || 'web' };
-    let next = tpState;
-    for (const n of list) next = markLetterNotified(next, n.letterId, n.version, m);
-    return next;
-  };
-  const markNotified = list => {
-    tpState = buildCandidate(list);
-    writeStorageJson(keyOf('state'), tpState);
-  };
-  const flush = createNoticeFlusher(() => ({ pending: lastDelivery?.pendingNotices || [], prefs, opts, push: remote.push, buildCandidate, markAll: markNotified }));
+  const buildCandidate = list => buildNotifiedCandidate(tpState, list, opts);
+  const markNotified = list => { tpState = buildCandidate(list); writeStorageJson(keyOf('state'), tpState); };
+  const flush = createNoticeFlusher(() => ({
+    pending: lastDelivery?.pendingNotices || [], prefs, opts, push: remote.push, buildCandidate, markAll: markNotified,
+  }));
   function render() {
     lastDelivery = evaluateTimepostDelivery({
       nowMs: opts.nowMs ?? Date.now(), weekly: opts.weekly || null, monthly: opts.monthly || null,
@@ -347,11 +346,7 @@ export function mountDiaryTimepost(container, initialOptions = {}) {
     togglePref: async () => {
       const needPerm = prefs.enabled && !opts.skipPermissionPrompt && typeof window !== 'undefined' &&
         typeof window.Notification?.requestPermission === 'function' && window.Notification.permission === 'default';
-      if (needPerm) {
-        await requestNotifyPermission(opts.skipPermissionPrompt);
-        render();
-        return;
-      }
+      if (needPerm) { await requestNotifyPermission(opts.skipPermissionPrompt); render(); return; }
       prefs = { ...prefs, enabled: !prefs.enabled }; savePrefs();
       if (!prefs.enabled) showNoticePanel = false; else await requestNotifyPermission(opts.skipPermissionPrompt);
       render();
@@ -507,4 +502,71 @@ export function wireDiaryTimepost(doc = typeof document !== 'undefined' ? docume
       boundRoot = null;
     },
   };
+}
+
+let appCheckedKey = '';
+
+function periodHandled(st, id) {
+  return Boolean(st?.notified?.[id] || st?.read?.[id]);
+}
+
+/**
+ * 应用级（未进入日记页）一次性来信提醒检查：
+ * 仅在已授权、提醒开启且当前周/月存在本地未处理来信时，才向后端核对状态并按需拉取周/月摘要；
+ * 无后台轮询，同一会话同一周期至多核对一次，绝不夹带年度。
+ */
+export async function checkAppTimepostNotices({
+  owner = '', nowMs = Date.now(), fetcher = apiNetwork, stateFetcher = null, deviceId = 'web', force = false,
+} = {}) {
+  if (!owner || typeof window === 'undefined' || window.Notification?.permission !== 'granted') {
+    return { checked: false, fetchedSummaries: false, dispatched: 0 };
+  }
+  const store = initTimepostStore({ owner });
+  if (!store.prefs.enabled) return { checked: false, fetchedSummaries: false, dispatched: 0 };
+  const bj = beijingParts(nowMs);
+  const { prevMonday, prevMonth } = targetSummaryPeriods(bj.dateStr);
+  const wId = `weekly:${prevMonday}`, mId = `monthly:${prevMonth}`;
+  if (periodHandled(store.state, wId) && periodHandled(store.state, mId)) {
+    return { checked: false, fetchedSummaries: false, dispatched: 0 };
+  }
+  const checkKey = `${owner}|${prevMonday}|${prevMonth}`;
+  if (!force && appCheckedKey === checkKey) return { checked: false, fetchedSummaries: false, dispatched: 0 };
+  appCheckedKey = checkKey;
+
+  const sf = stateFetcher || fetcher;
+  let tpState = store.state, prefs = store.prefs, prefsUpdatedAt = store.prefsUpdatedAt;
+  try {
+    const remote = await sf('/assistant/timepost-state', { silent: true, headers: verifiedOwnerHeaders() });
+    if (remote) {
+      tpState = mergeTimepostStates(tpState, remote.state);
+      writeStorageJson(store.keyOf('state'), tpState);
+      const at = Number(remote.prefsUpdatedAt) || 0;
+      if (remote.prefs && at > prefsUpdatedAt) {
+        prefs = normalizeNotificationPrefs(remote.prefs); prefsUpdatedAt = at;
+        writeStorageJson(store.keyOf('prefs'), { prefs, updatedAt: at });
+      }
+    }
+  } catch { return { checked: true, fetchedSummaries: false, dispatched: 0 }; }
+  if (!prefs.enabled || (periodHandled(tpState, wId) && periodHandled(tpState, mId))) {
+    return { checked: true, fetchedSummaries: false, dispatched: 0 };
+  }
+  const summaries = await fetchTimepostSummaries({ today: bj.dateStr, fetcher });
+  const delivery = evaluateTimepostDelivery({
+    nowMs, weekly: summaries.weekly, monthly: summaries.monthly, yearly: null,
+    sundayDiaryReady: summaries.sundayDiaryReady, enableAnnual: false, state: tpState, prefs,
+  });
+  if (!delivery.pendingNotices.length) return { checked: true, fetchedSummaries: true, dispatched: 0 };
+  const candidate = buildNotifiedCandidate(tpState, delivery.pendingNotices, { nowMs, deviceId });
+  try {
+    const res = await sf('/assistant/timepost-state', {
+      method: 'POST', silent: true, headers: verifiedOwnerHeaders(),
+      body: { state: candidate, prefs, prefsUpdatedAt },
+    });
+    if (!res) return { checked: true, fetchedSummaries: true, dispatched: 0 };
+    tpState = mergeTimepostStates(tpState, res.state);
+    writeStorageJson(store.keyOf('state'), tpState);
+    const claimed = res.newlyNotified || [];
+    dispatchSystemNotices(delivery.pendingNotices, claimed, false);
+    return { checked: true, fetchedSummaries: true, dispatched: claimed.length };
+  } catch { return { checked: true, fetchedSummaries: true, dispatched: 0 }; }
 }

@@ -196,4 +196,38 @@ test('时间来信通知：断网重连不漏提醒、双端并发不重不漏�
   assert.equal(m3.getState().prefs.enabled, true, '点一次授权不得把 enabled 翻成 false');
 
   m1.destroy(); m2.destroy(); m3.destroy();
+
+  // 5. 应用级未进日记页检查：授权后按时送达，同一周期复查不再查日记也不重复发，未授权 0 请求
+  const { checkAppTimepostNotices } = await import('../web/diary-timepost.mjs');
+  const dbApp = makeFakeDb();
+  const grantApp = { userId: 404, session: 'sess-d' };
+  const calls = [];
+  const appFetcher = async (path, opts = {}) => {
+    calls.push(`${opts.method || 'GET'} ${path}`);
+    if (path === '/assistant/timepost-state') {
+      const res = await timepostState(dbApp, makeReq(opts.method || 'GET', opts.body || null), grantApp);
+      return (await res.json()).data;
+    }
+    if (path.startsWith('/assistant/weekly?')) return { week: '2026-12-28', version: 1, title: '周小结', markdown: '正文' };
+    if (path.startsWith('/assistant/monthly?')) return null;
+    if (path.startsWith('/assistant/day-line?')) return { version: 1, text: '周日已写' };
+    return null;
+  };
+  permState = 'default';
+  const skipped = await checkAppTimepostNotices({ owner: 'u404', nowMs, fetcher: appFetcher, force: true });
+  assert.equal(skipped.checked, false);
+  assert.equal(calls.length, 0, '未授权时不得发起任何请求');
+
+  permState = 'granted';
+  const beforeCount = dispatched.length;
+  const rApp1 = await checkAppTimepostNotices({ owner: 'u404', nowMs, fetcher: appFetcher, force: true });
+  assert.equal(rApp1.checked, true);
+  assert.equal(rApp1.fetchedSummaries, true);
+  assert.equal(rApp1.dispatched, 1, '未进日记页授权后应送达 1 条周小结提醒');
+  assert.equal(dispatched.length, beforeCount + 1);
+
+  const callsAfterFirst = calls.length;
+  const rApp2 = await checkAppTimepostNotices({ owner: 'u404', nowMs, fetcher: appFetcher, force: false });
+  assert.equal(rApp2.checked, false);
+  assert.equal(calls.length, callsAfterFirst, '同一会话复查不得再次查询日记或后端');
 });

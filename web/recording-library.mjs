@@ -4710,7 +4710,10 @@ export function recordingTransfers() {
 export async function openRecordingTools({transfers = false, pick = false} = {}) {
   const scope = catalogScope();
   clearSelection();
-  Object.assign(ui,{filter:'long',browseBy:'date',selectedDate:'',selectedTags:[],diaryMonth:'',diaryEarlier:false,pop:'',source:'all',label:'',labelEdit:'',query:'',deleted:false});
+  Object.assign(ui, {
+    filter: 'long', browseBy: 'date', selectedDate: '', selectedTags: [],
+    diaryMonth: '', diaryEarlier: false, pop: '', source: 'all', label: '', labelEdit: '', query: '', deleted: false,
+  });
   await openLibrary();
   if (scope !== catalogScope() || !libraryRoot() || libraryRoot().hidden) throw new Error('请重新打开录音库');
   let shown = false, picker = false;
