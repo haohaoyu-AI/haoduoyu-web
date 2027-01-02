@@ -1,7 +1,7 @@
 // 长录音的标签。和 AI 整理的进度一样放在审计表里，一条录音一行，不加表；标签不进录音正文，也不改录音版本。
 import {bodyFor,digest,fail} from './security.mjs';
 import {storeFor} from './storage.mjs';
-import {liveRecordings,recordingOfFolder,visibleRecordingFolders} from './recording-links.mjs';
+import {liveRecordings,recordingOfFolder,recordingVisible,visibleRecordingFolders} from './recording-links.mjs';
 import {HISTORY_CATEGORY} from '../shared/history-recordings.mjs';
 
 const prefix='recording-labels:';
@@ -56,6 +56,13 @@ export async function resolveLabelTarget(store,owner,id,env) {
     const folder=id.slice('archive:'.length);
     const row=await recordingOfFolder(store,owner,folder,env);
     if(row&&row.mode!=='long')throw invalid('只有长录音能贴标签');
+    if(!row) {
+      const access=recordingVisible('matrix_drive_archive',env);
+      const archived=await store.get(`SELECT id,category FROM matrix_drive_archive
+        WHERE id=? AND kind='recording' AND visibility='public' AND ${access.where}`,folder,...access.args);
+      if(!archived)throw fail(404,'NOT_FOUND','没有这条录音');
+      if(archived.category==='01-语音速记'||archived.category===HISTORY_CATEGORY)throw invalid('只有长录音能贴标签');
+    }
     return {key:row?.id??id,kind:row?'site':'archive',row,folder};
   }
   throw invalid('请求字段无效');
