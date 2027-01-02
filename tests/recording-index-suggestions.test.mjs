@@ -173,7 +173,7 @@ test('权限隔离：未登录与非主人均不可读写索引、标签或小�
 });
 
 test('各来源超500条：最老命中检索、深分页、同日期稳定排序、无日期兜底与跨页归档去重无漏无重',async t=>{
-  const {app,owner,call}=await setup(t);
+  const {app,env,owner,call}=await setup(t);
   const N=510;
   const baseAt=Date.parse('2026-12-01T00:00:00Z');
   const ownerHash=digest(owner);
@@ -239,9 +239,44 @@ test('各来源超500条：最老命中检索、深分页、同日期稳定排�
   const sameDay3=await call('/recordings/index?mode=long&date=2025-06-15&limit=5&offset=10');
   const combined=[...sameDay1.data.items,...sameDay2.data.items,...sameDay3.data.items].map(i=>i.id);
   assert.equal(new Set(combined).size,combined.length,'同日期跨页无重复');
-  assert.equal(combined.length,sameDay1.data.total,'同日期跨页无遗漏');
+  assert.equal(combined.length,sameDay3.data.total,'同日期跨页无遗漏');
 
-  // 4. undated=1 与 facets 统计准确
+  // 4. 查询次数核验：翻页与搜索仅 1 次 UNION ALL（无冗余 count(*)），首屏 facets=1 复用总数（<=2 次 UNION ALL）
+  let unionQueries=0;
+  const wrapDb=target=>new Proxy(target,{
+    get(obj,prop,recv) {
+      const val=Reflect.get(obj,prop,recv);
+      if(prop==='prepare'&&typeof val==='function')return sql=>{
+        if(String(sql).includes('UNION ALL'))unionQueries++;
+        return val.call(obj,sql);
+      };
+      if(prop==='withSession'&&typeof val==='function')return (...a)=>wrapDb(val.apply(obj,a));
+      return typeof val==='function'?val.bind(obj):val;
+    }
+  });
+  const origDb=env.DB;
+  env.DB=wrapDb(origDb);
+  try {
+    unionQueries=0;
+    const pageCheck=await call('/recordings/index?mode=long&limit=25&offset=600');
+    assert.equal(pageCheck.data.next,625);
+    assert.equal(unionQueries,1,'翻页仅 1 次 UNION ALL，无冗余 count(*)');
+
+    unionQueries=0;
+    const qCheck=await call('/recordings/index?mode=long&q=OLDEST_HIT_999');
+    assert.equal(qCheck.data.items.length,3);
+    assert.equal(unionQueries,1,'搜索仅 1 次 UNION ALL，无冗余 count(*)');
+
+    unionQueries=0;
+    const firstLoad=await call('/recordings/index?mode=long&limit=25&offset=0&facets=1');
+    assert.equal(firstLoad.data.total,expectedTotal,'首屏复用 facets.total');
+    assert.equal(firstLoad.data.facets.total,expectedTotal);
+    assert.ok(unionQueries<=2,'首屏 facets=1 合并为单次分组查询，无 6 次重复扫描');
+  } finally {
+    env.DB=origDb;
+  }
+
+  // 5. undated=1 与 facets 统计准确
   const undatedRes=await call('/recordings/index?mode=long&undated=1&facets=1');
   assert.equal(undatedRes.data.total,2);
   assert.equal(undatedRes.data.facets.total,expectedTotal);
