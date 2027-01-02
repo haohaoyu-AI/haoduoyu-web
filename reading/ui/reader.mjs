@@ -31,7 +31,7 @@ export function canLocate(doc,{chapter,paragraph,offset}){
     (paragraph===null||(Number.isInteger(paragraph)&&paragraph>=0&&paragraph<part.paragraphs.length));
 }
 
-export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,sync,settings,preferences,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes}){
+export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,sync,settings,preferences,leave,back,saveSettings,companion,returnTo,jumpTo,gathered,tutor,notebook,bookIds,openNotes,onRemember}){
   const {$,panel,notify,app,signal}=ui;
   const root=$('reader'), view=$('viewport'), text=$('text'), seek=$('seek');
   const {rest,look:chosen}=readLook(settings),prefs={zoom:100,script:'original',tone:'jade',...rest};
@@ -142,6 +142,11 @@ export function createReader({ui,archive,owner,clock,syncState,redraw,chat,mind,
     // 读到过的最远处单独记，往回翻不会变小。以后「只讲读过的部分」都以它为准。
     const far=old.reach,further=!far||(next.chapter>far.chapter||next.chapter===far.chapter&&next.offset>far.offset);
     sync.change(current.book.id,{...next,anchor,saved:true,reach:further?{chapter:next.chapter,offset:next.offset}:far},movedAt);
+    if(onRemember){
+      const ch=current.doc.chapters[next.chapter];
+      const excerpt=passage(current.doc,next.chapter,point)||'';
+      onRemember({bookId:current.book.id,chapter:next.chapter,chapterTitle:ch?.title||'',excerpt:excerpt.slice(0,140),at:movedAt});
+    }
   }
   const textual=()=>!current.doc.renderPage&&!current.doc.pictures;
   // 进度始终按原文排版保存。只在落盘时量一次，避免每次滚动引起重排。
