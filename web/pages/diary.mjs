@@ -44,6 +44,7 @@ export function diaryShell() {
     <div class="dj-tools" hidden><label class="dj-search">${icon('search',18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
       <button class="dj-btn plain dj-icon" data-dj="cancel" ${tipAttrs('退出搜索')}>${icon('close',20)}</button></div>
+    <div class="dj-timepost-slot" data-dj-slot="timepost" data-dj-timepost></div>
     <div class="dj-results" aria-live="polite"></div><div class="dj-sheet" hidden></div></section>`;
 }
 
