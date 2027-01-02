@@ -258,16 +258,12 @@ export async function handleRecordingIndex(db,request,env,owner,statusLabelFn) {
   const players=audioConfigs(env);
 
   const union=buildUnion({mode,owner,env,rangeStart,rangeEnd,undated,source,q,tags,untagged,labelMap,origins,forFacets:false});
-  let pageRows=[],next=null,total=0;
+  let pageRows=[],next=null;
   if(union.sql) {
-    const countRow=await store.get(`SELECT count(*) AS n FROM (${union.sql})`,...union.args);
-    total=Number(countRow?.n||0);
-    if(total>offset) {
-      const rows=await store.all(`SELECT * FROM (${union.sql}) ORDER BY sort_undated ASC, sort_date DESC, sort_id DESC LIMIT ? OFFSET ?`,
-        ...union.args,limit+1,offset);
-      next=rows.length>limit?offset+limit:null;
-      pageRows=rows.slice(0,limit);
-    }
+    const rows=await store.all(`SELECT * FROM (${union.sql}) ORDER BY sort_undated ASC, sort_date DESC, sort_id DESC LIMIT ? OFFSET ?`,
+      ...union.args,limit+1,offset);
+    next=rows.length>limit?offset+limit:null;
+    pageRows=rows.slice(0,limit);
   }
 
   // 仅为当前页的站内录音（<=50条）附带 archive_id
@@ -321,36 +317,40 @@ export async function handleRecordingIndex(db,request,env,owner,statusLabelFn) {
   let facets=undefined;
   if(wantFacets) {
     const base=buildUnion({mode,owner,env,rangeStart:null,rangeEnd:null,undated:false,source:'all',q:'',tags:[],untagged:false,labelMap,origins,forFacets:true});
-    const yearRows=base.sql?await store.all(`SELECT substr(date,1,4) AS y,count(*) AS c FROM (${base.sql}) WHERE date IS NOT NULL AND date<>'' GROUP BY y ORDER BY y DESC`,...base.args):[];
-    const monthWhere=year?`WHERE date IS NOT NULL AND substr(date,1,4)=?`:`WHERE date IS NOT NULL AND date<>''`;
-    const monthArgs=year?[...base.args,year]:base.args;
-    const monthRows=base.sql?await store.all(`SELECT substr(date,1,7) AS m,count(*) AS c FROM (${base.sql}) ${monthWhere} GROUP BY m ORDER BY m DESC`,...monthArgs):[];
-    const statRow=base.sql?await store.get(`SELECT count(*) AS total, sum(CASE WHEN date IS NULL OR date='' THEN 1 ELSE 0 END) AS undated FROM (${base.sql})`,...base.args):{total:0,undated:0};
     const importKeys=Object.keys(origins).filter(k=>origins[k]==='import');
-    const srcSql=importKeys.length
-      ?`SELECT CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 'import' ELSE raw_source END AS s,count(*) AS c FROM (${base.sql}) GROUP BY s`
-      :`SELECT raw_source AS s,count(*) AS c FROM (${base.sql}) GROUP BY s`;
-    const srcArgs=importKeys.length?[JSON.stringify(importKeys),...base.args]:base.args;
-    const srcRows=base.sql?await store.all(srcSql,...srcArgs):[];
+    const srcExpr=importKeys.length?`CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 'import' ELSE raw_source END`:'raw_source';
+    const grpArgs=importKeys.length?[JSON.stringify(importKeys),...base.args]:base.args;
+    const grpRows=base.sql?await store.all(`SELECT substr(ifnull(date,''),1,7) AS ym,${srcExpr} AS s,count(*) AS c FROM (${base.sql}) GROUP BY ym,s`,...grpArgs):[];
+    const yearMap=new Map(),monthMap=new Map(),sourceMap=new Map();
+    let baseTotal=0,undatedCount=0;
+    for(const r of grpRows) {
+      const c=Number(r.c);
+      baseTotal+=c;
+      sourceMap.set(r.s,(sourceMap.get(r.s)||0)+c);
+      if(!r.ym){undatedCount+=c;continue;}
+      const y=r.ym.slice(0,4);
+      yearMap.set(y,(yearMap.get(y)||0)+c);
+      if(!year||y===year)monthMap.set(r.ym,(monthMap.get(r.ym)||0)+c);
+    }
     const taggedKeys=Object.keys(labelMap);
-    const taggedRow=base.sql&&taggedKeys.length
-      ?await store.get(`SELECT count(*) AS c FROM (${base.sql}) WHERE id IN (SELECT value FROM json_each(?))`,...base.args,JSON.stringify(taggedKeys))
-      :{c:0};
     const tagMap=new Map();
+    let taggedCount=0;
     if(taggedKeys.length&&base.sql) {
       const present=await store.all(`SELECT id FROM (${base.sql}) WHERE id IN (SELECT value FROM json_each(?))`,...base.args,JSON.stringify(taggedKeys));
+      taggedCount=present.length;
       for(const {id} of present)for(const t of labelMap[id]||[])tagMap.set(t,(tagMap.get(t)||0)+1);
     }
-    const baseTotal=Number(statRow?.total||0);
     facets={
-      years:yearRows.map(r=>({year:r.y,count:Number(r.c)})),
-      months:monthRows.map(r=>({month:r.m,count:Number(r.c)})),
-      sources:srcRows.map(r=>({source:r.s,count:Number(r.c)})),
+      years:[...yearMap.entries()].sort((a,b)=>b[0].localeCompare(a[0])).map(([y,count])=>({year:y,count})),
+      months:[...monthMap.entries()].sort((a,b)=>b[0].localeCompare(a[0])).map(([m,count])=>({month:m,count})),
+      sources:[...sourceMap.entries()].map(([s,count])=>({source:s,count})),
       tags:[...tagMap.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([tag,count])=>({tag,count})),
-      untagged:Math.max(0,baseTotal-Number(taggedRow?.c||0)),
-      undated:Number(statRow?.undated||0),
+      untagged:Math.max(0,baseTotal-taggedCount),
+      undated:undatedCount,
       total:baseTotal,
     };
   }
-  return json({mode,items,next,total,...(facets?{facets}:{})});
+  const unfiltered=!q&&!year&&!month&&!date&&!undated&&source==='all'&&!tags.length&&!untagged;
+  const total=next===null?offset+pageRows.length:(wantFacets&&unfiltered?facets.total:null);
+  return json({mode,items,next,...(total!==null?{total}:{}),...(facets?{facets}:{})});
 }
