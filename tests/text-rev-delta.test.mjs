@@ -1,4 +1,4 @@
-// 改词历史：每条原文第一版存整篇，之后只存改动处；查历史时每一版改前全文都要逐字推得回来。
+// 回退包：新写的每一版都存整篇；已经写下的「只存改动处」的版本，历史和每日接回照样读得出来。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -28,7 +28,13 @@ async function setup(t) {
     const before=await text(),at=await day();
     const done=await ask('POST','/api/v1/assistant/text-replace',{date:at,id,kind:'recording',old_text,new_text,
       expected_hash:originalTextHash('recording',id,at,before),context_before:`第${n}句：🐟合成的「`,context_after:'」散'});
-    kept.push(before);return done;
+    kept.push(before);
+    // 写下来的是整篇；再按网站回退前的规则改成「只存改动处」，后面的读法测试照跑。
+    const list=await rows(),now=list.at(-1),last=list.at(-2);
+    assert.equal(now.previous_text,before);
+    if(last&&last.new_hash===now.previous_hash&&!(now.drive_state==='done'&&last.drive_state!=='done'))
+      await rewrite(now.rev,({previous_text:_,...row})=>({...row,previous_text_from:row.rev-1}));
+    return done;
   }
   const rows=async()=>(await app.db.prepare('SELECT key,response_json FROM matrix_idempotency WHERE actor=? AND key>=? AND key<? ORDER BY key').bind(actor,prefix,prefix+'~').all())
     .results.map(row=>({key:row.key,...JSON.parse(row.response_json)}));
@@ -42,7 +48,7 @@ const fulls=rows=>rows.map(row=>typeof row.previous_text==='string');
 const oldStyle=(item,previous_text)=>{const {kind,id,date,rev,previous_hash,new_hash,previous_text:_,previous_text_from:__,...rest}=item;
   return {kind,id,date,rev,previous_hash,new_hash,previous_text,...rest};};
 
-test('只有第一版存整篇，历史接口给出的内容和每版都存整篇时逐字相同，备份恢复后也一样',async t=>{
+test('只有第一版带整篇，历史接口给出的内容和每版都存整篇时逐字相同，备份恢复后也一样',async t=>{
   const app=await setup(t);
   // 新词长短不一、含表情，后面各版的下标都会挪动；同一处还会反复改。
   for(const [n,word] of [[30,'贺'],[2,'贺贺先生🐠'],[17,'荷荷'],[0,'🐟'],[39,'鹤鹤鹤'],[21,'贺贺']])await app.edit(n,word);
