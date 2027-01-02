@@ -33,6 +33,8 @@ test('标签：只有主人能读能改，只贴长录音和归档录音；不�
   assert.equal((await call('/recordings/labels','GET',undefined,{})).status,401);
   assert.equal((await put(long,['会议'],{Origin:app.origin})).status,401);
   assert.deepEqual((await put(long,[' 会议 ','周会','会议'])).data,{id:long,labels:['会议','周会']});
+  await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,category,transcript,drive_path,audio_json,visibility,fingerprint)
+    VALUES('abc_1-2','recording','dedao','2026-12-20','合成归档','02-长录音','合成','归档/abc_1-2','[]','public',?)`).bind('e'.repeat(64)).run();
   assert.equal((await put('archive:abc_1-2',['上课'])).status,200);
   assert.deepEqual(await all(),{[long]:['会议','周会'],'archive:abc_1-2':['上课']});
   for(const [id,labels] of [[diary,['会议']],[long,['']],[long,['字'.repeat(13)]],[long,['换\n行']],[long,Array.from({length:7},(_,i)=>'标'+i)],[long,'会议'],['archive:../x',['会议']]])
