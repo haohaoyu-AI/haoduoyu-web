@@ -94,7 +94,7 @@ export async function handleReading(request, env, context) {
   const [, area, id] = route;
   if (area === 'cover' ? !id : ['weread', 'covers', 'quotes', 'records', 'sync', 'wishes', 'preferences', 'catalog', 'nearby'].includes(area) ? id : area === 'drive' && id && !/^local-[0-9a-f]{64}$/.test(id)) return missing();
   if (area === 'nearby') return lifeContext(request,env,owner);
-  if (area === 'catalog') return catalog(request);
+  if (area === 'catalog') return catalog(request, env);
   if (area === 'preferences') return preferences(request, env, owner);
   if (area === 'sync') return handleSync(request, env, owner);
   if (area === 'wishes') return handleFinder(request, env, owner);

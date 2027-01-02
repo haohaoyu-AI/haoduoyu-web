@@ -338,8 +338,19 @@ const quoteBook=q=>{
 const quoteSource=(q,book)=>({bookId:book.id,title:book.title,author:book.author||'',chapter:0,chapterTitle:'',offset:0,paragraph:null,start:null,quote:q.text,from:'weread'});
 const likedNote=q=>ownNotes.find(n=>n.source.quote===q.text&&kindOf(n)!=='bookmark');
 let quoteShown='',quoteBusy=false;
+const openDiscover=(q='')=>discover({
+  ui,remote,query:q,finder,
+  getShelf:()=>shelf,
+  openBook:b=>choose(b),
+  onSaved:async saved=>{
+    if(!saved?.bytes)return saved;
+    const file=new File([saved.bytes],saved.filename||'book.epub',{type:'application/octet-stream'});
+    await importFiles([file]);
+    return shelf.find(b=>b.title===saved.title)||shelf[0]||saved;
+  },
+});
 async function openQuoteOrigin(q,book,mine){
-  if(!mine)return discover({ui,remote,query:book.title,finder});
+  if(!mine)return openDiscover(book.title);
   if(mine.bodyless)return showRecord(mine,q.text);
   const ok=await locate(quoteSource(q,mine));
   if(!ok&&!locked)await choose(mine);
@@ -1015,7 +1026,7 @@ async function bootstrap(){
   $('shelf-return').onclick=openHome;
   $('open-shelf').onclick=()=>openShelf();
   $('search-trigger').onclick=()=>openShelf({focusSearch:true});
-  $('shelf-discover').onclick=()=>discover({ui,remote,query:query.value,finder});
+  $('shelf-discover').onclick=()=>openDiscover(query.value);
   $('shelf-sort').onchange=e=>{shelfOrder=e.target.value;shelfLimit=24;draw();};
   $('shelf-more').onclick=()=>{shelfLimit+=24;draw();};
   const shelfQuery=$('shelf-query');
@@ -1032,7 +1043,7 @@ async function bootstrap(){
     tutor.open({kind:'shelf',source:{bookId:'',title:'书房',chapterTitle:'书架',quote:''},
       find:(name,online)=>{
         tutor.close();
-        if(online)return discover({ui,remote,query:name,finder});
+        if(online)return openDiscover(name);
         query.value=name;
         shelfQuery.value=name;
         view='shelf';
@@ -1050,8 +1061,8 @@ async function bootstrap(){
     if(!response.ok)throw Object.assign(new Error(),{many:response.status===429});
     return response.json();
   })});
-  $('find-more').onclick=()=>discover({ui,remote,query:query.value,finder});
-  $('discover').onclick=()=>discover({ui,remote,query:query.value,finder});
+  $('find-more').onclick=()=>openDiscover(query.value);
+  $('discover').onclick=()=>openDiscover(query.value);
   $('import').onclick=()=>{
     panel('加书',el('p','推荐：把 EPUB、TXT 或文字版 PDF 放进云盘根目录的「好多鱼书房」文件夹。手机和电脑都会自动出现，点开就能读。'),
       session.drive?button('我放好了，刷新书架',()=>{$('panel').close();void loadDrive(generation,true,true);},'primary'):'',
