@@ -218,3 +218,28 @@
  .studio-quote-main q{font-size:13px}
  .studio-progress{font-size:13px}
 }
+
+/* 第 7 项：小书童的书桌（突出在读、折叠已读、阅读队列排序、性格记忆与安排） */
+.desk-hero{padding:16px;border-radius:14px;background:var(--studio-door-main,#edf1ea);border:1px solid var(--studio-door-main-border,var(--line));display:flex;gap:14px;align-items:center;margin:8px 0 14px}
+.desk-meter-row{display:flex;align-items:center;gap:10px;margin:8px 0 4px}
+.desk-meter-row progress{flex:1;min-width:0;accent-color:#59735e;height:8px}
+.desk-finished{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0;background:var(--paper)}
+.desk-finished summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;list-style:none}
+.desk-finished summary::-webkit-details-marker{display:none}
+.desk-finished summary b{font-size:14px}
+.desk-done-list{display:grid;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.desk-done-item{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px}
+.desk-queue{margin:14px 0}
+.desk-queue h3{font-size:13px;font-weight:600;color:var(--muted);margin:0 0 8px}
+.desk-queue-item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.desk-queue-item:last-child{border-bottom:0}
+.desk-queue-info{flex:1;min-width:0}
+.desk-queue-info b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.desk-queue-info small{display:block;font-size:12px;color:var(--muted)}
+.desk-queue-actions{display:flex;gap:6px;flex:none}
+.desk-move{padding:5px 10px;border-radius:16px;background:var(--fill);font-size:12px;color:var(--ink)}
+.desk-move:hover{background:var(--pale)}
+.desk-links{display:grid;gap:8px;margin-top:12px}
+.desk-link-row{display:flex;align-items:center;justify-content:space-between;width:100%;padding:12px 14px;border-radius:12px;background:var(--fill);font-size:14px;font-weight:500;text-align:left}
+.desk-link-row::after{content:"›";color:var(--muted);font-size:16px}
+.desk-link-row:hover{background:var(--pale)}

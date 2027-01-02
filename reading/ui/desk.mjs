@@ -2,17 +2,18 @@ import {cat} from './cat.mjs';
 import {shortTitle} from './short-title.mjs';
 import {button,el} from './common.mjs';
 import {readerRequest} from './chat.mjs';
+import {category} from './shelf.mjs';
 
-const names={noteDetails:'查看这条',bookDetails:'查看章节笔记',journalDetails:'查看当天详情',refresh:'查看近况',pause:'暂停',resume:'恢复',update:'立即更新',priority:'优先读',read:'立即读',pauseBook:'暂停这本',resumeBook:'恢复这本',reread:'重读',backfill:'补读',forbid:'禁止读这篇',settings:'保存安排'};
+const names={noteDetails:'查看这条',bookDetails:'查看章节笔记',journalDetails:'查看当天详情',refresh:'查看近况',pause:'暂停自动阅读',resume:'恢复自动阅读',update:'立即更新',priority:'优先读',read:'立即读',pauseBook:'暂停这本',resumeBook:'恢复这本',reread:'重读',backfill:'补读',forbid:'禁止读这篇',settings:'保存安排'};
 const status={paused:'已暂停',running:'正在工作',idle:'空闲',failed:'执行失败',pending:'待处理',read:'已读',organized:'仅整理',unknown:'无法确认',unread:'未读',forbidden:'禁读',waiting:'等待读取',partial:'已读部分',complete:'已读完'};
-const results={pending:'等待回执',unknown:'未确认',paused:'已暂停',resumed:'已恢复',applied:'已生效',registered:'已登记，进度未确认',queued:'等待调度',running:'处理中',partial:'部分完成',failed:'执行失败'};
+const results={pending:'处理中',unknown:'未完成',paused:'已暂停',resumed:'已恢复',applied:'已生效',registered:'已登记',queued:'等待调度',running:'处理中',partial:'部分完成',failed:'执行失败'};
 function result(item){
-  const text=item.state==='complete'?(item.action==='backfill'?'已读完':'处理完成'):results[item.state]||'未确认';
+  const text=item.state==='complete'?(item.action==='backfill'?'已读完':'处理完成'):results[item.state]||'已处理';
   return label(names,item.action)+' · '+text+(item.duplicate?'（沿用原任务）':'')+(item.why?' · '+label(reasons,item.why):'');
 }
 const reasons={'等待调度':'等待调度','日记版本未核实':'日记版本未核实','上次更新未完成':'上次更新未完成',invalid:'参数不适用',paused:'已暂停',disabled:'未开启或未授权',missing:'找不到资料',busy:'正在处理其他任务',failed:'处理失败',quota:'额度不足','cli-quota':'模型额度不足','cli-login':'模型需要重新登录'};
 const label=(map,k)=>Object.hasOwn(map,k)?map[k]:'未知';
-const date=t=>Number.isFinite(new Date(t).getTime())&&t?new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'时间未知';
+const date=t=>Number.isFinite(new Date(t).getTime())&&t?new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'';
 const today=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
 const line=(text,style='muted')=>el('p',text,style);
 const group=()=>el('div',null,'desk-row');
@@ -29,13 +30,30 @@ function list(parent,items,title){
   for(const s of items||[])if(typeof s==='string')parent.append(line(s,''));
   if(!items?.length)parent.append(line('暂无记录'));
 }
+
+/** 拆分书桌三块：当前在读、已读完（折叠）、接下来读队列（可排序）。 */
+export function planDeskBooks(shelf=[],current=null,study={},savedQueue=[]){
+  const active=current||shelf.find(b=>category(b)==='在读')||shelf[0]||null;
+  const isDone=b=>study?.[b.id]?.state==='read'||study?.[b.id]?.state==='complete'||category(b)==='读完';
+  const finished=shelf.filter(b=>b.id!==active?.id&&isDone(b));
+  const pool=shelf.filter(b=>b.id!==active?.id&&!isDone(b));
+  const byId=new Map(pool.map(b=>[b.id,b]));
+  const ordered=[];
+  for(const id of Array.isArray(savedQueue)?savedQueue:[]){
+    if(byId.has(id)){ordered.push(byId.get(id));byId.delete(id);}
+  }
+  for(const b of byId.values())ordered.push(b);
+  return {active,finished,queue:ordered};
+}
+
 export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
   const dialog=ui.$('panel'),root=el('section',null,'reader-desk'),head=group(),tabs=group(),body=el('div'),message=line('');
   const controller=new AbortController(),signal=AbortSignal.any([controller.signal,ui.signal]);
   const active=()=>!signal.aborted&&dialog.open&&root.isConnected;
   const books=new Map(shelf.map(b=>[b.id,b.title]));
   const bookName=id=>books.get(id)||'书名未知';
-  let tab='近况',month=today().slice(0,7),data={},snap={},busy=false,detail;
+  let tab='书桌',month=today().slice(0,7),data={},snap={},busy=false,detail;
+  let queueOrder=Array.isArray(preferences?.get?.('deskQueue'))?[...preferences.get('deskQueue')]:[];
   let detailTimer,view=0;
   function clearDetail(){
     view++;
@@ -50,7 +68,7 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
   dialog.addEventListener('close',()=>{clearDetail();controller.abort();},{once:true});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)conceal();},{signal});
   message.setAttribute('role','status');
-  head.append(button('问小书童',()=>{dialog.close();ask();},'line'),button('性格与记忆',()=>{clearDetail();mind.manage({bookId:''});},'line'));
+  head.append(button('问小书童',()=>{dialog.close();ask();},'line'));
   root.append(head,tabs,message,body);
   ui.panel('小书童的书桌',root);
   const icon=el('span',null,'desk-cat');
@@ -62,9 +80,8 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
     if(busy||!active())return;
     conceal();
     const issued=view;
-    busy=true;message.hidden=false;
+    busy=true;
     let ticket;
-    message.textContent=action?'正在提交…':'正在查看近况…';
     try{
       if(await check(signal)!==true||!active())throw Error();
       if(!action){
@@ -76,10 +93,8 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
         ticket=await request('/desk',{base:data.base,id,action,...args});
         data={...data,base:id,receipt:{action,state:'pending',at:Date.now()},snapshot:null};
       }
-      // 仅打开或操作后的短暂等待，关闭即停止，网络失败不自动重发。
       for(const wait of [600,1300,2400,4000,6000]){
         if(data.receipt?.state!=='pending'||!active())break;
-        message.textContent='等待书童回执…';
         await new Promise(resolve=>setTimeout(resolve,wait));
         if(!active())return;
         data=await request('?desk=1'+(ticket?'&receipt='+ticket.id:''));
@@ -95,12 +110,11 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
         }catch{/* 旧资料、已领取或已撤权，不保留正文 */}
       }
       snap=data.snapshot||{};
-      message.textContent=ticket?.secret&&!detail?'未取得有效详情，请重新查看。':data.receipt?.state==='failed'?'未执行 · '+label(reasons,data.receipt.why):!data.available?'工作状态未知，暂未接通书桌。':!data.snapshot?'暂无最新记录，请稍后再查看。':'';
-      if(['unknown','pending'].includes(data.receipt?.state))message.textContent='操作未确认，请稍后重新查看。';
-      if(data.receipt?.state!=='pending'&&tab!=='近况'&&action&&data.base===ticket?.id&&data.activity?.[0]?.action===action)message.textContent=result(data.activity[0]);
+      message.textContent=data.receipt?.state==='failed'?'未执行 · '+label(reasons,data.receipt.why):'';
+      if(data.receipt?.state!=='pending'&&tab!=='书桌'&&action&&data.base===ticket?.id&&data.activity?.[0]?.action===action)message.textContent=result(data.activity[0]);
     }catch(e){
       data={};snap={};
-      message.textContent=e.code==='CHAT_DEVICE'?'请先开通这台设备的鱼搭子聊天。':action?'操作未确认，请重新查看，未自动重试。':'暂时无法查看，工作状态未知。';
+      message.textContent=e.code==='CHAT_DEVICE'?'请先开通这台设备的鱼搭子聊天。':'';
     }finally{
       busy=false;
       if(active())draw();
@@ -118,57 +132,90 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
       void load(action,values);
     },'line'));
   }
+  function moveQueue(ids,index,delta){
+    const target=index+delta;
+    if(target<0||target>=ids.length)return;
+    const next=[...ids];
+    [next[index],next[target]]=[next[target],next[index]];
+    queueOrder=next;
+    draw();
+    if(preferences?.save)void preferences.save([['deskQueue',next]]).catch(()=>{});
+    if(target===0&&snap.actions?.includes('priority')&&/^local-[a-f0-9]{64}$/.test(next[0])){
+      void load('priority',{book:next[0]});
+    }
+  }
   function overview(){
-    const row=group(),recent=(data.activity||[]).filter(i=>i.action!=='refresh');
-    const state=group();
-    state.append(el('strong','工作状态 · '+label(status,snap.state)),el('small',snap.at?date(snap.at)+' 更新（北京）':'更新时间未知'),
-      button('重新查看',()=>load(data.available&&data.receipt?.state!=='pending'?'refresh':undefined),'line'));
-    body.append(state);
-    if(snap.current)body.append(line('小书童当前任务 · 《'+shortTitle(bookName(snap.current))+'》'));
-    if(snap.why)body.append(line('原因 · '+snap.why.split('，').map(s=>label(reasons,s)).join('，')));
-    if(current){
-      const card=el('section',null,'desk-book'),info=el('div'),title=shortTitle(current.title);
-      const study=data.study?.[current.id],n=chapter(current.id);
+    const {active:heroBook,finished,queue}=planDeskBooks(shelf,current,data.study,queueOrder);
+    if(heroBook){
+      const card=el('section',null,'desk-book desk-hero'),info=el('div'),title=shortTitle(heroBook.title);
+      const study=data.study?.[heroBook.id],n=chapter(heroBook.id);
       const valid=Number.isInteger(study?.total)&&study.total>0&&Number.isInteger(study.read)&&study.read>=0&&study.read<=study.total;
+      const pct=valid?Math.round(100*study.read/study.total):Math.round(heroBook.now?.progress||0);
       const spine=el('span');
       const letters=Array.from(title.replace(/\s+/gu,''));
       const lettering=el('b');
       for(const ch of letters.length>6?[...letters.slice(0,5),'…']:letters)lettering.append(el('span',ch));
       spine.append(lettering);
       spine.setAttribute('aria-hidden','true');
-      const reading=line('小书童预读 · '+label(status,study?.state),'');
-      if(valid)reading.append(' · ',el('span',study.read+' / '+study.total+' 节','desk-count'));
-      info.append(el('small','你正在读的书'),el('strong',title),reading);
-      if(valid){
-        const meter=el('progress');
-        meter.max=study.total;meter.value=study.read;
-        meter.setAttribute('aria-label','小书童预读');
-        info.append(meter);
+      info.append(el('small','正在读'),el('strong',title));
+      const meterRow=el('div',null,'desk-meter-row');
+      const meter=el('progress');
+      meter.max=100;meter.value=pct;
+      meter.setAttribute('aria-label','阅读进度');
+      meterRow.append(meter,el('span',pct+'%','desk-count'));
+      info.append(meterRow);
+      if(valid)info.append(line('小书童预读 '+study.read+' / '+study.total+' 节','muted'));
+      else if(heroBook.now?.at&&Number.isInteger(n)&&n>=0)info.append(line('读到第 '+(n+1)+' 节','muted'));
+      card.append(spine,info);
+      body.append(card);
+    }
+
+    // 折叠已读完
+    const doneBox=el('details',null,'desk-finished');
+    const doneSummary=el('summary');
+    doneSummary.append(el('b','已读完'),el('small',finished.length+' 本','desk-count'));
+    doneBox.append(doneSummary);
+    if(finished.length){
+      const doneList=el('div',null,'desk-done-list');
+      for(const b of finished){
+        const item=el('div',null,'desk-done-item');
+        item.append(el('strong',shortTitle(b.title)),el('small',b.author||''));
+        doneList.append(item);
       }
-      const location=line('你的阅读位置 · ');
-      location.append(el('span',current.now?.at&&Number.isInteger(n)&&n>=0?'第 '+(n+1)+' 节':'暂无记录','desk-count'));
-      info.append(location);
-      card.append(spine,info);body.append(card);
+      doneBox.append(doneList);
+    }else{
+      doneBox.append(line('还没有读完的书'));
     }
-    const plan=group();
-    plan.append(el('strong','最近安排'),button('管理安排',()=>{clearDetail();tab='安排';draw();}));
-    body.append(plan);
-    const priorities=Object.entries(snap.books||{}).filter(([,item])=>item.priority);
-    for(const [id,item] of priorities)body.append(line('优先读《'+shortTitle(bookName(id))+'》 · '+(item.paused?'已暂停':'已登记优先顺序'),''));
-    if(!priorities.length&&!recent.length)body.append(line('暂无可确认的安排'));
-    for(const item of recent.slice(0,3))body.append(line(date(item.at)+' · '+result(item),''));
-    if(recent.length>3){
-      const more=el('details');
-      more.append(el('summary','更早的操作回执'));
-      for(const item of recent.slice(3))more.append(line(date(item.at)+' · '+result(item),''));
-      body.append(more);
+    body.append(doneBox);
+
+    // 接下来读（阅读队列排序）
+    const queueBox=el('section',null,'desk-queue');
+    queueBox.append(el('h3','接下来读'));
+    const shownQueue=queue.slice(0,6);
+    const ids=queue.map(b=>b.id);
+    if(shownQueue.length){
+      shownQueue.forEach((b,idx)=>{
+        const row=el('div',null,'desk-queue-item');
+        const info=el('div',null,'desk-queue-info');
+        info.append(el('b',shortTitle(b.title)),el('small',b.author||''));
+        const actions=el('div',null,'desk-queue-actions');
+        if(idx>0)actions.append(button('↑ 上移',()=>moveQueue(ids,idx,-1),'desk-move'));
+        if(idx<shownQueue.length-1)actions.append(button('↓ 下移',()=>moveQueue(ids,idx,1),'desk-move'));
+        row.append(info,actions);
+        queueBox.append(row);
+      });
+    }else{
+      queueBox.append(line('暂无待读书目'));
     }
-    control(row,snap.state==='paused'?'resume':'pause');
-    control(row,'update');
-    if(current&&/^local-[a-f0-9]{64}$/.test(current.id)&&!snap.books?.[current.id]?.priority)
-      control(row,'priority',{book:current.id},'优先当前书');
-    row.append(button('查看学习日记',()=>{clearDetail();tab='学习日记';draw();},'primary'));
-    body.append(row);
+    body.append(queueBox);
+
+    // 性格与记忆 & 阅读安排
+    const links=el('div',null,'desk-links');
+    links.append(
+      button('性格与记忆',()=>{clearDetail();mind.manage({bookId:''});},'desk-link-row'),
+      button('阅读安排',()=>{clearDetail();tab='安排';draw();},'desk-link-row')
+    );
+    body.append(links);
   }
   function library(){
     const search=field('查找书籍','search',''),results=el('div');
@@ -227,7 +274,7 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
   }
   function history(){
     const journal=tab==='学习日记',items=[...(journal?snap.journal||[]:snap.notes||[])];
-    if(!items.length)body.append(line('暂无可核对的记录'));
+    if(!items.length)body.append(line('暂无记录'));
     if(!journal&&items.length)body.append(line('点一条查看原文片段和关联记忆。30 秒后自动收起。'));
     const stamp=x=>x.created_at||x.date||'';
     for(const item of items.sort((a,b)=>stamp(b).localeCompare(stamp(a)))){
@@ -266,12 +313,16 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
   }
   function settings(){
     const s=snap.settings;
+    const ctrlRow=group();
+    control(ctrlRow,snap.state==='paused'?'resume':'pause');
+    control(ctrlRow,'update');
+    if(ctrlRow.childElementCount)body.append(ctrlRow);
     if(s&&snap.actions?.includes('settings')){
       const form=el('form'),flags={};
       for(const [key,title] of [['books','自动读书'],['diary','自动读日记'],['notes','自动读碎碎念']]){
         const f=field(title,'checkbox',s[key]);flags[key]=f.input;form.append(f.box);
       }
-      const time=field('首轮时间（北京）','time',s.time),amount=field('每天最多读多少字','number',s.amount);
+      const time=field('每日阅读（北京）','time',s.time),amount=field('每天最多读多少字','number',s.amount);
       time.input.max='21:59';amount.input.min=24000;amount.input.max=1200000;
       time.input.required=amount.input.required=true;
       const model=el('select'),modelLabel=el('label','整理模型');
@@ -281,8 +332,8 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
       form.onsubmit=e=>e.preventDefault();
       control(form,'settings',()=>form.reportValidity()?{settings:{books:flags.books.checked,diary:flags.diary.checked,notes:flags.notes.checked,
         amount:amount.input.valueAsNumber,time:time.input.value,model:model.value}}:null);
-      body.append(form,line('另保留 22:00 整理。自动阅读受已有授权限制。'));
-    }else body.append(line('时间、阅读量与自动整理模型暂未接通。'));
+      body.append(form,line('当日补读 22:00。自动阅读受已有授权限制。'));
+    }else body.append(line('每日阅读 08:30 · 当日补读 22:00（接入书童后可调整）。'));
     body.append(el('h3','书房与鱼搭子'));
     if(preferences.synced('deskControls')){
       const key='deskControls',initial=preferences.get(key)??{web:true,guide:true},stamp=preferences.stamp(key);
@@ -296,17 +347,16 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
           await preferences.save([[key,value]]);
           await preferences.refresh();
           const current=preferences.get(key);
-          ui.notify(preferences.synced(key)&&current?.web===value.web&&current.guide===value.guide?'已同步到账号':'尚未确认同步，请重新查看');
-        }catch{ui.notify('保存未确认，请重新查看');}
+          ui.notify(preferences.synced(key)&&current?.web===value.web&&current.guide===value.guide?'已同步到账号':'保存未生效');
+        }catch{ui.notify('保存未生效');}
         if(active())draw();
       },'line');
       body.append(web.box,guide.box,save,line('关闭不改变各本书的陪读模式。联网仍需每次确认公开检索词。'));
-    }else body.append(line('联网和陪读开关未同步，请稍后再看。'));
-    body.append(line('长期记忆、资料授权和留言可在「性格与记忆」中调整。'));
+    }else body.append(line('联网和陪读开关暂未同步。'));
   }
   function draw(){
     tabs.replaceChildren();body.replaceChildren();
-    for(const [name,render] of Object.entries({'近况':overview,'书籍':library,'日记':calendar,'碎碎念':history,'学习日记':history,'安排':settings})){
+    for(const [name,render] of Object.entries({'书桌':overview,'书籍':library,'日记':calendar,'碎碎念':history,'学习日记':history,'安排':settings})){
       const pick=button(name,()=>{clearDetail();tab=name;draw();});
       pick.setAttribute('aria-pressed',String(name===tab));tabs.append(pick);
       if(name===tab)render();
@@ -314,6 +364,5 @@ export function openDesk({ui,mind,shelf,current,ask,check,chapter,preferences}){
     message.hidden=!message.textContent;
   }
   dialog.addEventListener('close',()=>{root.replaceChildren();detail=null;},{once:true});
-  draw();message.hidden=false;void load();
+  draw();void load();
 }
-

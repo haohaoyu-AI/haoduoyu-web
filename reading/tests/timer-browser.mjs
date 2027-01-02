@@ -49,7 +49,7 @@ try{
     await page.click('#close');
     if(width===1440){
       await page.click('#tune');
-      await page.getByRole('button',{name:'外观与布局'}).click();
+      await page.getByRole('button',{name:'阅读设置'}).click();
       await page.getByRole('switch',{name:'阅读时自动隐藏工具栏'}).click();
       await page.click('#close');
       await page.mouse.move(700,450);
@@ -57,7 +57,7 @@ try{
       await page.mouse.move(700,895);
       await page.waitForFunction(()=>getComputedStyle(document.querySelector('.pager')).opacity==='1');
       await page.click('#tune');
-      await page.getByRole('button',{name:'外观与布局'}).click();
+      await page.getByRole('button',{name:'阅读设置'}).click();
       await page.getByRole('switch',{name:'阅读时自动隐藏工具栏'}).click();
       await page.click('#close');
       console.log('desktop automatic hide and restore passed');

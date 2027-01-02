@@ -32,7 +32,7 @@ try{
     assert.deepEqual(await timer.boundingBox(),before);
   }
   await page.click('#tune');
-  await page.getByRole('button',{name:'外观与布局'}).click();
+  await page.getByRole('button',{name:'阅读设置'}).click();
   await page.getByRole('switch',{name:'沉浸时保留小书童'}).click();
   await page.click('#close');
   const initial=await box();
