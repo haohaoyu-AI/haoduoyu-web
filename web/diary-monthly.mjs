@@ -9,7 +9,7 @@ const monthNumber = month => Number(month.slice(0,4))*12+Number(month.slice(5))-
 
 // 单月即使没有日记也要查。「全部」由月稿目录分页，不能从有日记的月份反推。
 export function listMonths(month, today) {
-  return month === 'all' || month === 'none' || month > today.slice(0,7) ? [] : [month];
+  return month === 'recent' || month === 'all' || month === 'none' || month > today.slice(0,7) ? [] : [month];
 }
 export function calendarMonths(month, yearView, today) {
   if (yearView === 'decade') return [];

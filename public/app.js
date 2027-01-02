@@ -43827,7 +43827,7 @@ var init_summary_markdown = __esm({
 
 // web/diary-monthly.mjs
 function listMonths(month, today2) {
-  return month === "all" || month === "none" || month > today2.slice(0, 7) ? [] : [month];
+  return month === "recent" || month === "all" || month === "none" || month > today2.slice(0, 7) ? [] : [month];
 }
 function calendarMonths(month, yearView, today2) {
   if (yearView === "decade") return [];
@@ -43985,6 +43985,7 @@ var init_diary_segments2 = __esm({
 
 // web/pages/diary.mjs
 function monthLabel2(month) {
+  if (month === "recent") return "最近30天";
   if (month === "all") return "全部";
   if (month === "none") return "没日期";
   return month.slice(0, 4) + "年" + Number(month.slice(5)) + "月";
@@ -44002,6 +44003,7 @@ function diaryShell() {
     <div class="dj-tools" hidden><label class="dj-search">${icon("search", 18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
       <button class="dj-btn plain dj-icon" data-dj="cancel" ${tipAttrs("退出搜索")}>${icon("close", 20)}</button></div>
+    <div class="dj-timepost-slot" data-dj-slot="timepost" data-dj-timepost></div>
     <div class="dj-results" aria-live="polite"></div><div class="dj-sheet" hidden></div></section>`;
 }
 function titleSlot(date2, meta, editing) {
@@ -44067,10 +44069,11 @@ function diaryList2(view5, data2) {
   const { items, month } = data2;
   let last2 = "";
   const rows2 = items.map((item) => {
-    const head = month === "all" && item.date && item.date.slice(0, 7) !== last2 ? `<div class="dj-mh">${monthLabel2(last2 = item.date.slice(0, 7))}</div>` : "";
+    const grouped = (month === "recent" || month === "all") && item.date && item.date.slice(0, 7) !== last2;
+    const head = grouped ? `<div class="dj-mh">${monthLabel2(last2 = item.date.slice(0, 7))}</div>` : "";
     return head + dayRow(item);
   }).join("");
-  const current4 = month === "all" || month === data2.today?.date.slice(0, 7);
+  const current4 = month === "recent" || month === "all" || month === data2.today?.date.slice(0, 7);
   const empty3 = items.length || current4 && data2.today || data2.warnings?.length ? "" : data2.pending ? '<p class="muted hdy-wait">正在读日记…</p>' : `<p class="dj-empty">${month === "none" ? "没有没日期的日记" : "这个月没有日记"}</p>`;
   return (current4 ? todayRow(data2.today, view5) + (data2.revisit || "") : "") + `<div class="dj-tl">${rows2}</div>` + empty3 + more(data2) + retryLine(data2);
 }
@@ -44332,7 +44335,10 @@ function pickerSheet({ years, year, month, hasUndated }) {
     <div class="dj-wheels"><div class="dj-wheel-mark" aria-hidden="true"></div>
       ${col("year", yearList.map((y) => [y, y === "没日期" ? y : y + "年"]), year, "年")}
       ${col("month", Array.from({ length: 12 }, (_2, i) => [String(i + 1).padStart(2, "0"), i + 1 + "月"]), month, "月")}</div>
-    <div class="dj-sheet-f"><button class="dj-btn" data-dj="allmonths">全部</button><button class="dj-btn dj-ok" data-dj="pickok">确认</button></div></div>`;
+    <div class="dj-sheet-f">
+      <button class="dj-btn" data-dj="recentmonths">最近30天</button>
+      <button class="dj-btn" data-dj="allmonths">全部</button>
+      <button class="dj-btn dj-ok" data-dj="pickok">确认</button></div></div>`;
 }
 var week, dayLabel2, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, djVoiceMark, djWeekDay, NOTES_META, withVoices, voiceSource, startMs, plainTime, voiceTexts, archiveText, writtenMemo, heading2;
 var init_diary = __esm({
@@ -44352,7 +44358,7 @@ var init_diary = __esm({
     scoreLabel = (score2) => score2 == null ? "没打分" : e(score2) + " 分";
     orderButton = (order, count3) => count3 > 1 ? sortButton(order, 'data-dj="order"') : "";
     openEntry = (item) => `data-dj="day" data-date="${e(item.date || "")}" data-id="${e(item.id || "")}"`;
-    more = (data2) => data2.next == null ? "" : '<button class="dj-btn dj-more" data-dj="more">查看更多</button>';
+    more = (data2) => data2.next == null ? "" : `<button class="dj-btn dj-more" data-dj="more">${data2.month === "recent" ? "继续查看更早的记录" : "查看更多"}</button>`;
     retryLine = ({ warnings }) => warnings?.length ? `<button class="dj-btn" data-dj="retry">${e(warnings.join("，"))}，重试</button>` : "";
     down = '<svg class="dj-down" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
     dots = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
@@ -44667,7 +44673,7 @@ var DJ_PLACE_KEY, DJ_PLACE_MS, djPlaceMonth, djPlaceDate, djPlaceStore;
 var init_diary_place = __esm({
   "web/diary-place.mjs"() {
     DJ_PLACE_KEY = "haoduoyu.diary.place", DJ_PLACE_MS = 6 * 36e5;
-    djPlaceMonth = (value) => typeof value === "string" && /^(?:\d{4}-(?:0[1-9]|1[0-2])|all|none)$/.test(value);
+    djPlaceMonth = (value) => typeof value === "string" && /^(?:\d{4}-(?:0[1-9]|1[0-2])|recent|all|none)$/.test(value);
     djPlaceDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
     djPlaceStore = () => {
       try {
@@ -44676,6 +44682,57 @@ var init_diary_place = __esm({
         return null;
       }
     };
+  }
+});
+
+// web/diary-recent.mjs
+function monthsBetween(from, to) {
+  if (!from || !to || from > to) return [];
+  let year = Number(from.slice(0, 4)), month = Number(from.slice(5, 7));
+  const endYear = Number(to.slice(0, 4)), endMonth = Number(to.slice(5, 7));
+  const out = [];
+  while (year < endYear || year === endYear && month <= endMonth) {
+    out.push(`${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`);
+    month++;
+    if (month > 12) {
+      month = 1;
+      year++;
+    }
+  }
+  return out;
+}
+function recentWindow(today2, days2 = RECENT_DAYS) {
+  const span = Math.max(RECENT_DAYS, Math.floor(Number(days2) || RECENT_DAYS));
+  const from = shiftDate(today2, -(span - 1));
+  return { from, to: today2, days: span, months: monthsBetween(from, today2) };
+}
+function inRecentWindow(date2, from, today2) {
+  return typeof date2 === "string" && date2 >= from && date2 < today2;
+}
+function hasOlderInRecent(from, { datedRows = [], voiceDays = [], heartDays = [], monthlyMonths = [] } = {}) {
+  if (!from) return false;
+  if (datedRows.some((row) => row.date && row.date < from)) return true;
+  if (voiceDays.some((date2) => date2 && date2 < from)) return true;
+  if (heartDays.some((date2) => date2 && date2 < from)) return true;
+  const fromMonth = from.slice(0, 7);
+  if (monthlyMonths.some((month) => month && month < fromMonth)) return true;
+  return false;
+}
+function expandRecentDays(currentDays, today2, olderDates = []) {
+  const next = Math.max(RECENT_DAYS, Math.floor(Number(currentDays) || RECENT_DAYS)) + RECENT_DAYS;
+  const nextFrom = shiftDate(today2, -(next - 1));
+  const before = olderDates.filter((d) => typeof d === "string" && d < shiftDate(today2, -(currentDays - 1)));
+  if (!before.length) return next;
+  const newestOlder = before.reduce((max, d) => d > max ? d : max, "");
+  if (!newestOlder || newestOlder >= nextFrom) return next;
+  const diff = Math.round((Date.parse(today2) - Date.parse(newestOlder)) / 864e5);
+  return Math.max(next, diff + 1);
+}
+var RECENT_DAYS;
+var init_diary_recent = __esm({
+  "web/diary-recent.mjs"() {
+    init_diary_data();
+    RECENT_DAYS = 30;
   }
 });
 
@@ -44739,7 +44796,7 @@ async function readListLines(view5, data2) {
   const { signal: signal2, askedLines: asked } = view5;
   const current4 = () => !signal2.aborted && view5.askedLines === asked && active5(view5) && canReadHeart(view5);
   const dates = data2.items.filter((item) => !item.weekly && !item.monthly).map((item) => item.date);
-  if (data2.month === "all" || view5.today.startsWith(data2.month)) dates.unshift(view5.today);
+  if (data2.month === "recent" || data2.month === "all" || view5.today.startsWith(data2.month)) dates.unshift(view5.today);
   if (data2.revisit && view5.revisit?.open) dates.push(view5.revisit.date);
   const fresh = [...new Set(dates)].filter((date2) => !asked.has(date2) && validDailyNotesDate(date2) && date2 <= view5.today);
   fresh.forEach((date2) => asked.add(date2));
@@ -44816,7 +44873,7 @@ function tools(view5) {
   view5.root.dataset.mode = view5.mode;
   $(".dj-tools", view5.root).hidden = !search;
   $(".dj-when b", view5.root).textContent = monthLabel2(view5.month);
-  $(".dj-return", view5.root).hidden = view5.mode !== "list" || view5.month === "all" || view5.month === view5.today.slice(0, 7);
+  $(".dj-return", view5.root).hidden = view5.mode !== "list" || view5.month === "recent" || view5.month === "all";
   if (!search) view5.field.value = "";
 }
 function djAllPage(view5) {
@@ -44829,6 +44886,10 @@ function shownRows(view5, page) {
   if (view5.mode === "list") {
     if (view5.month === "none") return undatedRows().slice(0, view5.limit);
     if (view5.month === "all") return (page || djAllPage(view5)).days.filter((row) => !row.voiceOnly && !row.heartOnly);
+    if (view5.month === "recent") {
+      const { from } = recentWindow(view5.today, view5.recentDays);
+      return allDated().filter((row) => inRecentWindow(row.date, from, view5.today));
+    }
     return rowsOfMonth(view5.month).filter((row) => row.date !== view5.today);
   }
   if (view5.mode !== "day") return [];
@@ -44837,13 +44898,13 @@ function shownRows(view5, page) {
 }
 function textRows(view5) {
   const rows2 = shownRows(view5);
-  if (view5.mode !== "list" || view5.month !== "all" && !view5.today.startsWith(view5.month)) return rows2;
+  if (view5.mode !== "list" || view5.month !== "recent" && view5.month !== "all" && !view5.today.startsWith(view5.month)) return rows2;
   const result = rows2.concat(rowsOfDay(view5.today)), memory2 = recallState(view5);
   if (memory2?.open && !result.includes(memory2.selected.row)) result.push(memory2.selected.row);
   return result;
 }
 function recallState(view5) {
-  if (!(view5.month === "all" || view5.today.startsWith(view5.month)) || !sameOwner(view5)) return;
+  if (!(view5.month === "recent" || view5.month === "all" || view5.today.startsWith(view5.month)) || !sameOwner(view5)) return;
   const rows2 = currentBook()?.rows;
   if (!rows2) return;
   const previous = view5.revisit;
@@ -44917,7 +44978,8 @@ function listItems(view5, row, page) {
   const rows2 = shownRows(view5, page).map(row);
   if (view5.month === "none") return { months: [], items: rows2.map((item) => ({ ...item, title: diaryHeading(item.title), preview: previewOf(item) })) };
   const days2 = /* @__PURE__ */ new Map(), heard = /* @__PURE__ */ new Set();
-  const inside2 = (date2) => (view5.month === "all" || date2.startsWith(view5.month)) && date2 < view5.today;
+  const win = view5.month === "recent" ? recentWindow(view5.today, view5.recentDays) : null;
+  const inside2 = (date2) => win ? inRecentWindow(date2, win.from, view5.today) : (view5.month === "all" || date2.startsWith(view5.month)) && date2 < view5.today;
   for (const item of rows2) if (!days2.has(item.date) || /^补记 /.test(days2.get(item.date).title) && !/^补记 /.test(item.title))
     days2.set(item.date, { ...item, id: "", title: diaryHeading(item.title), preview: previewOf(item) });
   for (const other of view5.extra?.others || []) {
@@ -44940,7 +45002,7 @@ function listItems(view5, row, page) {
     wait: waiting(item.date),
     voice: heard.has(item.date) || hasVoiceDay(item.date)
   }));
-  const months = page ? page.months : listMonths(view5.month, view5.today);
+  const months = page ? page.months : win ? win.months : listMonths(view5.month, view5.today);
   return { months, items: diaryTimeline([...djSummaryItems(view5, rows2, months, page), ...items].sort(byDate), view5.order, page) };
 }
 function djWeekSpan(view5, rows2, page) {
@@ -44949,6 +45011,10 @@ function djWeekSpan(view5, rows2, page) {
   if (/^\d{4}-\d{2}$/.test(month)) {
     const [year, mon] = month.split("-").map(Number), last2 = new Date(Date.UTC(year, mon, 0)).toISOString().slice(0, 10);
     return month + "-01" > today2 ? null : { from: shiftDate(month + "-01", -6), to: last2 > today2 ? today2 : last2, month };
+  }
+  if (month === "recent") {
+    const win = recentWindow(today2, view5.recentDays);
+    return { from: shiftDate(win.from, -6), to: today2, recentFrom: win.from };
   }
   if (month !== "all") return null;
   page ||= djAllPage(view5);
@@ -44961,14 +45027,16 @@ function djSummaryItems(view5, rows2, months, page) {
   const span = djWeekSpan(view5, rows2, page);
   if (!span) return [];
   const items = weeklyBetween(span.from, span.to).map((weekly) => ({ weekly, date: djWeekEnd(weekly.week, view5.today), id: "", preview: weekly.preview }));
-  const weeks = span.month ? items.filter((item) => item.date.startsWith(span.month)) : items;
+  const weeks = span.month ? items.filter((item) => item.date.startsWith(span.month)) : span.recentFrom ? items.filter((item) => item.date >= span.recentFrom && item.date <= view5.today) : items;
   const summaries2 = view5.monthly.rows;
   const monthlyItems = [];
   for (const month of months) {
     const monthly = summaries2.get(month);
     if (!monthly) continue;
     const { to } = calendarWeeks(month);
-    monthlyItems.push({ monthly, date: to > view5.today ? view5.today : to, preview: monthly.preview });
+    const date2 = to > view5.today ? view5.today : to;
+    if (span.recentFrom && date2 < span.recentFrom) continue;
+    monthlyItems.push({ monthly, date: date2, preview: monthly.preview });
   }
   return [...monthlyItems, ...weeks];
 }
@@ -45020,7 +45088,12 @@ function composeView(view5) {
   if (view5.mode === "list") {
     const page = view5.month === "all" ? djAllPage(view5) : null;
     const { items, months } = listItems(view5, row, page);
-    const more2 = page ? page.more : view5.month === "none" && undatedRows().length > view5.limit;
+    const more2 = page ? page.more : view5.month === "recent" ? hasOlderInRecent(recentWindow(view5.today, view5.recentDays).from, {
+      datedRows: allDated(),
+      voiceDays: voiceDayList(),
+      heartDays: heartDates(view5),
+      monthlyMonths: [...view5.monthly.rows.keys()]
+    }) : view5.month === "none" && undatedRows().length > view5.limit;
     const todays = rowsOfDay(view5.today).map(row);
     const today2 = {
       date: view5.today,
@@ -45033,7 +45106,8 @@ function composeView(view5) {
     readMonthPart(view5, view5, months);
     if (view5.monthRead?.failed) warnings.push("月小结暂未读到");
     const pending = archiveAllowed() && !currentBook() || view5.monthRead?.pending;
-    return { month: view5.month, order: view5.order, items, today: today2, revisit: recallPreview(view5), warnings, pending, next: more2 ? view5.limit : null };
+    const next = more2 ? view5.month === "recent" ? view5.recentDays : view5.limit : null;
+    return { month: view5.month, order: view5.order, items, today: today2, revisit: recallPreview(view5), warnings, pending, next };
   }
   if (view5.mode === "search") {
     const hit2 = todayHit(view5.todayData, view5.today, view5.query), { local, limit, partial, order } = view5;
@@ -45174,6 +45248,7 @@ function drawView(view5) {
     view5.id = "";
   }
   restoreListPosition(view5, data2);
+  view5.root.dispatchEvent(new CustomEvent("diary:rendered", { detail: { root: view5.root, today: view5.today, month: view5.month, mode: view5.mode, owner: view5.owner } }));
   return true;
 }
 function foldBlocks(view5) {
@@ -45256,8 +45331,10 @@ function rollover(view5) {
   view5.rollLater = false;
   const old = view5.today, today2 = dailyNotesToday();
   if (view5.mode === "day" && view5.date === old) void showDay(view5, today2);
-  else if (view5.mode === "list") void showList(view5, view5.month === old.slice(0, 7) ? today2.slice(0, 7) : null, { restore: view5.month !== old.slice(0, 7) });
-  else view5.today = today2;
+  else if (view5.mode === "list") {
+    const nextMonth2 = view5.month === "recent" ? "recent" : view5.month === old.slice(0, 7) ? today2.slice(0, 7) : null;
+    void showList(view5, nextMonth2, { restore: view5.month !== "recent" && view5.month !== old.slice(0, 7), mark: false });
+  } else view5.today = today2;
   return true;
 }
 function watchMidnight(view5) {
@@ -45360,7 +45437,9 @@ function readMetaPart(view5, signal2, force) {
   if (view5.mode === "day" && view5.date) jobs.push(readMeta(view5.date, signal2));
   if (view5.mode === "list") {
     jobs.push(readMeta(view5.today, signal2, { within: force ? 0 : RECENT_MS }));
-    if (/^\d{4}-\d{2}$/.test(view5.month)) jobs.push(readMonthScores(view5.month, view5.today, signal2));
+    if (view5.month === "recent") {
+      for (const m of recentWindow(view5.today, view5.recentDays).months) jobs.push(readMonthScores(m, view5.today, signal2));
+    } else if (/^\d{4}-\d{2}$/.test(view5.month)) jobs.push(readMonthScores(view5.month, view5.today, signal2));
   }
   return Promise.all(jobs.map((job) => job.catch(() => {
   })));
@@ -45558,6 +45637,7 @@ function showList(view5, month, { restore = false, mark = Boolean(month) } = {})
   if (month) {
     view5.month = month;
     view5.jump = "";
+    if (month === "recent" && !restore) view5.recentDays = RECENT_DAYS;
   }
   view5.restore = restore && view5.listScroll != null ? { scroll: view5.listScroll } : null;
   view5.keepLimit = restore;
@@ -45734,7 +45814,8 @@ function mountDiary(signal2) {
     field: $(".dj-tools input", root2),
     results: $(".dj-results", root2),
     today: today2,
-    month: today2.slice(0, 7),
+    month: "recent",
+    recentDays: RECENT_DAYS,
     mode: "list",
     epoch: runtime.sessionEpoch,
     order: savedOrder(diaryOrderKey),
@@ -45817,6 +45898,7 @@ function mountDiary(signal2) {
     else void backToList(view5, trail);
   } else if (wanted) searchDiary(view5);
   else void (date2 ? showDay(view5, date2, id2, { wait }) : showList(view5));
+  view5.root.dispatchEvent(new CustomEvent("diary:mounted", { detail: { root: view5.root, today: view5.today, month: view5.month, mode: view5.mode, owner: view5.owner } }));
   return view5.shown;
 }
 function searchDiaryNext(query) {
@@ -46169,6 +46251,14 @@ async function latestDay(view5) {
   }
   return active5(view5) && view5.mode === "day" && view5.date === date2 && Boolean(view5.extra);
 }
+function moreListAction(view5) {
+  if (view5.mode === "list" && view5.month === "recent") {
+    const olderDates = [...allDated().map((row) => row.date), ...voiceDayList(), ...heartDates(view5)];
+    view5.recentDays = expandRecentDays(view5.recentDays, view5.today, olderDates);
+  } else view5.limit += PAGE;
+  drawView(view5);
+  if (view5.mode === "list") return paint4(view5, { quiet: true, append: true });
+}
 async function diaryAction(view5, target, event) {
   const { dj, date: date2, id: id2, value } = target.dataset;
   if (runtime.booting && !readOnlyActions.includes(dj)) await runtime.booting;
@@ -46186,12 +46276,12 @@ async function diaryAction(view5, target, event) {
     const known3 = weeklyBetween(target.dataset.week, target.dataset.week)[0];
     return known3 ? openWeekly(known3.week, known3) : void 0;
   }
-  if (dj === "today") return showList(view5, dailyNotesToday().slice(0, 7));
+  if (dj === "today") return showList(view5, "recent");
   if (dj === "calendar") return calendarAction(view5, value);
   if (dj === "scores") return scoresAction(view5, value);
   if (dj === "pick" || dj === "unpick") return dj === "pick" ? openPicker(view5) : closePicker(view5);
-  if (dj === "pickok" || dj === "allmonths") {
-    const month = dj === "allmonths" ? "all" : pickedMonth(view5);
+  if (dj === "pickok" || dj === "allmonths" || dj === "recentmonths") {
+    const month = dj === "recentmonths" ? "recent" : dj === "allmonths" ? "all" : pickedMonth(view5);
     closePicker(view5);
     return showList(view5, month);
   }
@@ -46226,12 +46316,7 @@ async function diaryAction(view5, target, event) {
   if (dj === "heart-retry") return readHeartPart(view5, view5.request?.signal);
   if (["title", "score"].includes(dj)) return metaAction(view5, dj, date2);
   if (dj === "more" || dj === "order") view5.restore = null;
-  if (dj === "more" && (view5.mode === "list" || !view5.found)) {
-    view5.limit += PAGE;
-    drawView(view5);
-    if (view5.mode === "list") return paint4(view5, { quiet: true, append: true });
-    return;
-  }
+  if (dj === "more" && (view5.mode === "list" || !view5.found)) return moreListAction(view5);
   if (dj === "more") {
     target.disabled = true;
     await paint4(view5, { append: true });
@@ -46473,6 +46558,7 @@ var init_diary_controller = __esm({
     init_diary_heart();
     init_diary_line();
     init_diary_place();
+    init_diary_recent();
     init_diary();
     pendingSearch = "";
     todayKey = () => "diary/today/" + state.me?.recordingScope, PAGE = 50, offlineText = "没连上网站，先看手机里存的", FIRST_YEAR = 2016, ROW = 44;

@@ -18,7 +18,7 @@ const scoreLabel = score => score == null ? '没打分' : e(score) + ' 分';
 // 两个箭头：亮的是现在的顺序，点一下换；记在这台手机上。只有一篇时不放。
 export const orderButton = (order, count) => count > 1 ? sortButton(order, 'data-dj="order"') : '';
 const openEntry = item => `data-dj="day" data-date="${e(item.date || '')}" data-id="${e(item.id || '')}"`;
-const more = data => data.next == null ? '' : '<button class="dj-btn dj-more" data-dj="more">查看更多</button>';
+const more = data => data.next == null ? '' : `<button class="dj-btn dj-more" data-dj="more">${data.month === 'recent' ? '继续查看更早的记录' : '查看更多'}</button>`;
 const retryLine = ({warnings}) => warnings?.length ? `<button class="dj-btn" data-dj="retry">${e(warnings.join('，'))}，重试</button>` : '';
 const down = '<svg class="dj-down" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" ' +
   'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
@@ -26,6 +26,7 @@ const dots = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor
   '<circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
 
 export function monthLabel(month) {
+  if (month === 'recent') return '最近30天';
   if (month === 'all') return '全部';
   if (month === 'none') return '没日期';
   return month.slice(0,4) + '年' + Number(month.slice(5)) + '月';
@@ -44,6 +45,7 @@ export function diaryShell() {
     <div class="dj-tools" hidden><label class="dj-search">${icon('search',18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
       <button class="dj-btn plain dj-icon" data-dj="cancel" ${tipAttrs('退出搜索')}>${icon('close',20)}</button></div>
+    <div class="dj-timepost-slot" data-dj-slot="timepost" data-dj-timepost></div>
     <div class="dj-results" aria-live="polite"></div><div class="dj-sheet" hidden></div></section>`;
 }
 
@@ -122,12 +124,13 @@ function todayRow(today, view) {
 export function diaryList(view, data) {
   const {items, month} = data;
   let last = '';
-  // 「全部」时每换一个月插一行月份。
+  // 「最近30天」或「全部」时每换一个月插一行月份。
   const rows = items.map(item => {
-    const head = month === 'all' && item.date && item.date.slice(0,7) !== last ? `<div class="dj-mh">${monthLabel(last = item.date.slice(0,7))}</div>` : '';
+    const grouped = (month === 'recent' || month === 'all') && item.date && item.date.slice(0,7) !== last;
+    const head = grouped ? `<div class="dj-mh">${monthLabel(last = item.date.slice(0,7))}</div>` : '';
     return head + dayRow(item);
   }).join('');
-  const current = month === 'all' || month === data.today?.date.slice(0,7);
+  const current = month === 'recent' || month === 'all' || month === data.today?.date.slice(0,7);
   const empty = items.length || current && data.today || data.warnings?.length ? '' :
     data.pending ? '<p class="muted hdy-wait">正在读日记…</p>' :
     `<p class="dj-empty">${month === 'none' ? '没有没日期的日记' : '这个月没有日记'}</p>`;
@@ -440,5 +443,8 @@ export function pickerSheet({years, year, month, hasUndated}) {
     <div class="dj-wheels"><div class="dj-wheel-mark" aria-hidden="true"></div>
       ${col('year', yearList.map(y => [y, y === '没日期' ? y : y + '年']), year, '年')}
       ${col('month', Array.from({length:12},(_,i) => [String(i+1).padStart(2,'0'), (i+1) + '月']), month, '月')}</div>
-    <div class="dj-sheet-f"><button class="dj-btn" data-dj="allmonths">全部</button><button class="dj-btn dj-ok" data-dj="pickok">确认</button></div></div>`;
+    <div class="dj-sheet-f">
+      <button class="dj-btn" data-dj="recentmonths">最近30天</button>
+      <button class="dj-btn" data-dj="allmonths">全部</button>
+      <button class="dj-btn dj-ok" data-dj="pickok">确认</button></div></div>`;
 }

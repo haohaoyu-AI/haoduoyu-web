@@ -3,7 +3,7 @@
 // 只在浏览器历史里那一步的编号对得上时才用：从底栏、侧栏正常进日记没有这个编号，照旧是今天。
 // 搜的字不存（只留在内存里）；存的只有日期、月份和几个数字，6 小时后作废，退出登录时删掉。
 const DJ_PLACE_KEY = 'haoduoyu.diary.place', DJ_PLACE_MS = 6 * 3600000;
-const djPlaceMonth = value => typeof value === 'string' && /^(?:\d{4}-(?:0[1-9]|1[0-2])|all|none)$/.test(value);
+const djPlaceMonth = value => typeof value === 'string' && /^(?:\d{4}-(?:0[1-9]|1[0-2])|recent|all|none)$/.test(value);
 const djPlaceDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const djPlaceStore = () => { try { return globalThis.sessionStorage || null; } catch { return null; } };
 
